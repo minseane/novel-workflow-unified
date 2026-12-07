@@ -352,8 +352,8 @@
       "bytes": 52715
     },
     "workflow/tests/test_e2e_integration.py": {
-      "sha256": "b20e2ba931053fc6126e95f65d9e7be0b9c1636274dbfb8c6a0dcd0eaa5971bb",
-      "bytes": 66423
+      "sha256": "cbb570700b8b6fa1d984fe67317ef9db7e8cbea458cb0e0d19cdebcd5668e6f3",
+      "bytes": 67556
     },
     "workflow/tests/test_helpers.py": {
       "sha256": "c56f940ef24b4847543c5164276dbd5d6094d6891e209a433dedab0ceed712c4",

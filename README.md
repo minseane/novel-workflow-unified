@@ -99,7 +99,7 @@ Or in natural Vietnamese: *"Khởi tạo truyện mới `<tên truyện>` từ `
 - **Will updating NWU overwrite my novels or custom rules?**
   Never. Private novels live in git-ignored `novels/<your_novel>/` and personal overrides live in git-ignored `user_config/`. See [UPGRADE.md](UPGRADE.md) for safe `git pull` and `.zip` upgrade steps.
 - **Does the `AGPL-3.0-only` software license apply to my translated novel?**
-  Not solely because NWU processed it — see [License & Output Ownership](#-license--output-ownership) below (underlying source works remain governed by their own terms, and only outputs incorporating substantial portions of NWU program code remain under `AGPL-3.0-only`).
+  Not solely because NWU processed it — see [License & Output Ownership](#-license--output-ownership) below (underlying source works remain governed by their own terms, and any output containing substantial portions of NWU program code or other licensed materials remains governed by the applicable terms).
 
 ---
 

@@ -253,6 +253,9 @@ def verify_public_export(
     extra_denylist: Path | None = None,
 ) -> tuple[list[str], dict[str, Any]]:
     """Fail-closed verification of zero-leak, legal/FSF parity, structural purity, and functional parity."""
+    _assert_no_symlink_components_raw(dest)
+    if source is not None:
+        _assert_no_symlink_components_raw(source)
     root = dest.resolve(strict=True)
     errors: list[str] = []
     extra_patterns = _load_extra_denylist_patterns(extra_denylist)
@@ -305,7 +308,9 @@ def verify_public_export(
                 errors.append(f"FORBIDDEN_RUNTIME_OR_ENV_FILE: {rel}")
             for rule_line, cre in extra_patterns:
                 if cre.search(rel):
-                    errors.append(f"DENYLIST_PATH_MATCH[rule_line_{rule_line}]: {rel}")
+                    errors.append(
+                        f"DENYLIST_PATH_MATCH[rule_line_{rule_line}]: path_sha256={_sha256_bytes(rel.encode('utf-8'))[:16]}"
+                    )
 
             if fp.suffix.lower() in _BINARY_SUFFIXES:
                 continue
@@ -461,13 +466,17 @@ def _is_verified_exporter_dest(dst: Path) -> bool:
 
 
 def _assert_no_symlink_components_raw(path: Path) -> None:
-    """Check raw (unresolved) path and existing ancestors for symlinks/junctions before resolve()."""
-    raw = Path(os.path.abspath(os.fspath(path)))
+    """Walk raw uncollapsed path components (no abspath/normpath '..' collapse) and reject symlinks/junctions."""
+    raw = path if path.is_absolute() else (Path.cwd() / path)
     parts = raw.parts
+    if not parts:
+        return
     cur = Path(parts[0])
     for part in parts[1:]:
+        if part in ("", "."):
+            continue
         cur = cur / part
-        if _is_reparse_or_symlink(cur):
+        if part != ".." and _is_reparse_or_symlink(cur):
             raise ValueError(f"SYMLINK_OR_JUNCTION_DEST_FORBIDDEN: {cur}")
 
 
@@ -516,8 +525,19 @@ def export_public_nwu(
             stage_summary["errors"] = stage_errors
             return stage_summary
 
-    # Only after 100% of staging checks PASS, reconcile into dst while preserving .git/
-    if not dst.exists():
+    # Only after 100% of staging checks PASS, preflight-check existing dst for any symlinks/junctions BEFORE pruning!
+    if dst.exists():
+        for dirpath, dirnames, filenames in os.walk(dst, topdown=True, followlinks=False):
+            dp = Path(dirpath)
+            rel_dir = dp.relative_to(dst).as_posix()
+            if rel_dir == ".git" or rel_dir.startswith(".git/"):
+                dirnames[:] = []
+                continue
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            for name in (*dirnames, *filenames):
+                if _is_reparse_or_symlink(dp / name):
+                    raise ValueError(f"SYMLINK_OR_JUNCTION_IN_DEST_FORBIDDEN: {(dp / name).relative_to(dst).as_posix()}")
+    else:
         dst.mkdir(parents=True, exist_ok=True)
 
     keep_set = set(files_map.keys())

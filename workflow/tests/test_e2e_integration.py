@@ -467,15 +467,32 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             self.assertIn("DEST_NOT_EMPTY_UNKNOWN_OR_OPERATIONAL_DIR", str(cm_op.exception))
             self.assertEqual(priv_keep.read_text(encoding="utf-8"), "KEEP_PRIVATE")
 
-            # 2) Failed staged export via --extra-denylist MUST leave existing valid dest untouched & redact pattern
+            # Also verify operational indicators user_config/ and multi-release history are refused
+            op_uc = Path(tmp_dir) / "other_op_uc"
+            op_uc.mkdir()
+            (op_uc / "WORKSPACE.json").write_text((REPO_ROOT / "WORKSPACE.json").read_text(encoding="utf-8"), encoding="utf-8")
+            (op_uc / "user_config").mkdir()
+            with self.assertRaises(ValueError):
+                exp_mod.export_public_nwu(REPO_ROOT, op_uc)
+
+            op_rel = Path(tmp_dir) / "other_op_rel"
+            op_rel.mkdir()
+            (op_rel / "WORKSPACE.json").write_text((REPO_ROOT / "WORKSPACE.json").read_text(encoding="utf-8"), encoding="utf-8")
+            (op_rel / "releases" / "v1.0").mkdir(parents=True)
+            with self.assertRaises(ValueError):
+                exp_mod.export_public_nwu(REPO_ROOT, op_rel)
+
+            # 2) Failed staged export via --extra-denylist MUST leave existing valid dest untouched & redact pattern + path
             before_sha = res2["manifest_sha256"]
             deny_f = Path(tmp_dir) / "deny.txt"
-            deny_f.write_text("Novel Workflow Unified\n", encoding="utf-8")
+            deny_f.write_text("Novel Workflow Unified\nSTART_HERE\\.md\n", encoding="utf-8")
             res_fail = exp_mod.export_public_nwu(REPO_ROOT, dst, extra_denylist=deny_f)
             self.assertEqual(res_fail["status"], "FAIL")
             self.assertEqual(res_fail["written_files"], 0)
             self.assertTrue(any("DENYLIST_CONTENT_MATCH[rule_line_1]" in e for e in res_fail["errors"]), res_fail["errors"])
+            self.assertTrue(any("DENYLIST_PATH_MATCH[rule_line_2]: path_sha256=" in e for e in res_fail["errors"]), res_fail["errors"])
             self.assertFalse(any("Novel Workflow Unified" in e for e in res_fail["errors"]), res_fail["errors"])
+            self.assertFalse(any("START_HERE.md" in e and "DENYLIST_PATH_MATCH" in e for e in res_fail["errors"]), res_fail["errors"])
             after_sha, _ = exp_mod._compute_export_manifest_sha(dst)
             self.assertEqual(after_sha, before_sha)
 
