@@ -465,18 +465,29 @@ def _is_verified_exporter_dest(dst: Path) -> bool:
     return True
 
 
+_DARWIN_SYSTEM_ROOT_SYMLINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
 def _assert_no_symlink_components_raw(path: Path) -> None:
     """Walk raw uncollapsed path components (no abspath/normpath '..' collapse) and reject symlinks/junctions."""
-    raw = path if path.is_absolute() else (Path.cwd() / path)
-    parts = raw.parts
-    if not parts:
-        return
-    cur = Path(parts[0])
-    for part in parts[1:]:
+    if path.is_absolute():
+        parts = path.parts
+        if not parts:
+            return
+        cur = Path(parts[0])
+        tail = parts[1:]
+    else:
+        cur = Path.cwd().resolve()
+        tail = path.parts
+    for part in tail:
         if part in ("", "."):
             continue
         cur = cur / part
-        if part != ".." and _is_reparse_or_symlink(cur):
+        if part == "..":
+            continue
+        if sys.platform == "darwin" and cur.as_posix() in _DARWIN_SYSTEM_ROOT_SYMLINKS:
+            continue
+        if _is_reparse_or_symlink(cur):
             raise ValueError(f"SYMLINK_OR_JUNCTION_DEST_FORBIDDEN: {cur}")
 
 

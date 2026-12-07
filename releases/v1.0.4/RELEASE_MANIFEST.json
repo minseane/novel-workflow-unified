@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "version": "v1.0.4",
-  "candidate_commit": "0e63dea6463c1ba139514fb7f4c23ce45ba5c54f",
-  "generated_at": "2026-12-07T07:04:43Z",
+  "candidate_commit": "38ff3a915ced62e6ccbb062b02893dbe03da6c1a",
+  "generated_at": "2026-12-07T07:16:25Z",
   "core_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "0f69662e42067ceb341a32cec560a4d040f9a4287d3e7fbd02cfb316e034c5bf",
@@ -357,8 +357,8 @@
       "bytes": 67556
     },
     "workflow/tests/test_helpers.py": {
-      "sha256": "c56f940ef24b4847543c5164276dbd5d6094d6891e209a433dedab0ceed712c4",
-      "bytes": 367582
+      "sha256": "97245eff13891c2caa49e96b3ce8ce89e16f361d698567761a0d454d5e193a3f",
+      "bytes": 367772
     },
     "workflow/tests/validate_schemas.py": {
       "sha256": "28a63c6ca3aefd8e81aca375e0ccab3c63db3e8c4327b51191d824d235ad8d56",
@@ -371,10 +371,10 @@
     "g5d_product_root_e2e": "PASS",
     "a55_blind_context_qa": "PASS"
   },
-  "post_build_qa_report_sha256": "ab27ca782dadd3bcb6fd1f571a3acee81d0de63d8bd25eb92ea1ddfdb1225526",
+  "post_build_qa_report_sha256": "c5a918c56e1c7e57b5d72a4b9cfffac145c438027fb93958b29de230c93add06",
   "acceptance_receipt_required": true,
   "acceptance_receipt_ref": "releases/v1.0.4/RELEASE_ACCEPTANCE_RECEIPT.md",
-  "acceptance_receipt_sha256": "9d90e5b7549d70b45414f0b8c164b437a313be9b45f489213b1024c183b3328f",
+  "acceptance_receipt_sha256": "9b0c5463c65e4f2063549804fb523d03c1399ef80ceb810268af1f4280fb7ed5",
   "migration_allowed": true,
   "runtime_release": true,
   "runtime_activation_authorized": true

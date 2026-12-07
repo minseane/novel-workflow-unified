@@ -4042,7 +4042,8 @@ class TestV101PatchHardeningAndWaveB1(HelperTestBase):
             self.assertEqual(ctx_fs.exception.code, "DIR_FSYNC_ERROR")
 
         # [A1-3] POSIX PID liveness: ESRCH -> dead (None), EPERM -> alive (-1), /proc/<pid>/stat -> field 22 ticks
-        with mock.patch.object(cm.os, "name", "posix"):
+        # (Route via _get_posix_process_start_time_ticks without mutating os.name so Windows Python 3.11 Path() stays valid.)
+        with mock.patch.object(cm, "get_process_start_time_ticks", side_effect=cm._get_posix_process_start_time_ticks):
             with mock.patch.object(cm.os, "kill", side_effect=OSError(errno.ESRCH, "no such process")):
                 self.assertIsNone(cm.get_process_start_time_ticks(4242))
                 self.assertFalse(cm.is_process_lease_alive(4242, None))

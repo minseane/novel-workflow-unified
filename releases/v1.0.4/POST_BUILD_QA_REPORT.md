@@ -1,6 +1,6 @@
 # Post-BUILD QA Report (`v1.0.4` Cross-OS Hardening, Resume-First Reconciliation, AGPL-3.0-only & 1-Way Public Export)
 
-- **Accepted Core Candidate Commit:** `0e63dea6463c1ba139514fb7f4c23ce45ba5c54f`
+- **Accepted Core Candidate Commit:** `38ff3a915ced62e6ccbb062b02893dbe03da6c1a`
 - **Versioning Policy:** **Epoch-Locked Pragmatic SemVer** (`v1.0.3 -> v1.0.4`, backward-compatible `PATCH` release)
 - **Tracked Core Manifest:** `90/90` files in `shared/system_patches/SYSTEM_VERSIONS.json` (`rules_version = 10`, `updated_at = 2026-12-07`)
 - **Zero-Touch Boundaries Preserved:** `0` external Python runtime dependencies (`pyproject.toml` `dependencies = []`), `0` private novel data in tracked files, `0` tracked `user_config/` files, prior local release manifests preserved intact.

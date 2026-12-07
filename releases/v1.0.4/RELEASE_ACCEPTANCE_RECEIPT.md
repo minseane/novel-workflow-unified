@@ -4,7 +4,7 @@
 - **Status:** `APPROVED_A56`
 - **A55 Verdict:** `PASS`
 - **Decision Date:** `2026-12-07`
-- **Accepted Core Candidate Commit:** `0e63dea6463c1ba139514fb7f4c23ce45ba5c54f`
+- **Accepted Core Candidate Commit:** `38ff3a915ced62e6ccbb062b02893dbe03da6c1a`
 - **Post-BUILD QA Report Ref:** `releases/v1.0.4/POST_BUILD_QA_REPORT.md`
 - **License:** `AGPL-3.0-only` (with FSF-aligned `Output Ownership` notice in `NOTICE`)
 
