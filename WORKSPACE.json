@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "workspace_id": "nwu-standalone-workspace",
+  "name": "Novel Workflow Unified",
+  "workspace_type": "standalone_generic_novel_workflow",
+  "status": "V1_0_PHASE1_BASELINE_ACTIVE_CEO_APPROVED_2026_12_02",
+  "architecture": {
+    "standalone_runtime": true,
+    "generic_multi_novel_core": true,
+    "public_repo_ready_core": true,
+    "external_cli_runtime_dependency": false,
+    "preferred_host": "Antigravity IDE",
+    "host_portable": true,
+    "host_runtime_verified": true,
+    "python_version_support": "3.11-3.15"
+  },
+  "orchestration": {
+    "canonical_writer_model": "single_main_orchestrator",
+    "max_delegation_depth": 1,
+    "subagent_model_default": "inherit",
+    "worker_count_policy": "dynamic_by_byte_and_cjk_volume",
+    "role_briefs_dir": "workflow/subagents",
+    "work_order_template": "workflow/WORK_ORDER_TEMPLATE.md",
+    "session_cadence": [
+      "Session 1: W1 + W2",
+      "External: TBL translation (RAW0)",
+      "Session 2: W4 (default 1 session; disk wave reset at 60-70% Main context)",
+      "Session 3: W5 + W6"
+    ]
+  },
+  "stages": [
+    "W1",
+    "W2",
+    "W4",
+    "W5",
+    "W6"
+  ],
+  "jobs": [
+    "JOB1_SOURCE",
+    "JOB2_TERMINOLOGY",
+    "JOB3_REVIEW_ONLY",
+    "JOB4_FILE_OPS"
+  ],
+  "external_translation_lane": {
+    "nwu_stage": false,
+    "operator": "CEO",
+    "input_zip_members": [
+      "SOURCE_CLEAN.txt",
+      "BATCH_GLOSSARY.json",
+      "STYLE.yaml"
+    ],
+    "glossary_member_name_tbl_verified": true,
+    "output_artifact": "RAW0",
+    "raw0_intake_policy": "auto_detect_vietnamese_and_tbl_suffix_zero_ceremony"
+  },
+  "core_skills": [
+    ".agents/skills/nwu-source/SKILL.md",
+    ".agents/skills/nwu-terminology/SKILL.md",
+    ".agents/skills/nwu-reader-qa/SKILL.md",
+    ".agents/skills/nwu-file-integrity/SKILL.md",
+    ".agents/skills/nwu-lesson-repair/SKILL.md"
+  ],
+  "core_helpers": [
+    "workflow/helpers/batch.py",
+    "workflow/helpers/integrity.py",
+    "workflow/helpers/guarded_patch.py",
+    "workflow/helpers/export.py",
+    "workflow/helpers/radar.py"
+  ],
+  "concurrency_model": {
+    "tier_1": "batches/<batch_id>/ locked by ACTIVE_BATCHES.json (range + canonical path)",
+    "tier_2": "7 novel-level files via authority_snapshot_at_start.json + novel_deltas.jsonl + guarded_patch.py",
+    "tier_3": "shared/system_patches/ + SYSTEM_VERSIONS.json + .system.lock enforced inside integrity.py"
+  },
+  "novel_isolation": {
+    "novels_root": "novels",
+    "template_path": "novels/_template",
+    "registered_novels": []
+  },
+  "gates": {
+    "build_wp_status": {
+      "WP_CONTRACT": "completed",
+      "WP_AUTHORITY": "completed",
+      "WP_HELPERS": "completed",
+      "WP_INTEGRATE_QA": "completed",
+      "WP_HOST": "deferred_conditional",
+      "WP_MIGRATE_HISTORY": "completed_phase1_baseline"
+    },
+    "tbl_fixture_g5b_passed": true,
+    "product_root_e2e_g5d_passed": true,
+    "final_independent_qa_a55_passed": true,
+    "migration_allowed": true,
+    "runtime_release": true,
+    "runtime_activation_authorized": true
+  },
+  "release": {
+    "active_version": "v1.0.4",
+    "candidate_release": "v1.0.4",
+    "releases_dir": "releases"
+  },
+  "updated_date": "2026-12-07"
+}

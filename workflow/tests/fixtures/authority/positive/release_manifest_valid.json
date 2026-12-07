@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "version": "v1.0.0",
+  "candidate_commit": "ce5d7b5",
+  "generated_at": "2026-12-01T04:30:00Z",
+  "core_files": {
+    "AGENTS.md": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bytes": 9935
+    }
+  },
+  "gates_verified": {
+    "g5b_tbl_fixture": "PASS",
+    "g5c_helpers_windows": "PASS",
+    "g5d_product_root_e2e": "PASS",
+    "a55_blind_context_qa": "PASS"
+  },
+  "post_build_qa_report_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "acceptance_receipt_required": true,
+  "migration_allowed": false,
+  "runtime_release": false,
+  "runtime_activation_authorized": false
+}

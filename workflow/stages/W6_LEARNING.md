@@ -1,0 +1,118 @@
+# Stage Contract: W6 — Cross-JOB Pragmatic Learning, Authority Evolution & Same-Run QA
+
+- **Primary Owner JOB:** Cross-JOB (`JOB1_SOURCE`, `JOB2_TERMINOLOGY`, `JOB3_REVIEW_ONLY`, `JOB4_FILE_OPS` — routed by actual root cause, never forced into one fixed JOB)
+- **Session Cadence (Flexible):** Same Session 3 immediately after a short `W5`, OR a fresh clean session when `W5` spanned multiple days / accumulated long context drift — disk state (`w6_lesson_candidates.jsonl`, `WORKFLOW_FEEDBACK_QUEUE.jsonl`) preserves 100% continuity. Operators may also skip `W6` explicitly (`NO_PROMOTION`) via `fast_publish_after_w4` or early-close `W5`.
+- **Mandatory NWU Skills:** `.agents/skills/nwu-lesson-repair/SKILL.md`
+- **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `problem-solver`, `poka-yoke`, `critical-thinking` (Independent QA inside `/w6`), `documentation-and-adrs`, `verification-before-completion` (plus `grilling` whenever touching `ceo_lock`, `NEGATIVE_KEEP`, Tier-2 `CONFLICT`, or Tier-3 shared rules)
+- **Core Helpers:** `workflow/helpers/guarded_patch.py`, `workflow/helpers/integrity.py`, `workflow/helpers/batch.py`
+
+---
+
+## 1. Purpose & Hard Prohibitions
+
+**Purpose:** Convert verified W5 lesson candidates into minimal, high-leverage root-cause fixes across `JOB1–JOB4` (or close cleanly with `NO_PROMOTION` when an error was an isolated one-off), commit Tier-2 and Tier-3 updates safely under concurrency locks, run **Independent QA inside the same `/w6` invocation**, and selectively invalidate only affected chapters in any concurrent batches.
+
+**Hard Prohibitions:**
+- **NEVER** invent busywork for isolated one-off mistakes — close with `NO_PROMOTION` (`0` mutations).
+- **NEVER** force every lesson into a single fixed JOB owner.
+- **NEVER** promote novel-specific lore, names, idioms, or parser quirks into Tier-3 Core files (`AGENTS.md`, `.agents/`, `capabilities/`, `workflow/`, `shared/`, `novels/_template/`).
+- **NEVER** bloat `CANON_STYLE.md` / `STYLE.yaml` with rules the external translator repeatedly ignores — shift detection to `DOMAIN_ERRORS_AND_LORE.md` and W1/W4 radar instead.
+- **NEVER** edit `workflow/helpers/*.py` or `workflow/schemas/*.json` directly while any batch is `in_progress`.
+- **NEVER** auto-retranslate or mutate any closed/active batch's bound `RAW0.txt`, `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, or `STYLE.yaml`.
+
+---
+
+## 2. Entry Criteria
+
+1. `W5` completed (or explicit `/w6` maintenance run requested) with `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` / `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`), or explicit lesson inputs.
+2. Read current canonical Tier-2 files (and Tier-3 targets if a cross-novel systemic gap is suspected) before staging any delta.
+
+---
+
+## 3. Execution Procedure
+
+### Step 1 — Root-Cause Classification, 3-Tier Maintenance Alignment, Rule Lifecycle & `NO_PROMOTION` Fast Path
+Evaluate each W5 lesson candidate and any pending `target_stage: "W6"` item in `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` or `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` across all four JOBs (`JOB1_SOURCE`, `JOB2_TERMINOLOGY`, `JOB3_REVIEW_ONLY`, `JOB4_FILE_OPS`), aligned with `W5`'s **3-Tier Post-Export Maintenance Model**:
+- **Level 1 (`Micro-Fix`) -> `NO_PROMOTION`:** Isolated one-off slips fixed locally in `W5` close with `NO_PROMOTION` (`0` Tier-2/Tier-3 churn).
+- **Level 2 (`Batch Patch`) -> Tier-2 Targeted Rule Update:** Batch-wide glossary/pronoun/radar gaps promote cleanly to the novel's 7 Tier-2 files (never bloating `STYLE.yaml` for rules the external translator ignores).
+- **Level 3 (`Canon/Arc Revision`) -> Frozen-Export Delta & Successor Authority:** Major canon/arc revisions keep prior exports frozen (`export.py freeze-exports` / `--maintenance-tier canon_revision`), record the glossary/character impact delta table, commit Tier-2 authority updates after CEO `grilling`, and run `batch.py diff-master` on any open batches — never overwriting frozen exports or mutating bound `RAW0.txt`.
+Before adding any new rule when an existing rule appears to have failed, trace the **Rule Lifecycle** (`LOAD -> TRIGGER -> READ -> DETECT -> DECIDE -> PATCH -> REGRESS`) — never pile on duplicate rules when the defect is in loading, triggering, or detection. When consolidating or refactoring rules/files, enforce the **No-Loss Invariant** (`old obligation -> active consumer -> new mechanism or explicit RETIRED reason`).
+- **Controlled Self-Pruning (Periodic Canon/Domain Hygiene):** Periodically during `/w6`, when `DOMAIN_ERRORS_AND_LORE.md` or `CANON_STYLE.md` grows long, repetitive, or overlapping (risking subagent context bloat), adjudicate candidate rules into one of **`KEEP | MERGE | REPLACE | RETIRE`**:
+  - `KEEP`: Active, distinct, empirically valuable rule with a clear consumer.
+  - `MERGE`: Combine redundant/overlapping rules into one sharper `rule_id` without losing edge cases.
+  - `REPLACE`: Supersede an ineffective prose rule (e.g., `TRANSLATOR_IGNORES_RULE`) with a deterministic glossary/radar guard.
+  - `RETIRE`: Retire obsolete/temporary rules **only** with an explicit `RETIRED` rationale recorded in the Tier-2 delta summary (`No-Loss` preserved; every `MERGE`/`REPLACE` maps old obligation -> active successor `rule_id`/consumer).
+  - **Hard Safety Lock:** NEVER auto-delete, weaken, or retire any `ceo_lock`, `NEGATIVE_KEEP.jsonl` guard, or `POSTED` protection rule without explicit CEO approval via **`grilling`** (and verified `ceo_lock_receipt` where code-gated).
+- **Long-Run Ledger Rollover (`> 100` rows/items, `PENDING`-Safe):** When `ISSUES_AND_LESSONS.csv` exceeds `100` data rows or `WORKFLOW_FEEDBACK_QUEUE.jsonl` exceeds `100` logical items, `guarded_patch.py compact-history` rolls over **only** the oldest terminal resolved entries (`CLOSED` with non-empty `rule_or_guard_ref` -> `history/ISSUES_AND_LESSONS_ARCHIVE.csv`; `DONE`/`NO_PROMOTION` -> `history/WORKFLOW_FEEDBACK_QUEUE_ARCHIVE.jsonl`) and **never** rolls over, archives, or hides `OPEN`, `IN_PROGRESS`, `DEFERRED`, `ERRATA`, or `PENDING` entries (nor malformed JSONL queues, which fail closed untouched).
+- **Isolated One-Off Error -> `NO_PROMOTION`:** If the error was a random single-occurrence slip with no systemic prevention value, record `NO_PROMOTION` in the batch's `QA_LEDGER.jsonl` and W6 closeout summary — execute **zero** Tier-2 (`ISSUES_AND_LESSONS.csv` etc.) or Tier-3 edits.
+- **Systemic / Repeatable Error -> Pragmatic Routing (Shared Core vs Per-Novel Gate vs Downstream Overlay):** If a pattern has only single-novel evidence and has not been proven across `>=2` novels or cleanly novel-agnostic mechanics, keep ALL edits strictly inside `novels/<novel_id>/` (Tier 2) — **never** modify Tier-3 Core files. Downstream GitHub users who want cross-novel personal style/rule customizations on their own machine without touching tracked Core (avoiding Git merge conflicts on `git pull`) may record them in git-ignored `user_config/LOCAL_RULES.md` (precedence: `Safety Invariants > novels/<id>/ > user_config/LOCAL_RULES.md > Core defaults`). After batch close or long-term maintenance, operators can inspect/reclaim delta snapshot and closed staging storage safely via `guarded_patch.py compact-history --novel <id>` (dry-run by default; pass `--apply` to execute).
+  - `JOB1_SOURCE`: Update `NOVEL_PROFILE.json` (`false_heading_guards[]`, format/author-note policies), `CHAPTER_MAP.csv`, or `DOMAIN_ERRORS_AND_LORE.md` (`D01`).
+  - `JOB2_TERMINOLOGY`: Update `MASTER_GLOSSARY.json` (`senses[]`, compounds, aliases), `NEGATIVE_KEEP.jsonl`, or `CANON_STYLE.md` (only when the external translator actually responds to style examples).
+  - `JOB3_REVIEW_ONLY`: Move stubborn translator errors (rules ignored in `STYLE.yaml`) into `DOMAIN_ERRORS_AND_LORE.md` (`D02`/`D03`) and W1/W4 radar patterns; log `ISSUES_AND_LESSONS.csv` with clear `consumer` follow-through.
+  - `JOB4_FILE_OPS` / Core: Route genuinely novel-agnostic helper, schema, skill, or contract improvements through Tier-3 patching.
+
+### Step 2 — Mandatory `grilling` Before High-Impact Commits & Declined Tier-3 Ledger
+Invoke **`grilling`** with concrete options + one justified recommendation whenever a W6 proposal:
+- Creates, modifies, or removes any `ceo_lock` or `NEGATIVE_KEEP.jsonl` entry.
+- Touches any **Tier-3 shared Core file** (contracts, skills, helpers, schemas).
+- Encounters a Tier-2 merge `CONFLICT` (exit `5`) after lock release.
+- **Anti-Repeat Declined Tier-3 Ledger (`user_config/REJECTED_CORE_PROPOSALS.jsonl`):** Before pitching any Tier-3 Core upgrade, check git-ignored `user_config/REJECTED_CORE_PROPOSALS.jsonl` (if present). Whenever the CEO declines a Tier-3 Core proposal, append one compact JSONL line `{"slug": "<short-id>", "rejected_at": "<YYYY-MM-DD>", "reason": "<concise CEO rationale>", "reconsider_only_if": "<explicit objective trigger>"}` so future batches and novels never re-pitch the same declined upgrade unless `reconsider_only_if` is newly satisfied by fresh cross-novel evidence.
+
+### Step 3 — Tier-2 Novel Delta Commit (7 Novel-Level Files)
+1. Stage all novel-level updates (`MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, `ISSUES_AND_LESSONS.csv`, `CHAPTER_MAP.csv`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NOVEL_PROFILE.json`) into `batches/<batch_id>/staging/novel_deltas.jsonl`.
+2. Commit atomically via `guarded_patch.py`:
+   ```bash
+   python workflow/helpers/guarded_patch.py commit-deltas \
+     --novel <novel_id> --batch <batch_id> \
+     --deltas novels/<novel_id>/batches/<batch_id>/staging/novel_deltas.jsonl --json
+   ```
+   - **4 structured files** merge deterministically by key (`MERGE` / `NOOP` / `CONFLICT`): `MASTER_GLOSSARY.json` by `(normalized_source, scope)` + global alias collision check; `NEGATIVE_KEEP.jsonl` by `(chapter_id, source_exact)`; `ISSUES_AND_LESSONS.csv` by `issue_id`; `CHAPTER_MAP.csv` by composite **`(edition_id, canonical_chapter)`** (blocks mutating `posted`, `posted_reader_relpath`, or `chapter_byte_sha256` on `POSTED` rows without `--ceo-override-posted`).
+   - **3 Markdown/profile files:** `CANON_STYLE.md` & `DOMAIN_ERRORS_AND_LORE.md` require strict `base_sha256` match or unique `(section_id, rule_id)` append — **never** free-prose auto-merge; `NOVEL_PROFILE.json` requires strict `base_sha256` match or explicit JSON key-path merge.
+   - **Lock Hygiene:** On `LOCK_BUSY` (exit `4`) or `CONFLICT` (exit `5`), `guarded_patch.py` **releases the `msvcrt` lock before returning** so Main can run `grilling` without holding a live lock.
+   - **Rollback:** If a committed delta must be undone, run `guarded_patch.py rollback --novel <id> [--batch <id>] --delta-id <id> [--ceo-override-posted]` (checks live `POSTED` status, preserves unrelated intervening commits on distinct keys, rejects with exit `5` if an intervening commit modified the same key/span).
+
+### Step 4 — Pre-Promotion Independent QA (Inside the Same `/w6` Invocation)
+Every Tier-2 change (post-commit diff or pre-commit staging) and **EVERY Tier-3 Core patch (STRICTLY BEFORE `system-apply` promotes live Core!)** MUST pass Independent QA within the same `/w6` invocation:
+1. **Preferred Path (Native Subagents Available):** Build a neutral `review_package` (exact staged/committed before/after diffs, affected schemas/rules, isolated candidate `test_helpers.py` outputs, zero builder rationale) and dispatch `workflow/subagents/independent-qa-reviewer.md` (`depth = 1`, `blind_context: true`, `Model: "inherit"`).
+2. **Host Fallback (No Native Subagent Support):** Execute a **separate fresh review session/context** receiving only the same blind `review_package` (zero builder conversation history).
+3. **Single-Context Forced Fallback (Honesty Rule):** If host constraints make a separate context impossible, execute a critical self-audit, label it honestly as **`SELF_REVIEW`** (NEVER claim `INDEPENDENT`), disclose the limitation in closeout, and require CEO sign-off via `grilling` for any Tier-3 or `ceo_lock` change.
+4. **Fix-Loop Cap = 2:** If Independent QA finds a `Blocking` (`A`/`B`) defect, apply at most 2 fix-review iterations (tracked persistently in `QA_LEDGER.jsonl`); on second failure, stop and escalate to Main Orchestrator review or `grilling` with CEO.
+
+### Step 5 — Tier-3 Shared Core System Patching (Cross-Novel Only)
+Only when a fix is 100% novel-agnostic (zero novel-specific leakage):
+1. Stage proposal into `shared/system_patches/pending/`:
+   ```bash
+   python workflow/helpers/integrity.py system-stage --proposal <proposal_json_path> --json
+   ```
+   Validates path containment, Core path allowlist, `base_sha256`, `patch_id`, and zero novel-specific leakage (`status: QUEUED`).
+2. Complete Step 4 **Pre-Promotion Independent QA** on the staged candidate & isolated test output, producing verified `--qa-receipt <json>` (`review_mode == "INDEPENDENT"` & `verdict == "PASS"`, or explicit CEO-signed single-context fallback with `review_mode == "SELF_REVIEW"` + `ceo_fallback_signoff_ref`).
+3. Promote safely under quiescent boundary & `.system.lock`:
+   ```bash
+   python workflow/helpers/integrity.py system-apply --patch-id <patch_id> --qa-receipt <qa_receipt_json> --json
+   ```
+   - Copies **all tracked Core paths** (`AGENTS.md`, `.agents/`, `capabilities/`, `workflow/`, `novels/_template/`) into an isolated staging root, records `pre_patch_manifest_sha256` of live Core, applies the patch in staging, computes `post_patch_manifest_sha256`, and runs the fixed stdlib runner (`python -m unittest workflow/tests/test_helpers.py workflow/tests/test_authority_schemas.py`, `timeout=360s`) verifying imported module `__file__` paths reside inside staging.
+   - Acquires `shared/system_patches/.system.lock` (`role: "promoter"`): reaps dead-PID helper leases, re-verifies live Core manifest SHA still equals **`pre_patch_manifest_sha256`** & target `base_sha256` (closing TOCTOU), enforces **quiescent boundary** (blocks `.py` / schema promotion with exit `3` if ANY batch is `in_progress` across `novels/*/ACTIVE_BATCHES.json` or any live `role: "helper"` lease exists; Markdown doc patches may promote without closing batches), writes crash journal, backs up originals to `shared/system_patches/backups/`, swaps atomically by `patch_id`, verifies post-swap Core manifest equals **`post_patch_manifest_sha256`**, appends `CHANGELOG.jsonl`, updates `SYSTEM_VERSIONS.json`, clears journal, and releases `.system.lock` (`status: APPLIED_VERIFIED`).
+   - If blocked by active batches (`exit 3`), leave the patch cleanly in `QUEUED` state (`shared/system_patches/pending/`) for promotion once batches close.
+   - If interrupted mid-swap, normal helpers fail closed (exit `4`) until recovery completes via `integrity.py system-recover --patch-id <patch_id>`.
+
+### Step 6 — Selective Stale Invalidation & Batch Close
+1. For any active/concurrent batch of the same novel, run:
+   ```bash
+   python workflow/helpers/batch.py diff-master --novel <novel_id> --batch <other_batch_id> --json
+   ```
+   Marks ONLY chapters affected by live Tier-2 additions, edits, or deletions (whose `reviewed_authority_version < current_authority_version`) as `stale` in that batch's `BATCH_STATE.json`.
+2. When the current batch has completed `W4` (`A51` verified), `W5`, and `W6`, release its Tier-1 slot cleanly (bound to `session_id` ownership):
+   ```bash
+   python workflow/helpers/batch.py close --novel <novel_id> --batch <batch_id> --session <session_id> --json
+   ```
+
+---
+
+## 4. Exit Criteria
+
+`W6` is complete ONLY when ALL conditions pass:
+1. Every W5 lesson candidate and every pending `target_stage: "W6"` item (batch or novel `WORKFLOW_FEEDBACK_QUEUE.jsonl`) is resolved with **Explicit Ack** in the feedback queue and batch `QA_LEDGER.jsonl` + W6 summary: **`NO_PROMOTION`** (`action: "NO_PROMOTION"`, `action_status: "no_promotion"`, 0 authority mutations), **`DEFERRED`** (`action: "SUMMARY"`, `action_status: "summary_recorded"`, 0 authority mutations), or **`DONE`** via a root-cause fix routed across `JOB1–JOB4`.
+2. All Tier-2 deltas committed cleanly via `guarded_patch.py commit-deltas` (with `BEFORE/AFTER` traceability for modified canon entries); every Tier-3 patch is either **`APPLIED_VERIFIED`** (passed pre-promotion Independent QA + `integrity.py system-apply`) OR explicitly **`QUEUED`** in `shared/system_patches/pending/` awaiting quiescent boundary (both `APPLIED_VERIFIED` and `QUEUED` allow the current batch to close cleanly!).
+3. Same-run Independent QA completed (`review_mode == "INDEPENDENT"` + `verdict == "PASS"` preferred; honest `SELF_REVIEW` disclosure + CEO sign-off if single-context fallback forced) with zero unresolved `Blocking` findings.
+4. `batch.py diff-master` executed for any concurrent open batches of the same novel, and `batch.py close --session <session_id>` executed for the finished batch.
+5. Closeout reported with `DONE / UNTESTED / NEEDS INPUT`.

@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_ALPHA",
+  "display_title": "Synthetic Alpha Chronicle",
+  "source_authority_state": "PINNED_PRIMARY",
+  "primary_edition_id": "ed_main",
+  "editions": [
+    {
+      "edition_id": "ed_main",
+      "label": "Primary Edition",
+      "source_relpath": "SOURCE/ORIGINAL/main.txt",
+      "status": "PRIMARY"
+    }
+  ],
+  "source_encoding": "utf-8",
+  "source_eol": "LF",
+  "trailing_eol": true,
+  "blank_line_policy": "single_blank_between_paragraphs",
+  "coord_mode": "absolute_line",
+  "chapter_heading_regex": "^第[0-9一二三四五六七八九十百千万零两]+章(?:\\s+.*)?$",
+  "false_heading_guards": [],
+  "reader_prefix_rule": {
+    "reader_has_triple_star_prefix": false,
+    "hako_prefix": "*** ",
+    "distinguish_reader_vs_hako_by_prefix_alone": false
+  },
+  "author_note_policy": {
+    "strip_for_hako": true,
+    "separator_patterns": [
+      "^---+$"
+    ],
+    "preserve_in_full_reader": true
+  },
+  "q1_editorial_allowed": false,
+  "legacy_source_inventory_ref": null
+}

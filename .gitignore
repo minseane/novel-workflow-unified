@@ -1,0 +1,39 @@
+# Novel Workflow Unified (NWU) — Public-Repo-Ready .gitignore
+# Private novel workspaces and downstream user overlays are excluded by default; only generic template/Core are tracked.
+novels/*
+!novels/_template/
+!novels/_template/**
+user_config/
+
+# Runtime locks, temp files, staging scratch, Tier-3 queues, and local caches
+*.lock
+*.tmp
+.tmp_*
+.stage_*
+shared/system_patches/.active_helpers.json
+shared/system_patches/pending/*
+!shared/system_patches/pending/.gitkeep
+shared/system_patches/backups/*
+!shared/system_patches/backups/.gitkeep
+shared/system_patches/applied/*
+!shared/system_patches/applied/.gitkeep
+**/staging/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+Thumbs.db
+
+# Defense-in-depth against stray novel source/translation files outside novels/
+**/RAW0*.txt
+**/SOURCE_CLEAN.txt
+**/Reader_CURRENT.txt
+**/*_FULL_Reader.txt
+**/*_FULL_Reader.md
+**/*_FULL_Reader.epub
+
+# Local environment secrets
+.env
+.env.*
+!.env.example
+!.env.template

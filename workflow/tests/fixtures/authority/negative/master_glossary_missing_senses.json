@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_ALPHA",
+  "updated_at": "2026-12-01T04:00:00Z",
+  "terms": [
+    {
+      "canonical_id": "TERM_0001",
+      "source": "青云剑宗",
+      "source_variants": [
+        "青云剑宗",
+        "青云宗"
+      ],
+      "target": "Thanh Vân Kiếm Tông",
+      "senses": [],
+      "category": "entity.organization",
+      "subcategory": "sect",
+      "gender": "not_applicable",
+      "scope": "global",
+      "authority_tier": "ceo_locked",
+      "target_lock": "ceo_lock",
+      "first_use": "C001",
+      "occurrences_by_batch": {
+        "C001_003": [
+          1,
+          2
+        ]
+      },
+      "witness": "ed_main",
+      "source_context_short": "林尘踏入青云剑宗的山门",
+      "negative_guards": [
+        "青云"
+      ],
+      "source_version": "v1",
+      "decision_status": "approved",
+      "owner": "CEO",
+      "provenance": "W2_GRILLING_C001_003",
+      "version": 1,
+      "change_history": [
+        {
+          "version": 1,
+          "timestamp": "2026-12-01T03:00:00Z",
+          "actor": "Main",
+          "delta_id": "DLT_001",
+          "summary": "Initial lock"
+        }
+      ],
+      "remark": "Compound longest-match protected ahead of bare short form."
+    },
+    {
+      "canonical_id": "TERM_0002",
+      "source": "林尘",
+      "source_variants": [
+        "林尘"
+      ],
+      "target": "Lâm Trần",
+      "senses": [
+        {
+          "sense_id": "S1",
+          "meaning": "Protagonist apprentice swordsman",
+          "usage_type": "proper"
+        }
+      ],
+      "category": "entity.character",
+      "subcategory": "protagonist",
+      "gender": "unknown",
+      "scope": "global",
+      "authority_tier": "canon_verified",
+      "target_lock": "open",
+      "first_use": "C001",
+      "occurrences_by_batch": {
+        "C001_003": [
+          1,
+          2,
+          3
+        ]
+      },
+      "witness": "ed_main",
+      "source_context_short": "林尘微微点头",
+      "negative_guards": [],
+      "source_version": "v1",
+      "decision_status": "approved",
+      "owner": "JOB2_TERMINOLOGY",
+      "provenance": "W2_MINING_C001_003",
+      "version": 1,
+      "change_history": [
+        {
+          "version": 1,
+          "timestamp": "2026-12-01T03:00:00Z",
+          "actor": "Main",
+          "delta_id": "DLT_001",
+          "summary": "Initial entry"
+        }
+      ],
+      "remark": "Gender stays unknown until explicitly evidenced."
+    }
+  ]
+}

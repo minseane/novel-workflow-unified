@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "root_license": "AGPL-3.0-only",
+  "allowed_bundled_spdx": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "GPL-3.0-only",
+    "AGPL-3.0-only"
+  ],
+  "components": [
+    {
+      "component": "novel-workflow-unified-core",
+      "origin_url": "https://github.com/minseane/novel-workflow-unified",
+      "pinned_rev": "v1.0.4",
+      "path": "workflow/",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": true,
+      "license_file": "LICENSE",
+      "notice_required": true
+    },
+    {
+      "component": "nwu-agent-skills",
+      "origin_url": "https://github.com/minseane/novel-workflow-unified",
+      "pinned_rev": "v1.0.4",
+      "path": ".agents/skills/",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": true,
+      "license_file": "LICENSE",
+      "notice_required": true
+    },
+    {
+      "component": "TranslateBooksWithLLMs (file-contract format reference only)",
+      "origin_url": "https://github.com/hydropix/TranslateBooksWithLLMs",
+      "pinned_rev": "2026-12-02-ref",
+      "path": "workflow/helpers/integrity.py",
+      "spdx_id": "AGPL-3.0-only",
+      "bundled": false,
+      "license_file": null,
+      "notice_required": false
+    }
+  ]
+}

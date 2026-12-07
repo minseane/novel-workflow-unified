@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/RELEASE_MANIFEST.schema.json",
+  "title": "NWU Release Candidate Manifest (A57)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "version",
+    "candidate_commit",
+    "generated_at",
+    "core_files",
+    "gates_verified",
+    "post_build_qa_report_sha256",
+    "acceptance_receipt_required",
+    "migration_allowed",
+    "runtime_release",
+    "runtime_activation_authorized"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "version": { "type": "string", "pattern": "^v[0-9]+\\.[0-9]+(\\.[0-9]+)?$" },
+    "candidate_commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "core_files": {
+      "type": "object",
+      "propertyNames": { "pattern": "^(?!.*\\.\\.)(?![/\\\\])(?![A-Za-z]:)[A-Za-z0-9._/-]+$" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sha256", "bytes"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "bytes": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "gates_verified": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["g5b_tbl_fixture", "g5c_helpers_windows", "g5d_product_root_e2e", "a55_blind_context_qa"],
+      "properties": {
+        "g5b_tbl_fixture": { "type": "string", "enum": ["PASS", "FAIL", "PENDING"] },
+        "g5c_helpers_windows": { "type": "string", "enum": ["PASS", "FAIL", "PENDING"] },
+        "g5d_product_root_e2e": { "type": "string", "enum": ["PASS", "FAIL", "PENDING"] },
+        "a55_blind_context_qa": { "type": "string", "enum": ["PASS", "PASS_WITH_LIMITATIONS", "FAIL", "PENDING"] }
+      }
+    },
+    "post_build_qa_report_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "acceptance_receipt_required": { "type": "boolean", "const": true },
+    "acceptance_receipt_ref": { "type": ["string", "null"], "pattern": "^(?!.*\\.\\.)(?![/\\\\])(?![A-Za-z]:)[A-Za-z0-9._/-]+$" },
+    "acceptance_receipt_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "migration_allowed": { "type": "boolean" },
+    "runtime_release": { "type": "boolean" },
+    "runtime_activation_authorized": { "type": "boolean" }
+  }
+}

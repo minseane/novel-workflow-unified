@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "work_order_id": "WO_BAD",
+  "role": "w4-chunk-semantic-reviewer",
+  "status": "PARTIAL_OK",
+  "staging_outputs": [],
+  "summary_lines": 5,
+  "blocking_count": 0,
+  "non_blocking_count": 0,
+  "escalate_reason": null
+}

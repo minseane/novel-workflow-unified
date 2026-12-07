@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_ALPHA",
+  "updated_at": "2026-12-01T04:00:00Z",
+  "active_batches": [
+    {
+      "batch_id": "C200_400",
+      "edition_id": "ed_main",
+      "reserved_range": {
+        "start": 200,
+        "end": 400
+      },
+      "canonical_dir": "batches/C200_400",
+      "session_id": "S1",
+      "slot_generation": 1,
+      "status": "in_progress",
+      "started_at": "2026-12-01T03:00:00Z"
+    },
+    {
+      "batch_id": "C400_600",
+      "edition_id": "ed_main",
+      "reserved_range": {
+        "start": 400,
+        "end": 600
+      },
+      "canonical_dir": "batches/C400_600",
+      "session_id": "S2",
+      "slot_generation": 1,
+      "status": "in_progress",
+      "started_at": "2026-12-01T03:05:00Z"
+    }
+  ]
+}

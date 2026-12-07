@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_BETA",
+  "display_title": "Synthetic Beta Saga",
+  "source_authority_state": "PINNED_PRIMARY",
+  "primary_edition_id": "ed_gb",
+  "editions": [
+    {
+      "edition_id": "ed_gb",
+      "label": "GB18030 Primary",
+      "source_relpath": "SOURCE/ORIGINAL/beta.txt",
+      "status": "PRIMARY"
+    },
+    {
+      "edition_id": "ed_wit",
+      "label": "Secondary Witness",
+      "source_relpath": "SOURCE/WITNESSES/wit.txt",
+      "status": "WITNESS"
+    }
+  ],
+  "source_encoding": "gb18030",
+  "source_eol": "CRLF",
+  "trailing_eol": true,
+  "blank_line_policy": "zero_blank_lines",
+  "coord_mode": "nonempty_index",
+  "chapter_heading_regex": "^第[0-9]+章.*$",
+  "false_heading_guards": [
+    {
+      "guard_id": "FG_01",
+      "pattern": "^第一章$",
+      "reason": "Quoted in-story manual header inside narrative body"
+    }
+  ],
+  "reader_prefix_rule": {
+    "reader_has_triple_star_prefix": true,
+    "hako_prefix": "*** ",
+    "distinguish_reader_vs_hako_by_prefix_alone": false
+  },
+  "author_note_policy": {
+    "strip_for_hako": false,
+    "separator_patterns": [],
+    "preserve_in_full_reader": true
+  },
+  "q1_editorial_allowed": false,
+  "legacy_source_inventory_ref": "history/source_inventory.json"
+}

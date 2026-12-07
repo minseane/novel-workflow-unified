@@ -1,0 +1,126 @@
+# Stage Contract: W5 — CEO Feedback Correction & 2-TXT Release Export
+
+- **Primary Owner JOBs:** `JOB3_REVIEW_ONLY` + `JOB4_FILE_OPS`
+- **Session Cadence:** Session 3 (paired with `W6`)
+- **Mandatory NWU Skills:** `.agents/skills/nwu-reader-qa/SKILL.md` (W5 mode), `.agents/skills/nwu-file-integrity/SKILL.md`
+- **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `zh-vi-novel-translation`, `verification-before-completion` (plus `grilling` when scope expands beyond CEO note or touches `ceo_lock` / `NEGATIVE_KEEP` / `POSTED`)
+- **Core Helpers:** `workflow/helpers/radar.py`, `workflow/helpers/guarded_patch.py`, `workflow/helpers/export.py`, `workflow/helpers/batch.py`
+
+---
+
+## 1. Purpose & Hard Prohibitions
+
+**Purpose:** Apply targeted post-review corrections from CEO feedback with full-chapter context and family sweep hygiene, record candidate lessons/feedback for `W6`, and export **canonical `FULL_Reader.txt` + publish output directly into `exports/<export_id>/`** (`hako_txt` default, or `plain_txt`/`markdown`/`epub` + optional 3rd companion `FULL_Reader.{md,epub}`; `--out-zip` optional) while preserving `POSTED` chapter bytes.
+
+**Hard Prohibitions:**
+- **NO blind `Replace All`** during W5 family sweeps.
+- **NEVER** re-run full W4 or rewrite surrounding prose during an Export-only request.
+- **NEVER** edit a `POSTED` chapter or re-export it inside `Hako` without explicit `--ceo-override-posted`.
+- **NEVER** use `***` prefix alone to distinguish `Reader` vs `Hako`.
+- **NEVER** auto-retranslate or mutate any batch that already has a bound `RAW0.txt`.
+
+---
+
+## 2. Entry Criteria
+
+1. Target batch has cleared W4 Gate `A51` (`SEMANTIC_VERIFIED`) with `Reader_CURRENT.txt` SHA-256 pinned in `BATCH_STATE.json`.
+2. On Session 3 entry, rotate batch ownership from Session 2 via `python workflow/helpers/batch.py resume --novel <novel_id> --batch <batch_id> --session <session3_id> --from-session <session2_id> --json` so Session 3 owns the slot for W5 and W6 `batch.py close`.
+3. Requested export range (`--hako-range`) and/or CEO feedback notes are provided in natural language (zero intake form required).
+
+---
+
+## 3. Execution Procedure
+
+### 3-Tier Post-Export Maintenance & Upgrade Model (`W5` / `W6`)
+Classify post-export fixes cleanly into 3 proportional tiers so minor edits stay fast while canon-level changes never overwrite prior releases:
+
+| Tier | Scope | Procedure & Safeguards |
+|---|---|---|
+| **Level 1 (`Micro-Fix`)** | 1–few isolated local typos or phrasing slips (`--maintenance-tier micro_fix`). | Patch via `guarded_patch.py apply-reader`, refresh patched chapters via `batch.py mark-reviewed`, and re-export immediately (`0` extra ceremony; close W6 as `NO_PROMOTION` if one-off). |
+| **Level 2 (`Batch Patch`)** | Glossary, title, or pronoun update across 1 batch (`--maintenance-tier batch_patch`). | Run `radar.py sweep-family` across the batch, adjudicate every hit with 2–3 sentences of context (NO blind `Replace All`), patch via `guarded_patch.py apply-reader`, re-verify (`INDEPENDENT` if `Blocking`), commit Tier-2 deltas, and re-export. |
+| **Level 3 (`Canon/Arc Revision`)** | Major convention shift affecting already-exported chapters (`--maintenance-tier canon_revision`). | **Freeze prior exports first** (`export.py freeze-exports --novel <id> --batch <batch_id> --json` or pass `--maintenance-tier canon_revision` on `export.py w5-export` — blocks overwriting frozen `exports/<old_export_id>/` or frozen `.zip` with exit `5` `FROZEN_EXPORT_IMMUTABLE`, and preserves them under `guarded_patch.py compact-history --prune-old-exports`). Present a **Glossary & Character Impact Delta Table** and obtain CEO approval via `grilling` BEFORE writing the new sibling export (`exports/<new_export_id>/`; any `POSTED` byte change still requires BOTH `--ceo-override-posted` AND `--ceo-republish-receipt`). |
+
+### Mode A — CEO Feedback Correction + Export
+1. **Read the Full Reported Chapter:** Load the entire CEO-reported chapter (`SOURCE_CLEAN.txt` + `RAW0.txt` + `Reader_CURRENT.txt`) to understand full narrative context — never patch from an isolated quote alone.
+2. **Sweep Related Failure Family in Batch:** Treat CEO feedback as a diagnostic signal. Collect related occurrences across the active batch:
+   ```bash
+   python workflow/helpers/radar.py sweep-family \
+     --novel <novel_id> --batch <batch_id> \
+     --pattern-file novels/<novel_id>/batches/<batch_id>/staging/w5_family_pattern.json \
+     --out novels/<novel_id>/batches/<batch_id>/staging/w5_family_hits.jsonl --json
+   ```
+   - Adjudicate **every hit with 2–3 sentences of context** (**NO blind `Replace All`**).
+   - Apply **longest-match before substrings** and respect `NEGATIVE_KEEP.jsonl`, `ceo_lock`, and `POSTED` chapter markers.
+   - If the error scope expands meaningfully beyond CEO's note or touches a `ceo_lock`, `NEGATIVE_KEEP`, or `POSTED` chapter, invoke **`grilling`** with concrete options + one reader-oriented recommendation.
+3. **Guarded Patch to `Reader_CURRENT.txt` (`JOB4_FILE_OPS`):**
+   ```bash
+   python workflow/helpers/guarded_patch.py apply-reader \
+     --novel <novel_id> --batch <batch_id> \
+     --patch-file novels/<novel_id>/batches/<batch_id>/staging/w5_patch.json [--ceo-override-posted] --json
+   ```
+   - Enforces non-blocking `msvcrt` lock, `expected_before_sha`, write-ahead intent in `history/`, atomic swap, and readback SHA verification.
+   - Report every edit using the mandatory **`BEFORE/AFTER` Edit Traceability Table** (`Location | BEFORE (full sentence) | AFTER (full sentence) | Reason + Evidence | Status`).
+4. **Refresh Verification State on Patched Chapters (`JOB3_REVIEW_ONLY`):**
+   - For any patched chapter, refresh chapter state from `patched` back to `verified` (and attach independent verification if any `Blocking` fix touched that chapter):
+     ```bash
+     python workflow/helpers/batch.py mark-reviewed \
+       --novel <novel_id> --batch <batch_id> \
+       --chapters "<patched_chapters>" --input-sha <raw0_sha> --json
+     ```
+5. **Record W6 Lesson Candidates & Feedback Queue (Non-Blocking):**
+   - Append concise lesson candidates (symptom, suspected root cause, `family_id`, affected chapters, isolated vs systemic hint) to `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, and queue any mid-run W5 workflow observations to `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`, `status: "PENDING"`), for Session 3 `W6` triage. Do not stall export to finish W6 analysis.
+6. **Export 2 Loose TXT Files (Optional ZIP)** (Step below).
+
+### Mode B — Export-Only & Loose Release Export (`export.py w5-export` / optional `w5-zip`)
+```bash
+python workflow/helpers/export.py w5-export \
+  --novel <novel_id> --batch <batch_id> \
+  --hako-range "<range_expr>" \
+  --out-dir novels/<novel_id>/batches/<batch_id>/exports/<export_id> [--out-zip <output_zip_path>] [--publish-format <fmt>] [--reader-format <fmt>] [--maintenance-tier <micro_fix|batch_patch|canon_revision>] [--ceo-override-posted] [--ceo-republish-receipt <file>] --json
+```
+- Supports flexible output formats via `NOVEL_PROFILE.json#export_profile` or explicit flags (`--publish-format` `hako_txt|plain_txt|markdown|epub`, `--reader-format` `txt|markdown|epub`; defaults remain 2 loose `.txt` files) while always enforcing canonical `POSTED` byte SHA-256 verification on `Reader_CURRENT.txt` first. Stdlib EPUB outputs ship with dark-mode-friendly `OEBPS/style.css`, `<hr class="scene-break" />` scene breaks, and `OEBPS/toc.ncx` alongside `nav.xhtml` (plain UTF-8 `SOURCE_CLEAN.txt` intentionally strips raw source inline HTML/color spans so external `TBL` translation, glossary matching, and `POSTED` byte locks remain reliable).
+
+### Early-Close W5 & Optional W6 Skip
+- Operators are NEVER forced to read 100% of a batch before closing W5. If the operator asks to close W5 early (or only export selected chapters and finish), export the requested range cleanly, log any queued `target_stage: "W6"` lessons on disk, and ask concisely whether to run `/w6` now (or in a fresh `/w6` session) or skip `W6` — allowing an explicit skip even when W5 applied chapter fixes if the operator wants immediate batch close via `batch.py close`.
+- Acquires the **shared novel commit lock** (shared with `batch.py mark-posted` and `guarded_patch.py`; recovers any pending write-ahead intent first; enforces `--out-dir` and optional `--out-zip` inside `batches/<batch_id>/exports/`).
+- Reads `Reader_CURRENT.txt` once and pins `reader_current_sha`.
+- Validates every requested `Hako` chapter is in `releasable_chapters` — rejects exporting any `HOLD` or W1-excluded chapter in `Hako` (exit `3`).
+- Uses the shared canonical chapter-slice byte boundary to verify **100% byte and `chapter_byte_sha256` preservation** of every `POSTED` `(edition_id, canonical_chapter)` in `FULL Reader` (exit `5` on drift; exporting modified `POSTED` bytes in `FULL Reader` requires **BOTH** explicit `--ceo-override-posted` AND a scoped `--ceo-republish-receipt <file>` naming the overridden chapter + expected new SHA, while still guarding every other `POSTED` chapter). Records explicit representation of any excluded/`HOLD` chapters in `FULL Reader` inside the export receipt.
+- Rejects re-exporting any `POSTED` chapter inside `Hako` (exit `5`) unless `--ceo-override-posted` is passed explicitly.
+- Strips author notes and separators for `Hako` strictly per `NOVEL_PROFILE.json -> author_note_policy` (`strip_for_hako`, `separator_patterns`, `preserve_in_full_reader`). Never distinguishes Reader vs Hako by `***` prefix alone (`distinguish_reader_vs_hako_by_prefix_alone: false`).
+- Writes canonical loose output files directly inside `batches/<batch_id>/exports/<export_id>/` (plus optional CRC-verified `--out-zip` ONLY when requested; legacy `w5-zip` remains supported):
+  1. `FULL_Reader.txt` *(canonical `POSTED`-guarded TXT)* + optional companion `FULL_Reader.md` / `FULL_Reader.epub` when `--reader-format` is `markdown` or `epub`
+  2. `Hako` / publish output (`Hako_<range>.txt` default, or `Plain_<range>.txt` / `Publish_<range>.{md,epub}`)
+  plus an export receipt JSON recording `reader_current_sha`, exported file SHAs (and optional ZIP SHA-256), `releasable_chapters`, and excluded/`HOLD` representation.
+
+### Marking Chapters `POSTED` (Explicit Post-Publication Only)
+After the operator/CEO confirms publication of exported chapters (never auto-inferred at export time):
+```bash
+python workflow/helpers/batch.py mark-posted \
+  --novel <novel_id> --batch <batch_id> \
+  --range "<posted_range>" \
+  --reader <exported_reader_file> [--ceo-republish-receipt <file>] --json
+```
+Under the shared novel commit lock with multi-target write-ahead intent covering `CHAPTER_MAP.csv` + `BATCH_STATE.json`: records `posted=true`, `edition_id`, `posted_reader_relpath`, and per-chapter `chapter_byte_sha256` keyed by composite **`(edition_id, canonical_chapter)`**. Re-marking an already-`POSTED` chapter with identical SHA is `NOOP` (exit `0`); differing SHA exits `5` (`CONFLICT`) unless `--ceo-republish-receipt` is verified (archiving prior SHA evidence in `history/`).
+
+---
+
+## 4. Four Mandatory W5 Safeguards
+
+1. **Export-Only Exception:** When CEO requests an export without content fixes, execute **zero prose edits, zero rewrites, and zero full-W4 re-scans**. Run integrity/SHA checks and `export.py w5-export` (or `w5-zip` when ZIP is requested) directly.
+2. **Zero-Ceremony & Non-Blocking:** Accept free-form CEO feedback with zero mandatory forms, zero user-supplied ticket IDs, and zero turn quotas. Running W5 or recording W6 lesson candidates / `WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`) items NEVER blocks opening or progressing the next disjoint batch.
+3. **`POSTED` Protection (`batch.py mark-posted` — Keyed by `(edition_id, canonical_chapter)`):**
+   - `FULL Reader` exports MUST verify exact `chapter_byte_sha256` preservation for every `POSTED` chapter; exporting modified `POSTED` bytes in `FULL Reader` requires **BOTH** `--ceo-override-posted` AND a matching `--ceo-republish-receipt <file>` (never bypassed by `--ceo-override-posted` alone), while every non-overridden `POSTED` chapter remains byte-locked.
+   - Editing (`guarded_patch.py apply-reader`), rolling back (`guarded_patch.py rollback`), mutating `POSTED` map rows (`guarded_patch.py commit-deltas`), or re-exporting a `POSTED` chapter inside `Hako` (`export.py w5-export` / `w5-zip`) is **hard-blocked (exit `5`)** unless `--ceo-override-posted` is explicitly authorized by the CEO.
+   - If a defect is discovered in an already-`POSTED` chapter and the CEO declines override, log an errata entry in `ISSUES_AND_LESSONS.csv` and apply the correction strictly to unposted and future chapters.
+4. **Multi-Batch Blast Radius:** Authority improvements triggered by W5 findings (glossary, style, lore, profile) produce **successor projections for future batches only**. NWU NEVER auto-retranslates a batch that already has a bound `RAW0.txt` and NEVER mutates its frozen `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, or `STYLE.yaml`.
+
+---
+
+## 5. Exit Criteria & Session 3 Handoff to W6
+
+`W5` is complete ONLY when ALL conditions pass:
+1. All requested CEO corrections (if any) are applied via `guarded_patch.py apply-reader` with verified `readback_sha` and reported in a `BEFORE/AFTER` Edit Traceability table.
+2. `export.py w5-export` exits `0`, delivering canonical `FULL_Reader.txt` + publish output (`hako_txt` default, or `plain_txt`/`markdown`/`epub`) plus optional companion `FULL_Reader.md`/`.epub` directly into `exports/<export_id>/` via BOTH clickable `file://` IDE links AND the plain folder path (`exports/<export_id>/`), plus export receipt (`RELEASE_READY`; `POSTED` only after explicit `batch.py mark-posted`). *(Add `--out-zip` to `w5-export` if a ZIP archive is also wanted; legacy `w5-zip` writes a 2-TXT ZIP-only archive with zero loose files.)*
+3. W6 lesson candidates & any queued `target_stage: "W6"` feedback items (or explicit note of zero candidates) are staged and handed off in the same **Session 3** to `workflow/stages/W6_LEARNING.md`.
+4. **Max-Once `/level` Transition Nudge (Zero Schema Impact):** On the first completed batch's `W5` closeout, if `user_config/USER_PREFERENCES.json` has `adaptive_level_enabled: true`, `guidance_level: "beginner"`, and `level_nudge_shown != true`, append at most 1 non-blocking line offering to switch to `standard` (or `/level off`), and mark `level_nudge_shown: true` in `user_config/USER_PREFERENCES.json` whether accepted or ignored so it never repeats (never mutate `NOVEL_PROFILE.json`).

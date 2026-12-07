@@ -1,0 +1,14 @@
+{
+  "name": "SYNTH_BAD",
+  "source_lang": "zh-CN",
+  "target_lang": "vi-VN",
+  "GUI_IMPORTED": false,
+  "terms": [
+    {
+      "category": "character",
+      "source": "林尘",
+      "target": "Lâm Trần",
+      "enforcement": "only_when_matched"
+    }
+  ]
+}

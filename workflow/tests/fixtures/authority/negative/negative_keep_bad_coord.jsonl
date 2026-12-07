@@ -1,0 +1,1 @@
+{"keep_id": "KEEP_BAD", "type": "usage_correct", "chapter_id": 1, "source_exact": "青云", "coord_mode": "paragraph_guess", "anchor_ref": "P3", "verdict_tag": "KEEP_TEST", "reason": "Invalid coord_mode", "scope": "line", "provenance": "TEST", "unchanged_verified": true}

@@ -1,0 +1,2 @@
+issue_id,stage,root_cause_type,owner_job,consumer,status,rule_or_guard_ref,summary,created_at,updated_at
+ISS_001,W4,TRANSLATOR_IGNORES_RULE,JOB3_REVIEW_ONLY,W4_radar_scan,CLOSED,D02-R01,Shifted stubborn numeric pattern to radar,2026-12-01T04:00:00Z,2026-12-01T04:05:00Z

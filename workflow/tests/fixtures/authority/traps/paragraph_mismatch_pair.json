@@ -1,0 +1,29 @@
+{
+  "description": "Synthetic paragraph count mismatch across SOURCE (4), RAW0 (6), Reader (5) plus chapter offset +1 after interlude.",
+  "source_paragraphs": [
+    "第1章 起点",
+    "第一段。",
+    "第二段。第三段。",
+    "第四段。"
+  ],
+  "raw0_paragraphs": [
+    "Chương 1: Khởi điểm",
+    "Đoạn một.",
+    "Đoạn hai.",
+    "Đoạn ba.",
+    "Đoạn bốn.",
+    "--- Ghi chú tác giả ---"
+  ],
+  "reader_paragraphs": [
+    "Chương 1: Khởi điểm",
+    "Đoạn một.",
+    "Đoạn hai. Đoạn ba.",
+    "Đoạn bốn.",
+    "--- Ghi chú tác giả ---"
+  ],
+  "chapter_offset_example": {
+    "physical_index": 80,
+    "logical_index": 79,
+    "reason": "Interlude author note shifted physical numbering by +1"
+  }
+}

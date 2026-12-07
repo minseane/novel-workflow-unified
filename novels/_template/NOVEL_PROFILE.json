@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "novel_id": "__NOVEL_ID__",
+  "display_title": "__DISPLAY_TITLE__",
+  "source_authority_state": "UNRESOLVED",
+  "primary_edition_id": "default",
+  "editions": [
+    {
+      "edition_id": "default",
+      "label": "Primary Source Edition",
+      "source_relpath": "SOURCE/ORIGINAL/",
+      "status": "UNRESOLVED"
+    }
+  ],
+  "source_encoding": "utf-8",
+  "source_eol": "LF",
+  "trailing_eol": true,
+  "blank_line_policy": "single_blank_between_paragraphs",
+  "coord_mode": "absolute_line",
+  "chapter_heading_regex": "^第[0-9一二三四五六七八九十百千万零两]+章(?:\\s+.*)?$",
+  "false_heading_guards": [],
+  "reader_prefix_rule": {
+    "reader_has_triple_star_prefix": false,
+    "hako_prefix": "*** ",
+    "distinguish_reader_vs_hako_by_prefix_alone": false
+  },
+  "author_note_policy": {
+    "strip_for_hako": false,
+    "separator_patterns": [],
+    "preserve_in_full_reader": true
+  },
+  "q1_editorial_allowed": false,
+  "legacy_source_inventory_ref": null,
+  "post_w4_mode": "full_w5_w6",
+  "export_profile": {
+    "publish_format": "hako_txt",
+    "full_reader_format": "txt",
+    "source_input_format": "txt"
+  },
+  "notes": "Copy novels/_template/ to novels/<novel_id>/ and customize every field for the target novel."
+}

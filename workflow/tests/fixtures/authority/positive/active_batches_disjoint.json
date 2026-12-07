@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_ALPHA",
+  "updated_at": "2026-12-01T04:00:00Z",
+  "active_batches": [
+    {
+      "batch_id": "ed_main__C201_400",
+      "edition_id": "ed_main",
+      "reserved_range": {
+        "start": 201,
+        "end": 400
+      },
+      "canonical_dir": "batches/ed_main__C201_400",
+      "session_id": "SES_001",
+      "slot_generation": 1,
+      "status": "in_progress",
+      "started_at": "2026-12-01T03:00:00Z"
+    },
+    {
+      "batch_id": "ed_main__C401_600",
+      "edition_id": "ed_main",
+      "reserved_range": {
+        "start": 401,
+        "end": 600
+      },
+      "canonical_dir": "batches/ed_main__C401_600",
+      "session_id": "SES_002",
+      "slot_generation": 1,
+      "status": "in_progress",
+      "started_at": "2026-12-01T03:10:00Z"
+    },
+    {
+      "batch_id": "ed_alt__C201_400",
+      "edition_id": "ed_alt",
+      "reserved_range": {
+        "start": 201,
+        "end": 400
+      },
+      "canonical_dir": "batches/ed_alt__C201_400",
+      "session_id": "SES_003",
+      "slot_generation": 1,
+      "status": "in_progress",
+      "started_at": "2026-12-01T03:20:00Z"
+    }
+  ]
+}

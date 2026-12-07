@@ -1,0 +1,24 @@
+{
+  "name": "SYNTH_ALPHA_C001_003",
+  "source_lang": "zh-CN",
+  "target_lang": "vi-VN",
+  "terms": [
+    {
+      "category": "organization",
+      "source": "青云剑宗|青云宗",
+      "target": "Thanh Vân Kiếm Tông"
+    },
+    {
+      "category": "character",
+      "source": "林尘",
+      "target": "Lâm Trần",
+      "gender": "male"
+    },
+    {
+      "category": "character",
+      "source": "苏璃",
+      "target": "Tô Ly",
+      "gender": "female"
+    }
+  ]
+}

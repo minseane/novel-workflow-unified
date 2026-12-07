@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "work_order_id": "WO_20261201_W4_01",
+  "role": "w4-chunk-semantic-reviewer",
+  "status": "DONE",
+  "staging_outputs": [
+    {
+      "path": "novels/SYNTH_ALPHA/batches/C001_003/staging/w4_w1.jsonl",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "summary_lines": 12,
+  "blocking_count": 1,
+  "non_blocking_count": 2,
+  "escalate_reason": null
+}

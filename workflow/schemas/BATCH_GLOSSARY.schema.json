@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/BATCH_GLOSSARY.schema.json",
+  "title": "NWU Batch Glossary Projection (W2 External Translator Payload)",
+  "description": "Strict zero-metadata projection of MASTER_GLOSSARY.json packaged inside the W2 3-file ZIP for the external TBL translator (locked after Gate G5b live verification on TBL v1.9.2). Both root and term objects enforce additionalProperties: false so zero workflow, SHA, changelog, scope_note, capitalized Gender, or GUI_IMPORTED metadata can leak. Term items use flat TBL-compatible semantic categories, native pipe-separated aliases (SourceA|SourceB), and optional lowercase gender (male|female|neutral only; omitted when unknown/not_applicable).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "name",
+    "source_lang",
+    "target_lang",
+    "terms"
+  ],
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\s\\ufeff](?:[^\\r\\n\\u0085\\u2028\\u2029\\ufeff]*[^\\s\\ufeff])?$"
+    },
+    "source_lang": {
+      "type": "string",
+      "enum": [
+        "zh-CN",
+        "zh",
+        "Chinese"
+      ]
+    },
+    "target_lang": {
+      "type": "string",
+      "enum": [
+        "vi-VN",
+        "vi",
+        "Vietnamese"
+      ]
+    },
+    "terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Gate G5b verified TBL v1.9.2 entry: required {category, source, target} plus optional lowercase gender (male|female|neutral). Source supports native TBL pipe-separated variants (SourceA|SourceB) with non-empty segments.",
+        "required": [
+          "category",
+          "source",
+          "target"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "character",
+              "location",
+              "organization",
+              "item",
+              "skill",
+              "title",
+              "creature",
+              "event",
+              "term",
+              "other"
+            ],
+            "description": "Flat semantic category projected from MASTER_GLOSSARY.json dotted <domain>.<type> taxonomy for TBL v1.9.2 dropdown compatibility (zero workflow/scope/lock tags)."
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^|\\s\\ufeff](?:[^|\\r\\n\\u0085\\u2028\\u2029\\ufeff]*[^|\\s\\ufeff])?(?:\\|[^|\\s\\ufeff](?:[^|\\r\\n\\u0085\\u2028\\u2029\\ufeff]*[^|\\s\\ufeff])?)*$",
+            "description": "Single-line source term or TBL-native pipe-separated inflected/alias variants (SourceA|SourceB) with non-empty, whitespace-trimmed segments, zero BOM, and zero ASCII/Unicode newlines."
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^\\s\\ufeff](?:[^\\r\\n\\u0085\\u2028\\u2029\\ufeff]*[^\\s\\ufeff])?$",
+            "description": "Single-line, non-empty, trimmed Vietnamese target translation with zero BOM or ASCII/Unicode newlines."
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "neutral"
+            ],
+            "description": "Optional lowercase gender (Gate G5b verified on TBL v1.9.2; capitalized Gender/Male is silently dropped by TBL). Emit ONLY when MASTER_GLOSSARY.gender is male, female, or neutral; omit when unknown or not_applicable."
+          }
+        }
+      }
+    }
+  }
+}

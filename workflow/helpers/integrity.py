@@ -1,0 +1,2822 @@
+"""NWU Integrity Helper CLI (workflow/helpers/integrity.py).
+
+100% Python 3 standard library + workflow.helpers._common + workflow.tests.validate_schemas.
+Windows UTF-8 explicit I/O, novel-agnostic.
+
+Subcommands:
+- sha256          : Compute/verify file SHA-256 under helper lease
+- verify-w2-delivery : Gate W2 unwrapped 3-file folder verification, lineage/ceo_lock/watchlist checks & optional ZIP
+- verify-w2-zip   : Gate W2->ZIP verification, lineage/ceo_lock/watchlist checks & transactional pin
+- intake-raw0     : Gate W4 RAW0 intake, language/parity checks & transactional bind
+- bridge-guard    : Standalone Bridge Guard check
+- check-a51       : Gate A51 W4 close verifier
+- system-stage    : Stage multi-file Tier-3 Core patch proposal under shared/system_patches/pending/
+- system-apply    : Promoter-role Tier-3 staged test, TOCTOU, quiescent boundary & atomic swap
+- system-recover  : Promoter-role Tier-3 swap journal crash recovery
+"""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import errno
+import hashlib
+import io
+import json
+import math
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+import zipfile
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+# Bootstrap sys.path strictly to this script's own workspace root BEFORE importing workflow.*
+_SCRIPT_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT_ROOT_STR = str(_SCRIPT_ROOT)
+if _SCRIPT_ROOT_STR in sys.path:
+    if sys.path[0] != _SCRIPT_ROOT_STR:
+        sys.path.remove(_SCRIPT_ROOT_STR)
+        sys.path.insert(0, _SCRIPT_ROOT_STR)
+else:
+    sys.path.insert(0, _SCRIPT_ROOT_STR)
+
+
+class _EmergencyRecoverError(RuntimeError):
+    """Structured stdlib-only error raised during emergency Tier-3 crash recovery."""
+
+    def __init__(self, exit_code: int, code: str, message: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.exit_code = exit_code
+        self.code = code
+        self.message = message
+
+
+def _stdlib_assert_no_junction(path: Path, root: Path) -> Path:
+    """Pure-stdlib lexical containment and junction/symlink prefix check."""
+    root_abs = Path(os.path.abspath(os.fspath(root)))
+    cand_abs = Path(os.path.abspath(os.fspath(path)))
+    try:
+        rel = cand_abs.relative_to(root_abs)
+    except ValueError as exc:
+        raise _EmergencyRecoverError(5, "PATH_CONTAINMENT_VIOLATION", f"Path escapes root: {path} -> {root}") from exc
+    cur = root_abs
+    if os.path.normcase(os.path.abspath(str(cur))) != os.path.normcase(os.path.realpath(str(cur))):
+        raise _EmergencyRecoverError(5, "PATH_CONTAINMENT_VIOLATION", f"Root contains junction/symlink: {cur}")
+    for part in rel.parts:
+        cur = cur / part
+        if os.path.islink(str(cur)) or (
+            os.path.exists(str(cur)) and os.path.normcase(os.path.abspath(str(cur))) != os.path.normcase(os.path.realpath(str(cur)))
+        ):
+            raise _EmergencyRecoverError(5, "PATH_CONTAINMENT_VIOLATION", f"Junction/symlink escape detected at {cur}")
+    return Path(os.path.realpath(str(cand_abs)))
+
+
+def _stdlib_is_safe_rel(rel: Any) -> bool:
+    if not isinstance(rel, str) or not rel or rel.startswith(("/", "\\")):
+        return False
+    p = PurePosixPath(rel.replace("\\", "/"))
+    if p.is_absolute() or ":" in rel:
+        return False
+    return not any(part in {"", ".", ".."} for part in p.parts)
+
+
+_STDLIB_HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_STDLIB_CORE_TRACKED_ROOTS = (
+    "AGENTS.md",
+    ".agents",
+    "capabilities",
+    "workflow",
+    "novels/_template",
+)
+
+
+_STDLIB_IGNORABLE_DIR_FSYNC_ERRNOS = frozenset(
+    getattr(errno, name)
+    for name in ("EINVAL", "EACCES", "EPERM", "EROFS", "ENOTSUP", "EOPNOTSUPP", "ENOSYS")
+    if hasattr(errno, name)
+)
+
+
+_STDLIB_WIN_TRANSIENT_REPLACE_WINERRORS = frozenset({5, 32})
+_STDLIB_WIN_REPLACE_MAX_RETRIES = 4
+_STDLIB_WIN_REPLACE_RETRY_DELAY_SEC = 0.025
+
+
+def _stdlib_is_permanent_win_replace_denial(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> bool:
+    dst_st: os.stat_result | None = None
+    src_st: os.stat_result | None = None
+    with contextlib.suppress(OSError):
+        dst_st = os.stat(dst)
+    if dst_st is not None:
+        ro_flag = getattr(stat, "FILE_ATTRIBUTE_READONLY", 0)
+        if ro_flag and (getattr(dst_st, "st_file_attributes", 0) & ro_flag):
+            return True
+    with contextlib.suppress(OSError):
+        src_st = os.stat(src)
+    if src_st is not None and dst_st is not None:
+        if stat.S_ISDIR(src_st.st_mode) != stat.S_ISDIR(dst_st.st_mode):
+            return True
+    return False
+
+
+def _stdlib_is_windows_os() -> bool:
+    return os.name == "nt"
+
+
+def _stdlib_atomic_replace(
+    src: str | os.PathLike[str],
+    dst: str | os.PathLike[str],
+    *,
+    max_retries: int = _STDLIB_WIN_REPLACE_MAX_RETRIES,
+    retry_delay_sec: float = _STDLIB_WIN_REPLACE_RETRY_DELAY_SEC,
+) -> None:
+    """Standalone stdlib replace with bounded Windows transient lock retries (no _common dependency)."""
+    for attempt in range(max_retries + 1):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            is_transient_win = (
+                _stdlib_is_windows_os()
+                and getattr(exc, "winerror", None) in _STDLIB_WIN_TRANSIENT_REPLACE_WINERRORS
+                and attempt < max_retries
+                and not _stdlib_is_permanent_win_replace_denial(src, dst)
+            )
+            if not is_transient_win:
+                raise
+            time.sleep(retry_delay_sec)
+
+
+def _stdlib_fsync_dir(dir_path: Path) -> None:
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        fd = os.open(os.fspath(dir_path), flags)
+    except OSError as exc:
+        if exc.errno in _STDLIB_IGNORABLE_DIR_FSYNC_ERRNOS or exc.errno == errno.EISDIR:
+            return
+        raise _EmergencyRecoverError(6, "DIR_FSYNC_ERROR", f"Cannot open directory for fsync {dir_path}: {exc}") from exc
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        if exc.errno not in _STDLIB_IGNORABLE_DIR_FSYNC_ERRNOS:
+            raise _EmergencyRecoverError(6, "DIR_FSYNC_ERROR", f"Directory fsync failed for {dir_path}: {exc}") from exc
+    finally:
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def _stdlib_reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant forbidden: {token!r}")
+
+
+def _stdlib_parse_finite_float(raw: str) -> float:
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite JSON float forbidden: {raw!r}")
+    return val
+
+
+def _stdlib_strict_json_loads(text: str) -> Any:
+    def _hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj: dict[str, Any] = {}
+        for k, v in pairs:
+            if k in obj:
+                raise ValueError(f"Duplicate JSON key: {k!r}")
+            obj[k] = v
+        return obj
+
+    return json.loads(
+        text,
+        object_pairs_hook=_hook,
+        parse_constant=_stdlib_reject_json_constant,
+        parse_float=_stdlib_parse_finite_float,
+    )
+
+
+def _stdlib_strip_win_extended_prefix(path_str: str) -> str:
+    if path_str.startswith("\\\\?\\UNC\\") or path_str.startswith("\\\\?\\unc\\"):
+        return "\\\\" + path_str[8:]
+    if path_str.startswith("\\\\?\\") and len(path_str) >= 6 and path_str[5] == ":":
+        return path_str[4:]
+    return path_str
+
+
+def _stdlib_collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
+    tracked: dict[str, dict[str, Any]] = {}
+    root_real = Path(_stdlib_strip_win_extended_prefix(os.path.realpath(os.fspath(root))))
+    for rel_root in _STDLIB_CORE_TRACKED_ROOTS:
+        p = root_real / rel_root
+        if p.is_file():
+            raw = p.read_bytes()
+            tracked[rel_root] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+        elif p.is_dir():
+            for fp in sorted(p.rglob("*")):
+                if not fp.is_file():
+                    continue
+                if "__pycache__" in fp.parts or fp.name == ".gitkeep" or fp.suffix == ".pyc" or (fp.name.startswith(".") and ".tmp." in fp.name):
+                    continue
+                rel = fp.relative_to(root_real).as_posix()
+                raw = fp.read_bytes()
+                tracked[rel] = {"sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw)}
+    return dict(sorted(tracked.items()))
+
+
+def _stdlib_compute_core_manifest_sha(tracked_files: dict[str, dict[str, Any]]) -> str:
+    canonical = json.dumps(tracked_files, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None = None) -> dict[str, Any]:
+    """Stdlib-only Tier-3 crash recovery fallback usable even if _common/validate_schemas imports fail mid-swap."""
+    ws_arg = str(_SCRIPT_ROOT)
+    req_patch_id: str | None = None
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "system-recover":
+            i += 1
+        elif tok == "--workspace" and i + 1 < len(argv):
+            ws_arg = argv[i + 1]
+            i += 2
+        elif tok.startswith("--workspace="):
+            ws_arg = tok.split("=", 1)[1]
+            i += 1
+        elif tok == "--patch-id" and i + 1 < len(argv):
+            req_patch_id = argv[i + 1]
+            i += 2
+        elif tok.startswith("--patch-id="):
+            req_patch_id = tok.split("=", 1)[1]
+            i += 1
+        else:
+            i += 1
+    if not isinstance(req_patch_id, str) or not req_patch_id.strip():
+        raise _EmergencyRecoverError(2, "MISSING_PATCH_ID", "system-recover requires --patch-id")
+    req_patch_id = req_patch_id.strip()
+
+    ws_real = Path(os.path.realpath(ws_arg))
+    sp_dir = _stdlib_assert_no_junction(ws_real / "shared" / "system_patches", ws_real)
+    pending_root = _stdlib_assert_no_junction(sp_dir / "pending", sp_dir)
+    lock_path = _stdlib_assert_no_junction(sp_dir / ".system.lock", sp_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    lock_fd = os.open(os.fspath(lock_path), lock_flags, 0o666)
+    locked = False
+    try:
+        if os.fstat(lock_fd).st_size == 0:
+            os.write(lock_fd, b"\0")
+        for attempt in range(10):
+            try:
+                os.lseek(lock_fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(lock_fd, msvcrt.LK_NBLCK, 1)
+                else:  # pragma: no cover
+                    import fcntl
+
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except OSError:
+                if attempt + 1 < 10:
+                    time.sleep(0.04)
+        if not locked:
+            raise _EmergencyRecoverError(4, "LOCK_BUSY", f"Non-blocking system lock busy: {lock_path}")
+
+        jpath = _stdlib_assert_no_junction(pending_root / ".tier3_swap_journal.json", pending_root)
+        if not jpath.is_file():
+            return {"status": "NOOP", "action": "none", "emergency_stdlib": True, "message": "No pending Tier-3 swap journal"}
+        try:
+            journal = _stdlib_strict_json_loads(jpath.read_bytes().decode("utf-8", errors="strict"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise _EmergencyRecoverError(6, "CORRUPT_SWAP_JOURNAL", f"Cannot parse swap journal {jpath}: {exc}") from exc
+        if not isinstance(journal, dict) or not isinstance(journal.get("changes"), list):
+            raise _EmergencyRecoverError(6, "CORRUPT_SWAP_JOURNAL", f"Invalid swap journal structure in {jpath}")
+        pid = journal.get("patch_id")
+        if pid != req_patch_id:
+            raise _EmergencyRecoverError(5, "TIER3_RECOVERY_PATCH_MISMATCH", f"expected {req_patch_id!r}, journal has {pid!r}")
+        backups_root = _stdlib_assert_no_junction(sp_dir / "backups", sp_dir)
+        backups_rel = journal.get("backups_relpath")
+        if not _stdlib_is_safe_rel(backups_rel):
+            raise _EmergencyRecoverError(6, "INVALID_BACKUPS_RELPATH", f"Invalid backups_relpath: {backups_rel!r}")
+        backups_dir = _stdlib_assert_no_junction(ws_real / str(backups_rel), backups_root)
+        if not backups_dir.is_dir():
+            raise _EmergencyRecoverError(6, "MISSING_BACKUP_DIR", f"Backups directory not found: {backups_dir}")
+        pre_manifest_sha = journal.get("pre_patch_manifest_sha256")
+        if not isinstance(pre_manifest_sha, str) or not _STDLIB_HEX64_RE.match(pre_manifest_sha):
+            raise _EmergencyRecoverError(6, "INVALID_SWAP_JOURNAL", "Swap journal missing valid pre_patch_manifest_sha256")
+        post_manifest_sha = journal.get("post_patch_manifest_sha256")
+        live_manifest_sha = _stdlib_compute_core_manifest_sha(_stdlib_collect_tracked_core_files(ws_real))
+        applied_path = _stdlib_assert_no_junction(sp_dir / "applied" / f"{pid}.json", sp_dir)
+        post_sha_valid = isinstance(post_manifest_sha, str) and bool(_STDLIB_HEX64_RE.match(post_manifest_sha))
+        if applied_path.is_file() and post_sha_valid and live_manifest_sha == post_manifest_sha:
+            try:
+                jpath.unlink()
+                _stdlib_fsync_dir(jpath.parent)
+            except OSError as exc:
+                raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+            return {
+                "status": "RECOVERED_FINALIZED",
+                "action": "finalized",
+                "patch_id": pid,
+                "manifest_sha256": live_manifest_sha,
+                "emergency_stdlib": True,
+                "boot_error": boot_error,
+            }
+        if applied_path.is_file() or (post_sha_valid and live_manifest_sha == post_manifest_sha):
+            raise _EmergencyRecoverError(
+                6,
+                "TIER3_EMERGENCY_FINALIZE_REQUIRED",
+                f"Patch {pid} already applied/finalized on Core or applied receipt exists; run normal integrity.py system-recover instead of emergency rollback.",
+            )
+        validated: list[tuple[Path, bytes | None]] = []
+        for ch in reversed(journal.get("changes", [])):
+            raw_rel = ch.get("target_relpath", "")
+            if not _stdlib_is_safe_rel(raw_rel):
+                raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", str(raw_rel))
+            rel = raw_rel.replace("\\", "/")
+            if rel != "AGENTS.md" and not rel.startswith((".agents/", "capabilities/", "workflow/", "novels/_template/")):
+                raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", rel)
+            tgt = _stdlib_assert_no_junction(ws_real / rel, ws_real)
+            live_sha = hashlib.sha256(tgt.read_bytes()).hexdigest() if tgt.is_file() else None
+            if ch.get("existed_before"):
+                if not tgt.is_file() or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
+                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                brel = ch.get("backup_relpath")
+                if not _stdlib_is_safe_rel(brel):
+                    raise _EmergencyRecoverError(6, "MISSING_BACKUP_FILE", f"Invalid backup_relpath: {brel!r}")
+                bpath = _stdlib_assert_no_junction(backups_dir / str(brel), backups_dir)
+                bbytes = bpath.read_bytes()
+                if hashlib.sha256(bbytes).hexdigest() != ch.get("base_sha256"):
+                    raise _EmergencyRecoverError(5, "TIER3_BACKUP_SHA_MISMATCH", rel)
+                validated.append((tgt, bbytes))
+            else:
+                if tgt.is_file() and live_sha != ch.get("result_sha256"):
+                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                validated.append((tgt, None))
+        for tgt, bbytes in validated:
+            if bbytes is not None:
+                expected_sha = hashlib.sha256(bbytes).hexdigest()
+                tgt.parent.mkdir(parents=True, exist_ok=True)
+                tmp = tgt.parent / f".tmp.{tgt.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}"
+                fd = os.open(os.fspath(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o666)
+                try:
+                    view = memoryview(bbytes)
+                    written = 0
+                    while written < len(view):
+                        n = os.write(fd, view[written:])
+                        if n <= 0:
+                            raise _EmergencyRecoverError(6, "TIER3_SHORT_WRITE", f"Short/zero os.write restoring {tgt}")
+                        written += n
+                    os.fsync(fd)
+                except Exception:
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                    with contextlib.suppress(OSError):
+                        if tmp.exists():
+                            tmp.unlink()
+                    raise
+                os.close(fd)
+                if hashlib.sha256(tmp.read_bytes()).hexdigest() != expected_sha:
+                    with contextlib.suppress(OSError):
+                        tmp.unlink()
+                    raise _EmergencyRecoverError(6, "TIER3_TEMP_SHA_MISMATCH", f"Temp SHA mismatch before replace: {tmp}")
+                try:
+                    _stdlib_atomic_replace(os.fspath(tmp), os.fspath(tgt))
+                except OSError as exc:
+                    with contextlib.suppress(OSError):
+                        if tmp.exists():
+                            tmp.unlink()
+                    raise _EmergencyRecoverError(6, "ATOMIC_WRITE_ERROR", f"Failed atomic replace restoring {tgt}: {exc}") from exc
+                _stdlib_fsync_dir(tgt.parent)
+                if hashlib.sha256(tgt.read_bytes()).hexdigest() != expected_sha:
+                    raise _EmergencyRecoverError(6, "TIER3_RESTORE_READBACK_MISMATCH", str(tgt))
+            elif tgt.is_file():
+                tgt.unlink()
+                _stdlib_fsync_dir(tgt.parent)
+        restored_manifest_sha = _stdlib_compute_core_manifest_sha(_stdlib_collect_tracked_core_files(ws_real))
+        if restored_manifest_sha != pre_manifest_sha:
+            raise _EmergencyRecoverError(
+                6,
+                "TIER3_RECOVERY_MANIFEST_MISMATCH",
+                f"Rolled-back Core manifest {restored_manifest_sha} != expected pre_patch_manifest_sha256 {pre_manifest_sha}",
+            )
+        try:
+            jpath.unlink()
+            _stdlib_fsync_dir(jpath.parent)
+        except OSError as exc:
+            raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+        return {
+            "status": "RECOVERED_ROLLED_BACK",
+            "action": "rolled_back",
+            "patch_id": pid,
+            "manifest_sha256": restored_manifest_sha,
+            "emergency_stdlib": True,
+            "boot_error": boot_error,
+        }
+    finally:
+        if locked:
+            with contextlib.suppress(OSError):
+                os.lseek(lock_fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
+                else:  # pragma: no cover
+                    import fcntl
+
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(lock_fd)
+
+
+try:
+    from workflow.helpers._common import (  # noqa: E402
+        CJK_RE,
+        CORE_TRACKED_ROOTS,
+        EXIT_CONFLICT,
+        EXIT_GATE_BLOCKED,
+        EXIT_IO,
+        EXIT_LOCK_BUSY,
+        EXIT_OK,
+        EXIT_USAGE,
+        HEX64_RE,
+        VI_DIACRITIC_RE,
+        NWUArgumentParser,
+        NWUError,
+        NonBlockingFileLock,
+        _fsync_dir,
+        _system_lock_path,
+        add_global_flags,
+        assert_no_junction_escape,
+        atomic_replace,
+        atomic_write_bytes,
+        atomic_write_json,
+        build_clean_subprocess_env,
+        check_a51_gate,
+        check_input_path,
+        check_output_path,
+        collect_tracked_core_files,
+        compute_core_manifest_sha,
+        dump_json_bytes,
+        execute_write_ahead_transaction,
+        get_batch_dir,
+        get_novel_dir,
+        helper_system_lease,
+        is_strict_int,
+        is_within,
+        load_active_batches,
+        load_batch_state,
+        load_novel_profile,
+        novel_commit_lock,
+        parse_chapter_range,
+        parse_chapters_from_bytes,
+        paths_equal,
+        read_bytes_strict,
+        read_json_file,
+        read_utf8_strict,
+        reap_stale_helper_leases,
+        resolve_real,
+        run_cli_main,
+        safe_zip_read,
+        schemas_dir,
+        sha256_bytes,
+        sha256_file,
+        strict_json_loads,
+        tier3_swap_journal_path,
+        today_iso,
+        utc_now_iso,
+        validate_identifier,
+        verify_bridge_guard,
+    )
+    from workflow.tests import validate_schemas as vs  # noqa: E402
+except Exception as _boot_exc:  # pragma: no cover - emergency Tier-3 recovery path when core imports fail mid-swap
+    if "system-recover" in sys.argv[1:]:
+        try:
+            _res = _emergency_stdlib_system_recover(sys.argv[1:], boot_error=str(_boot_exc))
+            sys.stdout.write(json.dumps(_res, ensure_ascii=False, indent=2) + "\n")
+            sys.exit(0)
+        except _EmergencyRecoverError as _ee:
+            _err_payload = {
+                "status": "ERROR",
+                "exit_code": _ee.exit_code,
+                "code": _ee.code,
+                "message": _ee.message,
+                "emergency_stdlib": True,
+            }
+            sys.stdout.write(json.dumps(_err_payload, ensure_ascii=False, indent=2) + "\n")
+            sys.exit(_ee.exit_code)
+    raise
+
+W2_EXPECTED_MEMBERS = frozenset({"SOURCE_CLEAN.txt", "BATCH_GLOSSARY.json", "STYLE.yaml"})
+WATCHLIST_REQUIRED_KEYS = frozenset({"term_cn", "branch", "expected_target", "ordinary_senses_note"})
+LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
+CORE_TEXT_SUFFIXES = frozenset({".md", ".json", ".jsonl", ".csv", ".yaml", ".yml", ".txt", ".py"})
+
+# Built without embedding literal prohibited tokens in source text
+_PROHIBITED_CORE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:" + r"[/\\](?!\])"), "DRIVE_LETTER_PATH"),
+    (re.compile(r"\b" + "K" + r"\s*=\s*" + "5" + r"\b"), "LEGACY_K_PARAM"),
+    (re.compile("/".join(("6", "10", "12", "28"))), "LEGACY_BUCKET_RATIO"),
+    (re.compile("W3_" + "TRANSLATION"), "LEGACY_W3_TOKEN"),
+    (re.compile("JOB3" + r"\s+" + "TRANSLATE"), "LEGACY_JOB3_TOKEN"),
+    (re.compile(r"\[\[" + "FILL:"), "UNFILLED_PLACEHOLDER"),
+    (re.compile(r"\b" + "TO" + "DO" + r"\b"), "STUB_MARKER_A"),
+    (re.compile(r"\b" + "TB" + "D" + r"\b"), "STUB_MARKER_B"),
+)
+_USER_NOVEL_PATH_RE = re.compile(r"\bnovels/(?!_template(?:/|\b))[A-Za-z0-9][A-Za-z0-9._-]*/")
+
+
+# ---------------------------------------------------------------------------
+# Internal Helpers
+# ---------------------------------------------------------------------------
+
+def _is_tracked_core_target(relpath: str) -> bool:
+    """Return True iff relpath is safe and strictly inside CORE_TRACKED_ROOTS (never user novels)."""
+    if not vs.is_safe_relative_path(relpath):
+        return False
+    norm = relpath.replace("\\", "/")
+    for root in CORE_TRACKED_ROOTS:
+        if norm == root:
+            return True
+        if norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _validate_watchlist_entries(watchlist: Any, source_label: str) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(watchlist, list):
+        return [f"W2_WATCHLIST_NOT_LIST:{source_label}"]
+    for idx, item in enumerate(watchlist):
+        if not isinstance(item, dict):
+            errors.append(f"W2_WATCHLIST_ITEM_NOT_OBJECT:{source_label}[{idx}]")
+            continue
+        keys = set(item.keys())
+        if keys != WATCHLIST_REQUIRED_KEYS:
+            errors.append(f"W2_WATCHLIST_BAD_KEYS:{source_label}[{idx}]:{sorted(keys)}")
+            continue
+        for fld in ("term_cn", "expected_target", "ordinary_senses_note"):
+            val = item.get(fld)
+            if not isinstance(val, str) or not val.strip():
+                errors.append(f"W2_WATCHLIST_EMPTY_FIELD:{source_label}[{idx}].{fld}")
+        if item.get("branch") not in {"B", "C"}:
+            errors.append(f"W2_WATCHLIST_INVALID_BRANCH:{source_label}[{idx}]:{item.get('branch')}")
+    return errors
+
+
+def _normalize_branch_label(raw: Any, fallback_status: str = "") -> str | None:
+    s = str(raw or "").strip().upper()
+    if s in {"B", "BRANCH_B", "BRANCH B"}:
+        return "B"
+    if s in {"C", "BRANCH_C", "BRANCH C"}:
+        return "C"
+    if s in {"A", "BRANCH_A", "BRANCH A"}:
+        return "A"
+    st = fallback_status.strip().lower()
+    if st == "branch_b_watchlist":
+        return "B"
+    if st == "branch_c_watchlist":
+        return "C"
+    return None
+
+
+def _is_decision_approved(item: dict[str, Any]) -> bool:
+    if item.get("approved") is False:
+        return False
+    for key in ("status", "decision", "decision_status"):
+        val = item.get(key)
+        if isinstance(val, str) and val.strip().lower() in {"rejected", "declined", "deprecated", "skipped", "denied"}:
+            return False
+    return True
+
+
+def _extract_w2_decisions(doc: dict[str, Any]) -> tuple[list[tuple[str, str]], list[str]]:
+    """Extract (approved_bc_terms: [(term_cn, branch)], branch_c_short_forms: [str])."""
+    approved_bc: list[tuple[str, str]] = []
+    branch_c_shorts: list[str] = []
+
+    def _add_entry(item: Any, forced_branch: str | None = None) -> None:
+        if isinstance(item, str):
+            term = item.strip()
+            if term and forced_branch in {"B", "C"}:
+                approved_bc.append((term, forced_branch))
+                if forced_branch == "C":
+                    branch_c_shorts.append(term)
+            return
+        if not isinstance(item, dict):
+            return
+        if not _is_decision_approved(item):
+            return
+        st_hint = str(item.get("decision_status") or item.get("status") or "")
+        branch = forced_branch or _normalize_branch_label(item.get("branch"), st_hint)
+        if branch not in {"B", "C"}:
+            return
+        term_raw = item.get("term_cn") or item.get("source") or item.get("short_form")
+        if isinstance(term_raw, str) and term_raw.strip():
+            term_clean = term_raw.strip()
+            approved_bc.append((term_clean, branch))
+            if branch == "C":
+                explicit_shorts: list[str] = []
+                sf = item.get("short_form")
+                if isinstance(sf, str) and sf.strip():
+                    explicit_shorts.append(sf.strip())
+                sfs = item.get("short_forms")
+                if isinstance(sfs, list):
+                    for x in sfs:
+                        if isinstance(x, str) and x.strip():
+                            explicit_shorts.append(x.strip())
+                if explicit_shorts:
+                    branch_c_shorts.extend(explicit_shorts)
+                else:
+                    branch_c_shorts.append(term_clean)
+
+    decisions_list = doc.get("decisions")
+    if decisions_list is not None:
+        if not isinstance(decisions_list, list):
+            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'decisions' must be a list")
+        for entry in decisions_list:
+            _add_entry(entry)
+
+    branch_b_list = doc.get("branch_b")
+    if branch_b_list is not None:
+        if not isinstance(branch_b_list, list):
+            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'branch_b' must be a list")
+        for entry in branch_b_list:
+            _add_entry(entry, forced_branch="B")
+
+    branch_c_list = doc.get("branch_c")
+    if branch_c_list is not None:
+        if not isinstance(branch_c_list, list):
+            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'branch_c' must be a list")
+        for entry in branch_c_list:
+            _add_entry(entry, forced_branch="C")
+
+    return approved_bc, branch_c_shorts
+
+
+def _detect_chinese_content(text: str) -> dict[str, Any]:
+    """Classify whether text is Chinese source rather than Vietnamese translation."""
+    cjk_count = len(CJK_RE.findall(text))
+    vi_count = len(VI_DIACRITIC_RE.findall(text))
+    latin_count = len(LATIN_LETTER_RE.findall(text))
+    alpha_total = cjk_count + vi_count + latin_count
+    cjk_ratio = (cjk_count / alpha_total) if alpha_total > 0 else 0.0
+    is_chinese = cjk_count > 0 and (
+        vi_count == 0
+        or cjk_count >= (vi_count + latin_count)
+        or cjk_ratio >= 0.30
+    )
+    return {
+        "is_chinese": is_chinese,
+        "cjk_count": cjk_count,
+        "vi_diacritic_count": vi_count,
+        "latin_count": latin_count,
+        "cjk_ratio": round(cjk_ratio, 4),
+    }
+
+
+def _compute_candidate_bundle_sha(changes: list[dict[str, Any]]) -> str:
+    manifest = [
+        {
+            "target_relpath": c["target_relpath"],
+            "base_sha256": c["base_sha256"],
+            "result_sha256": c["result_sha256"],
+        }
+        for c in sorted(changes, key=lambda x: x["target_relpath"])
+    ]
+    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return sha256_bytes(raw)
+
+
+def _check_candidate_purity(
+    workspace: Path,
+    target_relpath: str,
+    cand_bytes: bytes,
+) -> None:
+    """Enforce zero prohibited tokens, zero novel leakage, valid JSON/UTF-8, and stdlib-only Python AST."""
+    norm = target_relpath.replace("\\", "/")
+    suffix = Path(norm).suffix.lower()
+    if suffix not in CORE_TEXT_SUFFIXES:
+        return
+
+    try:
+        text = cand_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise NWUError(
+            EXIT_IO,
+            "CANDIDATE_UTF8_ERROR",
+            f"Candidate for {norm} is not valid UTF-8: {exc}",
+        ) from exc
+    if "\ufffd" in text:
+        raise NWUError(EXIT_IO, "CANDIDATE_REPLACEMENT_CHAR", f"Candidate for {norm} contains U+FFFD")
+
+    basename = Path(norm).name
+    is_regex_def_file = basename in {"validate_schemas.py", "test_authority_schemas.py"}
+    if not is_regex_def_file:
+        for pat, code in _PROHIBITED_CORE_PATTERNS:
+            if pat.search(text):
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "TIER3_PROHIBITED_CONTENT",
+                    f"Candidate for {norm} contains prohibited pattern ({code})",
+                    {"target_relpath": norm, "pattern_code": code},
+                )
+
+    is_test_file = norm.startswith("workflow/tests/")
+    if not is_test_file:
+        if _USER_NOVEL_PATH_RE.search(text):
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "TIER3_NOVEL_LEAKAGE_DETECTED",
+                f"Candidate for {norm} references a non-template novel path",
+                {"target_relpath": norm},
+            )
+        novels_dir = workspace / "novels"
+        if novels_dir.is_dir():
+            for child in novels_dir.iterdir():
+                if child.is_dir() and child.name != "_template":
+                    if re.search(rf"\b{re.escape(child.name)}\b", text):
+                        raise NWUError(
+                            EXIT_GATE_BLOCKED,
+                            "TIER3_NOVEL_LEAKAGE_DETECTED",
+                            f"Candidate for {norm} leaks workspace novel id {child.name!r}",
+                            {"target_relpath": norm, "novel_id": child.name},
+                        )
+
+    if suffix == ".json":
+        try:
+            strict_json_loads(text)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise NWUError(
+                EXIT_USAGE,
+                "CANDIDATE_JSON_INVALID",
+                f"Candidate JSON for {norm} is malformed: {exc}",
+            ) from exc
+
+    if suffix == ".py":
+        try:
+            tree = ast.parse(text, filename=norm)
+        except SyntaxError as exc:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CANDIDATE_PYTHON_SYNTAX_ERROR",
+                f"Candidate Python file {norm} has syntax error: {exc}",
+            ) from exc
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    top = alias.name.split(".")[0]
+                    if top not in sys.stdlib_module_names and top != "workflow":
+                        raise NWUError(
+                            EXIT_GATE_BLOCKED,
+                            "TIER3_NON_STDLIB_IMPORT",
+                            f"Candidate {norm} imports non-stdlib module {alias.name!r}",
+                            {"target_relpath": norm, "module": alias.name},
+                        )
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                top = node.module.split(".")[0]
+                if top not in sys.stdlib_module_names and top != "workflow":
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "TIER3_NON_STDLIB_IMPORT",
+                        f"Candidate {norm} imports non-stdlib module {node.module!r}",
+                        {"target_relpath": norm, "module": node.module},
+                    )
+
+
+def _copy_core_to_staging(workspace: Path, staging_root: Path) -> None:
+    """Copy all CORE_TRACKED_ROOTS plus read-only root companion manifests into staging_root."""
+    ws_real = resolve_real(workspace)
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".gitkeep")
+    for rel_root in (*CORE_TRACKED_ROOTS, "START_HERE.md", "UPGRADE.md", "CHANGELOG.md", "pyproject.toml", "assets", "presets", "WORKSPACE.json", "shared/system_patches/SYSTEM_VERSIONS.json"):
+        src = ws_real / rel_root
+        dst = staging_root / rel_root
+        if src.exists() or src.is_symlink():
+            src_real = assert_no_junction_escape(src, ws_real)
+            if src_real.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_real, dst)
+            elif src_real.is_dir():
+                for cur_root, dirs, files in os.walk(src_real, followlinks=False):
+                    cur_path = Path(cur_root)
+                    dirs[:] = [d for d in dirs if d != "__pycache__"]
+                    for name in (*dirs, *files):
+                        if name == ".gitkeep" or name.endswith(".pyc"):
+                            continue
+                        assert_no_junction_escape(cur_path / name, src_real)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(src_real, dst, ignore=ignore, dirs_exist_ok=True)
+
+    # Copy read-only releases/ directory (schema-fixed to "releases") so staging test_authority_schemas passes post-A56.
+    rel_src = ws_real / "releases"
+    if rel_src.is_dir():
+        rel_real = assert_no_junction_escape(rel_src, ws_real)
+        for cur_root, dirs, files in os.walk(rel_real, followlinks=False):
+            cur_path = Path(cur_root)
+            for name in (*dirs, *files):
+                assert_no_junction_escape(cur_path / name, rel_real)
+        rel_dst = staging_root / "releases"
+        rel_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(rel_real, rel_dst, ignore=ignore, dirs_exist_ok=True)
+
+
+def _verify_qa_receipt(
+    workspace: Path,
+    patch_id: str,
+    proposal: dict[str, Any],
+    qa_receipt: Any,
+) -> dict[str, Any]:
+    """Verify pre-promotion QA receipt binding & review mode (exit 3 on gate failure)."""
+    if not isinstance(qa_receipt, dict):
+        raise NWUError(EXIT_GATE_BLOCKED, "QA_RECEIPT_INVALID", "QA receipt must be a JSON object")
+    if qa_receipt.get("patch_id") != patch_id:
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "QA_RECEIPT_PATCH_MISMATCH",
+            f"QA receipt patch_id {qa_receipt.get('patch_id')!r} does not match {patch_id!r}",
+        )
+
+    computed_bundle_sha = _compute_candidate_bundle_sha(proposal["changes"])
+    expected_bundle_sha = proposal.get("candidate_bundle_sha256")
+    if not isinstance(expected_bundle_sha, str) or expected_bundle_sha != computed_bundle_sha:
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "STAGED_PROPOSAL_DIGEST_TAMPERED",
+            "Staged proposal candidate_bundle_sha256 does not match its changes[] list",
+        )
+    expected_map = {c["target_relpath"]: c["result_sha256"] for c in proposal["changes"]}
+
+    bundle_match = (
+        isinstance(qa_receipt.get("candidate_bundle_sha256"), str)
+        and qa_receipt.get("candidate_bundle_sha256") == computed_bundle_sha
+    )
+    changes_match = False
+    rec_changes = qa_receipt.get("changes")
+    if isinstance(rec_changes, list) and rec_changes:
+        rec_map: dict[str, str] = {}
+        valid_items = True
+        for item in rec_changes:
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("target_relpath"), str)
+                and isinstance(item.get("result_sha256"), str)
+            ):
+                rec_map[item["target_relpath"].replace("\\", "/")] = item["result_sha256"]
+            else:
+                valid_items = False
+                break
+        if valid_items and rec_map == expected_map:
+            changes_match = True
+    elif isinstance(rec_changes, dict) and rec_changes:
+        rec_map = {str(k).replace("\\", "/"): str(v) for k, v in rec_changes.items()}
+        if rec_map == expected_map:
+            changes_match = True
+
+    if not (bundle_match or changes_match):
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "QA_RECEIPT_CANDIDATE_MISMATCH",
+            "QA receipt does not match staged candidate_bundle_sha256 or changes[] result_sha256",
+        )
+
+    verdict = qa_receipt.get("verdict")
+    if verdict != "PASS":
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "QA_RECEIPT_VERDICT_NOT_PASS",
+            f"QA receipt verdict must be PASS, got {verdict!r}",
+        )
+
+    review_mode = qa_receipt.get("review_mode")
+    if review_mode == "INDEPENDENT":
+        return {"review_mode": "INDEPENDENT", "ceo_fallback_signoff_ref": None}
+
+    if review_mode == "SELF_REVIEW":
+        ref = qa_receipt.get("ceo_fallback_signoff_ref")
+        if not isinstance(ref, str) or not ref.strip() or not vs.is_safe_relative_path(ref):
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CEO_FALLBACK_SIGNOFF_MISSING",
+                "SELF_REVIEW QA receipt requires a valid relative ceo_fallback_signoff_ref",
+            )
+        signoff_path = resolve_real(workspace / ref)
+        if not is_within(signoff_path, workspace) or not signoff_path.is_file():
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CEO_FALLBACK_SIGNOFF_NOT_FOUND",
+                f"CEO fallback signoff file not found inside workspace: {ref}",
+            )
+        signoff_doc = read_json_file(signoff_path, exit_on_bad_json=EXIT_USAGE)
+        if (
+            not isinstance(signoff_doc, dict)
+            or signoff_doc.get("ceo_approved") is not True
+            or signoff_doc.get("patch_id") != patch_id
+        ):
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CEO_FALLBACK_SIGNOFF_INVALID",
+                "CEO fallback signoff must have ceo_approved=true and matching patch_id",
+            )
+        return {"review_mode": "SELF_REVIEW", "ceo_fallback_signoff_ref": ref}
+
+    raise NWUError(
+        EXIT_GATE_BLOCKED,
+        "QA_RECEIPT_INVALID_REVIEW_MODE",
+        f"Unsupported QA receipt review_mode: {review_mode!r}",
+    )
+
+
+def _run_staging_test_suite(staging_root: Path) -> dict[str, Any]:
+    """Run workflow/tests/test_helpers.py in isolated staging and verify all workflow.* imports stay inside staging."""
+    test_file = staging_root / "workflow" / "tests" / "test_helpers.py"
+    if not test_file.is_file():
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "STAGING_TEST_SUITE_MISSING",
+            f"Required fixed test suite not found in staging: {test_file}",
+        )
+
+    wrapper = (
+        "import os, sys, unittest\n"
+        "root = os.path.realpath(sys.argv[1])\n"
+        "if root in sys.path:\n"
+        "    sys.path.remove(root)\n"
+        "sys.path.insert(0, root)\n"
+        "loader = unittest.TestLoader()\n"
+        "tests_dir = os.path.join(root, 'workflow', 'tests')\n"
+        "suite = unittest.TestSuite()\n"
+        "suite.addTests(loader.discover(tests_dir, pattern='test_helpers.py', top_level_dir=root))\n"
+        "if os.path.isfile(os.path.join(tests_dir, 'test_authority_schemas.py')):\n"
+        "    suite.addTests(loader.discover(tests_dir, pattern='test_authority_schemas.py', top_level_dir=root))\n"
+        "res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
+        "bad = []\n"
+        "root_nc = os.path.normcase(root)\n"
+        "for name, mod in list(sys.modules.items()):\n"
+        "    if name == 'workflow' or name.startswith('workflow.'):\n"
+        "        mf = getattr(mod, '__file__', None)\n"
+        "        if mf:\n"
+        "            rmf = os.path.realpath(mf)\n"
+        "            try:\n"
+        "                ok = os.path.commonpath([os.path.normcase(rmf), root_nc]) == root_nc\n"
+        "            except ValueError:\n"
+        "                ok = False\n"
+        "            if not ok:\n"
+        "                bad.append((name, rmf))\n"
+        "if bad:\n"
+        "    sys.stderr.write('STAGING_IMPORT_ESCAPE:' + repr(bad) + '\\n')\n"
+        "    sys.exit(11)\n"
+        "if res.testsRun == 0:\n"
+        "    sys.stderr.write('STAGING_NO_TESTS_RUN\\n')\n"
+        "    sys.exit(12)\n"
+        "sys.exit(0 if res.wasSuccessful() else 1)\n"
+    )
+
+    env = build_clean_subprocess_env(
+        {
+            "PYTHONPATH": str(staging_root),
+            "NWU_ASSERT_MODULE_ROOT": str(staging_root),
+        }
+    )
+
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", wrapper, str(staging_root)],
+            cwd=str(staging_root),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=360,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "STAGING_TESTS_TIMEOUT",
+            f"Isolated staging test suite timed out: {exc}",
+        ) from exc
+    except OSError as exc:
+        raise NWUError(EXIT_IO, "STAGING_TEST_EXEC_ERROR", f"Failed to execute staging tests: {exc}") from exc
+
+    if proc.returncode != 0:
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "STAGING_TESTS_FAILED",
+            f"Isolated staging test suite failed (returncode={proc.returncode})",
+            {
+                "returncode": proc.returncode,
+                "stdout_tail": proc.stdout[-2000:],
+                "stderr_tail": proc.stderr[-2000:],
+            },
+        )
+    return {
+        "returncode": proc.returncode,
+        "imports_verified_in_staging": True,
+    }
+
+
+def _find_in_progress_batches(workspace: Path) -> list[dict[str, str]]:
+    """Scan novels/*/ACTIVE_BATCHES.json (excluding _template) for any in_progress batch; fail closed on missing/invalid."""
+    active: list[dict[str, str]] = []
+    novels_dir = workspace / "novels"
+    if not novels_dir.is_dir():
+        return active
+    ab_schema = vs.load_schema(schemas_dir(workspace), "ACTIVE_BATCHES.schema.json")
+    for child in sorted(novels_dir.iterdir()):
+        if not child.is_dir() or child.name == "_template":
+            continue
+        ab_path = child / "ACTIVE_BATCHES.json"
+        if not ab_path.is_file():
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "MISSING_ACTIVE_BATCHES",
+                f"Missing ACTIVE_BATCHES.json in novel {child.name!r}; cannot prove quiescent boundary",
+            )
+        doc = read_json_file(ab_path, exit_on_bad_json=EXIT_GATE_BLOCKED)
+        ab_errs = vs.validate_json_schema(doc, ab_schema) + vs.validate_active_batches_invariants(doc)
+        if ab_errs:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "INVALID_ACTIVE_BATCHES",
+                f"Invalid ACTIVE_BATCHES.json in novel {child.name!r}: {ab_errs[0]}",
+                {"errors": ab_errs},
+            )
+        for slot in doc.get("active_batches", []):
+            if isinstance(slot, dict) and slot.get("status") == "in_progress":
+                active.append(
+                    {
+                        "novel_id": child.name,
+                        "batch_id": str(slot.get("batch_id", "")),
+                        "session_id": str(slot.get("session_id", "")),
+                    }
+                )
+    return active
+
+
+def _assert_resolved_core_target(ws_real: Path, norm_target: str) -> Path:
+    """Resolve target_relpath via realpath and re-verify it stays strictly inside CORE_TRACKED_ROOTS."""
+    live_target = resolve_real(ws_real / norm_target)
+    if not is_within(live_target, ws_real):
+        raise NWUError(
+            EXIT_CONFLICT,
+            "PATH_CONTAINMENT_VIOLATION",
+            f"Live target resolves outside workspace: {norm_target}",
+        )
+    real_rel = live_target.relative_to(ws_real).as_posix()
+    if not _is_tracked_core_target(real_rel):
+        raise NWUError(
+            EXIT_CONFLICT,
+            "CORE_ALLOWLIST_VIOLATION",
+            f"Resolved target {real_rel!r} escapes Core allowlist (via symlink/junction on {norm_target!r})",
+        )
+    return live_target
+
+
+def _update_system_versions_and_changelog(
+    workspace: Path,
+    *,
+    patch_id: str,
+    summary: str,
+    pre_manifest_sha: str,
+    post_manifest_sha: str,
+    tracked_files: dict[str, dict[str, Any]],
+    changes: list[dict[str, Any]],
+    qa_meta: dict[str, Any],
+    qa_receipt_sha: str | None,
+    target_rules_version: int | None = None,
+) -> int:
+    """Update SYSTEM_VERSIONS.json, append CHANGELOG.jsonl, and write applied/<patch_id>.json idempotently."""
+    sp_dir = workspace / "shared" / "system_patches"
+    sv_path = sp_dir / "SYSTEM_VERSIONS.json"
+    if target_rules_version is not None and target_rules_version >= 1:
+        new_rules_ver = target_rules_version
+    else:
+        if sv_path.is_file():
+            old_sv = read_json_file(sv_path, exit_on_bad_json=EXIT_USAGE)
+            old_rules_ver = int(old_sv.get("rules_version", 0))
+        else:
+            old_rules_ver = 0
+        new_rules_ver = max(1, old_rules_ver + 1)
+
+    sv_doc = {
+        "schema_version": 1,
+        "rules_version": new_rules_ver,
+        "updated_at": today_iso(),
+        "tracked_files": tracked_files,
+    }
+    sv_schema = vs.load_schema(schemas_dir(workspace), "SYSTEM_VERSIONS.schema.json")
+    sv_errs = vs.validate_json_schema(sv_doc, sv_schema)
+    sv_errs.extend(vs.validate_system_versions_invariants(sv_doc))
+    if sv_errs:
+        raise NWUError(
+            EXIT_USAGE,
+            "INVALID_SYSTEM_VERSIONS",
+            f"Updated SYSTEM_VERSIONS.json invalid: {sv_errs[0]}",
+            {"errors": sv_errs},
+        )
+    atomic_write_json(sv_path, sv_doc)
+
+    changelog_path = sp_dir / "CHANGELOG.jsonl"
+    existing_lines: list[str] = []
+    already_logged = False
+    if changelog_path.is_file():
+        for ln in read_utf8_strict(changelog_path).splitlines():
+            if not ln.strip():
+                continue
+            existing_lines.append(ln)
+            with contextlib.suppress(Exception):
+                rec = strict_json_loads(ln)
+                if isinstance(rec, dict) and rec.get("patch_id") == patch_id:
+                    already_logged = True
+    if not already_logged:
+        entry = {
+            "schema_version": 1,
+            "patch_id": patch_id,
+            "rules_version": new_rules_ver,
+            "summary": summary,
+            "applied_at": utc_now_iso(),
+            "pre_patch_manifest_sha256": pre_manifest_sha,
+            "post_patch_manifest_sha256": post_manifest_sha,
+            "review_mode": qa_meta.get("review_mode"),
+            "ceo_fallback_signoff_ref": qa_meta.get("ceo_fallback_signoff_ref"),
+            "qa_receipt_sha256": qa_receipt_sha,
+            "targets": [c["target_relpath"] for c in changes],
+        }
+        existing_lines.append(json.dumps(entry, ensure_ascii=False))
+        atomic_write_bytes(changelog_path, ("\n".join(existing_lines) + "\n").encode("utf-8"))
+
+    applied_path = sp_dir / "applied" / f"{patch_id}.json"
+    applied_doc = {
+        "schema_version": 1,
+        "patch_id": patch_id,
+        "status": "APPLIED_VERIFIED",
+        "rules_version": new_rules_ver,
+        "summary": summary,
+        "applied_at": utc_now_iso(),
+        "pre_patch_manifest_sha256": pre_manifest_sha,
+        "post_patch_manifest_sha256": post_manifest_sha,
+        "review_mode": qa_meta.get("review_mode"),
+        "ceo_fallback_signoff_ref": qa_meta.get("ceo_fallback_signoff_ref"),
+        "qa_receipt_sha256": qa_receipt_sha,
+        "changes": [
+            {
+                "target_relpath": c["target_relpath"],
+                "base_sha256": c["base_sha256"],
+                "result_sha256": c["result_sha256"],
+            }
+            for c in changes
+        ],
+    }
+    atomic_write_json(applied_path, applied_doc)
+    return new_rules_ver
+
+
+# ---------------------------------------------------------------------------
+# Subcommand Handlers
+# ---------------------------------------------------------------------------
+
+def cmd_sha256(workspace: Path, args: Any) -> dict[str, Any]:
+    with helper_system_lease(workspace, "integrity:sha256"):
+        fpath = check_input_path(args.file, workspace)
+        actual = sha256_file(fpath)
+        size = fpath.stat().st_size
+        if args.expect is not None:
+            expected = args.expect.strip().lower()
+            if actual != expected:
+                raise NWUError(
+                    EXIT_IO,
+                    "SHA256_MISMATCH",
+                    f"SHA-256 mismatch for {fpath}: expected {expected}, got {actual}",
+                    {"file": str(fpath), "expected": expected, "actual": actual},
+                )
+        return {
+            "status": "PASS",
+            "file": str(fpath),
+            "sha256": actual,
+            "bytes": size,
+            "matched": True if args.expect is not None else None,
+        }
+
+
+def _verify_w2_delivery_impl(workspace: Path, args: Any, *, require_zip: bool) -> dict[str, Any]:
+    """Shared W2 delivery verification supporting PC-first unwrapped folder (--out-dir) and optional/legacy ZIP."""
+    lease_name = "integrity:verify-w2-zip" if require_zip else "integrity:verify-w2-delivery"
+    with helper_system_lease(workspace, lease_name):
+        novel_dir = get_novel_dir(workspace, args.novel)
+        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
+
+        decisions_path = check_input_path(args.w2_decisions, workspace, novel_id=args.novel)
+        deliveries_dir = batch_dir / "deliveries"
+        if deliveries_dir.exists() or deliveries_dir.is_symlink():
+            deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
+
+        zip_in_path: Path | None = None
+        out_dir_path: Path | None = None
+        out_zip_path: Path | None = None
+        extra_inputs: list[Path] = [decisions_path]
+        if require_zip:
+            zip_in_path = check_input_path(args.zip, workspace, novel_id=args.novel)
+            extra_inputs.append(zip_in_path)
+        else:
+            out_dir_path = check_output_path(
+                args.out_dir,
+                deliveries_dir,
+                workspace,
+                novel_id=args.novel,
+                input_paths=[decisions_path],
+                allow_dir_root=False,
+            )
+            if out_dir_path.exists() or out_dir_path.is_symlink():
+                assert_no_junction_escape(out_dir_path, deliveries_dir)
+                if not out_dir_path.is_dir():
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "OUT_DIR_NOT_A_DIRECTORY",
+                        f"Delivery path exists and is not a directory: {out_dir_path}",
+                    )
+                if any(out_dir_path.iterdir()):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "DELIVERY_DIR_NOT_EMPTY",
+                        f"Delivery output directory must be empty or non-existent: {out_dir_path}",
+                    )
+            if getattr(args, "out_zip", None):
+                out_zip_path = check_output_path(
+                    args.out_zip,
+                    deliveries_dir,
+                    workspace,
+                    novel_id=args.novel,
+                    input_paths=[decisions_path],
+                )
+                if out_zip_path.exists() or out_zip_path.is_symlink():
+                    assert_no_junction_escape(out_zip_path, deliveries_dir)
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "DELIVERY_ZIP_ALREADY_EXISTS",
+                        f"Optional W2 delivery ZIP already exists; refusing to overwrite: {out_zip_path}",
+                    )
+                if paths_equal(out_zip_path, out_dir_path) or is_within(out_zip_path, out_dir_path):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "PATH_CONTAINMENT_VIOLATION",
+                        f"Optional ZIP path {out_zip_path} cannot alias or reside inside delivery folder {out_dir_path}",
+                    )
+
+        receipt_path = check_output_path(
+            args.delivery_receipt,
+            deliveries_dir,
+            workspace,
+            novel_id=args.novel,
+            input_paths=extra_inputs,
+        )
+        if out_dir_path is not None and (paths_equal(receipt_path, out_dir_path) or is_within(receipt_path, out_dir_path)):
+            raise NWUError(
+                EXIT_CONFLICT,
+                "PATH_CONTAINMENT_VIOLATION",
+                f"Delivery receipt {receipt_path} cannot alias or reside inside delivery folder {out_dir_path}",
+            )
+        if out_zip_path is not None and paths_equal(receipt_path, out_zip_path):
+            raise NWUError(
+                EXIT_CONFLICT,
+                "PATH_CONTAINMENT_VIOLATION",
+                f"Delivery receipt {receipt_path} cannot alias optional ZIP {out_zip_path}",
+            )
+
+        with novel_commit_lock(novel_dir):
+            if not batch_dir.is_dir():
+                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+            bs = load_batch_state(workspace, batch_dir)
+            receipt = read_json_file(receipt_path, exit_on_bad_json=EXIT_USAGE)
+            decisions = read_json_file(decisions_path, exit_on_bad_json=EXIT_USAGE)
+            if not isinstance(receipt, dict):
+                raise NWUError(EXIT_USAGE, "INVALID_DELIVERY_RECEIPT", "Delivery receipt must be a JSON object")
+            if not isinstance(decisions, dict):
+                raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "W2 decisions file must be a JSON object")
+
+            master_path = novel_dir / "MASTER_GLOSSARY.json"
+            master_doc = read_json_file(master_path, exit_on_bad_json=EXIT_USAGE)
+            live_master_sha = sha256_file(master_path)
+
+            violations: list[str] = []
+            mg_errs = vs.validate_json_schema(master_doc, vs.load_schema(schemas_dir(workspace), "MASTER_GLOSSARY.schema.json"))
+            if mg_errs:
+                violations.append(f"W2_MASTER_GLOSSARY_INVALID:{mg_errs[0]}")
+
+            zip_sha: str | None = None
+            zip_member_bytes: dict[str, bytes] = {}
+            zip_member_shas: dict[str, str] = {}
+            if require_zip:
+                assert zip_in_path is not None
+                if not zip_in_path.is_file():
+                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"ZIP file not found: {zip_in_path}")
+                zip_sha = sha256_file(zip_in_path)
+                try:
+                    with zipfile.ZipFile(zip_in_path, "r") as zf:
+                        infos = zf.infolist()
+                        names = [info.filename for info in infos]
+                        struct_bad = False
+                        for info in infos:
+                            if info.is_dir() or "/" in info.filename or "\\" in info.filename:
+                                violations.append(f"W2_ZIP_SUBFOLDER_OR_DIR_FORBIDDEN:{info.filename}")
+                                struct_bad = True
+                        if len(names) != len(set(names)):
+                            violations.append("W2_ZIP_DUPLICATE_MEMBERS")
+                            struct_bad = True
+                        if set(names) != W2_EXPECTED_MEMBERS or len(names) != 3:
+                            violations.append(f"W2_ZIP_INVALID_MEMBERS:{sorted(names)}")
+                            struct_bad = True
+                        if not struct_bad:
+                            budget_state = {"total_bytes": 0}
+                            for info in infos:
+                                try:
+                                    data = safe_zip_read(
+                                        zf,
+                                        info,
+                                        budget_state=budget_state,
+                                        exit_code=EXIT_GATE_BLOCKED,
+                                        error_code="W2_ZIP_DECOMPRESSION_LIMIT_EXCEEDED",
+                                    )
+                                except zipfile.BadZipFile:
+                                    violations.append(f"W2_ZIP_CRC_FAILED:{info.filename}")
+                                    continue
+                                zip_member_bytes[info.filename] = data
+                                zip_member_shas[info.filename] = sha256_bytes(data)
+                except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError) as exc:
+                    raise NWUError(EXIT_GATE_BLOCKED, "W2_ZIP_CORRUPT", f"Invalid or unsupported ZIP archive {zip_in_path}: {exc}") from exc
+                except OSError as exc:
+                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"Cannot read ZIP archive {zip_in_path}: {exc}") from exc
+
+            # Read and hash canonical batch files on disk
+            disk_bytes: dict[str, bytes] = {}
+            disk_shas: dict[str, str] = {}
+            for member in sorted(W2_EXPECTED_MEMBERS):
+                mpath = batch_dir / member
+                mbytes = read_bytes_strict(mpath)
+                dsha = sha256_bytes(mbytes)
+                disk_bytes[member] = mbytes
+                disk_shas[member] = dsha
+                zsha = zip_member_shas.get(member)
+                if zsha is not None and zsha != dsha:
+                    violations.append(f"W2_MEMBER_DISK_SHA_MISMATCH:{member}:zip={zsha}:disk={dsha}")
+
+            # Verify delivery receipt identity, SHAs, lineage_proven, and live master_sha256
+            if receipt.get("novel_id") != bs["novel_id"]:
+                violations.append(f"W2_RECEIPT_NOVEL_MISMATCH:{receipt.get('novel_id')}!={bs['novel_id']}")
+            if receipt.get("edition_id") != bs["edition_id"]:
+                violations.append(f"W2_RECEIPT_EDITION_MISMATCH:{receipt.get('edition_id')}!={bs['edition_id']}")
+            if receipt.get("batch_id") != bs["batch_id"]:
+                violations.append(f"W2_RECEIPT_BATCH_MISMATCH:{receipt.get('batch_id')}!={bs['batch_id']}")
+            del_id = receipt.get("delivery_id")
+            if not isinstance(del_id, str) or not vs.is_safe_id(del_id):
+                violations.append(f"W2_RECEIPT_MISSING_OR_INVALID_DELIVERY_ID:{del_id!r}")
+
+            # Enforce W1->W2 continuity: SOURCE_CLEAN.txt MUST match the SHA already verified & pinned by W1 check-source!
+            w1_pinned_src_sha = bs.get("source_clean_sha")
+            if not w1_pinned_src_sha:
+                violations.append("W2_SOURCE_CLEAN_NOT_W1_VERIFIED:source_clean_sha_unpinned")
+            elif w1_pinned_src_sha != disk_shas["SOURCE_CLEAN.txt"]:
+                violations.append(
+                    f"W2_SOURCE_CLEAN_DRIFT_FROM_W1:w1={w1_pinned_src_sha}:disk={disk_shas['SOURCE_CLEAN.txt']}"
+                )
+
+            if receipt.get("source_clean_sha") != disk_shas["SOURCE_CLEAN.txt"]:
+                violations.append("W2_RECEIPT_SOURCE_CLEAN_SHA_MISMATCH")
+            if receipt.get("batch_glossary_sha") != disk_shas["BATCH_GLOSSARY.json"]:
+                violations.append("W2_RECEIPT_BATCH_GLOSSARY_SHA_MISMATCH")
+            if receipt.get("style_yaml_sha") != disk_shas["STYLE.yaml"]:
+                violations.append("W2_RECEIPT_STYLE_YAML_SHA_MISMATCH")
+            if receipt.get("lineage_proven") is not True:
+                violations.append("W2_RECEIPT_LINEAGE_NOT_PROVEN")
+            if receipt.get("master_sha256") != live_master_sha:
+                violations.append(
+                    f"W2_RECEIPT_MASTER_SHA_MISMATCH:receipt={receipt.get('master_sha256')}:live={live_master_sha}"
+                )
+
+            # Validate STYLE.yaml
+            style_bytes = zip_member_bytes.get("STYLE.yaml") if zip_member_bytes else disk_bytes["STYLE.yaml"]
+            if style_bytes is None:
+                style_bytes = disk_bytes["STYLE.yaml"]
+            try:
+                style_text = style_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in STYLE.yaml: {exc}") from exc
+            if "\ufffd" in style_text:
+                raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", "Replacement char U+FFFD in STYLE.yaml")
+            for se in vs.validate_style_yaml(style_text):
+                violations.append(f"W2_STYLE_INVALID:{se}")
+
+            # Validate BATCH_GLOSSARY.json (malformed JSON -> exit 2)
+            bg_bytes = zip_member_bytes.get("BATCH_GLOSSARY.json") if zip_member_bytes else disk_bytes["BATCH_GLOSSARY.json"]
+            if bg_bytes is None:
+                bg_bytes = disk_bytes["BATCH_GLOSSARY.json"]
+            try:
+                bg_text = bg_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in BATCH_GLOSSARY.json: {exc}") from exc
+            if "\ufffd" in bg_text:
+                raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", "Replacement char U+FFFD in BATCH_GLOSSARY.json")
+            try:
+                bg_doc = strict_json_loads(bg_text)
+            except (json.JSONDecodeError, ValueError) as exc:
+                raise NWUError(EXIT_USAGE, "BATCH_GLOSSARY_JSON_ERROR", f"Malformed BATCH_GLOSSARY.json: {exc}") from exc
+
+            bg_schema = vs.load_schema(schemas_dir(workspace), "BATCH_GLOSSARY.schema.json")
+            for bge in vs.validate_json_schema(bg_doc, bg_schema):
+                violations.append(f"W2_BATCH_GLOSSARY_SCHEMA:{bge}")
+            for bgi in vs.validate_batch_glossary_invariants(bg_doc):
+                violations.append(f"W2_BATCH_GLOSSARY_INVARIANT:{bgi}")
+
+            # Validate ceo_lock terms & MASTER_GLOSSARY consistency + Zero-Hit Policy against live SOURCE_CLEAN.txt
+            locked_targets: dict[str, str] = {}
+            master_targets: dict[str, str] = {}
+            for mterm in master_doc.get("terms", []) if isinstance(master_doc, dict) else []:
+                if not isinstance(mterm, dict):
+                    continue
+                mtarget = mterm.get("target")
+                if not isinstance(mtarget, str):
+                    continue
+                is_active = mterm.get("decision_status") not in {"deprecated", "branch_c_watchlist"}
+                is_locked = mterm.get("target_lock") == "ceo_lock"
+                for var in (mterm.get("source"), *(mterm.get("source_variants") or [])):
+                    if isinstance(var, str) and var:
+                        if is_locked:
+                            locked_targets[var] = mtarget
+                        if is_active:
+                            master_targets[var] = mtarget
+
+            src_clean_text = disk_bytes["SOURCE_CLEAN.txt"].decode("utf-8", errors="strict")
+            bg_variants: set[str] = set()
+            if isinstance(bg_doc, dict) and isinstance(bg_doc.get("terms"), list):
+                for idx, bterm in enumerate(bg_doc["terms"]):
+                    if not isinstance(bterm, dict):
+                        continue
+                    bsrc = bterm.get("source")
+                    btgt = bterm.get("target")
+                    if not isinstance(bsrc, str):
+                        continue
+                    parts = [p for p in bsrc.split("|") if p]
+                    if parts and not any(p in src_clean_text for p in parts):
+                        violations.append(f"W2_ZERO_HIT_TERM_IN_BATCH_GLOSSARY:terms[{idx}]:{bsrc}")
+                    for part in parts:
+                        bg_variants.add(part)
+                        if part in locked_targets and btgt != locked_targets[part]:
+                            violations.append(
+                                f"W2_CEO_LOCK_VIOLATION:terms[{idx}]:{part}:expected={locked_targets[part]}:got={btgt}"
+                            )
+                        elif part in master_targets and btgt != master_targets[part]:
+                            violations.append(
+                                f"W2_MASTER_TARGET_DRIFT:terms[{idx}]:{part}:expected={master_targets[part]}:got={btgt}"
+                            )
+
+            # Verify every active ceo_lock and branch_b_watchlist term appearing in SOURCE_CLEAN.txt has every source-present variant in BATCH_GLOSSARY.json
+            for mterm in master_doc.get("terms", []) if isinstance(master_doc, dict) else []:
+                if not isinstance(mterm, dict):
+                    continue
+                dec_st = mterm.get("decision_status")
+                if dec_st in {"deprecated", "branch_c_watchlist"}:
+                    continue
+                is_ceo_lock = mterm.get("target_lock") == "ceo_lock"
+                is_branch_b = dec_st == "branch_b_watchlist"
+                if not (is_ceo_lock or is_branch_b):
+                    continue
+                mvars = [v for v in (mterm.get("source"), *(mterm.get("source_variants") or [])) if isinstance(v, str) and v]
+                missing_vars = [v for v in mvars if v in src_clean_text and v not in bg_variants]
+                if missing_vars:
+                    if is_ceo_lock:
+                        violations.append(
+                            f"W2_CEO_LOCK_TERM_OMITTED:{mterm.get('source')}:missing={','.join(missing_vars)}"
+                        )
+                    else:
+                        violations.append(
+                            f"W2_BRANCH_B_TERM_OMITTED:{mterm.get('source')}:missing={','.join(missing_vars)}"
+                        )
+
+            # Validate W4 watchlist 4-field schema & set completeness against --w2-decisions
+            receipt_has_watchlist = "w4_watchlist" in receipt and receipt["w4_watchlist"] is not None
+            if receipt_has_watchlist:
+                violations.extend(_validate_watchlist_entries(receipt["w4_watchlist"], "delivery_receipt.w4_watchlist"))
+                effective_watchlist: list[dict[str, Any]] = (
+                    [x for x in receipt["w4_watchlist"] if isinstance(x, dict)]
+                    if isinstance(receipt["w4_watchlist"], list)
+                    else []
+                )
+            else:
+                effective_watchlist = [x for x in bs.get("w4_watchlist", []) if isinstance(x, dict)]
+
+            wl_pairs: set[tuple[str, str]] = {
+                (str(item.get("term_cn", "")), str(item.get("branch", "")))
+                for item in effective_watchlist
+                if set(item.keys()) == WATCHLIST_REQUIRED_KEYS
+            }
+
+            approved_bc, branch_c_shorts = _extract_w2_decisions(decisions)
+            for term_cn, branch in approved_bc:
+                if (term_cn, branch) not in wl_pairs:
+                    violations.append(f"W2_WATCHLIST_MISSING_APPROVED_TERM:{branch}:{term_cn}")
+
+            for sf in branch_c_shorts:
+                if sf in bg_variants:
+                    violations.append(f"W2_BRANCH_C_SHORT_FORM_IN_BATCH_GLOSSARY:{sf}")
+
+            if violations:
+                err_code = "W2_ZIP_GATE_BLOCKED" if require_zip else "W2_DELIVERY_GATE_BLOCKED"
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    err_code,
+                    f"Gate W2 verification failed with {len(violations)} violation(s)",
+                    {"violations": violations},
+                )
+
+            # Prevent mutating pinned W2 artifacts after RAW0 was already bound
+            if bs.get("raw0_sha") is not None:
+                mismatches: list[str] = []
+                if bs.get("style_yaml_sha_at_raw0") != disk_shas["STYLE.yaml"]:
+                    mismatches.append("STYLE.yaml")
+                if bs.get("source_clean_sha") != disk_shas["SOURCE_CLEAN.txt"]:
+                    mismatches.append("SOURCE_CLEAN.txt")
+                if bs.get("batch_glossary_sha") != disk_shas["BATCH_GLOSSARY.json"]:
+                    mismatches.append("BATCH_GLOSSARY.json")
+                if bs.get("master_sha256") != live_master_sha:
+                    mismatches.append("MASTER_GLOSSARY.json")
+                if mismatches:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W2_ARTIFACTS_MUTATED_AFTER_RAW0",
+                        f"Cannot re-pin mutated W2 artifact(s) after RAW0.txt is already bound: {mismatches}",
+                    )
+
+            # Stage & verify unwrapped 3 files inside deliveries/ before atomic dir publish (for verify-w2-delivery)
+            delivered_files: dict[str, dict[str, Any]] = {}
+            if out_dir_path is not None:
+                deliveries_dir.mkdir(parents=True, exist_ok=True)
+                out_dir_path.parent.mkdir(parents=True, exist_ok=True)
+                assert_no_junction_escape(out_dir_path.parent, deliveries_dir)
+                if out_dir_path.exists() or out_dir_path.is_symlink():
+                    assert_no_junction_escape(out_dir_path, deliveries_dir)
+                    if not out_dir_path.is_dir():
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "OUT_DIR_NOT_A_DIRECTORY",
+                            f"Delivery path exists and is not a directory: {out_dir_path}",
+                        )
+                    if any(out_dir_path.iterdir()):
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "DELIVERY_DIR_NOT_EMPTY",
+                            f"Delivery output directory must be empty or non-existent: {out_dir_path}",
+                        )
+                zip_bytes_opt: bytes | None = None
+                if out_zip_path is not None:
+                    zip_buf = io.BytesIO()
+                    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+                        for member in sorted(W2_EXPECTED_MEMBERS):
+                            zf.writestr(member, disk_bytes[member])
+                    zip_bytes_opt = zip_buf.getvalue()
+
+                stage_dir = deliveries_dir / f".stage_{out_dir_path.name}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+                staged_zip: Path | None = None
+                if out_zip_path is not None:
+                    out_zip_path.parent.mkdir(parents=True, exist_ok=True)
+                    assert_no_junction_escape(out_zip_path.parent, deliveries_dir)
+                    staged_zip = out_zip_path.parent / f".{out_zip_path.name}.stage.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+                stage_dir.mkdir(parents=True, exist_ok=False)
+                try:
+                    for member in sorted(W2_EXPECTED_MEMBERS):
+                        staged_target = check_output_path(
+                            stage_dir / member,
+                            stage_dir,
+                            workspace,
+                            novel_id=args.novel,
+                            input_paths=[batch_dir / member, receipt_path, decisions_path],
+                        )
+                        written_sha = atomic_write_bytes(staged_target, disk_bytes[member], verify_readback=True)
+                        if written_sha != disk_shas[member]:
+                            raise NWUError(
+                                EXIT_IO,
+                                "READBACK_SHA_MISMATCH",
+                                f"Readback SHA mismatch for {staged_target}: expected {disk_shas[member]}, got {written_sha}",
+                            )
+                    if staged_zip is not None and zip_bytes_opt is not None:
+                        zip_sha = atomic_write_bytes(staged_zip, zip_bytes_opt, verify_readback=True)
+                        with zipfile.ZipFile(staged_zip, mode="r") as zf:
+                            z_infos = zf.infolist()
+                            if {zi.filename for zi in z_infos} != W2_EXPECTED_MEMBERS or len(z_infos) != 3:
+                                raise NWUError(EXIT_IO, "W2_ZIP_MEMBER_MISMATCH", "Staged optional W2 ZIP members mismatch")
+                            z_budget = {"total_bytes": 0}
+                            for zi in z_infos:
+                                try:
+                                    z_data = safe_zip_read(zf, zi, budget_state=z_budget, exit_code=EXIT_IO)
+                                except zipfile.BadZipFile as exc:
+                                    raise NWUError(EXIT_IO, "W2_ZIP_CRC_FAILED", f"Optional W2 ZIP CRC failed: {zi.filename}") from exc
+                                if sha256_bytes(z_data) != disk_shas[zi.filename]:
+                                    raise NWUError(EXIT_IO, "W2_ZIP_SHA_MISMATCH", f"Optional W2 ZIP member SHA mismatch: {zi.filename}")
+                    replaced_out_dir = False
+                    replaced_out_zip = False
+                    if out_dir_path.exists():
+                        out_dir_path.rmdir()
+                    atomic_replace(stage_dir, out_dir_path)
+                    replaced_out_dir = True
+                    _fsync_dir(out_dir_path.parent)
+                    assert_no_junction_escape(out_dir_path, deliveries_dir)
+                    if staged_zip is not None and out_zip_path is not None:
+                        try:
+                            os.link(staged_zip, out_zip_path)
+                        except FileExistsError as exc:
+                            raise NWUError(
+                                EXIT_CONFLICT,
+                                "DELIVERY_ZIP_ALREADY_EXISTS",
+                                f"Optional W2 delivery ZIP already exists; refusing to overwrite: {out_zip_path}",
+                            ) from exc
+                        replaced_out_zip = True
+                        with contextlib.suppress(FileNotFoundError):
+                            staged_zip.unlink()
+                        _fsync_dir(out_zip_path.parent)
+                        if sha256_file(out_zip_path) != zip_sha:
+                            raise NWUError(EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {out_zip_path}")
+                    for member in sorted(W2_EXPECTED_MEMBERS):
+                        final_target = out_dir_path / member
+                        final_sha = sha256_file(final_target)
+                        if final_sha != disk_shas[member]:
+                            raise NWUError(
+                                EXIT_IO,
+                                "READBACK_SHA_MISMATCH",
+                                f"Readback SHA mismatch for {final_target}: expected {disk_shas[member]}, got {final_sha}",
+                            )
+                        delivered_files[member] = {
+                            "path": str(final_target),
+                            "sha256": final_sha,
+                            "bytes": len(disk_bytes[member]),
+                        }
+                except Exception:
+                    if replaced_out_zip and out_zip_path is not None:
+                        with contextlib.suppress(OSError):
+                            out_zip_path.unlink()
+                        with contextlib.suppress(Exception):
+                            _fsync_dir(out_zip_path.parent)
+                    if replaced_out_dir and out_dir_path.exists():
+                        shutil.rmtree(out_dir_path, ignore_errors=True)
+                        with contextlib.suppress(Exception):
+                            _fsync_dir(out_dir_path.parent)
+                    shutil.rmtree(stage_dir, ignore_errors=True)
+                    if staged_zip is not None:
+                        with contextlib.suppress(OSError):
+                            staged_zip.unlink()
+                    raise
+
+            # Update receipt + BATCH_STATE transactionally via write-ahead intent
+            updated_receipt = dict(receipt)
+            updated_receipt["verified_pass"] = True
+            updated_receipt["verified_at"] = utc_now_iso()
+            if zip_sha is not None:
+                updated_receipt["zip_sha256"] = zip_sha
+            else:
+                updated_receipt.pop("zip_sha256", None)
+            if out_dir_path is not None:
+                updated_receipt["delivery_dir"] = str(out_dir_path)
+                updated_receipt["delivered_files"] = delivered_files
+
+            updated_bs = dict(bs)
+            updated_bs["source_clean_sha"] = disk_shas["SOURCE_CLEAN.txt"]
+            updated_bs["batch_glossary_sha"] = disk_shas["BATCH_GLOSSARY.json"]
+            updated_bs["master_sha256"] = live_master_sha
+            updated_bs["lineage_proven"] = True
+            updated_bs["style_yaml_sha"] = disk_shas["STYLE.yaml"]
+            if receipt_has_watchlist and isinstance(receipt["w4_watchlist"], list):
+                updated_bs["w4_watchlist"] = receipt["w4_watchlist"]
+            flags = dict(updated_bs["lifecycle_flags"])
+            flags["file_ready"] = True
+            flags["batch_effective"] = True
+            # NEVER auto-set gui_imported=True
+            updated_bs["lifecycle_flags"] = flags
+            if updated_bs.get("stage") in {"W1", "W2"}:
+                updated_bs["stage"] = "W2"
+                updated_bs["current_gate"] = "W2_ZIP_VERIFIED" if require_zip else "W2_DELIVERY_VERIFIED"
+            updated_bs["updated_at"] = utc_now_iso()
+
+            bs_schema = vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json")
+            bs_errs = vs.validate_json_schema(updated_bs, bs_schema)
+            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs, live_master_sha=live_master_sha))
+            if bs_errs:
+                raise NWUError(
+                    EXIT_USAGE,
+                    "INVALID_BATCH_STATE",
+                    f"Updated BATCH_STATE.json invalid: {bs_errs[0]}",
+                    {"errors": bs_errs},
+                )
+
+            tx = execute_write_ahead_transaction(
+                novel_dir,
+                batch_dir / "history",
+                operation="verify_w2_zip" if require_zip else "verify_w2_delivery",
+                batch_id=updated_bs["batch_id"],
+                targets=[
+                    (receipt_path, dump_json_bytes(updated_receipt)),
+                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
+                ],
+            )
+
+            result: dict[str, Any] = {
+                "status": "PASS",
+                "gate": "W2_ZIP" if require_zip else "W2_DELIVERY",
+                "novel_id": updated_bs["novel_id"],
+                "batch_id": updated_bs["batch_id"],
+                "edition_id": updated_bs["edition_id"],
+                "member_shas": disk_shas,
+                "master_sha256": live_master_sha,
+                "lineage_proven": True,
+                "verified_pass": True,
+                "lifecycle_flags": updated_bs["lifecycle_flags"],
+                "transaction": tx,
+            }
+            if zip_sha is not None:
+                result["zip_sha256"] = zip_sha
+            if out_dir_path is not None:
+                result["delivery_dir"] = str(out_dir_path)
+                result["delivered_files"] = delivered_files
+            return result
+
+
+def cmd_verify_w2_zip(workspace: Path, args: Any) -> dict[str, Any]:
+    return _verify_w2_delivery_impl(workspace, args, require_zip=True)
+
+
+def cmd_verify_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
+    return _verify_w2_delivery_impl(workspace, args, require_zip=False)
+
+
+def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
+    with helper_system_lease(workspace, "integrity:intake-raw0"):
+        validate_identifier(args.delivery_id, "--delivery-id")
+        novel_dir = get_novel_dir(workspace, args.novel)
+        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
+        raw0_src = check_input_path(args.raw0, workspace, novel_id=args.novel)
+
+        with novel_commit_lock(novel_dir):
+            if not batch_dir.is_dir():
+                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+            profile = load_novel_profile(workspace, novel_dir)
+            ab_doc = load_active_batches(workspace, novel_dir)
+            bs = load_batch_state(workspace, batch_dir)
+            if (
+                bs.get("stage") == "CLOSED"
+                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
+                or not any(isinstance(s, dict) and s.get("batch_id") == args.batch for s in ab_doc.get("active_batches", []))
+            ):
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "BATCH_NOT_ACTIVE",
+                    f"Batch {args.batch} is closed, abandoned, or not active in ACTIVE_BATCHES.json",
+                )
+
+            # Resolve --delivery-id against verified PASS W2 delivery receipt in batches/<id>/deliveries/
+            deliveries_dir = batch_dir / "deliveries"
+            if deliveries_dir.exists() or deliveries_dir.is_symlink():
+                deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
+            matched_receipt: dict[str, Any] | None = None
+            matched_receipt_path: Path | None = None
+            found_unverified = False
+            if deliveries_dir.is_dir():
+                for cand in sorted(deliveries_dir.glob("*.json")):
+                    cand_real = assert_no_junction_escape(cand, deliveries_dir)
+                    try:
+                        doc = strict_json_loads(cand_real.read_bytes().decode("utf-8"))
+                    except Exception:
+                        continue
+                    if not isinstance(doc, dict):
+                        continue
+                    if (
+                        doc.get("delivery_id") == args.delivery_id
+                        and doc.get("novel_id") == bs["novel_id"]
+                        and doc.get("edition_id") == bs["edition_id"]
+                        and doc.get("batch_id") == bs["batch_id"]
+                    ):
+                        if doc.get("verified_pass") is True:
+                            matched_receipt = doc
+                            matched_receipt_path = cand_real
+                            break
+                        found_unverified = True
+
+            if matched_receipt is None:
+                if found_unverified:
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W4_DELIVERY_NOT_VERIFIED",
+                        f"Delivery receipt for delivery_id={args.delivery_id!r} has not passed W2 verification (verify-w2-delivery / verify-w2-zip)",
+                    )
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W4_DELIVERY_RECEIPT_MISSING",
+                    f"No verified W2 delivery receipt found in {deliveries_dir} matching "
+                    f"({args.delivery_id}, {bs['novel_id']}, {bs['edition_id']}, {bs['batch_id']})",
+                )
+
+            # Check sibling verified deliveries in batch_dir/deliveries to catch mismatched delivery_id in RAW0 filename
+            sibling_ids: list[str] = []
+            if deliveries_dir.is_dir():
+                for cand in sorted(deliveries_dir.glob("*.json")):
+                    cand_real = assert_no_junction_escape(cand, deliveries_dir)
+                    try:
+                        sdoc = strict_json_loads(cand_real.read_bytes().decode("utf-8"))
+                    except Exception:
+                        continue
+                    if (
+                        isinstance(sdoc, dict)
+                        and sdoc.get("verified_pass") is True
+                        and isinstance(sdoc.get("delivery_id"), str)
+                        and sdoc["delivery_id"] != args.delivery_id
+                    ):
+                        sibling_ids.append(sdoc["delivery_id"])
+            raw0_name_cf = raw0_src.name.casefold()
+            for sib_id in sibling_ids:
+                if re.search(rf"(?<![A-Za-z0-9]){re.escape(sib_id.casefold())}(?![A-Za-z0-9])", raw0_name_cf):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "RAW0_DELIVERY_ID_FILENAME_CONFLICT",
+                        f"RAW0 filename {raw0_src.name!r} references sibling verified delivery {sib_id!r}, not --delivery-id {args.delivery_id!r}",
+                        {"raw0_name": raw0_src.name, "sibling_delivery_id": sib_id, "requested_delivery_id": args.delivery_id},
+                    )
+
+            # Verify receipt carries required pinned SHAs and proven lineage
+            for req_sha_key in ("source_clean_sha", "batch_glossary_sha", "style_yaml_sha", "master_sha256"):
+                val = matched_receipt.get(req_sha_key)
+                if not isinstance(val, str) or not HEX64_RE.match(val):
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W4_DELIVERY_RECEIPT_INCOMPLETE",
+                        f"Verified delivery receipt missing valid {req_sha_key}",
+                    )
+            if matched_receipt.get("lineage_proven") is not True:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W4_DELIVERY_LINEAGE_NOT_PROVEN",
+                    "Delivery receipt must have lineage_proven=true",
+                )
+
+            # Read --raw0 ONCE strictly as UTF-8 with zero U+FFFD (exit 6 on IO/decode error)
+            raw0_bytes = read_bytes_strict(raw0_src)
+            try:
+                raw0_text = raw0_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in {raw0_src}: {exc}") from exc
+            if "\ufffd" in raw0_text:
+                raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", f"Replacement character U+FFFD found in {raw0_src}")
+            raw0_sha = sha256_bytes(raw0_bytes)
+
+            # Vietnamese content detection (whole file AND per-chapter body so Vietnamese heading never masks Chinese body!)
+            lang = _detect_chinese_content(raw0_text)
+            if lang["is_chinese"]:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "CHINESE_RAW0_DETECTED",
+                    f"RAW0 input {raw0_src.name!r} detected as Chinese source text (content overrides filename)",
+                    lang,
+                )
+
+            # Chapter parity check against active_chapters (excluding W1 BODY_MISSING chapters)
+            slices = parse_chapters_from_bytes(raw0_bytes, profile, mode="reader")
+            parsed_nums = [s.chapter_num for s in slices]
+            if len(parsed_nums) != len(set(parsed_nums)):
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "RAW0_DUPLICATE_CHAPTERS",
+                    f"Duplicate chapter headings detected in RAW0: {parsed_nums}",
+                    {"parsed_chapters": parsed_nums},
+                )
+            expected_active = sorted(bs["active_chapters"])
+            if parsed_nums != expected_active:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "RAW0_CHAPTER_PARITY_MISMATCH",
+                    f"RAW0 chapters {parsed_nums} do not match expected ascending active_chapters {expected_active}",
+                    {"expected_active_chapters": expected_active, "parsed_chapters": parsed_nums},
+                )
+
+            # Per-chapter body language check (skip confirmed TITLE_ONLY chapters in CHAPTER_MAP.csv)
+            from workflow.helpers._common import read_chapter_map
+            title_only_chs = {
+                int(r["canonical_chapter"])
+                for r in read_chapter_map(novel_dir)
+                if r["edition_id"].casefold() == bs["edition_id"].casefold() and r["status"] == "TITLE_ONLY"
+            }
+            for sl in slices:
+                if sl.chapter_num in title_only_chs:
+                    continue
+                if not sl.body_text.strip():
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "RAW0_EMPTY_CHAPTER_BODY",
+                        f"Chapter {sl.chapter_num} in {raw0_src.name!r} has an empty body (not marked TITLE_ONLY)",
+                        {"chapter_id": sl.chapter_num},
+                    )
+                body_lang = _detect_chinese_content(sl.body_text)
+                if body_lang["is_chinese"]:
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "CHINESE_RAW0_DETECTED",
+                        f"Chapter {sl.chapter_num} body in {raw0_src.name!r} is Chinese text (Vietnamese heading cannot mask CN body)",
+                        {"chapter_id": sl.chapter_num, **body_lang},
+                    )
+                if body_lang["latin_count"] >= 12 and body_lang["vi_diacritic_count"] == 0:
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "NON_VIETNAMESE_RAW0_DETECTED",
+                        f"Chapter {sl.chapter_num} body in {raw0_src.name!r} contains Latin prose with zero Vietnamese diacritics",
+                        {"chapter_id": sl.chapter_num, **body_lang},
+                    )
+
+            # Verify SOURCE_CLEAN.txt, BATCH_GLOSSARY.json, and STYLE.yaml on disk still match verified delivery receipt (exit 5 on drift)
+            for fname, rcpt_key, err_code in (
+                ("SOURCE_CLEAN.txt", "source_clean_sha", "SOURCE_CLEAN_MUTATED"),
+                ("BATCH_GLOSSARY.json", "batch_glossary_sha", "BATCH_GLOSSARY_MUTATED"),
+                ("STYLE.yaml", "style_yaml_sha", "STYLE_YAML_MUTATED"),
+            ):
+                fpath = batch_dir / fname
+                if not fpath.is_file():
+                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"{fname} missing in batch: {fpath}")
+                live_fsha = sha256_file(fpath)
+                if live_fsha != matched_receipt[rcpt_key]:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        err_code,
+                        f"{fname} on disk ({live_fsha}) does not match verified delivery receipt ({matched_receipt[rcpt_key]})",
+                    )
+
+            # Idempotent retry check
+            raw0_dest = batch_dir / "RAW0.txt"
+            reader_dest = batch_dir / "Reader_CURRENT.txt"
+            if bs.get("raw0_sha") is not None or raw0_dest.is_file():
+                disk_raw0_sha = sha256_file(raw0_dest) if raw0_dest.is_file() else None
+                if (
+                    bs.get("raw0_sha") == raw0_sha
+                    and bs.get("delivery_id") == args.delivery_id
+                    and disk_raw0_sha == raw0_sha
+                ):
+                    return {
+                        "status": "NOOP",
+                        "gate": "W4_INTAKE",
+                        "message": "RAW0 already bound with identical SHA-256 and delivery_id",
+                        "novel_id": bs["novel_id"],
+                        "batch_id": bs["batch_id"],
+                        "delivery_id": args.delivery_id,
+                        "raw0_sha": raw0_sha,
+                    }
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "RAW0_ALREADY_BOUND_CONFLICT",
+                    "RAW0.txt is already bound with a different SHA-256 or delivery_id",
+                    {
+                        "existing_raw0_sha": bs.get("raw0_sha"),
+                        "existing_delivery_id": bs.get("delivery_id"),
+                        "incoming_raw0_sha": raw0_sha,
+                        "incoming_delivery_id": args.delivery_id,
+                    },
+                )
+
+            # Update BATCH_STATE.json and write RAW0.txt + Reader_CURRENT.txt transactionally
+            updated_bs = dict(bs)
+            updated_bs["raw0_sha"] = raw0_sha
+            updated_bs["reader_current_sha"] = raw0_sha
+            updated_bs["delivery_id"] = args.delivery_id
+            updated_bs["style_yaml_sha"] = matched_receipt["style_yaml_sha"]
+            updated_bs["style_yaml_sha_at_raw0"] = matched_receipt["style_yaml_sha"]
+            updated_bs["source_clean_sha"] = matched_receipt["source_clean_sha"]
+            updated_bs["batch_glossary_sha"] = matched_receipt["batch_glossary_sha"]
+            updated_bs["master_sha256"] = matched_receipt["master_sha256"]
+            updated_bs["lineage_proven"] = True
+            updated_bs["stage"] = "W4"
+            updated_bs["current_gate"] = "W4_INTAKE_DONE"
+            chapters_map = {k: dict(v) for k, v in updated_bs["chapters"].items()}
+            for ch in expected_active:
+                ch_key = str(ch)
+                if ch_key in chapters_map:
+                    chapters_map[ch_key]["input_sha256"] = raw0_sha
+            updated_bs["chapters"] = chapters_map
+            updated_bs["updated_at"] = utc_now_iso()
+
+            bs_schema = vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json")
+            bs_errs = vs.validate_json_schema(updated_bs, bs_schema)
+            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
+            if bs_errs:
+                raise NWUError(
+                    EXIT_USAGE,
+                    "INVALID_BATCH_STATE",
+                    f"Updated BATCH_STATE.json invalid: {bs_errs[0]}",
+                    {"errors": bs_errs},
+                )
+
+            tx = execute_write_ahead_transaction(
+                novel_dir,
+                batch_dir / "history",
+                operation="intake_raw0",
+                batch_id=updated_bs["batch_id"],
+                targets=[
+                    (raw0_dest, raw0_bytes),
+                    (reader_dest, raw0_bytes),
+                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
+                ],
+            )
+
+            return {
+                "status": "PASS",
+                "gate": "W4_INTAKE",
+                "novel_id": updated_bs["novel_id"],
+                "batch_id": updated_bs["batch_id"],
+                "edition_id": updated_bs["edition_id"],
+                "delivery_id": args.delivery_id,
+                "delivery_receipt": str(matched_receipt_path),
+                "raw0_sha": raw0_sha,
+                "reader_current_sha": raw0_sha,
+                "style_yaml_sha_at_raw0": matched_receipt["style_yaml_sha"],
+                "chapters_parsed": parsed_nums,
+                "language_metrics": lang,
+                "transaction": tx,
+            }
+
+
+def cmd_bridge_guard(workspace: Path, args: Any) -> dict[str, Any]:
+    with helper_system_lease(workspace, "integrity:bridge-guard"):
+        novel_dir = get_novel_dir(workspace, args.novel)
+        profile = load_novel_profile(workspace, novel_dir)
+        edition_id = args.edition if args.edition else profile["primary_edition_id"]
+        validate_identifier(edition_id, "--edition", max_edition=True)
+        chapter_range = parse_chapter_range(args.range) if args.range else None
+        res = verify_bridge_guard(
+            workspace,
+            args.novel,
+            profile,
+            edition_id,
+            chapter_range=chapter_range,
+            bridge_receipt_path=args.bridge_receipt,
+        )
+        res["novel_id"] = args.novel
+        res["gate"] = "BRIDGE_GUARD"
+        return res
+
+
+def cmd_check_a51(workspace: Path, args: Any) -> dict[str, Any]:
+    with helper_system_lease(workspace, "integrity:check-a51"):
+        novel_dir = get_novel_dir(workspace, args.novel)
+        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
+        with novel_commit_lock(novel_dir):
+            if not batch_dir.is_dir():
+                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+            return check_a51_gate(workspace, novel_dir, batch_dir)
+
+
+def cmd_system_stage(workspace: Path, args: Any) -> dict[str, Any]:
+    with helper_system_lease(workspace, "integrity:system-stage"):
+        proposal_path = check_input_path(args.proposal, workspace)
+        proposal = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
+        if not isinstance(proposal, dict):
+            raise NWUError(EXIT_USAGE, "INVALID_PROPOSAL", "Proposal must be a JSON object")
+
+        patch_id = proposal.get("patch_id")
+        if not isinstance(patch_id, str):
+            raise NWUError(EXIT_USAGE, "MISSING_PATCH_ID", "Proposal missing string patch_id")
+        validate_identifier(patch_id, "patch_id")
+
+        summary = proposal.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            raise NWUError(EXIT_USAGE, "MISSING_SUMMARY", "Proposal missing non-empty summary")
+
+        raw_changes = proposal.get("changes")
+        if not isinstance(raw_changes, list) or not raw_changes:
+            raise NWUError(EXIT_USAGE, "MISSING_CHANGES", "Proposal must contain a non-empty changes[] array")
+
+        ws_real = resolve_real(workspace)
+        pending_root = ws_real / "shared" / "system_patches" / "pending"
+        applied_file = ws_real / "shared" / "system_patches" / "applied" / f"{patch_id}.json"
+        if applied_file.is_file():
+            raise NWUError(
+                EXIT_CONFLICT,
+                "PATCH_ID_ALREADY_APPLIED",
+                f"Patch ID {patch_id!r} was already applied; choose a new unique patch_id",
+            )
+        patch_dir = check_output_path(pending_root / patch_id, pending_root, ws_real)
+
+        seen_targets_cf: set[str] = set()
+        normalized_changes: list[dict[str, Any]] = []
+        staged_payloads: list[tuple[Path, bytes]] = []
+
+        for idx, ch in enumerate(raw_changes):
+            if not isinstance(ch, dict):
+                raise NWUError(EXIT_USAGE, "INVALID_CHANGE_ITEM", f"changes[{idx}] must be an object")
+
+            target_rel = ch.get("target_relpath")
+            if not isinstance(target_rel, str) or not _is_tracked_core_target(target_rel):
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "CORE_ALLOWLIST_VIOLATION",
+                    f"changes[{idx}].target_relpath escapes Core allowlist: {target_rel!r}",
+                )
+            norm_target = target_rel.replace("\\", "/")
+            if norm_target.casefold() in seen_targets_cf:
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "DUPLICATE_TARGET_RELPATH",
+                    f"Duplicate target_relpath in changes[]: {norm_target}",
+                )
+            seen_targets_cf.add(norm_target.casefold())
+
+            live_target = _assert_resolved_core_target(ws_real, norm_target)
+
+            base_sha = ch.get("base_sha256")
+            if base_sha is None:
+                if live_target.exists():
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "TARGET_ALREADY_EXISTS",
+                        f"changes[{idx}] declares base_sha256=null but {norm_target} already exists",
+                    )
+            else:
+                if not isinstance(base_sha, str) or not HEX64_RE.match(base_sha):
+                    raise NWUError(EXIT_USAGE, "INVALID_BASE_SHA", f"changes[{idx}] has invalid base_sha256")
+                if not live_target.is_file():
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "BASE_TARGET_MISSING",
+                        f"Live target missing for changes[{idx}]: {norm_target}",
+                    )
+                actual_base = sha256_file(live_target)
+                if actual_base != base_sha:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "BASE_SHA_MISMATCH",
+                        f"Base SHA mismatch for {norm_target}: expected {base_sha}, live {actual_base}",
+                    )
+
+            result_sha = ch.get("result_sha256")
+            if not isinstance(result_sha, str) or not HEX64_RE.match(result_sha):
+                raise NWUError(EXIT_USAGE, "INVALID_RESULT_SHA", f"changes[{idx}] has invalid result_sha256")
+
+            cand_rel = ch.get("candidate_relpath")
+            if not isinstance(cand_rel, str) or not vs.is_safe_relative_path(cand_rel):
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "PATH_CONTAINMENT_VIOLATION",
+                    f"Unsafe candidate_relpath in changes[{idx}]: {cand_rel!r}",
+                )
+            cand_path = resolve_real(ws_real / cand_rel)
+            if not cand_path.is_file():
+                alt_path = resolve_real(proposal_path.parent / cand_rel)
+                if is_within(alt_path, ws_real) and alt_path.is_file():
+                    cand_path = alt_path
+            if not is_within(cand_path, ws_real):
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "PATH_CONTAINMENT_VIOLATION",
+                    f"candidate_relpath resolves outside workspace: {cand_rel}",
+                )
+
+            cand_bytes = read_bytes_strict(cand_path)
+            actual_res_sha = sha256_bytes(cand_bytes)
+            if actual_res_sha != result_sha:
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "CANDIDATE_SHA_MISMATCH",
+                    f"Candidate SHA mismatch for {norm_target}: expected {result_sha}, got {actual_res_sha}",
+                )
+
+            _check_candidate_purity(ws_real, norm_target, cand_bytes)
+
+            staged_cand_rel = f"candidates/{norm_target}"
+            staged_cand_path = check_output_path(patch_dir / staged_cand_rel, pending_root, ws_real)
+            staged_payloads.append((staged_cand_path, cand_bytes))
+            normalized_changes.append(
+                {
+                    "target_relpath": norm_target,
+                    "base_sha256": base_sha,
+                    "result_sha256": result_sha,
+                    "candidate_relpath": cand_rel.replace("\\", "/"),
+                    "staged_candidate_relpath": staged_cand_rel,
+                }
+            )
+
+        bundle_sha = _compute_candidate_bundle_sha(normalized_changes)
+        staged_proposal = {
+            "schema_version": 1,
+            "patch_id": patch_id,
+            "summary": summary.strip(),
+            "status": "QUEUED",
+            "staged_at": utc_now_iso(),
+            "candidate_bundle_sha256": bundle_sha,
+            "changes": normalized_changes,
+        }
+
+        # Stage into temp sibling dir first so a mid-write failure never destroys prior pending proposal
+        tmp_dir = pending_root / f".{patch_id}.staging.{uuid.uuid4().hex[:8]}"
+        old_dir = pending_root / f".{patch_id}.old.{uuid.uuid4().hex[:8]}"
+        if tmp_dir.exists():
+            shutil.rmtree(tmp_dir)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            for spath, data in staged_payloads:
+                rel_inside = spath.relative_to(patch_dir)
+                atomic_write_bytes(tmp_dir / rel_inside, data, verify_readback=True)
+            atomic_write_json(tmp_dir / "proposal.json", staged_proposal)
+            if patch_dir.exists():
+                atomic_replace(patch_dir, old_dir)
+            atomic_replace(tmp_dir, patch_dir)
+            if old_dir.exists():
+                shutil.rmtree(old_dir, ignore_errors=True)
+        except Exception:
+            if old_dir.exists() and not patch_dir.exists():
+                with contextlib.suppress(OSError):
+                    atomic_replace(old_dir, patch_dir)
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+
+        return {
+            "status": "QUEUED",
+            "patch_id": patch_id,
+            "pending_dir": str(patch_dir),
+            "candidate_bundle_sha256": bundle_sha,
+            "change_count": len(normalized_changes),
+            "changes": normalized_changes,
+        }
+
+
+def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
+    """Promoter-role Tier-3 patch apply (NO helper_system_lease)."""
+    patch_id = validate_identifier(args.patch_id, "--patch-id")
+    ws_real = resolve_real(workspace)
+    sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
+    pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
+    pending_dir = assert_no_junction_escape(pending_root / patch_id, pending_root)
+    applied_root = assert_no_junction_escape(sp_dir / "applied", sp_dir)
+    proposal_path = assert_no_junction_escape(pending_dir / "proposal.json", pending_dir)
+    applied_path = assert_no_junction_escape(applied_root / f"{patch_id}.json", applied_root)
+
+    qa_receipt_path = check_input_path(args.qa_receipt, ws_real)
+    qa_receipt = read_json_file(qa_receipt_path, exit_on_bad_json=EXIT_USAGE)
+    qa_receipt_sha = sha256_file(qa_receipt_path)
+
+    def _targets_match_applied(doc: dict[str, Any]) -> bool:
+        ch_list = doc.get("changes")
+        if not isinstance(ch_list, list) or not ch_list:
+            return False
+        for item in ch_list:
+            rel_t = item.get("target_relpath")
+            res_t = item.get("result_sha256")
+            if not isinstance(rel_t, str) or not _is_tracked_core_target(rel_t):
+                return False
+            tpath = _assert_resolved_core_target(ws_real, rel_t)
+            if res_t is None:
+                if tpath.exists():
+                    return False
+            elif not tpath.is_file() or sha256_file(tpath) != res_t:
+                return False
+        return True
+
+    # Early idempotency check whenever applied/<patch_id>.json exists (even if pending/<patch_id> lingered after crash)
+    if applied_path.is_file():
+        with NonBlockingFileLock(_system_lock_path(ws_real)):
+            reap_stale_helper_leases(ws_real)
+            applied_doc = read_json_file(applied_path, exit_on_bad_json=EXIT_USAGE)
+            if proposal_path.is_file():
+                pend_doc = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
+                applied_ch = applied_doc.get("changes") or []
+                applied_bundle = (
+                    _compute_candidate_bundle_sha(applied_ch)
+                    if isinstance(applied_ch, list) and applied_ch
+                    else applied_doc.get("candidate_bundle_sha256")
+                )
+                if (
+                    isinstance(pend_doc, dict)
+                    and applied_bundle
+                    and pend_doc.get("candidate_bundle_sha256") != applied_bundle
+                ):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "PATCH_ID_REPLAY_CONFLICT",
+                        f"Pending proposal {patch_id!r} differs from already-applied patch; refusing silent overwrite/discard",
+                    )
+            live_now_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+            if live_now_sha == applied_doc.get("post_patch_manifest_sha256") or _targets_match_applied(applied_doc):
+                if pending_dir.is_dir():
+                    shutil.rmtree(pending_dir, ignore_errors=True)
+                return {
+                    "status": "NOOP",
+                    "patch_id": patch_id,
+                    "message": "Patch already applied and target Core files verified",
+                    "post_patch_manifest_sha256": live_now_sha,
+                }
+            raise NWUError(
+                EXIT_CONFLICT,
+                "PATCH_ALREADY_APPLIED_MANIFEST_DRIFT",
+                f"Patch {patch_id} is marked applied, but its target Core files drifted from applied result_sha256",
+            )
+
+    if not proposal_path.is_file():
+        raise NWUError(EXIT_IO, "STAGED_PATCH_NOT_FOUND", f"Staged proposal not found: {proposal_path}")
+
+    proposal = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
+    if not isinstance(proposal, dict) or proposal.get("patch_id") != patch_id:
+        raise NWUError(EXIT_USAGE, "INVALID_STAGED_PROPOSAL", "Staged proposal.json is invalid or mismatched")
+
+    changes = proposal.get("changes")
+    if not isinstance(changes, list) or not changes:
+        raise NWUError(EXIT_USAGE, "INVALID_STAGED_PROPOSAL", "Staged proposal has no changes[]")
+
+    # Verify QA receipt strictly before staging/test/swap
+    qa_meta = _verify_qa_receipt(ws_real, patch_id, proposal, qa_receipt)
+
+    # Load and re-verify staged candidates
+    staged_bytes_by_target: dict[str, bytes] = {}
+    for ch in changes:
+        rel = ch["target_relpath"].replace("\\", "/")
+        if not _is_tracked_core_target(rel):
+            raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Target outside Core allowlist: {rel}")
+        sc_rel = ch.get("staged_candidate_relpath")
+        if not isinstance(sc_rel, str) or not vs.is_safe_relative_path(sc_rel):
+            raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid staged_candidate_relpath: {sc_rel!r}")
+        sc_path = assert_no_junction_escape(pending_dir / sc_rel, pending_dir)
+        if not sc_path.is_file():
+            raise NWUError(EXIT_IO, "STAGED_CANDIDATE_MISSING", f"Staged candidate missing: {sc_path}")
+        cbytes = read_bytes_strict(sc_path)
+        if sha256_bytes(cbytes) != ch["result_sha256"]:
+            raise NWUError(EXIT_CONFLICT, "STAGED_CANDIDATE_TAMPERED", f"Staged candidate SHA mismatch for {rel}")
+        _check_candidate_purity(ws_real, rel, cbytes)
+        staged_bytes_by_target[rel] = cbytes
+
+    # Record pre-patch Core manifest and verify live Core matches SYSTEM_VERSIONS.json BEFORE staging
+    pre_tracked = collect_tracked_core_files(ws_real)
+    pre_manifest_sha = compute_core_manifest_sha(pre_tracked)
+    sv_check_path = sp_dir / "SYSTEM_VERSIONS.json"
+    if sv_check_path.is_file():
+        sv_pre_doc = read_json_file(sv_check_path, exit_on_bad_json=EXIT_USAGE)
+        sv_tracked = sv_pre_doc.get("tracked_files")
+        if isinstance(sv_tracked, dict) and compute_core_manifest_sha(sv_tracked) != pre_manifest_sha:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "TIER3_PRE_MANIFEST_DRIFT",
+                "Live Core files drifted from SYSTEM_VERSIONS.json prior to Tier-3 staging/apply",
+            )
+
+    for ch in changes:
+        rel = ch["target_relpath"]
+        live_target = _assert_resolved_core_target(ws_real, rel)
+        base_sha = ch["base_sha256"]
+        if base_sha is None:
+            if live_target.exists():
+                raise NWUError(EXIT_CONFLICT, "TARGET_ALREADY_EXISTS", f"Target already exists on disk: {rel}")
+        else:
+            if not live_target.is_file() or sha256_file(live_target) != base_sha:
+                raise NWUError(EXIT_CONFLICT, "BASE_SHA_MISMATCH", f"Live target {rel} does not match base_sha256")
+
+    with tempfile.TemporaryDirectory(prefix=f"nwu_t3_stage_{patch_id}_") as tmp_dir:
+        staging_root = resolve_real(tmp_dir)
+        _copy_core_to_staging(ws_real, staging_root)
+        for ch in changes:
+            rel = ch["target_relpath"]
+            st_target = resolve_real(staging_root / rel)
+            if not is_within(st_target, staging_root):
+                raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Staging target escapes root: {rel}")
+            atomic_write_bytes(st_target, staged_bytes_by_target[rel], verify_readback=True)
+
+        post_tracked = collect_tracked_core_files(staging_root)
+        post_manifest_sha = compute_core_manifest_sha(post_tracked)
+        test_info = _run_staging_test_suite(staging_root)
+
+    # Acquire .system.lock as role="promoter"
+    with NonBlockingFileLock(_system_lock_path(ws_real)):
+        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
+        if journal_path.exists():
+            raise NWUError(
+                EXIT_LOCK_BUSY,
+                "TIER3_RECOVERY_PENDING",
+                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' first.",
+            )
+
+        live_leases, reaped_leases = reap_stale_helper_leases(ws_real)
+
+        # Idempotency check under lock
+        if applied_path.is_file():
+            applied_doc = read_json_file(applied_path, exit_on_bad_json=EXIT_USAGE)
+            live_now_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+            if live_now_sha == applied_doc.get("post_patch_manifest_sha256") or _targets_match_applied(applied_doc):
+                return {
+                    "status": "NOOP",
+                    "patch_id": patch_id,
+                    "message": "Patch already applied and target Core files verified",
+                    "post_patch_manifest_sha256": live_now_sha,
+                }
+
+        # TOCTOU verification: live Core manifest + every target base_sha256 must be unchanged
+        live_tracked_now = collect_tracked_core_files(ws_real)
+        live_manifest_now = compute_core_manifest_sha(live_tracked_now)
+        if live_manifest_now != pre_manifest_sha:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "TIER3_TOCTOU_MANIFEST_DRIFT",
+                "Live Core manifest changed between staging and lock acquisition",
+                {"pre_patch_manifest_sha256": pre_manifest_sha, "live_manifest_sha256": live_manifest_now},
+            )
+        for ch in changes:
+            rel = ch["target_relpath"]
+            live_target = _assert_resolved_core_target(ws_real, rel)
+            base_sha = ch["base_sha256"]
+            if base_sha is None:
+                if live_target.exists():
+                    raise NWUError(EXIT_CONFLICT, "TIER3_TOCTOU_TARGET_DRIFT", f"Target created concurrently: {rel}")
+            else:
+                if not live_target.is_file() or sha256_file(live_target) != base_sha:
+                    raise NWUError(EXIT_CONFLICT, "TIER3_TOCTOU_TARGET_DRIFT", f"Target drifted concurrently: {rel}")
+
+        # Quiescent boundary for .py or .schema.json patches (Markdown-only patches bypass)
+        needs_quiescence = any(
+            ch["target_relpath"].lower().endswith((".py", ".schema.json")) for ch in changes
+        )
+        if needs_quiescence:
+            in_progress = _find_in_progress_batches(ws_real)
+            live_helpers = [l for l in live_leases if l.get("role") == "helper"]
+            # Also block if ANY unresolved WAL intent exists under novels/*/ (e.g. crashed batch.close)
+            from workflow.helpers._common import _iter_intent_files
+            pending_intents: list[str] = []
+            novels_dir = ws_real / "novels"
+            if novels_dir.is_dir():
+                for child in sorted(novels_dir.iterdir()):
+                    if child.is_dir() and child.name != "_template":
+                        for ip in _iter_intent_files(child):
+                            pending_intents.append(ip.relative_to(ws_real).as_posix())
+            if in_progress or live_helpers or pending_intents:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "TIER3_QUIESCENT_BOUNDARY_BLOCKED",
+                    "Cannot promote .py/.schema.json patch while batches are in_progress, helper leases are live, or WAL intents are pending",
+                    {
+                        "in_progress_batches": in_progress,
+                        "live_helper_leases": live_helpers,
+                        "pending_wal_intents": pending_intents,
+                    },
+                )
+
+        # Back up originals to shared/system_patches/backups/<patch_id>/
+        backups_dir = sp_dir / "backups" / patch_id
+        assert_no_junction_escape(sp_dir / "backups", sp_dir)
+        assert_no_junction_escape(backups_dir, sp_dir)
+        if backups_dir.exists():
+            shutil.rmtree(backups_dir)
+        backups_dir.mkdir(parents=True, exist_ok=True)
+
+        journal_changes: list[dict[str, Any]] = []
+        for ch in changes:
+            rel = ch["target_relpath"]
+            live_target = _assert_resolved_core_target(ws_real, rel)
+            existed = live_target.is_file()
+            backup_rel: str | None = None
+            if existed:
+                orig_bytes = read_bytes_strict(live_target)
+                backup_rel = rel
+                atomic_write_bytes(backups_dir / backup_rel, orig_bytes, verify_readback=True)
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": existed,
+                    "base_sha256": ch["base_sha256"],
+                    "result_sha256": ch["result_sha256"],
+                    "backup_relpath": backup_rel,
+                }
+            )
+
+        # Compute deterministic target rules_version BEFORE writing swap journal so system-recover never double-bumps
+        sv_path = sp_dir / "SYSTEM_VERSIONS.json"
+        cur_rules_ver = int(read_json_file(sv_path, exit_on_bad_json=EXIT_USAGE).get("rules_version", 0)) if sv_path.is_file() else 0
+        target_rules_ver = max(1, cur_rules_ver + 1)
+
+        # Write durable crash-recovery swap journal BEFORE first live swap
+        journal_doc = {
+            "schema_version": 1,
+            "patch_id": patch_id,
+            "status": "SWAPPING",
+            "summary": proposal.get("summary", ""),
+            "target_rules_version": target_rules_ver,
+            "pre_patch_manifest_sha256": pre_manifest_sha,
+            "post_patch_manifest_sha256": post_manifest_sha,
+            "backups_relpath": f"shared/system_patches/backups/{patch_id}",
+            "pending_relpath": f"shared/system_patches/pending/{patch_id}",
+            "qa_meta": qa_meta,
+            "qa_receipt_sha256": qa_receipt_sha,
+            "started_at": utc_now_iso(),
+            "changes": journal_changes,
+        }
+        atomic_write_json(journal_path, journal_doc)
+
+        # Optional test-only crash hook (active strictly when NWU_TEST_MODE=1)
+        crash_after = None
+        if os.environ.get("NWU_TEST_MODE") == "1":
+            crash_env = os.environ.get("NWU_TEST_T3_CRASH_AFTER_INDEX")
+            if crash_env is not None and crash_env.strip().lstrip("-").isdigit():
+                crash_after = int(crash_env)
+        if crash_after is not None and crash_after < 0:
+            os._exit(99)
+
+        # Atomic swap of every target file (re-verifying resolved Core allowlist!)
+        for idx, ch in enumerate(changes):
+            rel = ch["target_relpath"]
+            live_target = _assert_resolved_core_target(ws_real, rel)
+            actual_sha = atomic_write_bytes(live_target, staged_bytes_by_target[rel], verify_readback=True)
+            if actual_sha != ch["result_sha256"]:
+                raise NWUError(EXIT_IO, "TIER3_SWAP_SHA_MISMATCH", f"Readback SHA mismatch after swap for {rel}")
+            if crash_after is not None and idx == crash_after:
+                os._exit(99)
+
+        # Post-swap Core manifest verification
+        after_tracked = collect_tracked_core_files(ws_real)
+        after_manifest_sha = compute_core_manifest_sha(after_tracked)
+        if after_manifest_sha != post_manifest_sha:
+            raise NWUError(
+                EXIT_IO,
+                "TIER3_POST_SWAP_MANIFEST_MISMATCH",
+                f"Post-swap Core manifest {after_manifest_sha} != expected {post_manifest_sha}",
+            )
+
+        new_rules_ver = _update_system_versions_and_changelog(
+            ws_real,
+            patch_id=patch_id,
+            summary=str(proposal.get("summary", "")),
+            pre_manifest_sha=pre_manifest_sha,
+            post_manifest_sha=post_manifest_sha,
+            tracked_files=after_tracked,
+            changes=changes,
+            qa_meta=qa_meta,
+            qa_receipt_sha=qa_receipt_sha,
+            target_rules_version=target_rules_ver,
+        )
+
+        # Remove swap journal & pending dir after full verification
+        try:
+            journal_path.unlink()
+            _fsync_dir(journal_path.parent)
+        except OSError as exc:
+            raise NWUError(
+                EXIT_IO,
+                "TIER3_JOURNAL_UNLINK_FAILED",
+                f"Failed removing Tier-3 swap journal {journal_path}: {exc}",
+            ) from exc
+        shutil.rmtree(pending_dir, ignore_errors=True)
+
+        return {
+            "status": "APPLIED_VERIFIED",
+            "patch_id": patch_id,
+            "rules_version": new_rules_ver,
+            "pre_patch_manifest_sha256": pre_manifest_sha,
+            "post_patch_manifest_sha256": post_manifest_sha,
+            "quiescent_boundary_checked": needs_quiescence,
+            "reaped_stale_leases": len(reaped_leases),
+            "staging_tests": test_info,
+            "changes_applied": len(changes),
+        }
+
+
+def cmd_system_recover(workspace: Path, args: Any) -> dict[str, Any]:
+    """Promoter-role crash recovery for an interrupted Tier-3 swap journal."""
+    patch_id = validate_identifier(args.patch_id, "--patch-id")
+    ws_real = resolve_real(workspace)
+    sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
+    pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
+    applied_root = assert_no_junction_escape(sp_dir / "applied", sp_dir)
+    applied_path = assert_no_junction_escape(applied_root / f"{patch_id}.json", applied_root)
+
+    with NonBlockingFileLock(_system_lock_path(ws_real)):
+        reap_stale_helper_leases(ws_real)
+        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
+        if not journal_path.is_file():
+            return {
+                "status": "NOOP",
+                "patch_id": patch_id,
+                "message": "No incomplete Tier-3 swap journal present",
+            }
+
+        journal = read_json_file(journal_path, exit_on_bad_json=EXIT_USAGE)
+        if not isinstance(journal, dict):
+            raise NWUError(EXIT_USAGE, "INVALID_SWAP_JOURNAL", "Swap journal is not a JSON object")
+        if journal.get("patch_id") != patch_id:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "JOURNAL_PATCH_ID_MISMATCH",
+                f"Active swap journal belongs to patch {journal.get('patch_id')!r}, not {patch_id!r}",
+            )
+
+        live_tracked = collect_tracked_core_files(ws_real)
+        live_manifest_sha = compute_core_manifest_sha(live_tracked)
+        post_manifest_sha = journal.get("post_patch_manifest_sha256")
+        pre_manifest_sha = journal.get("pre_patch_manifest_sha256")
+        changes = journal.get("changes", [])
+
+        if live_manifest_sha == post_manifest_sha:
+            # All files were already swapped cleanly before crash: idempotently finalize metadata
+            rules_ver: int | None = None
+            if not applied_path.is_file():
+                rules_ver = _update_system_versions_and_changelog(
+                    ws_real,
+                    patch_id=patch_id,
+                    summary=str(journal.get("summary", "")),
+                    pre_manifest_sha=str(pre_manifest_sha),
+                    post_manifest_sha=str(post_manifest_sha),
+                    tracked_files=live_tracked,
+                    changes=changes,
+                    qa_meta=journal.get("qa_meta") or {},
+                    qa_receipt_sha=journal.get("qa_receipt_sha256"),
+                    target_rules_version=journal.get("target_rules_version"),
+                )
+            try:
+                journal_path.unlink()
+                _fsync_dir(journal_path.parent)
+            except OSError as exc:
+                raise NWUError(EXIT_IO, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {journal_path}: {exc}") from exc
+            expected_pdir = assert_no_junction_escape(pending_root / patch_id, pending_root)
+            if expected_pdir != pending_root and expected_pdir.is_dir():
+                shutil.rmtree(expected_pdir, ignore_errors=True)
+            return {
+                "status": "RECOVERED_FINALIZED",
+                "action": "finalized",
+                "patch_id": patch_id,
+                "rules_version": rules_ver,
+                "manifest_sha256": live_manifest_sha,
+            }
+
+        # Roll back partial swap from backups/<patch_id>/ and delete newly created files
+        backups_root = assert_no_junction_escape(sp_dir / "backups", sp_dir)
+        backups_rel = journal.get("backups_relpath")
+        if not isinstance(backups_rel, str) or not vs.is_safe_relative_path(backups_rel):
+            raise NWUError(EXIT_IO, "INVALID_BACKUPS_RELPATH", "Swap journal has invalid backups_relpath")
+        backups_dir = assert_no_junction_escape(ws_real / backups_rel, backups_root)
+
+        # Pre-validate ALL backups, expected base_sha256, AND live target SHAs in memory BEFORE first live write!
+        validated_restores: list[tuple[Path, bytes | None]] = []
+        for ch in reversed(changes):
+            rel = ch["target_relpath"].replace("\\", "/")
+            if not _is_tracked_core_target(rel):
+                raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside Core allowlist: {rel}")
+            live_target = _assert_resolved_core_target(ws_real, rel)
+            live_exists = live_target.is_file()
+            live_sha = sha256_file(live_target) if live_exists else None
+            if ch.get("existed_before"):
+                if not live_exists or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                        f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
+                    )
+                brel = ch.get("backup_relpath")
+                if not isinstance(brel, str) or not vs.is_safe_relative_path(brel):
+                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Missing backup path for {rel}")
+                bpath = assert_no_junction_escape(backups_dir / brel, backups_dir)
+                if not bpath.is_file():
+                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Backup file not found: {bpath}")
+                bbytes = read_bytes_strict(bpath)
+                expected_base = ch.get("base_sha256")
+                if not isinstance(expected_base, str) or sha256_bytes(bbytes) != expected_base:
+                    raise NWUError(
+                        EXIT_IO,
+                        "TIER3_BACKUP_SHA_MISMATCH",
+                        f"Backup for {rel} does not match expected base_sha256 {expected_base!r}",
+                    )
+                validated_restores.append((live_target, bbytes))
+            else:
+                if live_exists and live_sha != ch.get("result_sha256"):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                        f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to delete during Tier-3 recovery",
+                    )
+                validated_restores.append((live_target, None))
+
+        for live_target, bbytes in validated_restores:
+            if bbytes is not None:
+                atomic_write_bytes(live_target, bbytes, verify_readback=True)
+            elif live_target.is_file():
+                live_target.unlink()
+                _fsync_dir(live_target.parent)
+
+        restored_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+        if restored_manifest_sha != pre_manifest_sha:
+            raise NWUError(
+                EXIT_IO,
+                "TIER3_RECOVERY_MANIFEST_MISMATCH",
+                f"Rolled-back Core manifest {restored_manifest_sha} != expected pre_patch_manifest_sha256 {pre_manifest_sha}",
+                {"expected": pre_manifest_sha, "actual": restored_manifest_sha},
+            )
+
+        try:
+            journal_path.unlink()
+            _fsync_dir(journal_path.parent)
+        except OSError as exc:
+            raise NWUError(
+                EXIT_IO,
+                "TIER3_JOURNAL_UNLINK_FAILED",
+                f"Failed removing Tier-3 swap journal {journal_path}: {exc}",
+            ) from exc
+
+        return {
+            "status": "RECOVERED_ROLLED_BACK",
+            "action": "rolled_back",
+            "patch_id": patch_id,
+            "manifest_sha256": restored_manifest_sha,
+        }
+
+
+# ---------------------------------------------------------------------------
+# CLI Argument Parser & Entrypoint
+# ---------------------------------------------------------------------------
+
+def build_parser() -> NWUArgumentParser:
+    parser = NWUArgumentParser(prog="integrity.py", description="NWU Integrity, Gates & Tier-3 System Patch CLI")
+    add_global_flags(parser, suppress_defaults=False)
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_sha = sub.add_parser("sha256", help="Compute and optionally verify file SHA-256")
+    add_global_flags(p_sha, suppress_defaults=True)
+    p_sha.add_argument("--file", required=True, help="Target file path")
+    p_sha.add_argument("--expect", default=None, help="Expected 64-char hex SHA-256")
+
+    p_w2 = sub.add_parser("verify-w2-zip", help="Verify W2 3-file ZIP, lineage, ceo_lock, and watchlist")
+    add_global_flags(p_w2, suppress_defaults=True)
+    p_w2.add_argument("--novel", required=True, help="Novel ID")
+    p_w2.add_argument("--batch", required=True, help="Batch ID")
+    p_w2.add_argument("--zip", required=True, help="W2 3-file ZIP path")
+    p_w2.add_argument("--delivery-receipt", required=True, help="Delivery receipt JSON path (in batch deliveries/)")
+    p_w2.add_argument("--w2-decisions", required=True, help="W2 decisions JSON path")
+
+    p_w2d = sub.add_parser("verify-w2-delivery", help="Verify W2 artifacts and write unwrapped 3-file folder (optional ZIP)")
+    add_global_flags(p_w2d, suppress_defaults=True)
+    p_w2d.add_argument("--novel", required=True, help="Novel ID")
+    p_w2d.add_argument("--batch", required=True, help="Batch ID")
+    p_w2d.add_argument("--out-dir", required=True, help="Target delivery folder inside batches/<id>/deliveries/")
+    p_w2d.add_argument("--delivery-receipt", required=True, help="Delivery receipt JSON path (in batch deliveries/)")
+    p_w2d.add_argument("--w2-decisions", required=True, help="W2 decisions JSON path")
+    p_w2d.add_argument("--out-zip", default=None, help="Optional W2 3-file ZIP path inside batch deliveries/")
+
+    p_raw0 = sub.add_parser("intake-raw0", help="Intake RAW0 translation output with W4 gate checks")
+    add_global_flags(p_raw0, suppress_defaults=True)
+    p_raw0.add_argument("--novel", required=True, help="Novel ID")
+    p_raw0.add_argument("--batch", required=True, help="Batch ID")
+    p_raw0.add_argument("--raw0", required=True, help="Incoming RAW0 UTF-8 text file")
+    p_raw0.add_argument("--delivery-id", required=True, help="Verified W2 delivery_id")
+
+    p_bg = sub.add_parser("bridge-guard", help="Check Bridge Guard for UNRESOLVED/WITNESS source authority")
+    add_global_flags(p_bg, suppress_defaults=True)
+    p_bg.add_argument("--novel", required=True, help="Novel ID")
+    p_bg.add_argument("--edition", default=None, help="Edition ID (defaults to primary_edition_id)")
+    p_bg.add_argument("--range", default=None, help="Optional chapter range expression")
+    p_bg.add_argument("--bridge-receipt", default=None, help="Optional CEO bridge receipt JSON path")
+
+    p_a51 = sub.add_parser("check-a51", help="Verify Gate A51 before closing W4")
+    add_global_flags(p_a51, suppress_defaults=True)
+    p_a51.add_argument("--novel", required=True, help="Novel ID")
+    p_a51.add_argument("--batch", required=True, help="Batch ID")
+
+    p_stage = sub.add_parser("system-stage", help="Stage multi-file Tier-3 Core patch proposal")
+    add_global_flags(p_stage, suppress_defaults=True)
+    p_stage.add_argument("--proposal", required=True, help="Tier-3 proposal JSON path")
+
+    p_apply = sub.add_parser("system-apply", help="Test and atomically promote a staged Tier-3 Core patch")
+    add_global_flags(p_apply, suppress_defaults=True)
+    p_apply.add_argument("--patch-id", required=True, help="Staged patch_id")
+    p_apply.add_argument("--qa-receipt", required=True, help="Pre-promotion QA receipt JSON path")
+
+    p_rec = sub.add_parser("system-recover", help="Recover or roll back an interrupted Tier-3 swap journal")
+    add_global_flags(p_rec, suppress_defaults=True)
+    p_rec.add_argument("--patch-id", required=True, help="Interrupted patch_id")
+
+    return parser
+
+
+def _dispatch(raw_argv: list[str]) -> tuple[dict[str, Any], bool]:
+    parser = build_parser()
+    args = parser.parse_args(raw_argv)
+    workspace = resolve_real(args.workspace)
+    as_json = bool(args.json)
+
+    handlers = {
+        "sha256": cmd_sha256,
+        "verify-w2-zip": cmd_verify_w2_zip,
+        "verify-w2-delivery": cmd_verify_w2_delivery,
+        "intake-raw0": cmd_intake_raw0,
+        "bridge-guard": cmd_bridge_guard,
+        "check-a51": cmd_check_a51,
+        "system-stage": cmd_system_stage,
+        "system-apply": cmd_system_apply,
+        "system-recover": cmd_system_recover,
+    }
+    return handlers[args.subcommand](workspace, args), as_json
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run_cli_main(_dispatch, argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,3 @@
+canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes
+241,241,241,241,ed_main,Ch 241 A,NORMAL,false,,,First
+241,241,241,241,ed_main,Ch 241 B,NORMAL,false,,,Duplicate composite key

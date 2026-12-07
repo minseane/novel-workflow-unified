@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/WORKSPACE.schema.json",
+  "title": "NWU Workspace State",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "name",
+    "workspace_type",
+    "status",
+    "architecture",
+    "orchestration",
+    "stages",
+    "jobs",
+    "external_translation_lane",
+    "core_skills",
+    "core_helpers",
+    "concurrency_model",
+    "novel_isolation",
+    "gates",
+    "release",
+    "updated_date"
+  ],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "workspace_id": { "type": "string", "minLength": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "workspace_type": { "type": "string", "const": "standalone_generic_novel_workflow" },
+    "status": { "type": "string", "minLength": 1 },
+    "architecture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "standalone_runtime",
+        "generic_multi_novel_core",
+        "public_repo_ready_core",
+        "external_cli_runtime_dependency",
+        "preferred_host",
+        "host_portable",
+        "host_runtime_verified"
+      ],
+      "properties": {
+        "standalone_runtime": { "type": "boolean", "const": true },
+        "generic_multi_novel_core": { "type": "boolean", "const": true },
+        "public_repo_ready_core": { "type": "boolean", "const": true },
+        "external_cli_runtime_dependency": { "type": "boolean", "const": false },
+        "preferred_host": { "type": "string", "minLength": 1 },
+        "host_portable": { "type": "boolean" },
+        "host_runtime_verified": { "type": "boolean" },
+        "python_version_support": { "type": "string", "pattern": "^3\\.[0-9]+-3\\.[0-9]+$" }
+      }
+    },
+    "orchestration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "canonical_writer_model",
+        "max_delegation_depth",
+        "subagent_model_default",
+        "worker_count_policy",
+        "role_briefs_dir",
+        "work_order_template",
+        "session_cadence"
+      ],
+      "properties": {
+        "canonical_writer_model": { "type": "string", "const": "single_main_orchestrator" },
+        "max_delegation_depth": { "type": "integer", "const": 1 },
+        "subagent_model_default": { "type": "string", "const": "inherit" },
+        "worker_count_policy": { "type": "string", "minLength": 1 },
+        "role_briefs_dir": { "type": "string", "const": "workflow/subagents" },
+        "work_order_template": { "type": "string", "const": "workflow/WORK_ORDER_TEMPLATE.md" },
+        "session_cadence": { "type": "array", "minItems": 4, "items": { "type": "string" } }
+      }
+    },
+    "stages": {
+      "type": "array",
+      "const": ["W1", "W2", "W4", "W5", "W6"]
+    },
+    "jobs": {
+      "type": "array",
+      "const": ["JOB1_SOURCE", "JOB2_TERMINOLOGY", "JOB3_REVIEW_ONLY", "JOB4_FILE_OPS"]
+    },
+    "external_translation_lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nwu_stage",
+        "operator",
+        "input_zip_members",
+        "glossary_member_name_tbl_verified",
+        "output_artifact",
+        "raw0_intake_policy"
+      ],
+      "properties": {
+        "nwu_stage": { "type": "boolean", "const": false },
+        "operator": { "type": "string", "minLength": 1 },
+        "input_zip_members": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["SOURCE_CLEAN.txt", "BATCH_GLOSSARY.json", "STYLE.yaml"]
+          }
+        },
+        "glossary_member_name_tbl_verified": { "type": "boolean" },
+        "output_artifact": { "type": "string", "const": "RAW0" },
+        "raw0_intake_policy": { "type": "string", "minLength": 1 }
+      }
+    },
+    "core_skills": {
+      "type": "array",
+      "const": [
+        ".agents/skills/nwu-source/SKILL.md",
+        ".agents/skills/nwu-terminology/SKILL.md",
+        ".agents/skills/nwu-reader-qa/SKILL.md",
+        ".agents/skills/nwu-file-integrity/SKILL.md",
+        ".agents/skills/nwu-lesson-repair/SKILL.md"
+      ]
+    },
+    "core_helpers": {
+      "type": "array",
+      "const": [
+        "workflow/helpers/batch.py",
+        "workflow/helpers/integrity.py",
+        "workflow/helpers/guarded_patch.py",
+        "workflow/helpers/export.py",
+        "workflow/helpers/radar.py"
+      ]
+    },
+    "concurrency_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier_1", "tier_2", "tier_3"],
+      "properties": {
+        "tier_1": { "type": "string", "minLength": 1 },
+        "tier_2": { "type": "string", "minLength": 1 },
+        "tier_3": { "type": "string", "minLength": 1 }
+      }
+    },
+    "novel_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["novels_root", "template_path", "registered_novels"],
+      "properties": {
+        "novels_root": { "type": "string", "const": "novels" },
+        "template_path": { "type": "string", "const": "novels/_template" },
+        "registered_novels": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_wp_status",
+        "tbl_fixture_g5b_passed",
+        "product_root_e2e_g5d_passed",
+        "final_independent_qa_a55_passed",
+        "migration_allowed",
+        "runtime_release",
+        "runtime_activation_authorized"
+      ],
+      "properties": {
+        "build_wp_status": { "type": "object" },
+        "tbl_fixture_g5b_passed": { "type": "boolean" },
+        "product_root_e2e_g5d_passed": { "type": "boolean" },
+        "final_independent_qa_a55_passed": { "type": "boolean" },
+        "migration_allowed": { "type": "boolean" },
+        "runtime_release": { "type": "boolean" },
+        "runtime_activation_authorized": { "type": "boolean" }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active_version", "candidate_release", "releases_dir"],
+      "properties": {
+        "active_version": { "type": ["string", "null"] },
+        "candidate_release": { "type": ["string", "null"] },
+        "releases_dir": { "type": "string", "const": "releases" }
+      }
+    },
+    "updated_date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+  }
+}

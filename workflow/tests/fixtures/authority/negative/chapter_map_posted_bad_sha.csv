@@ -1,0 +1,2 @@
+canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes
+241,241,241,241,ed_main,Ch 241,NORMAL,true,batches/C241_360/Reader_CURRENT.txt,not_a_sha,Bad sha

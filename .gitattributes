@@ -1,0 +1,17 @@
+# Novel Workflow Unified (NWU) — Byte & SHA-256 Preservation Rules
+# Keep Core text files strictly LF across Windows/macOS/Linux so SYSTEM_VERSIONS.json SHA-256 never drifts under core.autocrlf=true.
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.jsonl text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.csv text eol=lf
+*.txt text eol=lf
+*.svg text eol=lf
+*.toml text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# Preserve exact raw bytes (intentional CRLF / GB18030 traps) inside test fixtures.
+workflow/tests/fixtures/** -text

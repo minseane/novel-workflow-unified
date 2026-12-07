@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "novel_id": "SYNTH_ALPHA",
+  "batch_id": "C001_003",
+  "edition_id": "ed_main",
+  "reserved_range": {
+    "start": 1,
+    "end": 3
+  },
+  "active_chapters": [
+    1,
+    2,
+    3
+  ],
+  "releasable_chapters": [
+    1,
+    2
+  ],
+  "coord_mode": "absolute_line",
+  "stage": "W4",
+  "current_gate": "A51_PRECHECK",
+  "authority_version": 2,
+  "last_diffed_authority_version": 2,
+  "seen_system_rules_version": 1,
+  "source_clean_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "batch_glossary_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "master_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "lineage_proven": true,
+  "delivery_id": "DEL_001",
+  "style_yaml_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "style_yaml_sha_at_raw0": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+  "raw0_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "reader_current_sha": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "w4_watchlist": [
+    {
+      "term_cn": "虚影",
+      "branch": "B",
+      "expected_target": "Hư Ảnh",
+      "ordinary_senses_note": "Keep literal 'bóng mờ' when describing ordinary optical shadows."
+    },
+    {
+      "term_cn": "青云",
+      "branch": "C",
+      "expected_target": "Thanh Vân",
+      "ordinary_senses_note": "Omit bare short form from BATCH; check ordinary 'mây xanh' vs sect abbreviation."
+    }
+  ],
+  "lifecycle_flags": {
+    "file_ready": true,
+    "batch_effective": true,
+    "gui_imported": false,
+    "semantic_verified": false,
+    "release_ready": false,
+    "posted": false
+  },
+  "chapters": {
+    "1": {
+      "state": "verified",
+      "input_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "reviewed_authority_version": 2,
+      "hold_receipt_ref": null
+    },
+    "2": {
+      "state": "verified",
+      "input_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "reviewed_authority_version": 2,
+      "hold_receipt_ref": null
+    },
+    "3": {
+      "state": "hold",
+      "input_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "reviewed_authority_version": 1,
+      "hold_receipt_ref": "deliveries/hold_c3.json"
+    }
+  },
+  "chapters_hold": [
+    3
+  ],
+  "chapters_posted": [],
+  "last_session_id": "SES_002",
+  "updated_at": "2026-12-01T04:00:00Z"
+}

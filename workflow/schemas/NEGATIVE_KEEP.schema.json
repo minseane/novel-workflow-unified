@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/NEGATIVE_KEEP.schema.json",
+  "title": "NWU Negative Keep Guard Record (JSONL Line, Tier-2 Authority)",
+  "description": "Validates one JSONL record in novels/<novel_id>/NEGATIVE_KEEP.jsonl. Protects verified usage, CEO locks, approved fixes, and intentional fragments from blind overwrites or regression.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "keep_id",
+    "type",
+    "chapter_id",
+    "source_exact",
+    "coord_mode",
+    "anchor_ref",
+    "verdict_tag",
+    "reason",
+    "scope",
+    "provenance",
+    "unchanged_verified"
+  ],
+  "properties": {
+    "keep_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "type": {
+      "type": "string",
+      "enum": [
+        "usage_correct",
+        "ceo_lock",
+        "approved_fix",
+        "intentional_fragment"
+      ]
+    },
+    "chapter_id": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "source_exact": {
+      "type": "string",
+      "minLength": 1
+    },
+    "coord_mode": {
+      "type": "string",
+      "enum": [
+        "absolute_line",
+        "nonempty_index",
+        "anchor_quote"
+      ]
+    },
+    "anchor_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "verdict_tag": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "line",
+        "chapter",
+        "batch",
+        "global"
+      ]
+    },
+    "provenance": {
+      "type": "string",
+      "minLength": 1
+    },
+    "unchanged_verified": {
+      "type": "boolean"
+    }
+  }
+}

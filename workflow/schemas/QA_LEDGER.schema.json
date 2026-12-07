@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/QA_LEDGER.schema.json",
+  "title": "NWU Append-Only QA Ledger Record (JSONL Line)",
+  "description": "Validates one append-only JSONL record in novels/<novel_id>/batches/<batch_id>/QA_LEDGER.jsonl. Tracks chapter-level radar, semantic review, patching, independent verification, fix-loop caps, and batch-level W1-W4 summary or NO_PROMOTION records.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "operation_id",
+    "pass_id",
+    "chapter_id",
+    "state",
+    "input_sha256",
+    "coord_mode",
+    "action",
+    "family_id",
+    "finding_id",
+    "root_issue_id",
+    "candidate_key",
+    "owner_job",
+    "consumer",
+    "action_status",
+    "review_mode",
+    "verdict",
+    "review_package_sha256",
+    "reader_readback_sha",
+    "blocking_level",
+    "fix_loop_count",
+    "scope_expansion_reason",
+    "evidence_ref",
+    "readback_sha",
+    "session_id",
+    "timestamp"
+  ],
+  "properties": {
+    "operation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "pass_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "chapter_id": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Chapter number (>= 1) for chapter-scoped records, or null for batch-level W1-W4 summary and NO_PROMOTION records."
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "radar_done",
+        "semantic_reviewed",
+        "patched",
+        "verified",
+        "hold",
+        "stale",
+        "summary"
+      ]
+    },
+    "input_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "coord_mode": {
+      "type": ["string", "null"],
+      "enum": [
+        "absolute_line",
+        "nonempty_index",
+        "anchor_quote",
+        null
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "FIX",
+        "KEEP",
+        "UNRESOLVED",
+        "NO_PROMOTION",
+        "SUMMARY"
+      ]
+    },
+    "family_id": {
+      "type": ["string", "null"]
+    },
+    "finding_id": {
+      "type": ["string", "null"]
+    },
+    "root_issue_id": {
+      "type": ["string", "null"],
+      "description": "Persistent root issue identifier paired with candidate_key for tracking fix_loop_count across wave resets."
+    },
+    "candidate_key": {
+      "type": ["string", "null"],
+      "description": "Persistent candidate target key paired with root_issue_id for tracking fix_loop_count across wave resets."
+    },
+    "owner_job": {
+      "type": "string",
+      "enum": [
+        "JOB1_SOURCE",
+        "JOB2_TERMINOLOGY",
+        "JOB3_REVIEW_ONLY",
+        "JOB4_FILE_OPS"
+      ]
+    },
+    "consumer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "action_status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "applied_verified",
+        "kept",
+        "hold_receipted",
+        "unresolved_receipted",
+        "no_promotion",
+        "summary_recorded"
+      ],
+      "description": "Strict lifecycle status of the ledger action."
+    },
+    "review_mode": {
+      "type": "string",
+      "enum": [
+        "INDEPENDENT",
+        "BLIND_VI_READER",
+        "SELF_REVIEW",
+        "N/A"
+      ]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "BLOCKED",
+        "BLIND_CONTEXT_CONTAMINATED",
+        "N/A"
+      ]
+    },
+    "review_package_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "reader_readback_sha": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "blocking_level": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "C",
+        "NONE"
+      ]
+    },
+    "fix_loop_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Persistent per-(root_issue_id, candidate_key) fix-review loop counter; escalate to stronger model or CEO grilling when count reaches 2."
+    },
+    "scope_expansion_reason": {
+      "type": ["string", "null"]
+    },
+    "evidence_ref": {
+      "type": ["string", "null"]
+    },
+    "readback_sha": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

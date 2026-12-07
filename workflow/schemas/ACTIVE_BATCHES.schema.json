@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/ACTIVE_BATCHES.schema.json",
+  "title": "NWU Tier-1 Active Batch Locks",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "novel_id", "updated_at", "active_batches"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "novel_id": { "type": "string", "pattern": "^(__NOVEL_ID__|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?)$" },
+    "updated_at": { "type": ["string", "null"] },
+    "active_batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "batch_id",
+          "edition_id",
+          "reserved_range",
+          "canonical_dir",
+          "session_id",
+          "slot_generation",
+          "status",
+          "started_at"
+        ],
+        "properties": {
+          "batch_id": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$" },
+          "edition_id": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?$" },
+          "reserved_range": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start", "end"],
+            "properties": {
+              "start": { "type": "integer", "minimum": 1 },
+              "end": { "type": "integer", "minimum": 1 }
+            }
+          },
+          "canonical_dir": { "type": "string", "pattern": "^batches/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$" },
+          "session_id": { "type": "string", "minLength": 1 },
+          "slot_generation": { "type": "integer", "minimum": 1 },
+          "status": { "type": "string", "enum": ["in_progress", "closing"] },
+          "started_at": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

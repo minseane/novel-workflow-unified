@@ -1,0 +1,130 @@
+# Stage Contract: W2 — Zero-Omission Terminology, Style Projection & 3-File Delivery
+
+- **Primary Owner JOBs:** `JOB2_TERMINOLOGY` + `JOB4_FILE_OPS`
+- **Session Cadence:** Session 1 (immediately following `W1`, ending with handoff to external TBL tool)
+- **Mandatory NWU Skills:** `.agents/skills/nwu-terminology/SKILL.md`, `.agents/skills/nwu-file-integrity/SKILL.md`
+- **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `glossary-forge`, `zh-vi-novel-translation`, `grilling` (mandatory at W2 CEO Gate), `verification-before-completion`
+- **Core Helpers:** `workflow/helpers/batch.py`, `workflow/helpers/guarded_patch.py`, `workflow/helpers/integrity.py`
+
+---
+
+## 1. Purpose & Hard Prohibitions
+
+**Purpose:** Produce a zero-omission, polysemy-safe `BATCH_GLOSSARY.json`, a clean single-key `STYLE.yaml`, a structured `W4_WATCHLIST`, verified Tier-2 authority lineage, and **an unwrapped folder containing exactly 3 verified files** (`deliveries/<delivery_id>/`; `--out-zip` optional) ready for the external TBL translation tool.
+
+**Hard Prohibitions:**
+- **NEVER** stall recurring batch terms in indefinite `HOLD` paralysis — route every polysemous term deterministically through the 3-Branch policy.
+- **NEVER** inject SHA-256 digests, issue IDs, changelogs, file paths, or GUI/workflow metadata into `STYLE.yaml` or `BATCH_GLOSSARY.json`.
+- **NEVER** violate or silently overwrite any `ceo_lock` term.
+- **NEVER** auto-set `GUI_IMPORTED = true` (keep `FILE_READY`, `BATCH_EFFECTIVE`, and `GUI_IMPORTED` strictly distinct).
+- **NEVER** draft raw translations, wrap the external TBL tool, or alter its configuration.
+
+---
+
+## 2. Entry Criteria
+
+1. `W1` exit gate passed (`batch.py check-source` exit `0`) and `batches/<batch_id>/SOURCE_CLEAN.txt` SHA-256 is pinned in `BATCH_STATE.json`.
+2. Tier-2 authority files are readable (`MASTER_GLOSSARY.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`).
+3. Latest approved previous-batch `Reader` for the same novel/edition (if one exists) is located for continuity mining.
+
+---
+
+## 3. Execution Procedure
+
+### Step 1 — Zero-Omission Term Mining (4 Mandatory Inputs + Cold-Start Path)
+Mine every character name, faction, location, title, item, skill, system label, and recurring proper noun across all applicable sources:
+- **Cold-Start Branch (New Novel / Batch 1):** When `MASTER_GLOSSARY.json` has `terms: []` and no prior approved `Reader` exists for the novel, skip empty Master/previous-Reader lookups without blocking and bootstrap `MASTER_GLOSSARY.json` + `BATCH_GLOSSARY.json` directly from `100% SOURCE_CLEAN.txt` + `batch.py pending-terms` (+ contextual web verification when needed) and the W2 CEO Gate.
+- **Returning Novel Inputs (All 4):**
+  1. `novels/<novel_id>/MASTER_GLOSSARY.json` (all existing locked/active terms & aliases).
+  2. Latest approved previous-batch `Reader` (continuity names, locked **pair-wise pronoun matrices `speaker <-> listener`**, and previously normalized terms not yet synced).
+  3. **100% of the new `batches/<batch_id>/SOURCE_CLEAN.txt`** (full batch range, zero skipped chapters).
+  4. Deterministic recurring-term pre-scan:
+   ```bash
+   python workflow/helpers/batch.py pending-terms \
+     --novel <novel_id> --batch <batch_id> \
+     --source-clean novels/<novel_id>/batches/<batch_id>/SOURCE_CLEAN.txt \
+     --out novels/<novel_id>/batches/<batch_id>/staging/pending_terms.json --json
+   ```
+- **Optional Delegation, Semantic Dependency Barrier & `RESUME FIRST — RE-DISPATCH LAST`:** Main may slice windows via `batch.py slice-window --mode w2-source` (`SOURCE_CLEAN` window + sliced `MASTER_GLOSSARY` + previous `Reader` excerpt + `slice_manifest.json` SHA-256) and dispatch `workflow/subagents/w2-glossary-miner.md` (`depth = 1`, `Model: "inherit"`) to collect structured candidates into staging JSONL (or read-only transcript) across 1 or multiple adaptive `W2` Waves. Parallel window workers MAY mine disjoint slices concurrently, but **final lock of shared pronouns, polysemy branches, and `STYLE.yaml` / `BATCH_GLOSSARY.json` MUST wait for Main Orchestrator reconciliation** (Semantic Dependency Barrier). If quota/429 or compaction interrupts W2 workers or external CLIs, reconcile **(1) native runtime sessions -> (2) read-only transcripts -> (3) valid staging JSONL** and resume existing handles in-place — never re-mine already-covered windows.
+- **Hybrid Genre Mixins Empirical Gate (`primary_genre` + `<= 2 secondary_mixins`):** When `NOVEL_PROFILE.json` declares optional `secondary_mixins[]` (e.g., *Tiên hiệp + Hệ thống*, *Đô thị + Pháp y/Hình sự*, *Lịch sử + Khoa kỹ*), use each mixin strictly as a domain terminology & error-trap checklist during `W2` mining — **never** project speculative or zero-hit mixin rules into `BATCH_GLOSSARY.json` or `STYLE.yaml` unless attested in the active batch's `SOURCE_CLEAN.txt`.
+- **Conditional Web Verification & Opt-in `NotebookLM CLI` (`nlm`) Per-Novel Source Tổng & Public Wiki Query:** For official IP/lore names, historical allusions, internet slang, or Latin/foreign borrowings where canon rendering is uncertain, run web search (`search_web` or browser tool) using minimal disambiguating query terms + short generic context keywords (never paste raw private manuscript paragraphs into public web search engines). When `nlm` is installed AND the operator explicitly approved per-novel Cloud upload via the **`Data-Egress Gate`** (never auto-login or silently upload `SOURCE/`), you may query a dedicated novel notebook (`nlm query notebook <nb_id> "<question>" --json`) to look up scattered minor characters, pronouns, or worldbuilding across multi-thousand-chapter `Source Tổng` + approved public Wiki URLs without bloating ADE context; for `Source Tổng` exceeding NotebookLM's `~500k`-word per-source limit, split clean source into `~300–500`-chapter temporary files under `novels/<novel_id>/staging/nlm_chunks/` before `nlm source add --wait`, verify `source_sha256` against cached entries in git-ignored `novels/<novel_id>/staging/nlm_binding.json` so identical chunks are never uploaded twice (idempotency guard), and proceed cleanly with Python stdlib + `search_web` if `nlm` is absent, unauthenticated, or declined.
+
+### Step 2 — W2 Anti-Paralysis & 3-Branch Polysemy Routing
+Every term occurring in `SOURCE_CLEAN.txt` MUST be routed decisively — never leave recurring batch terms trapped in endless `HOLD`:
+
+| Branch | Criteria | `BATCH_GLOSSARY.json` | `MASTER_GLOSSARY.json` | `STYLE.yaml` & `W4_WATCHLIST` |
+|---|---|---|---|---|
+| **Branch A** *(Unambiguous)* | Single-sense proper noun, unique title, or technical term with negligible collision with ordinary vocabulary. | **Include** exact mapping. | **Store** canonical entry + scope/lock. | No `W4_WATCHLIST` entry required. |
+| **Branch B** *(Predominantly Proper Noun)* | Primarily a proper noun in this batch, with occasional ordinary-word occurrences. | **Include** proper-noun mapping. | **Store** full `senses[]` (proper + ordinary). | **Add to `W4_WATCHLIST` (`branch: "B"`)** so W4 catches any over-applied ordinary-sense hits. |
+| **Branch C** *(High-Collision Short Form)* | Short form frequently collides with common everyday words (forcing a global mapping would corrupt prose). | **Omit short form**; **include unambiguous longer compound forms** (longest-match safety). | **Store** full `senses[]` (short form + compounds + ordinary meanings). | Add concise disambiguation note in `STYLE.yaml` if effective **AND add to `W4_WATCHLIST` (`branch: "C"`)** so W4 catches missed proper-noun contexts. |
+
+#### `W4_WATCHLIST` 4-Field Schema (Mandatory & Code-Validated)
+Every `W4_WATCHLIST` entry recorded in the delivery receipt MUST contain exactly these 4 fields:
+```json
+{
+  "term_cn": "<exact source CJK term>",
+  "branch": "B",
+  "expected_target": "<canonical Vietnamese target for proper/special sense>",
+  "ordinary_senses_note": "<concise note on competing ordinary senses to verify in W4>"
+}
+```
+*(Valid `branch` values: `"B"` or `"C"` only.)*
+
+### Step 3 — Zero-Hit Policy & TBL-Verified `BATCH_GLOSSARY.json` Projection (Gate `G5b`)
+- Any term in `MASTER_GLOSSARY.json` with **0 occurrences** in the batch's `SOURCE_CLEAN.txt` MUST be **omitted** from `BATCH_GLOSSARY.json` (keeps translator prompt compact and reduces false-positive interference).
+- Zero-hit terms MUST remain **retained intact** in `MASTER_GLOSSARY.json` for future batches.
+- **Gate `G5b` TBL v1.9.2 Projection Rules (`BATCH_GLOSSARY.schema.json`):**
+  - Keep filename `BATCH_GLOSSARY.json` and strict zero-metadata root/entry objects (`additionalProperties: false`).
+  - Project `MASTER_GLOSSARY.category` (`<domain>.<type>`) cleanly into TBL's flat semantic dropdown (`character`, `location`, `organization`, `item`, `skill`, `title`, `creature`, `event`, `term`, `other`) — never emit workflow/scope/lock tags.
+  - Project same-identity active `source_variants[]` using TBL-native pipe syntax (`SourceA|SourceB`, non-empty unique segments; reject cross-entry duplicate source variants).
+  - Emit optional lowercase `"gender"` (`"male" | "female" | "neutral"`) ONLY when `MASTER_GLOSSARY.gender` is known; omit `"gender"` when `"unknown"` or `"not_applicable"` (never emit capitalized `"Gender"` or `"Male"`).
+  - Preserve every `ceo_lock` term's locked Vietnamese `target` value without emitting any `ceo_lock` metadata field.
+
+### Step 4 — Single-Key `STYLE.yaml` Projection
+Project active rules from `CANON_STYLE.md` into `batches/<batch_id>/STYLE.yaml`:
+- **Exact Structure:** Exactly **1 top-level key** (`translation: |-`) and **0 level-2 YAML keys**.
+- **High-Signal Content Only:** Narrator voice, **explicit pair-wise pronoun locks (`speaker <-> listener` + allowed shift triggers)**, naming register, slang/tone guidance, and concrete **`BEFORE (wrong) -> AFTER (right)`** examples that genuinely reduce translator mistakes.
+- **Prohibited Tokens:** Zero SHA-256 digests, zero issue IDs, zero changelogs, zero file paths, zero GUI/workflow instructions.
+- **Anti-Bloat Rule:** Do not keep expanding `STYLE.yaml` for rules the external translator repeatedly ignores; log those patterns in `DOMAIN_ERRORS_AND_LORE.md` for W4 radar instead.
+
+### Step 5 — Mandatory `grilling` at W2 CEO Gate
+Before committing Tier-2 deltas or running delivery verification, invoke **`grilling`** with the operator, calibrating CJK explanation depth to `user_config/USER_PREFERENCES.json#language_proficiency` (`none` -> unpack literal/contextual Chinese meaning clearly in the operator's active chat language; `strong` -> present original + concise options side-by-side; always preserving `Language-Mirroring` and `PROJECT QUALITY OVER PLEASING`) and presenting **two clearly separated views**:
+1. **Full Proposed Glossary & Style Delta Table:** All new/modified terms with `term_cn`, proposed Vietnamese target, `Branch (A/B/C)`, occurrence count, and `BEFORE/AFTER` traceability for any changed canon entry.
+2. **Hard / Ambiguous / Lock-Adjacent Terms (Separated):** All Branch B & C polysemy calls, `ceo_lock` candidates, multi-sense lore/slang terms, and alias conflicts — each with concrete options and one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)** grounded in reader experience.
+
+### Step 6 — Tier-2 Commit, Lineage Binding & 3-File Delivery Verification (`JOB4_FILE_OPS`)
+1. Stage approved `MASTER_GLOSSARY.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and `NEGATIVE_KEEP.jsonl` updates into `batches/<batch_id>/staging/novel_deltas.jsonl` and commit atomically:
+   ```bash
+   python workflow/helpers/guarded_patch.py commit-deltas \
+     --novel <novel_id> --batch <batch_id> \
+     --deltas novels/<novel_id>/batches/<batch_id>/staging/novel_deltas.jsonl --json
+   ```
+   *(If exit `4` `LOCK_BUSY` or exit `5` `CONFLICT`, lock is already released — resolve via `grilling` before retrying.)*
+2. Queue any mid-run operator workflow/style/raw-source notes raised during `W2` into `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W4"`, `status: "PENDING"`).
+3. Write `batches/<batch_id>/deliveries/<delivery_id>_receipt.json` binding complete lineage:
+   - `lineage_proven: true`
+   - `master_version`
+   - `master_sha256`
+   - `projection_version`
+   - `export_mapping` (exact mapping of projected files and counts)
+   - `w4_watchlist[]` (conforming to the 4-field schema)
+4. Verify and write the **3 unwrapped delivery files** (`SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`) directly inside `batches/<batch_id>/deliveries/<delivery_id>/` (pass `--out-zip <w2_zip_path>` ONLY when a ZIP archive is explicitly requested; `verify-w2-zip` remains supported for pre-built ZIP verification):
+   ```bash
+   python workflow/helpers/integrity.py verify-w2-delivery \
+     --novel <novel_id> --batch <batch_id> \
+     --out-dir novels/<novel_id>/batches/<batch_id>/deliveries/<delivery_id> \
+     --delivery-receipt novels/<novel_id>/batches/<batch_id>/deliveries/<delivery_id>_receipt.json \
+     --w2-decisions novels/<novel_id>/batches/<batch_id>/staging/w2_decisions.json --json
+   ```
+   Verifies single-key `STYLE.yaml` (`translation` only, 0 level-2 keys, 0 banned tokens), `BATCH_GLOSSARY.json` schema + `ceo_lock` + zero banned workflow/SHA metadata, **`lineage_proven == true` + live `master_sha256` inside `--delivery-receipt`**, and **set completeness** against `--w2-decisions` (all approved Branch B/C terms present in 4-field `w4_watchlist[]`; all Branch C short forms absent from `BATCH_GLOSSARY.json`), writes exact byte-verified copies into `--out-dir` (plus optional CRC-verified `--out-zip`), and marks receipt `verified_pass: true`.
+
+---
+
+## 4. Exit Criteria & Handoff to External TBL Tool
+
+`W2` is complete ONLY when ALL conditions pass:
+1. W2 CEO Gate approved via `grilling`.
+2. Tier-2 deltas committed cleanly (`guarded_patch.py commit-deltas` exit `0`).
+3. `integrity.py verify-w2-delivery` exits `0` (add `--out-zip <w2_zip_path>` if the operator also requests a ZIP archive; `verify-w2-zip` checks a pre-built ZIP only and does not create loose delivery files).
+4. Batch status recorded honestly as `FILE_READY` / `BATCH_EFFECTIVE` (NEVER `GUI_IMPORTED = true`).
+5. **Session 1 Close & Handoff:** Deliver the verified 3-file folder produced by `verify-w2-delivery` using BOTH clickable `file://` IDE links (`SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`) AND the plain folder path (`deliveries/<delivery_id>/`), along with SHA-256, `delivery_id`, and `session_id` (for Session 2 `batch.py resume --from-session`) so the operator can load the files directly into the external TBL tool and generate `RAW0` for Session 2 (`W4`).
