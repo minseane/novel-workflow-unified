@@ -128,18 +128,20 @@ def _load_workspace_active_version(root: Path) -> str:
     return ver
 
 
-def _load_extra_denylist_patterns(denylist_file: Path | None) -> list[tuple[str, re.Pattern[str]]]:
+def _load_extra_denylist_patterns(denylist_file: Path | None) -> list[tuple[int, re.Pattern[str]]]:
     """Load optional operator-local regex patterns (never bundled into public repo)."""
     if denylist_file is None:
         return []
     if not denylist_file.is_file() or _is_reparse_or_symlink(denylist_file):
         raise ValueError(f"INVALID_DENYLIST_FILE: {denylist_file}")
-    out: list[tuple[str, re.Pattern[str]]] = []
-    for raw_line in denylist_file.read_text(encoding="utf-8").splitlines():
+    out: list[tuple[int, re.Pattern[str]]] = []
+    for line_no, raw_line in enumerate(denylist_file.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        out.append((line, re.compile(line, re.IGNORECASE)))
+        out.append((line_no, re.compile(line, re.IGNORECASE)))
+    if not out:
+        raise ValueError(f"EMPTY_DENYLIST_FILE: {denylist_file}")
     return out
 
 
@@ -301,6 +303,9 @@ def verify_public_export(
                 errors.append(f"UNAPPROVED_NESTED_LICENSE: {rel}")
             if fname.startswith(".env") or fname in {".active_helpers.json", ".system.lock", ".novel_commit.lock"}:
                 errors.append(f"FORBIDDEN_RUNTIME_OR_ENV_FILE: {rel}")
+            for rule_line, cre in extra_patterns:
+                if cre.search(rel):
+                    errors.append(f"DENYLIST_PATH_MATCH[rule_line_{rule_line}]: {rel}")
 
             if fp.suffix.lower() in _BINARY_SUFFIXES:
                 continue
@@ -321,10 +326,9 @@ def verify_public_export(
                     errors.append(f"LOCAL_DRIVE_PATH_LEAK: {rel} -> {drive_hits[:3]}")
             if rel != "workflow/tests/test_authority_schemas.py" and _STUB_RE.search(text):
                 errors.append(f"STUB_MARKER_DETECTED: {rel}")
-            for raw_pat, cre in extra_patterns:
-                m_extra = cre.search(text)
-                if m_extra:
-                    errors.append(f"DENYLIST_MATCH[{raw_pat}]: {rel} -> {m_extra.group(0)!r}")
+            for rule_line, cre in extra_patterns:
+                if cre.search(text):
+                    errors.append(f"DENYLIST_CONTENT_MATCH[rule_line_{rule_line}]: {rel}")
 
     # 3. Legal & FSF Output Ownership Parity Gate
     lic_path = root / "LICENSE"
@@ -428,12 +432,18 @@ def verify_public_export(
 
 
 def _is_verified_exporter_dest(dst: Path) -> bool:
-    """Confirm an existing non-empty destination is already an NWU public export workspace."""
+    """Confirm an existing non-empty destination is a clean NWU public export (never an operational workspace)."""
     if not dst.exists():
         return True
     non_git = [p for p in dst.iterdir() if p.name != ".git"]
     if not non_git:
         return True
+    # Refuse immediately if dst looks like an operational workspace containing private novels, user_config, or multi-release history
+    if (dst / "user_config").exists():
+        return False
+    novels_dir = dst / "novels"
+    if novels_dir.is_dir() and any(p.name != "_template" for p in novels_dir.iterdir()):
+        return False
     ws_p = dst / "WORKSPACE.json"
     if not ws_p.is_file() or _is_reparse_or_symlink(ws_p):
         return False
@@ -441,7 +451,24 @@ def _is_verified_exporter_dest(dst: Path) -> bool:
         ws_doc = json.loads(ws_p.read_text(encoding="utf-8"))
     except Exception:
         return False
-    return ws_doc.get("workspace_id") == "nwu-standalone-workspace"
+    if ws_doc.get("workspace_id") != "nwu-standalone-workspace":
+        return False
+    active_ver = str((ws_doc.get("release") or {}).get("active_version") or "").strip()
+    rel_dir = dst / "releases"
+    if rel_dir.is_dir() and any(p.name not in {".gitkeep", active_ver} for p in rel_dir.iterdir()):
+        return False
+    return True
+
+
+def _assert_no_symlink_components_raw(path: Path) -> None:
+    """Check raw (unresolved) path and existing ancestors for symlinks/junctions before resolve()."""
+    raw = Path(os.path.abspath(os.fspath(path)))
+    parts = raw.parts
+    cur = Path(parts[0])
+    for part in parts[1:]:
+        cur = cur / part
+        if _is_reparse_or_symlink(cur):
+            raise ValueError(f"SYMLINK_OR_JUNCTION_DEST_FORBIDDEN: {cur}")
 
 
 def export_public_nwu(
@@ -451,6 +478,7 @@ def export_public_nwu(
     extra_denylist: Path | None = None,
 ) -> dict[str, Any]:
     """Perform staged, verified-before-write, idempotent, fail-closed 1-way export to clean Public dest."""
+    _assert_no_symlink_components_raw(dest)
     src = source.resolve(strict=True)
     dst = dest.resolve(strict=False)
     if dst == src or dst.is_relative_to(src) or src.is_relative_to(dst):
@@ -461,7 +489,7 @@ def export_public_nwu(
             raise ValueError(f"INVALID_DEST_DIR: {dst}")
         if not _is_verified_exporter_dest(dst):
             raise ValueError(
-                f"DEST_NOT_EMPTY_UNKNOWN_DIR: refusing to prune/overwrite non-NWU directory {dst}"
+                f"DEST_NOT_EMPTY_UNKNOWN_OR_OPERATIONAL_DIR: refusing to prune/overwrite {dst}"
             )
 
     files_map = _collect_allowlisted_files(src)
@@ -516,12 +544,12 @@ def export_public_nwu(
     unchanged = 0
     for rel, raw in files_map.items():
         target = dst / rel
+        _assert_safe_tree_no_links(dst, target)
         target.parent.mkdir(parents=True, exist_ok=True)
+        _assert_safe_tree_no_links(dst, target)
         if target.is_file() and not _is_reparse_or_symlink(target) and target.read_bytes() == raw:
             unchanged += 1
             continue
-        if _is_reparse_or_symlink(target):
-            raise ValueError(f"SYMLINK_TARGET_FORBIDDEN: {target}")
         tmp = target.parent / f".{target.name}.tmp.{os.getpid()}"
         try:
             tmp.write_bytes(raw)
@@ -550,7 +578,12 @@ def main(argv: list[str] | None = None) -> int:
 
     script_root = Path(__file__).resolve().parents[1]
     dest_path = Path(args.dest)
-    deny_path = Path(args.extra_denylist) if args.extra_denylist else None
+    deny_path: Path | None = None
+    if args.extra_denylist is not None:
+        if not args.extra_denylist.strip():
+            print("export_public_nwu: FAIL (EMPTY_DENYLIST_ARG)", file=sys.stderr)
+            return 1
+        deny_path = Path(args.extra_denylist)
     try:
         if args.verify_only:
             src_opt = Path(args.source) if args.source else None

@@ -174,7 +174,20 @@ class HelperTestBase(unittest.TestCase):
 
     def _seed_workspace(self, ws: Path, include_mini_test_helpers: bool = False) -> None:
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
-        for fname in ("AGENTS.md", "START_HERE.md", "UPGRADE.md", "CHANGELOG.md", "pyproject.toml", "WORKSPACE.json"):
+        for fname in (
+            "AGENTS.md",
+            "README.md",
+            "START_HERE.md",
+            "UPGRADE.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "LICENSE",
+            "NOTICE",
+            "THIRD_PARTY_LICENSES.md",
+            "THIRD_PARTY_NOTICES.json",
+            "pyproject.toml",
+            "WORKSPACE.json",
+        ):
             if (REPO_ROOT / fname).is_file():
                 shutil.copy2(REPO_ROOT / fname, ws / fname)
         for dname in (".agents", "assets", "capabilities", "presets", "novels/_template"):
@@ -2204,11 +2217,16 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         rc_rb45, out_rb45, err_rb45 = self.run_cli("guarded_patch.py", ["rollback", "--novel", "SYNTH_ISO", "--batch", "C4_5", "--delta-id", "DLT_ISO_45"])
         self.assertEqual(rc_rb45, 0, (out_rb45, err_rb45))
 
-        # 3. Windows \\?\ cross-novel read bypass blocked & output ADS (:stream) blocked
+        # 3. Cross-novel read bypass blocked (Windows \\?\ prefix on NT, parent traversal on POSIX) & output ADS (:stream) blocked
         ndir, bdir, bid, raw0_sha = self.setup_w2_and_raw0("SYNTH_R2", "1-3", session="SR2")
         ndir_other = self.create_novel("SYNTH_R2_OTHER")
+        cross_probe = (
+            ("\\\\?\\" + str(ndir_other / "MASTER_GLOSSARY.json"))
+            if os.name == "nt"
+            else str(ndir / ".." / "SYNTH_R2_OTHER" / "MASTER_GLOSSARY.json")
+        )
         with self.assertRaises(cm.NWUError) as ctx_ext:
-            cm.check_input_path("\\\\?\\" + str(ndir_other / "MASTER_GLOSSARY.json"), self.ws, novel_id="SYNTH_R2")
+            cm.check_input_path(cross_probe, self.ws, novel_id="SYNTH_R2")
         self.assertEqual(ctx_ext.exception.code, "CROSS_NOVEL_PATH_VIOLATION")
         with self.assertRaises(cm.NWUError) as ctx_ads:
             cm.check_output_path(bdir / "staging" / "out.json:evil", bdir / "staging", self.ws, novel_id="SYNTH_R2")

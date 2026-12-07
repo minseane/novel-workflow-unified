@@ -403,6 +403,100 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         live_tracked = cm.collect_tracked_core_files(REPO_ROOT)
         self.assertEqual(sv_doc["tracked_files"], live_tracked)
 
+    def test_v104_agpl3_legal_parity_and_public_exporter_idempotency(self) -> None:
+        """Verify AGPL-3.0-only legal/FSF Output Ownership parity and fail-closed idempotent 1-way Public Exporter."""
+        import importlib.util
+        import tomllib
+
+        pyp = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        proj = pyp.get("project") or {}
+        self.assertEqual(proj.get("license"), "AGPL-3.0-only")
+        self.assertEqual(proj.get("dependencies"), [])
+
+        for req_legal in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "CONTRIBUTING.md"):
+            self.assertTrue((REPO_ROOT / req_legal).is_file(), f"Missing legal/governance file: {req_legal}")
+
+        exp_script = REPO_ROOT / "tools" / "export_public_nwu.py"
+        self.assertTrue(exp_script.is_file(), "Missing tools/export_public_nwu.py")
+        spec = importlib.util.spec_from_file_location("_nwu_pub_exp_test", exp_script)
+        self.assertIsNotNone(spec)
+        assert spec is not None and spec.loader is not None
+        exp_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(exp_mod)
+
+        with tempfile.TemporaryDirectory(prefix="nwu_pub_exp_test_") as tmp_dir:
+            dst = Path(tmp_dir) / "nwu_public"
+            res1 = exp_mod.export_public_nwu(REPO_ROOT, dst)
+            self.assertEqual(res1["status"], "PASS", res1)
+            self.assertGreater(res1["exported_files"], 100)
+            self.assertEqual(res1["core_tracked_files"], 90)
+            self.assertFalse((dst / "user_config").exists())
+            self.assertEqual(sorted(p.name for p in (dst / "novels").iterdir()), ["_template"])
+
+            # Idempotency check: preserve .git/, prune stale file, produce identical manifest_sha256
+            (dst / ".git").mkdir()
+            (dst / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+            stale_f = dst / "STALE_JUNK.txt"
+            stale_f.write_text("stale", encoding="utf-8")
+            res2 = exp_mod.export_public_nwu(REPO_ROOT, dst)
+            self.assertEqual(res2["status"], "PASS", res2)
+            self.assertEqual(res2["manifest_sha256"], res1["manifest_sha256"])
+            self.assertEqual(res2["written_files"], 0)
+            self.assertFalse(stale_f.exists())
+            self.assertTrue((dst / ".git" / "HEAD").is_file())
+
+            # Fail-closed safety checks:
+            # 1) Refuses overwriting/pruning a non-empty unknown directory OR an operational NWU workspace
+            unknown_dir = Path(tmp_dir) / "unrelated_folder"
+            unknown_dir.mkdir()
+            sentinel = unknown_dir / "keep_me.txt"
+            sentinel.write_text("DO_NOT_DELETE", encoding="utf-8")
+            with self.assertRaises(ValueError) as cm_unk:
+                exp_mod.export_public_nwu(REPO_ROOT, unknown_dir)
+            self.assertIn("DEST_NOT_EMPTY_UNKNOWN_OR_OPERATIONAL_DIR", str(cm_unk.exception))
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), "DO_NOT_DELETE")
+
+            op_dir = Path(tmp_dir) / "other_operational_nwu"
+            op_dir.mkdir()
+            (op_dir / "WORKSPACE.json").write_text((REPO_ROOT / "WORKSPACE.json").read_text(encoding="utf-8"), encoding="utf-8")
+            (op_dir / "novels" / "MY_PRIVATE_BOOK").mkdir(parents=True)
+            priv_keep = op_dir / "novels" / "MY_PRIVATE_BOOK" / "ch1.txt"
+            priv_keep.write_text("KEEP_PRIVATE", encoding="utf-8")
+            with self.assertRaises(ValueError) as cm_op:
+                exp_mod.export_public_nwu(REPO_ROOT, op_dir)
+            self.assertIn("DEST_NOT_EMPTY_UNKNOWN_OR_OPERATIONAL_DIR", str(cm_op.exception))
+            self.assertEqual(priv_keep.read_text(encoding="utf-8"), "KEEP_PRIVATE")
+
+            # 2) Failed staged export via --extra-denylist MUST leave existing valid dest untouched & redact pattern
+            before_sha = res2["manifest_sha256"]
+            deny_f = Path(tmp_dir) / "deny.txt"
+            deny_f.write_text("Novel Workflow Unified\n", encoding="utf-8")
+            res_fail = exp_mod.export_public_nwu(REPO_ROOT, dst, extra_denylist=deny_f)
+            self.assertEqual(res_fail["status"], "FAIL")
+            self.assertEqual(res_fail["written_files"], 0)
+            self.assertTrue(any("DENYLIST_CONTENT_MATCH[rule_line_1]" in e for e in res_fail["errors"]), res_fail["errors"])
+            self.assertFalse(any("Novel Workflow Unified" in e for e in res_fail["errors"]), res_fail["errors"])
+            after_sha, _ = exp_mod._compute_export_manifest_sha(dst)
+            self.assertEqual(after_sha, before_sha)
+
+            # Empty/comment-only denylist MUST fail closed
+            empty_deny = Path(tmp_dir) / "empty_deny.txt"
+            empty_deny.write_text("# comment only\n\n", encoding="utf-8")
+            with self.assertRaises(ValueError) as cm_ed:
+                exp_mod.export_public_nwu(REPO_ROOT, dst, extra_denylist=empty_deny)
+            self.assertIn("EMPTY_DENYLIST_FILE", str(cm_ed.exception))
+
+            # 3) Injected private novel dir & local path leak MUST fail verify_public_export
+            (dst / "novels" / "PRIVATE_STORY").mkdir(parents=True)
+            fake_home = chr(67) + ":\\Users\\alice\\secret"
+            (dst / "README.md").write_text(
+                (dst / "README.md").read_text(encoding="utf-8") + f"\nLeak: {fake_home}\n",
+                encoding="utf-8",
+            )
+            bad_errs, _ = exp_mod.verify_public_export(dst, source=REPO_ROOT)
+            self.assertTrue(any("FORBIDDEN_PRIVATE_NOVELS_PRESENT" in e for e in bad_errs), bad_errs)
+            self.assertTrue(any("PERSONAL_HOME_PATH_LEAK" in e for e in bad_errs), bad_errs)
+
 
 class _SandboxE2EBase(unittest.TestCase):
     """Isolated TemporaryDirectory workspace copying live Core files."""
@@ -411,7 +505,20 @@ class _SandboxE2EBase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory(prefix="nwu_g5d_e2e_")
         self.ws = Path(os.path.realpath(self._tmp.name))
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
-        for fname in ("AGENTS.md", "START_HERE.md", "UPGRADE.md", "CHANGELOG.md", "pyproject.toml", "WORKSPACE.json"):
+        for fname in (
+            "AGENTS.md",
+            "README.md",
+            "START_HERE.md",
+            "UPGRADE.md",
+            "CHANGELOG.md",
+            "CONTRIBUTING.md",
+            "LICENSE",
+            "NOTICE",
+            "THIRD_PARTY_LICENSES.md",
+            "THIRD_PARTY_NOTICES.json",
+            "pyproject.toml",
+            "WORKSPACE.json",
+        ):
             if (REPO_ROOT / fname).is_file():
                 shutil.copy2(REPO_ROOT / fname, self.ws / fname)
         for dname in (".agents", "assets", "capabilities", "presets", "novels/_template"):

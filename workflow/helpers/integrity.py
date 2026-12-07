@@ -798,7 +798,23 @@ def _copy_core_to_staging(workspace: Path, staging_root: Path) -> None:
     """Copy all CORE_TRACKED_ROOTS plus read-only root companion manifests into staging_root."""
     ws_real = resolve_real(workspace)
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".gitkeep")
-    for rel_root in (*CORE_TRACKED_ROOTS, "START_HERE.md", "UPGRADE.md", "CHANGELOG.md", "pyproject.toml", "assets", "presets", "WORKSPACE.json", "shared/system_patches/SYSTEM_VERSIONS.json"):
+    for rel_root in (
+        *CORE_TRACKED_ROOTS,
+        "README.md",
+        "START_HERE.md",
+        "UPGRADE.md",
+        "CHANGELOG.md",
+        "CONTRIBUTING.md",
+        "LICENSE",
+        "NOTICE",
+        "THIRD_PARTY_LICENSES.md",
+        "THIRD_PARTY_NOTICES.json",
+        "pyproject.toml",
+        "assets",
+        "presets",
+        "WORKSPACE.json",
+        "shared/system_patches/SYSTEM_VERSIONS.json",
+    ):
         src = ws_real / rel_root
         dst = staging_root / rel_root
         if src.exists() or src.is_symlink():

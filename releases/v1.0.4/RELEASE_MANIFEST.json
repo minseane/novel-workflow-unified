@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "version": "v1.0.4",
-  "candidate_commit": "f637035f9e92784100e9cf1dc8d367630f681833",
-  "generated_at": "2026-12-07T06:49:42Z",
+  "candidate_commit": "d11ba63beced4c6e4e416bb0b0b934c54fc56564",
+  "generated_at": "2026-12-07T06:57:21Z",
   "core_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "0f69662e42067ceb341a32cec560a4d040f9a4287d3e7fbd02cfb316e034c5bf",
@@ -121,8 +121,8 @@
       "bytes": 143821
     },
     "workflow/helpers/integrity.py": {
-      "sha256": "1de4048d19ec8bbeb7fb57542c325c104ab181d87fdda2f04f3d35d2b2c21cbe",
-      "bytes": 135183
+      "sha256": "e36f3ac66f46e4b3ab135951d1bb43cdd3947aed48f1b0c4a4376649e00c8687",
+      "bytes": 135418
     },
     "workflow/helpers/radar.py": {
       "sha256": "566c31362579058ab5b708c65fd5e4553075b477261b3a59bc7ddd30c2563d07",
@@ -349,16 +349,16 @@
       "bytes": 185
     },
     "workflow/tests/test_authority_schemas.py": {
-      "sha256": "b9ffc7d6a363520103ed2b176a4f856a7e7f63c90665b4577532acf4bd5d6e48",
-      "bytes": 57052
+      "sha256": "7c350d3fdcaf7a908ccbe9e2beaa96455d173ebf95b1512aaf0023ef28f106c1",
+      "bytes": 52715
     },
     "workflow/tests/test_e2e_integration.py": {
-      "sha256": "950dca5c5f80bb32b13a7617d0b9caa134396d9fe90649f36e6ca59bf6ee9654",
-      "bytes": 60446
+      "sha256": "b20e2ba931053fc6126e95f65d9e7be0b9c1636274dbfb8c6a0dcd0eaa5971bb",
+      "bytes": 66423
     },
     "workflow/tests/test_helpers.py": {
-      "sha256": "b196c1e6de237f47b694ba0ac1604e874fbf9e53a987c575aeaf2ff780004b60",
-      "bytes": 367108
+      "sha256": "c56f940ef24b4847543c5164276dbd5d6094d6891e209a433dedab0ceed712c4",
+      "bytes": 367582
     },
     "workflow/tests/validate_schemas.py": {
       "sha256": "28a63c6ca3aefd8e81aca375e0ccab3c63db3e8c4327b51191d824d235ad8d56",
@@ -371,10 +371,10 @@
     "g5d_product_root_e2e": "PASS",
     "a55_blind_context_qa": "PASS"
   },
-  "post_build_qa_report_sha256": "8c6114667d217fe48d2c137f725ec1e25638ce1a959a16d751a6195a786988f5",
+  "post_build_qa_report_sha256": "aec919e838ba649eaaffa964483b90892af39527e144bebb77abf1d632be83fd",
   "acceptance_receipt_required": true,
   "acceptance_receipt_ref": "releases/v1.0.4/RELEASE_ACCEPTANCE_RECEIPT.md",
-  "acceptance_receipt_sha256": "446d63239b92adbf0d7745ead886af3dbb68b4cd5ede98abe8835beb88628540",
+  "acceptance_receipt_sha256": "9cc437e89472a3d694cb0d29b894d67ef414e9d607c5578d44441733be366dbe",
   "migration_allowed": true,
   "runtime_release": true,
   "runtime_activation_authorized": true

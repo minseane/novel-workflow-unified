@@ -791,10 +791,11 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
         no_primary["secondary_mixins"] = ["game_fanfic_system"]
         self.assertIn("NOVEL_PROFILE_MIXINS_REQUIRE_PRIMARY_GENRE", validate_novel_profile_invariants(no_primary))
 
-        # 7. pyproject.toml stdlib-only metadata parity with WORKSPACE.json
+        # 7. pyproject.toml stdlib-only & AGPL-3.0-only metadata parity with WORKSPACE.json
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         proj = pyp.get("project", {})
         self.assertEqual(proj.get("dependencies"), [])
+        self.assertEqual(proj.get("license"), "AGPL-3.0-only")
         ws_doc = _load_json(NWU_ROOT / "WORKSPACE.json")
         self.assertEqual(f"v{proj.get('version')}", ws_doc["release"]["active_version"])
 
@@ -880,81 +881,6 @@ class TestStrictJsonAndReleaseContainment(unittest.TestCase):
             (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(man_unhash), encoding="utf-8")
             errs_unhash = validate_workspace_invariants(ws_test, workspace_root=root)
             self.assertTrue(any("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:a55=[]" in e for e in errs_unhash), errs_unhash)
-
-    def test_v104_agpl3_legal_parity_and_public_exporter_idempotency(self) -> None:
-        """Verify AGPL-3.0-only legal/FSF Output Ownership parity and fail-closed idempotent 1-way Public Exporter."""
-        import importlib.util
-        import tomllib
-
-        pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        proj = pyp.get("project") or {}
-        self.assertEqual(proj.get("license"), "AGPL-3.0-only")
-        self.assertEqual(proj.get("dependencies"), [])
-
-        for req_legal in ("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.json", "THIRD_PARTY_LICENSES.md", "CONTRIBUTING.md"):
-            self.assertTrue((NWU_ROOT / req_legal).is_file(), f"Missing legal/governance file: {req_legal}")
-
-        exp_script = NWU_ROOT / "tools" / "export_public_nwu.py"
-        self.assertTrue(exp_script.is_file(), "Missing tools/export_public_nwu.py")
-        spec = importlib.util.spec_from_file_location("_nwu_pub_exp_test", exp_script)
-        self.assertIsNotNone(spec)
-        assert spec is not None and spec.loader is not None
-        exp_mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(exp_mod)
-
-        with tempfile.TemporaryDirectory(prefix="nwu_pub_exp_test_") as tmp_dir:
-            dst = Path(tmp_dir) / "nwu_public"
-            res1 = exp_mod.export_public_nwu(NWU_ROOT, dst)
-            self.assertEqual(res1["status"], "PASS", res1)
-            self.assertGreater(res1["exported_files"], 100)
-            self.assertEqual(res1["core_tracked_files"], 90)
-            self.assertFalse((dst / "user_config").exists())
-            self.assertEqual(sorted(p.name for p in (dst / "novels").iterdir()), ["_template"])
-
-            # Idempotency check: preserve .git/, prune stale file, produce identical manifest_sha256
-            (dst / ".git").mkdir()
-            (dst / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-            stale_f = dst / "STALE_JUNK.txt"
-            stale_f.write_text("stale", encoding="utf-8")
-            res2 = exp_mod.export_public_nwu(NWU_ROOT, dst)
-            self.assertEqual(res2["status"], "PASS", res2)
-            self.assertEqual(res2["manifest_sha256"], res1["manifest_sha256"])
-            self.assertEqual(res2["written_files"], 0)
-            self.assertFalse(stale_f.exists())
-            self.assertTrue((dst / ".git" / "HEAD").is_file())
-
-            # Fail-closed safety checks:
-            # 1) Refuses overwriting/pruning a non-empty unknown directory (must remain untouched!)
-            unknown_dir = Path(tmp_dir) / "unrelated_folder"
-            unknown_dir.mkdir()
-            sentinel = unknown_dir / "keep_me.txt"
-            sentinel.write_text("DO_NOT_DELETE", encoding="utf-8")
-            with self.assertRaises(ValueError) as cm_unk:
-                exp_mod.export_public_nwu(NWU_ROOT, unknown_dir)
-            self.assertIn("DEST_NOT_EMPTY_UNKNOWN_DIR", str(cm_unk.exception))
-            self.assertEqual(sentinel.read_text(encoding="utf-8"), "DO_NOT_DELETE")
-
-            # 2) Failed staged export (via --extra-denylist match) MUST leave existing valid dest 100% untouched!
-            before_sha = res2["manifest_sha256"]
-            deny_f = Path(tmp_dir) / "deny.txt"
-            deny_f.write_text("Novel Workflow Unified\n", encoding="utf-8")
-            res_fail = exp_mod.export_public_nwu(NWU_ROOT, dst, extra_denylist=deny_f)
-            self.assertEqual(res_fail["status"], "FAIL")
-            self.assertEqual(res_fail["written_files"], 0)
-            self.assertTrue(any("DENYLIST_MATCH" in e for e in res_fail["errors"]), res_fail["errors"])
-            after_sha, _ = exp_mod._compute_export_manifest_sha(dst)
-            self.assertEqual(after_sha, before_sha)
-
-            # 3) Injected private novel dir & local path leak MUST fail verify_public_export
-            (dst / "novels" / "PRIVATE_STORY").mkdir(parents=True)
-            fake_home = chr(67) + ":\\Users\\alice\\secret"
-            (dst / "README.md").write_text(
-                (dst / "README.md").read_text(encoding="utf-8") + f"\nLeak: {fake_home}\n",
-                encoding="utf-8",
-            )
-            bad_errs, _ = exp_mod.verify_public_export(dst, source=NWU_ROOT)
-            self.assertTrue(any("FORBIDDEN_PRIVATE_NOVELS_PRESENT" in e for e in bad_errs), bad_errs)
-            self.assertTrue(any("PERSONAL_HOME_PATH_LEAK" in e for e in bad_errs), bad_errs)
 
 
 if __name__ == "__main__":

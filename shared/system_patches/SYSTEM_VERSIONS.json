@@ -120,8 +120,8 @@
       "bytes": 143821
     },
     "workflow/helpers/integrity.py": {
-      "sha256": "1de4048d19ec8bbeb7fb57542c325c104ab181d87fdda2f04f3d35d2b2c21cbe",
-      "bytes": 135183
+      "sha256": "e36f3ac66f46e4b3ab135951d1bb43cdd3947aed48f1b0c4a4376649e00c8687",
+      "bytes": 135418
     },
     "workflow/helpers/radar.py": {
       "sha256": "566c31362579058ab5b708c65fd5e4553075b477261b3a59bc7ddd30c2563d07",
@@ -348,16 +348,16 @@
       "bytes": 185
     },
     "workflow/tests/test_authority_schemas.py": {
-      "sha256": "b9ffc7d6a363520103ed2b176a4f856a7e7f63c90665b4577532acf4bd5d6e48",
-      "bytes": 57052
+      "sha256": "7c350d3fdcaf7a908ccbe9e2beaa96455d173ebf95b1512aaf0023ef28f106c1",
+      "bytes": 52715
     },
     "workflow/tests/test_e2e_integration.py": {
-      "sha256": "950dca5c5f80bb32b13a7617d0b9caa134396d9fe90649f36e6ca59bf6ee9654",
-      "bytes": 60446
+      "sha256": "b20e2ba931053fc6126e95f65d9e7be0b9c1636274dbfb8c6a0dcd0eaa5971bb",
+      "bytes": 66423
     },
     "workflow/tests/test_helpers.py": {
-      "sha256": "b196c1e6de237f47b694ba0ac1604e874fbf9e53a987c575aeaf2ff780004b60",
-      "bytes": 367108
+      "sha256": "c56f940ef24b4847543c5164276dbd5d6094d6891e209a433dedab0ceed712c4",
+      "bytes": 367582
     },
     "workflow/tests/validate_schemas.py": {
       "sha256": "28a63c6ca3aefd8e81aca375e0ccab3c63db3e8c4327b51191d824d235ad8d56",
