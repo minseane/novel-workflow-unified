@@ -76,8 +76,11 @@ Classify post-export fixes cleanly into 3 proportional tiers so minor edits stay
 python workflow/helpers/export.py w5-export \
   --novel <novel_id> --batch <batch_id> \
   --hako-range "<range_expr>" \
+  [--hako-split-chapters <N>] \
   --out-dir novels/<novel_id>/batches/<batch_id>/exports/<export_id> [--out-zip <output_zip_path>] [--publish-format <fmt>] [--reader-format <fmt>] [--maintenance-tier <micro_fix|batch_patch|canon_revision>] [--ceo-override-posted] [--ceo-republish-receipt <file>] --json
 ```
+- Optional `--hako-split-chapters <N>` partitions `Publish` (`Hako_*.txt`, `Plain_*.txt`, or `Publish_*.{md,epub}`) into `N`-chapter parts (`C<a>_<b>`, or `C<a>_to_C<b>_n<k>` if gapped) while keeping **`1× FULL_Reader.txt`** canonical and tracking `hako_parts` in `export_receipt.json` and optional flat `--out-zip`.
+- For between-batch novel-level authority maintenance when `ACTIVE_BATCHES == []`, use `guarded_patch.py commit-deltas --novel <novel_id> --stage-context maintenance --deltas <file>`.
 - Supports flexible output formats via `NOVEL_PROFILE.json#export_profile` or explicit flags (`--publish-format` `hako_txt|plain_txt|markdown|epub`, `--reader-format` `txt|markdown|epub`; defaults remain 2 loose `.txt` files) while always enforcing canonical `POSTED` byte SHA-256 verification on `Reader_CURRENT.txt` first. Stdlib EPUB outputs ship with dark-mode-friendly `OEBPS/style.css`, `<hr class="scene-break" />` scene breaks, and `OEBPS/toc.ncx` alongside `nav.xhtml` (plain UTF-8 `SOURCE_CLEAN.txt` intentionally strips raw source inline HTML/color spans so external `TBL` translation, glossary matching, and `POSTED` byte locks remain reliable).
 
 ### Early-Close W5 & Optional W6 Skip
@@ -107,7 +110,7 @@ Under the shared novel commit lock with multi-target write-ahead intent covering
 
 ## 4. Four Mandatory W5 Safeguards
 
-1. **Export-Only Exception:** When CEO requests an export without content fixes, execute **zero prose edits, zero rewrites, and zero full-W4 re-scans**. Run integrity/SHA checks and `export.py w5-export` (or `w5-zip` when ZIP is requested) directly.
+1. **Export-Only Exception (`G11`):** When CEO requests an export without content fixes, execute **zero prose edits, zero rewrites, and zero full-W4 re-scans**. Run integrity/SHA checks and `export.py w5-export` (or `w5-zip` when ZIP is requested) directly, and **do NOT re-read `RAW0.txt` when `sha256(RAW0) == sha256(Reader_CURRENT.txt)`**. When no Tier-2 rule/glossary update is warranted, close cleanly as **`NO_PROMOTION`** (`0` authority mutations, `0` redundant Independent QA calls).
 2. **Zero-Ceremony & Non-Blocking:** Accept free-form CEO feedback with zero mandatory forms, zero user-supplied ticket IDs, and zero turn quotas. Running W5 or recording W6 lesson candidates / `WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`) items NEVER blocks opening or progressing the next disjoint batch.
 3. **`POSTED` Protection (`batch.py mark-posted` — Keyed by `(edition_id, canonical_chapter)`):**
    - `FULL Reader` exports MUST verify exact `chapter_byte_sha256` preservation for every `POSTED` chapter; exporting modified `POSTED` bytes in `FULL Reader` requires **BOTH** `--ceo-override-posted` AND a matching `--ceo-republish-receipt <file>` (never bypassed by `--ceo-override-posted` alone), while every non-overridden `POSTED` chapter remains byte-locked.

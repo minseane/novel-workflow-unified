@@ -52,7 +52,7 @@
     "active_chapters": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "releasable_chapters": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "coord_mode": { "type": "string", "enum": ["absolute_line", "nonempty_index", "anchor_quote"] },
-    "stage": { "type": "string", "enum": ["W1", "W2", "W4", "W5", "W6", "CLOSED"] },
+    "stage": { "type": "string", "enum": ["W1", "W2", "W3_DIRECT", "W4", "W5", "W6", "CLOSED"] },
     "current_gate": { "type": "string", "minLength": 1 },
     "authority_version": { "type": "integer", "minimum": 1 },
     "last_diffed_authority_version": { "type": "integer", "minimum": 1 },
@@ -120,6 +120,57 @@
     },
     "chapters_hold": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "chapters_posted": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
+    "w3_lane": { "type": ["string", "null"], "enum": ["external_tbl", "agent_direct", null] },
+    "w3_lane_generation": { "type": "integer", "minimum": 0 },
+    "raw0_origin": { "type": ["string", "null"], "enum": ["external_tbl", "w3_direct", null] },
+    "w3_merged_raw0_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "w3_merged_chunks_fingerprint": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "w3_chunks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "chunk_id",
+          "chapters",
+          "status",
+          "attempt_id",
+          "lane_generation"
+        ],
+        "properties": {
+          "chunk_id": { "type": "string", "pattern": "^chunk_[0-9]{3,4}(?:[a-z]{1,2})?$" },
+          "chapters": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } },
+          "is_subchunk": { "type": "boolean" },
+          "subchunk_index": { "type": ["integer", "null"], "minimum": 0 },
+          "subchunk_total": { "type": ["integer", "null"], "minimum": 1 },
+          "cjk_chars": { "type": "integer", "minimum": 0 },
+          "status": { "type": "string", "enum": ["pending", "claimed", "validated", "failed"] },
+          "attempt_id": { "type": "integer", "minimum": 0 },
+          "lane_generation": { "type": "integer", "minimum": 0 },
+          "execution_mode": { "type": ["string", "null"], "enum": ["sequential", "parallel_frozen", "continuous_work_order", null] },
+          "source_slice_relpath": { "type": ["string", "null"] },
+          "source_slice_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "input_pack_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "output_relpath": { "type": ["string", "null"] },
+          "output_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "newterms_relpath": { "type": ["string", "null"] },
+          "newterms_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+          "task_result_relpath": { "type": ["string", "null"] },
+          "worker_session_ref": { "type": ["string", "null"] },
+          "feedback_emitted": { "type": "boolean" },
+          "metrics": { "type": ["object", "null"] },
+          "updated_at": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "w3_translator_sessions": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "w3_contamination_flag": {
+      "type": "string",
+      "enum": ["CLEAN", "CONTAMINATED"]
+    },
     "last_session_id": { "type": "string", "minLength": 1 },
     "updated_at": { "type": "string", "minLength": 1 }
   }

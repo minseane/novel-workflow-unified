@@ -46,7 +46,7 @@ _BROKEN_PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("html_entity", re.compile(r"&(?:nbsp|lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);", re.IGNORECASE)),
     ("replacement_char", re.compile(r"\ufffd")),
     ("fullwidth_cjk_punct", re.compile(r"[\uff1f\uff01]")),
-    ("empty_parens_artifact", re.compile(r"(?<!\w)(?:\(\s*\)|\uff08\s*\uff09)")),
+    ("empty_parens_artifact", re.compile(r"(?:(?<!\w)\(\s*\)|\uff08\s*\uff09)")),
 )
 
 _ARABIC_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:[.,]\d+)?)(?![A-Za-z0-9_])")
@@ -561,7 +561,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             anchor_ref = str(nk.get("anchor_ref") or "")
             line_m = (
                 re.fullmatch(r"L(\d+)", anchor_ref)
-                if (nk.get("scope") == "chapter" and nk.get("coord_mode") == "absolute_line")
+                if (nk.get("scope") in {"line", "chapter"} and nk.get("coord_mode") == "absolute_line")
                 else None
             )
             intact = src_exact in full_ch_text

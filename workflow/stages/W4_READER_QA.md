@@ -1,7 +1,7 @@
 # Stage Contract: W4 — Core 4-Layer Reader QA, Guarded Patching & W1–W4 Repair
 
 - **Primary Owner JOBs:** `JOB3_REVIEW_ONLY` + `JOB4_FILE_OPS` + cross-JOB pragmatic `W1–W4` repair
-- **Session Cadence:** Session 2 (default **1 continuous session**; wave reset via disk state ONLY if Main context approaches **60–70%**)
+- **Session Cadence:** Session 2 (default **1 continuous session**; wave reset via disk state ONLY when Main context pressure rises)
 - **Mandatory NWU Skills:** `.agents/skills/nwu-reader-qa/SKILL.md`, `.agents/skills/nwu-file-integrity/SKILL.md`, `.agents/skills/nwu-lesson-repair/SKILL.md`
 - **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `zh-vi-novel-translation`, `critical-thinking`, `grilling` (mandatory at W4 CEO Gate), `verification-before-completion`
 - **Core Helpers:** `workflow/helpers/integrity.py`, `workflow/helpers/batch.py`, `workflow/helpers/radar.py`, `workflow/helpers/guarded_patch.py`
@@ -48,22 +48,23 @@ python workflow/helpers/batch.py resume \
   --novel <novel_id> --batch <batch_id> \
   --session <session2_id> --from-session <session1_id> --json
 ```
-Then operator drops the external TBL output file directly (zero intake forms):
+Then intake `RAW0` (either from Lane A external TBL OR from Lane B `integrity.py merge-w3-direct`):
 ```bash
 python workflow/helpers/integrity.py intake-raw0 \
   --novel <novel_id> --batch <batch_id> \
-  --raw0 <raw0_file_path> --delivery-id <delivery_id> --json
+  --raw0 <raw0_file_path> --delivery-id <delivery_id> [--origin <external_tbl|w3_direct>] [--session <w4_session_id>] --json
 ```
 - Resolves `--delivery-id` against a **verified PASS W2 delivery receipt** for exact `(novel_id, edition_id, batch_id)` (exit `3` if missing/unverified).
+- **Dual-Lane Entry & `CONTAMINATED` Guard:** For Lane A (`--origin external_tbl`, default), accepts external app output. For Lane B (`--origin w3_direct`), verifies incoming file SHA matches `w3_merged_raw0_sha`, leaves `gui_imported: false` (valid for Lane B without faking GUI import), and checks `--session` against `BATCH_STATE.json#w3_translator_sessions` — if the W4 session translated chunks in `W3_DIRECT`, `w3_contamination_flag` flips to `"CONTAMINATED"` and Gate `A51` requires a fresh independent session.
 - Runs Vietnamese content detection (Chinese `SOURCE` content ALWAYS overrides filename suffix — a Chinese file named `*(Vietnamese).txt` is rejected with exit `3`).
 - Validates UTF-8 encoding (exit `6` on decode error) and chapter parity against `active_chapters` (excluding W1 CEO-excluded `BODY_MISSING` chapters).
 - Idempotent retry: re-running with identical `(raw0_sha, delivery_id)` returns `NOOP` (exit `0`); conflicting `RAW0` or delivery returns exit `5`.
-- Copies immutably to `batches/<batch_id>/RAW0.txt`, initializes `batches/<batch_id>/Reader_CURRENT.txt` (if first intake), binds `raw0_sha` + `delivery_id` into `BATCH_STATE.json`.
-- **Orchestrator Step 0b (Intake Check — Enforced at Closeout by `check-a51`):** Read BOTH `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` AND novel-level `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (if present) and load any pending `target_stage: "W4"` entries from Session 1 (`W1`/`W2`) for W4 triage.
+- Copies immutably to `batches/<batch_id>/RAW0.txt`, initializes `batches/<batch_id>/Reader_CURRENT.txt` (if first intake), binds `raw0_sha` + `delivery_id` + `raw0_origin` into `BATCH_STATE.json` (permanently locking `batch.py switch-w3-lane`).
+- **Orchestrator Step 0b (Intake Check — Enforced at Closeout by `check-a51`):** Read BOTH `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (including any `W3_DIRECT` merged newterms `W3NT_*` and `parallel_frozen` seam items `W3SEAM_*`) AND novel-level `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (if present) and load any pending `target_stage: "W4"` entries from Session 1 (`W1`/`W2`/`W3_DIRECT`) for W4 triage. When an unusual rare-case trigger matches (`RC-01..RC-06`), consult [presets/RARE_CASE_INDEX.md](../../presets/RARE_CASE_INDEX.md) read-only (`NEVER_COLD_SHELF` safety rules remain always active).
 
-### 3-Layer Authoritative Wave Reset & `RESUME FIRST — RE-DISPATCH LAST` (Quota/429 or 60–70% Context)
+### 3-Layer Authoritative Wave Reset & `RESUME FIRST — RE-DISPATCH LAST` (Quota/429 or Context Pressure)
 - Default: finish W4 in **1 continuous Session 2**.
-- If Main Orchestrator context reaches **60–70%** or quota/429/compaction interrupts multi-agent W4 QA (`w4-chunk-semantic-reviewer`, `w4-failure-family-hunter`, `BLIND_VI_READER`, `independent-qa-reviewer`, or external read-only CLI), flush verified progress and reconcile strictly in 3 layers before dispatching anything:
+- If Main Orchestrator context pressure rises or quota/429/compaction interrupts multi-agent W4 QA (`w4-chunk-semantic-reviewer`, `w4-failure-family-hunter`, `BLIND_VI_READER`, `independent-qa-reviewer`, or external read-only CLI), flush verified progress and reconcile strictly in 3 layers before dispatching anything:
   1. **Native Runtime Sessions:** Check live/idle/paused subagent handles and recorded external CLI session handles (`session_handle`); resume existing sessions in-place instead of restarting from scratch.
   2. **Read-Only Subagent Transcripts:** Inspect transcript returns for read-only workers (`write_tools_enabled: false`) so valid intermediate/completed QA findings are preserved instead of mistaken for missing disk files.
   3. **Disk State & Receipts:** Run:
@@ -130,20 +131,21 @@ python workflow/helpers/radar.py sweep-family \
    ```
    - Enforces non-blocking `msvcrt` lock (released before returning `4`/`5`), `expected_before_sha`, `coord_mode`, exact `expected_before` text, `NEGATIVE_KEEP`, `ceo_lock`, and `POSTED` guards.
    - Writes durable **write-ahead intent** (`operation_id`, `delta_id`, `before_sha`, `after_sha`, `inverse_delta`) into `batches/<batch_id>/history/` **before** first `os.replace()`, performs atomic swap, and verifies readback SHA.
-   - Emit mandatory **`BEFORE/AFTER` Edit Traceability Table** for every applied edit:
-     `Location | BEFORE (full sentence) | AFTER (full sentence) | Reason + Evidence | Status (APPLIED + VERIFIED / PROPOSED / HOLD)`
-3. **Blind Context Independent Review (Mandatory for All `Blocking` Findings):**
-   - Package a clean, neutral `review_package` containing ONLY `SOURCE` excerpt, `RAW0` excerpt, `Reader` before/after or diff, sliced `MASTER`/`BATCH_GLOSSARY`, and sliced `NEGATIVE_KEEP` — **ZERO builder rationale, chat history, or justifications**.
+   - Lock chapter heading text in `apply-reader` by default unless `allow_heading_edit: true` is explicitly supplied, and use `batch.py release-hold` when moving held chapters back to `releasable_chapters` (auto-marks `stale` when `reviewed_authority_version < live_authority_version`).
+   - Emit mandatory **`BEFORE/AFTER` Edit Traceability Table** (`Location | BEFORE | AFTER | Reason + Evidence | Status`) and use `batch.py render-gate-report --stage w4` for deterministic 2-tier gate transparency (`100%` ID coverage, verbatim `|` / newline fidelity, zero fake `BEFORE/AFTER` on `UNCHANGED`, SHA manifest + `ack_snapshot_sha256`).
+3. **Blind Context Independent Review (`<= 2` Concurrent Reviewer Cap — `Q4`, Mandatory for All `Blocking` Findings):**
+   - Package findings via `batch.py build-review-pkg --max-concurrent 1|2` (`<= 2` concurrent reviewers enforced by workflow/CLI cap; defaults to **`1` continuous blind reviewer** across cohesive whole-chapter waves `1_SINGLE | 1_SERIAL_WAVES`, escalating to staggered `2_CONCURRENT_STAGGERED` only for high-risk multi-wave batches with `Band H` or large payloads under the `degrade_2_to_1` HTTP 429 downgrade policy; tagged `PROVISIONAL_EMPIRICAL_BASELINE`). Emits 1× `shared_authority_compact.json` (bound via `shared_authority_compact_sha256` per wave), deduplicates `raw0 == reader`, restricts items to blind-safe allowlisted fields, and preserves 100% `Band H|M` item coverage.
    - Dispatch `workflow/subagents/independent-qa-reviewer.md` (`depth = 1`, `blind_context: true`, `Model: "inherit"` — do NOT downgrade independent QA to a lightweight executor tier).
-   - Record verdict in `QA_LEDGER.jsonl` with `review_mode: "INDEPENDENT"`, **`verdict: "PASS" | "FAIL"`**, exact `finding_id`, `review_package_sha256`, `input_sha256`, and verified `reader_readback_sha`.
-   - `integrity.py check-a51` requires **`verdict == "PASS"`** on the **current candidate**; any `FAIL`, `BLOCKED`, `BLIND_CONTEXT_CONTAMINATED`, unresolved `fix_loop_count >= 2`, `SELF_REVIEW`, or `BLIND_VI_READER` fails with exit `3` (zero `SELF_REVIEW` waiver bypass; unresolved chapters remain `HOLD` with chapter-level CEO receipt).
+   - Record verdict in `QA_LEDGER.jsonl` with `review_mode: "INDEPENDENT"`, **`verdict: "PASS" | "FAIL"`**, exact `finding_id`, `review_package_sha256`, `input_sha256`, and verified `reader_readback_sha` (standardize explicit closing evidence for `REJECT` and `KEEP` dispositions too).
+   - `integrity.py check-a51` evaluates the **latest effective** `INDEPENDENT` verdict per `(chapter_id, input_sha256, finding_id)` and `pkg_recs` (filtered to current `input_sha256` + `reader_readback_sha`, requiring matching non-empty `session_id` on `w3_direct` or whenever `pkg` supplies `session_id`, and preventing `PASS -> FAIL/REJECT` masking) and fails with exit `3` on any `FAIL`, `BLOCKED`, `BLIND_CONTEXT_CONTAMINATED`, unresolved `fix_loop_count >= 2`, `SELF_REVIEW`, or `BLIND_VI_READER` substitution.
 4. **Fix-Loop Cap = 2 (Persistent in `QA_LEDGER.jsonl`) & `[TRIED & FAILED]` Guard:**
    - Increment `fix_loop_count` per `(root_issue_id, candidate_key)` in `QA_LEDGER.jsonl`.
    - After **2 failed fix-review loops**, stop looping immediately, log a concise 1-line `[TRIED & FAILED]` summary (what approach failed and why) into `QA_LEDGER.jsonl` / staging so successor sessions do not repeat dead ends, and escalate to Main Orchestrator review or `grilling` with the CEO.
-5. **Positive & Negative Regression Check:**
+5. **Positive & Negative Regression Check (`Proportional Re-Verification & Stopping Rule`):**
    - Re-run targeted `radar.py` / `sweep-family` checks confirming repaired defects are gone (**positive regression**) and previously valid passages, `NEGATIVE_KEEP` lines, and compound terms remain intact (**negative regression**).
+   - **Proportional Re-Verification & Stopping Rule:** Fix and re-verify ONLY affected lines, chapters, and families (pairing with `batch.py diff-master`), inherit still-valid chapter/test evidence on unmodified scopes, strictly separate substantive `Blocking (A/B)` defects from optional `Non-blocking (C)` polish, and stop once acceptance evidence suffices rather than opening extra QA rounds or re-running full W4 for localized edits.
 6. **Mandatory `grilling` at W4 CEO Gate (`Wave <-> Stop` Discipline):**
-   - Treat the full `grilling` discussion at this `Stop` as part of the current `Wave` (if context nears `60–70%`, lock confirmed decisions to disk and open a fresh session before starting the next `Wave`). Calibrate CJK gloss depth to `user_config/USER_PREFERENCES.json` (`language_proficiency` + `guidance_level`), and escalate hard semantic disputes, `ceo_lock` additions/edits, `NEGATIVE_KEEP` changes, Tier-2 authority changes, `fix_loop_count >= 2` items, and any `HOLD` chapters with concrete options + one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)**.
+   - Treat the full `grilling` discussion at this `Stop` as part of the current `Wave` (if Main context pressure rises, lock confirmed decisions to disk and open a fresh session before starting the next `Wave`). Calibrate CJK gloss depth to `user_config/USER_PREFERENCES.json` (`language_proficiency` + `guidance_level`), and escalate hard semantic disputes, `ceo_lock` additions/edits, `NEGATIVE_KEEP` changes, Tier-2 authority changes, `fix_loop_count >= 2` items, and any `HOLD` chapters with concrete options + one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)**.
 7. **Pragmatic `W1–W4` Root-Cause Repair (5 Root-Cause Classes):**
    Classify recurring defects observed in W4 and apply targeted upstream prevention (recording a `W1–W4` root-cause summary entry in `QA_LEDGER.jsonl`):
 

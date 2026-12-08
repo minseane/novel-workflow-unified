@@ -1,24 +1,33 @@
-# NWU Genre Presets (`zh -> vi`, 1-Time `/new` Seed)
+# NWU Genre Presets (`zh -> vi`, 1-Time `/new` Knowledge Seed)
 
-Kho `presets/` cung cấp **mảnh khởi tạo văn phong & bẫy dịch thuật theo thể loại truyện Trung -> Việt** cho lệnh `/new`.
+Kho `presets/` là **nền tảng tri thức nghiệp vụ dịch thuật Trung → Việt (`zh -> vi`)** của Novel Workflow Unified (`NWU`). Đây là cẩm nang thực chiến cô đọng kinh nghiệm dịch giả Việt, đặc thù thể loại truyện mạng Trung Quốc, bẫy văn phong convert và danh mục lỗi dịch AI thực tế.
 
-## Ba Nguyên Tắc Bất Biến
-1. **Đọc 1 lần làm điểm tựa lúc `/new` (Zero Live-Link):** Agent chỉ đọc preset phù hợp **một lần** để định hình cấu trúc ban đầu cho `novels/<novel_id>/CANON_STYLE.md` và `DOMAIN_ERRORS_AND_LORE.md`. Mọi cập nhật tương lai của `presets/` trên GitHub **không bao giờ** tự động ghi đè lên các truyện đã khởi tạo trước đó.
-2. **Sự thật trong `Source Tổng` luôn thắng Preset:** Nhiều truyện Trung Quốc cố tình phá thể loại hoặc pha trộn nhiều dòng truyện. Nếu đọc mẫu phân tầng trên `Source Tổng` thấy văn phong/xưng hô thực tế khác preset, bắt buộc bám sát văn bản thật.
-3. **Thuần thể loại — Cấm rò truyện riêng & PII:** Mọi file trong `presets/genres/` tuyệt đối chỉ chứa quy chuẩn chung của thể loại, **không** đưa tên riêng nhân vật/địa danh của bất kỳ bộ truyện cụ thể nào, tên tác giả cá nhân hay đường dẫn máy riêng. Cộng đồng có thể đóng góp thêm thể loại mới via PR sạch theo khung này.
+## Bốn Nguyên Tắc Vận Hành (`Zero-Bloat ≠ Zero-Knowledge`)
 
-## Cơ Chế Lai Thể Loại (`Hybrid Genre Mixins`: `1 Primary + <= 2 Secondary Mixins`)
-Các bộ truyện dài thường kết hợp 2–3 dòng thể loại (ví dụ: *Tiên hiệp + Hệ thống* = `xianxia_cultivation` + `game_fanfic_system`, *Đô thị + Pháp y/Hình sự* = `urban_modern_romance` + `mystery_forensic_crime`, *Lịch sử + Khoa kỹ* = `historical_scitech` + mixin chuyên ngành). Thay vì gộp cơ học nhiều bộ preset gây phình `STYLE.yaml`, NWU hỗ trợ khai báo tùy chọn trong `NOVEL_PROFILE.json` (`100%` tương thích ngược với hồ sơ cũ không có 2 trường này):
+1. **Tri thức sâu tại kho Preset, ngữ cảnh tinh gọn lúc chạy (`Zero Auto-Drift` + `Cold-Shelf Shift-Left` + `Opt-In Refresh`):**
+   - Agent nạp hạt giống từ preset **một lần tại `/new`** để chắt lọc các quy tắc thật sự ứng với bộ truyện vào `novels/<novel_id>/CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md` và `NOVEL_PROFILE.json` — đồng thời lưu **bản chụp đầy đủ có thể tái lập** tại `novels/<novel_id>/staging/seeded_preset_snapshot/` kèm `preset_snapshot_sha256`.
+   - Preset **KHÔNG** bị nhồi nguyên văn vào mỗi chunk `W3_DIRECT` và mọi cập nhật sau này trong `presets/` **KHÔNG bao giờ** tự động ghi đè lên truyện cũ (`Zero Live-Link`).
+   - Khi bộ truyện gặp tình huống hiếm (`đa bản chứng`, `lai thể loại`, `trôi đa nghĩa`, `siêu chương > 7.500 chữ`, `LitRPG/bảng hệ thống`, `sửa canon sau xuất bản`), Agent tra cứu chỉ-đọc theo **Trigger-Driven Cold-Shelf Index** tại [RARE_CASE_INDEX.md](RARE_CASE_INDEX.md) (`RC-01`..`RC-06`) ngay từ **`W2` (và điểm nạp `W3_DIRECT` để phòng lỗi trước khi dịch — không đợi `W4` mới sửa!)**. Mọi quy tắc an toàn trong `NEVER_COLD_SHELF` luôn bật 100%, không bao giờ chuyển thành Cold-Shelf.
+   - Khi cần nâng cấp chọn lọc từ bản preset mới hơn cho truyện đang dịch, Operator dùng đường thực thi khóa an toàn `guarded_patch.py commit-deltas --stage-context preset-refresh`: tái kiểm `ACTIVE_BATCHES == []` và baseline `preset_snapshot_sha256` khớp bản chụp trên đĩa dưới `.novel.lock` (truyện legacy trước `v1.1.0` thiếu bản chụp bị từ chối fail-closed `MISSING_PRESET_SNAPSHOT_BASELINE` cho đến khi Operator chạy 1 lần `batch.py init-preset-snapshot` dưới lock mà không sửa dữ liệu đã khóa), chỉ cho phép sửa `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, và `NOVEL_PROFILE.json#effective_config` qua `replace_future_config` cho lô tương lai, **cấm cứng** `CHAPTER_MAP.csv` (`POSTED`) / `MASTER_GLOSSARY.json` (`ceo_lock`) / `NEGATIVE_KEEP.jsonl`, ghi đầy đủ provenance, cập nhật snapshot nguyên tử, và hỗ trợ `guarded_patch.py rollback` đầy đủ.
+   - *(Cổng kiểm chứng 2 bậc cho nâng cấp preset)*: PASS các kiểm tra tự động/cơ học chỉ đạt tối đa **`Stage A: PROVISIONAL_E1_E2_PASS (E3_NATIVE_HUMAN_PENDING)`** — mọi nâng cấp tri thức văn phong lên **`Stage B: FULL_PROMOTION_VERIFIED`** luôn cần người đọc bản ngữ tiếng Việt chấm mù đối chứng.
+2. **Sự thật trong `Source Tổng` luôn thắng Preset:** Thứ tự thẩm quyền bất biến là **`Văn bản Source thực tế > Lựa chọn của Operator tại /new > user_config/presets/genres/ > presets/genres/`**. Nếu mẫu đọc phân tầng (`đầu – giữa – cuối`) trên `Source Tổng` cho thấy giọng văn/xưng hô thực tế khác preset, bắt buộc bám văn bản gốc.
+3. **Cơ chế Lai Thể Loại (`Hybrid Genre Mixins`: `1 Primary + <= 2 Secondary Mixins`):**
+   - **`primary_genre` (chọn 1):** Đặt giọng văn nền, tỷ lệ Hán–Việt theo lớp câu và ma trận xưng hô khởi điểm cho `CANON_STYLE.md`.
+   - **`secondary_mixins` (tối đa `2`, khác `primary_genre`, không trùng lặp):** Chỉ mượn **bẫy thuật ngữ chuyên ngành, tầng thực tại phụ và bảng kiểm QA** để đưa vào `DOMAIN_ERRORS_AND_LORE.md`.
+   - **Rào chống phình `STYLE.yaml` (`Anti-Frankenstein Guard`):** Cấm dán gộp toàn bộ 2–3 preset vào `STYLE.yaml`. Ở `W2`, mọi quy tắc hay thuật ngữ mượn từ `secondary_mixins` **chỉ được nạp vào `BATCH_GLOSSARY.json` / `STYLE.yaml` khi thực sự xuất hiện trong `SOURCE_CLEAN.txt` của lô đang dịch**.
+4. **Preset Cá Nhân Không Conflict (`user_config/presets/genres/`):** Mọi preset tracked tuyệt đối không chứa tên nhân vật/địa danh riêng của bất kỳ bộ truyện tư nhân nào, tên tác giả cá nhân, hay đường dẫn máy riêng. Để tạo preset cá nhân tái sử dụng qua nhiều truyện mà không đụng độ khi `git pull`, dùng `batch.py preset-list` và `batch.py preset-scaffold --slug <slug> --scope user` (lưu tại thư mục git-ignored `user_config/presets/genres/<slug>.md`, độ ưu tiên `user > tracked`).
 
-- **`primary_genre` (chọn 1):** Đặt giọng văn nền, nhịp câu và khung đại từ mặc định trong `CANON_STYLE.md`.
-- **`secondary_mixins` (tối đa `2`, khác `primary_genre`, không trùng lặp):** Chỉ mượn **bẫy lỗi đặc thù & bộ lọc thuật ngữ chuyên ngành** (ví dụ: khung thông báo hệ thống, thuật ngữ pháp y/điều tra, đơn vị đo & thuật ngữ khoa kỹ) để lưu vào `DOMAIN_ERRORS_AND_LORE.md` và đối chiếu ở `W2`.
-- **Chống phình `STYLE.yaml` (`Anti-Frankenstein Guard`):** Cấm dán gộp toàn bộ nội dung 2–3 preset vào `STYLE.yaml`. Ở `W2`, mọi thuật ngữ hay ghi chú mượn từ `secondary_mixins` **chỉ được đưa vào `BATCH_GLOSSARY.json` / `STYLE.yaml` khi thực sự xuất hiện trong `SOURCE_CLEAN.txt` của lô đang dịch**.
+## Danh Mục Kho Preset `zh -> vi` (`presets/genres/`)
 
-### Danh Mục Preset Hiện Có (`presets/genres/`)
-- [xianxia_cultivation.md](genres/xianxia_cultivation.md) (`xianxia_cultivation`) — Tiên hiệp / Tu chân / Huyền huyễn
-- [game_fanfic_system.md](genres/game_fanfic_system.md) (`game_fanfic_system`) — Hệ thống / Đồng nhân Game / Võng du
-- [urban_modern_romance.md](genres/urban_modern_romance.md) (`urban_modern_romance`) — Đô thị / Hiện đại / Ngôn tình
-- [mythology_cthulhu.md](genres/mythology_cthulhu.md) (`mythology_cthulhu`) — Thần thoại / Cthulhu / Quỷ dị
-- [mystery_forensic_crime.md](genres/mystery_forensic_crime.md) (`mystery_forensic_crime`) — Hình sự / Pháp y / Trinh thám
-- [historical_scitech.md](genres/historical_scitech.md) (`historical_scitech`) — Lịch sử / Quân sự / Khoa kỹ
-- [hybrid_rulebreaker.md](genres/hybrid_rulebreaker.md) (`hybrid_rulebreaker`) — Lai thể loại sâu / Phá khuôn
+| Slug | Thể loại bao phủ | Trọng tâm dịch thuật `zh -> vi` |
+|---|---|---|
+| [`xianxia_cultivation`](genres/xianxia_cultivation.md) | Tiên Hiệp / Tu Chân / Huyền Huyễn / Võ Hiệp Giang Hồ | Phân tầng Hán–Việt (thuật ngữ tu luyện vs lời kể), phân biệt Tiên hiệp vs Võ hiệp, tôn ti sư môn & cổ phong |
+| [`game_fanfic_system`](genres/game_fanfic_system.md) | Đồng Nhân Game / Hệ Thống / Livestream / Võng Du / Đệ Tứ Thiên Tai | Phân tách 7 tầng thực tại (`REAL/GAME/UI/FORUM/PV`), giữ canon IP song song biệt danh/parody, slang mạng & số gacha |
+| [`urban_modern_romance`](genres/urban_modern_romance.md) | Đô Thị / Hiện Đại / Ngôn Tình / Công Sở / Học Đường / Giới Giải Trí | Diệt triệt để giọng convert cổ phong, nhịp thoại đời thực, nấc chuyển xưng hô tình cảm, chống suy đoán giới/vai theo tag |
+| [`ancient_court_sliceoflife`](genres/ancient_court_sliceoflife.md) | Cổ Đại Ngôn Tình / Cung Đấu / Trạch Đấu / Điền Văn | Ma trận tôn ti hậu cung & phủ đệ (`Đích/Thứ`, `bản cung/thần thiếp/thiếp thân/nô tỳ`), ẩn ý lễ nghi, đời sống nông gia |
+| [`apocalypse_infinite_flow`](genres/apocalypse_infinite_flow.md) | Mạt Thế / Vô Hạn Lưu / Sinh Tồn / Phó Bản Quy Tắc | Độ chính xác tuyệt đối của luật phó bản/quy tắc tử vong, tách UI hệ thống sinh tồn khỏi nhịp căng thẳng thực tế |
+| [`supernatural_folk_horror`](genres/supernatural_folk_horror.md) | Linh Dị / Kinh Dị Dân Gian Trung Hoa / Phong Thủy / Đạo Thuật Trừ Tà | Hệ thống thuật ngữ âm dương/bùa chú/phong thủy/tục lệ dân gian, giữ chất rùng rợn đời thường không bịa cổ trang hóa |
+| [`mythology_cthulhu`](genres/mythology_cthulhu.md) | Thần Thoại / Văn Minh / Quỷ Dị Cthulhu / Tây Huyễn Cổ Thần | Ranh giới thần tính `祂` (`Ngài`) vs phàm nhân `他/她`, kỷ nguyên văn minh, tiên tri vs thực tại, phiên âm Tây huyễn có căn cứ |
+| [`mystery_forensic_crime`](genres/mystery_forensic_crime.md) | Hình Sự / Pháp Y / Trinh Thám / Suy Luận | Giọng lạnh chính xác, bảo toàn manh mối/độ mơ hồ cố ý, thời gian/vị trí vết thương, tách xưng hô công vụ vs đời tư |
+| [`historical_scitech`](genres/historical_scitech.md) | Lịch Sử / Quân Sự / Quyền Mưu / Khoa Kỹ Xuyên Không | Chức quan/tước vị/đơn vị cổ, chống hiện đại hóa lời thoại cổ nhân, chuẩn thuật ngữ công nghiệp/hóa học/quân giới |
+| [`hybrid_rulebreaker`](genres/hybrid_rulebreaker.md) | Truyện Lai Thể Loại / Phá Khuôn / Đa Tuyến / Phản Sáo Lộ | Phương pháp tách thanh ghi theo từng tuyến thực tại từ mẫu đọc 30%/60%/90%, giải xung đột giọng văn & thuật ngữ |

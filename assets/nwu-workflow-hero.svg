@@ -1,186 +1,124 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 532" width="920" height="532" role="img" aria-labelledby="nwu-title nwu-desc">
-  <title id="nwu-title">Novel Workflow Unified (NWU) — 3-Session Quality and Release Pipeline</title>
-  <desc id="nwu-desc">Three-session Chinese-to-Vietnamese novel translation QA architecture: Session 1 (/new, W1 source cleaning, W2 glossary and style lock), External Translator (TBL producing RAW0), Session 2 (W4 4-layer QA locking Gate A51), Session 3 (W5 3-tier maintenance and export with POSTED SHA-256 lock), and W6 self-evolving root-cause loop feeding back into 7 per-novel Tier-2 authority files.</desc>
-  <style>
-    svg {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --canvas-bg: #f8fafc;
-      --canvas-border: #cbd5e1;
-      --title: #0f172a;
-      --text: #1e293b;
-      --muted: #475569;
-      --pill-bg: #e2e8f0;
-      --pill-text: #0f172a;
-      --arrow: #475569;
-      --w1-bg: #f0fdfa;
-      --w1-border: #0f766e;
-      --w1-badge-bg: #ccfbf1;
-      --w1-badge-text: #115e59;
-      --w2-bg: #eef2ff;
-      --w2-border: #4338ca;
-      --w2-badge-bg: #e0e7ff;
-      --w2-badge-text: #3730a3;
-      --ext-bg: #fffbeb;
-      --ext-border: #d97706;
-      --ext-badge-bg: #fef3c7;
-      --ext-badge-text: #92400e;
-      --w4-bg: #f5f3ff;
-      --w4-border: #6d28d9;
-      --w4-badge-bg: #ede9fe;
-      --w4-badge-text: #5b21b6;
-      --w5-bg: #ecfdf5;
-      --w5-border: #047857;
-      --w5-badge-bg: #d1fae5;
-      --w5-badge-text: #065f46;
-      --w6-bg: #fff1f2;
-      --w6-border: #be123c;
-      --w6-badge-bg: #ffe4e6;
-      --w6-badge-text: #9f1239;
-      --a51-bg: #6d28d9;
-      --a51-text: #ffffff;
-    }
-    @media (prefers-color-scheme: dark) {
-      svg {
-        --canvas-bg: #0d1117;
-        --canvas-border: #30363d;
-        --title: #f0f6fc;
-        --text: #e6edf3;
-        --muted: #8b949e;
-        --pill-bg: #21262d;
-        --pill-text: #e6edf3;
-        --arrow: #8b949e;
-        --w1-bg: #0d2628;
-        --w1-border: #2dd4bf;
-        --w1-badge-bg: #134e4a;
-        --w1-badge-text: #ccfbf1;
-        --w2-bg: #161b33;
-        --w2-border: #818cf8;
-        --w2-badge-bg: #312e81;
-        --w2-badge-text: #e0e7ff;
-        --ext-bg: #261e10;
-        --ext-border: #fbbf24;
-        --ext-badge-bg: #78350f;
-        --ext-badge-text: #fef3c7;
-        --w4-bg: #1f1633;
-        --w4-border: #c084fc;
-        --w4-badge-bg: #4c1d95;
-        --w4-badge-text: #ede9fe;
-        --w5-bg: #0d261f;
-        --w5-border: #34d399;
-        --w5-badge-bg: #064e3b;
-        --w5-badge-text: #d1fae5;
-        --w6-bg: #28141e;
-        --w6-border: #fb7185;
-        --w6-badge-bg: #881337;
-        --w6-badge-text: #ffe4e6;
-        --a51-bg: #a855f7;
-        --a51-text: #0d1117;
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 565" width="100%" role="img" aria-label="6 quy trình dịch thuật chuyên nghiệp Trung sang Việt — Trung thành nguyên tác, nhất quán thuật ngữ và đảm bảo chất lượng bản dịch">
+<style>
+      svg { font-family: 'Segoe UI', 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; }
+      .bg { fill: #FFFFFF; }
+      .shell { fill: #F8FAFC; stroke: #E2E8F0; stroke-width: 1.2; }
+      .eyebrow { fill: #2563EB; font-size: 11.5px; font-weight: 700; letter-spacing: 0.9px; }
+      .title { fill: #0F172A; font-size: 24px; font-weight: 700; letter-spacing: -0.35px; }
+      .tile { fill: #FFFFFF; stroke: #E2E8F0; stroke-width: 1.3; }
+      .tile-hi { fill: #EFF6FF; stroke: #93C5FD; stroke-width: 1.6; }
+      .tile-loop { fill: #ECFDF5; stroke: #A7F3D0; stroke-width: 1.5; }
+      .badge { fill: #F1F5F9; }
+      .badge-hi { fill: #2563EB; }
+      .badge-loop { fill: #047857; }
+      .badge-txt { fill: #334155; font-size: 12px; font-weight: 700; }
+      .badge-txt-inv { fill: #FFFFFF; font-size: 12px; font-weight: 700; }
+      .ico { stroke: #334155; }
+      .ico-hi { stroke: #2563EB; }
+      .ico-loop { stroke: #047857; }
+      .t-title { fill: #0F172A; font-size: 16px; font-weight: 700; }
+      .t-title-loop { fill: #064E3B; font-size: 16px; font-weight: 700; }
+      .t-body { fill: #475569; font-size: 13.2px; font-weight: 400; }
+      .t-body-loop { fill: #065F46; font-size: 13px; font-weight: 500; }
+      .pill { fill: #FFFFFF; stroke: #93C5FD; stroke-width: 1; }
+      .pill-txt { fill: #2563EB; font-size: 11.4px; font-weight: 700; }
+      .chev { stroke: #94A3B8; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+      .flow-rail { stroke: #CBD5E1; stroke-width: 1.5; fill: none; }
+      .flow-head { fill: #94A3B8; }
+      .gutter-pill { fill: #FFFFFF; stroke: #CBD5E1; stroke-width: 1; }
+      .gutter-txt { fill: #475569; font-size: 11.5px; font-weight: 600; }
+      .dot { fill: #047857; }
+      .footer { fill: #64748B; font-size: 11.5px; font-weight: 500; }
+
+      @media (prefers-color-scheme: dark) {
+        .bg { fill: #0D1117; }
+        .shell { fill: #11161E; stroke: #252E3C; }
+        .eyebrow { fill: #60A5FA; }
+        .title { fill: #F8FAFC; }
+        .tile { fill: #161D28; stroke: #2A3444; }
+        .tile-hi { fill: #121E36; stroke: #1E40AF; }
+        .tile-loop { fill: #0D241E; stroke: #065F46; }
+        .badge { fill: #1F2937; }
+        .badge-hi { fill: #60A5FA; }
+        .badge-loop { fill: #34D399; }
+        .badge-txt { fill: #E2E8F0; }
+        .badge-txt-inv { fill: #0B1220; }
+        .ico { stroke: #CBD5E1; }
+        .ico-hi { stroke: #60A5FA; }
+        .ico-loop { stroke: #34D399; }
+        .t-title { fill: #F8FAFC; }
+        .t-title-loop { fill: #A7F3D0; }
+        .t-body { fill: #9CA3AF; }
+        .t-body-loop { fill: #A7F3D0; }
+        .pill { fill: #0F172A; stroke: #1E40AF; }
+        .pill-txt { fill: #60A5FA; }
+        .chev { stroke: #64748B; }
+        .flow-rail { stroke: #334155; }
+        .flow-head { fill: #64748B; }
+        .gutter-pill { fill: #161D28; stroke: #334155; }
+        .gutter-txt { fill: #CBD5E1; }
+        .dot { fill: #34D399; }
+        .footer { fill: #8B98AB; }
       }
-    }
-    .canvas { fill: var(--canvas-bg); stroke: var(--canvas-border); stroke-width: 1.5; }
-    .hdr-title { fill: var(--title); font-size: 18px; font-weight: 700; }
-    .hdr-sub { fill: var(--muted); font-size: 12px; font-weight: 500; }
-    .pill-bg { fill: var(--pill-bg); stroke: var(--canvas-border); stroke-width: 1; }
-    .pill-txt { fill: var(--pill-text); font-size: 11.5px; font-weight: 600; text-anchor: middle; }
-    .card-title { fill: var(--title); font-size: 15.5px; font-weight: 700; }
-    .card-line { fill: var(--text); font-size: 12.5px; font-weight: 400; }
-    .card-muted { fill: var(--muted); font-size: 12px; font-weight: 500; }
-    .badge-txt { font-size: 10.5px; font-weight: 700; letter-spacing: 0.4px; }
-    .conn { fill: none; stroke: var(--arrow); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-    .conn-loop { fill: none; stroke: var(--w6-border); stroke-width: 1.8; stroke-dasharray: 5 4; stroke-linecap: round; stroke-linejoin: round; }
-    .arrow-head { fill: var(--arrow); }
-    .arrow-loop { fill: var(--w6-border); }
-  </style>
-
-  <!-- Outer Container -->
-  <rect class="canvas" x="4" y="4" width="912" height="524" rx="16" />
-
-  <!-- Header -->
-  <text class="hdr-title" x="32" y="38">Novel Workflow Unified (NWU) — 3-Session Pipeline</text>
-  <text class="hdr-sub" x="32" y="57">Chinese-to-Vietnamese Novel Translation QA &amp; Release</text>
-  <rect class="pill-bg" x="632" y="22" width="260" height="30" rx="15" />
-  <text class="pill-txt" x="762" y="41">Python 3.11–3.15 Stdlib · 0 Deps</text>
-
-  <!-- Feedback Loop Rail (W6 -> W1 & W4) -->
-  <path class="conn-loop" d="M 28 468 L 14 468 L 14 138 L 22 138" />
-  <path class="conn-loop" d="M 14 344 L 22 344" />
-  <polygon class="arrow-loop" points="28,138 20,133 20,143" />
-  <polygon class="arrow-loop" points="28,344 20,339 20,349" />
-
-  <!-- Row 1: Session 1 (W1 + W2) -->
-  <g>
-    <rect x="28" y="78" width="404" height="120" rx="12" fill="var(--w1-bg)" stroke="var(--w1-border)" stroke-width="1.6" />
-    <rect x="44" y="92" width="214" height="22" rx="6" fill="var(--w1-badge-bg)" />
-    <text class="badge-txt" x="54" y="107" fill="var(--w1-badge-text)">/new + STAGE W1 · JOB1_SOURCE</text>
-    <text class="card-title" x="44" y="136">Source Intake &amp; Clean Map</text>
-    <text class="card-line" x="44" y="160">• Step 0 Triage · Lossless UTF-8 · Genre Mixins</text>
-    <text class="card-line" x="44" y="180">• CHAPTER_MAP.csv · BODY_MISSING Gate · grilling</text>
-  </g>
-
-  <!-- Arrow W1 -> W2 -->
-  <line class="conn" x1="432" y1="138" x2="480" y2="138" />
-  <polygon class="arrow-head" points="488,138 478,132 478,144" />
-
-  <g>
-    <rect x="488" y="78" width="404" height="120" rx="12" fill="var(--w2-bg)" stroke="var(--w2-border)" stroke-width="1.6" />
-    <rect x="504" y="92" width="210" height="22" rx="6" fill="var(--w2-badge-bg)" />
-    <text class="badge-txt" x="514" y="107" fill="var(--w2-badge-text)">STAGE W2 · JOB2_TERMINOLOGY</text>
-    <text class="card-title" x="504" y="136">Zero-Miss Glossary &amp; Style Lock</text>
-    <text class="card-line" x="504" y="160">• 3-Branch Polysemy · Pronoun Matrix · Watchlist</text>
-    <text class="card-line" x="504" y="180">• 3-File Folder: SOURCE · GLOSSARY · STYLE.yaml</text>
-  </g>
-
-  <!-- Arrow W2 -> External TBL -->
-  <line class="conn" x1="690" y1="198" x2="690" y2="207" />
-  <polygon class="arrow-head" points="690,214 684,205 696,205" />
-
-  <!-- Middle Band: External Translator Lane -->
-  <g>
-    <rect x="108" y="214" width="704" height="52" rx="10" fill="var(--ext-bg)" stroke="var(--ext-border)" stroke-width="1.6" stroke-dasharray="6 4" />
-    <rect x="124" y="229" width="194" height="22" rx="6" fill="var(--ext-badge-bg)" />
-    <text class="badge-txt" x="134" y="244" fill="var(--ext-badge-text)">EXTERNAL TRANSLATOR (TBL)</text>
-    <text class="card-line" x="332" y="244">Operator translates 3-file folder → RAW0.txt</text>
-  </g>
-
-  <!-- Arrow External TBL -> W4 -->
-  <line class="conn" x1="236" y1="266" x2="236" y2="277" />
-  <polygon class="arrow-head" points="236,284 230,275 242,275" />
-
-  <!-- Row 2: Session 2 (W4) + Session 3 (W5) -->
-  <g>
-    <rect x="28" y="284" width="416" height="120" rx="12" fill="var(--w4-bg)" stroke="var(--w4-border)" stroke-width="1.6" />
-    <rect x="44" y="298" width="228" height="22" rx="6" fill="var(--w4-badge-bg)" />
-    <text class="badge-txt" x="54" y="313" fill="var(--w4-badge-text)">SESSION 2 · STAGE W4 · GATE A51</text>
-    <text class="card-title" x="44" y="342">4-Layer Semantic &amp; Radar QA</text>
-    <text class="card-line" x="44" y="366">• Radar → 100% Semantic Read → Family Sweeps</text>
-    <text class="card-line" x="44" y="386">• Blind Review + Guarded Patch → Lock Gate A51</text>
-  </g>
-
-  <!-- Arrow W4 -> W5 with A51 Badge -->
-  <rect x="451" y="317" width="38" height="19" rx="5" fill="var(--a51-bg)" />
-  <text x="470" y="330" font-size="10.5" font-weight="700" text-anchor="middle" fill="var(--a51-text)">A51</text>
-  <line class="conn" x1="444" y1="344" x2="488" y2="344" />
-  <polygon class="arrow-head" points="496,344 486,338 486,350" />
-
-  <g>
-    <rect x="496" y="284" width="396" height="120" rx="12" fill="var(--w5-bg)" stroke="var(--w5-border)" stroke-width="1.6" />
-    <rect x="512" y="298" width="208" height="22" rx="6" fill="var(--w5-badge-bg)" />
-    <text class="badge-txt" x="522" y="313" fill="var(--w5-badge-text)">SESSION 3 · STAGE W5 · RELEASE</text>
-    <text class="card-title" x="512" y="342">Correction, Export &amp; POSTED Lock</text>
-    <text class="card-line" x="512" y="366">• 3-Tier Maintenance (Micro · Batch · Frozen Arc)</text>
-    <text class="card-line" x="512" y="386">• Loose TXT / MD / EPUB + POSTED Byte SHA-256</text>
-  </g>
-
-  <!-- Arrow W5 -> W6 (Optional) -->
-  <line class="conn" x1="694" y1="404" x2="694" y2="417" stroke-dasharray="4 3" />
-  <polygon class="arrow-head" points="694,424 688,415 700,415" />
-
-  <!-- Row 3: Stage W6 (Optional) & 7 Tier-2 Novel Authority Spine -->
-  <g>
-    <rect x="28" y="424" width="864" height="88" rx="12" fill="var(--w6-bg)" stroke="var(--w6-border)" stroke-width="1.6" />
-    <rect x="44" y="437" width="332" height="22" rx="6" fill="var(--w6-badge-bg)" />
-    <text class="badge-txt" x="54" y="452" fill="var(--w6-badge-text)">STAGE W6 (OPTIONAL) · SELF-EVOLVING LOOP</text>
-    <text class="card-line" x="44" y="479" font-weight="600">Systemic Repair + Blind QA → 7 Tier-2 Authority Files (or NO_PROMOTION)</text>
-    <text class="card-muted" x="44" y="499">MASTER_GLOSSARY · CANON_STYLE · LORE · CHAPTER_MAP · Isolated user_config/</text>
-  </g>
+    </style>
+<rect class="bg" x="0" y="0" width="1040" height="565"/>
+<rect class="shell" x="12" y="12" width="1016" height="541" rx="18"/>
+<text class="eyebrow" x="34" y="45">NOVEL WORKFLOW UNIFIED (NWU) · 6 QUY TRÌNH DỊCH THUẬT CHUYÊN NGHIỆP</text>
+<text class="title" x="34" y="79">Trung thành nguyên tác · Nhất quán thuật ngữ · Chuẩn chất lượng</text>
+<rect class="tile" x="32" y="114" width="306" height="178" rx="14"/>
+<rect class="badge" x="50" y="132" width="38" height="26" rx="8"/>
+<text class="badge-txt" x="69" y="149.5" text-anchor="middle">01</text>
+<g class="ico" transform="translate(294.0,132.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z"/><path d="M14 2v5h5"/><path d="M9 13h6M9 17h4"/><path d="M10.5 8.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" stroke-width="1.4"/></g>
+<text class="t-title" x="50" y="192">Làm sạch nguồn &amp; Dựng chương</text>
+<text class="t-body" x="50" y="220">Nhận TXT, EPUB, DOCX, sửa lỗi chữ</text>
+<text class="t-body" x="50" y="242">Chặn chương lỗi, tách chuẩn từng chương</text>
+<path class="chev" d="M 348.0 196.0 L 356.5 203.0 L 348.0 210.0"/>
+<rect class="tile" x="367" y="114" width="306" height="178" rx="14"/>
+<rect class="badge" x="385" y="132" width="38" height="26" rx="8"/>
+<text class="badge-txt" x="404" y="149.5" text-anchor="middle">02</text>
+<g class="ico" transform="translate(629.0,132.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/><circle cx="15.5" cy="12.5" r="2"/></g>
+<text class="t-title" x="385" y="192">Nhất quán thuật ngữ &amp; Xưng hô</text>
+<text class="t-body" x="385" y="220">Khóa tên riêng, chiêu thức, môn phái</text>
+<text class="t-body" x="385" y="242">Chuẩn xưng hô từng cặp, tách đa nghĩa</text>
+<path class="chev" d="M 683.0 196.0 L 691.5 203.0 L 683.0 210.0"/>
+<rect class="tile-hi" x="702" y="114" width="306" height="178" rx="14"/>
+<rect class="badge-hi" x="720" y="132" width="38" height="26" rx="8"/>
+<text class="badge-txt-inv" x="739" y="149.5" text-anchor="middle">03</text>
+<g class="ico-hi" transform="translate(964.0,132.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h8M8 4v2"/><path d="M5.5 6c.5 3.2 2.4 5.5 5 6.8"/><path d="M10.5 6c-.8 2.8-2.6 5.2-5.5 6.8"/><path d="M13 19l3.5-9 3.5 9"/><path d="M14.3 16h4.4"/></g>
+<text class="t-title" x="720" y="192">Dịch linh hoạt (2 chế độ)</text>
+<text class="t-body" x="720" y="220">Dùng app ngoài (TBL) để dịch lô nhanh</text>
+<text class="t-body" x="720" y="242">Hoặc AI dịch thẳng theo mạch văn cảnh</text>
+<rect class="pill" x="720" y="256" width="130" height="24" rx="7"/>
+<text class="pill-txt" x="785" y="272" text-anchor="middle">App ngoài (TBL)</text>
+<rect class="pill" x="858" y="256" width="132" height="24" rx="7"/>
+<text class="pill-txt" x="924" y="272" text-anchor="middle">AI dịch trực tiếp</text>
+<path class="flow-rail" d="M 855.0 292 L 855.0 306.0 Q 855.0 314.0 845.0 314.0 L 195.0 314.0 Q 185.0 314.0 185.0 322.0 L 185.0 331"/>
+<polygon class="flow-head" points="185.0,336 180.0,328 190.0,328"/>
+<rect class="gutter-pill" x="325.0" y="302.0" width="390" height="24" rx="12"/>
+<text class="gutter-txt" x="520.0" y="318.0" text-anchor="middle">Bản dịch thô bước vào kiểm soát chất lượng &amp; xuất bản</text>
+<rect class="tile" x="32" y="336" width="306" height="178" rx="14"/>
+<rect class="badge" x="50" y="354" width="38" height="26" rx="8"/>
+<text class="badge-txt" x="69" y="371.5" text-anchor="middle">04</text>
+<g class="ico" transform="translate(294.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L4.5 5.5v6c0 5 3.2 8.7 7.5 10 4.3-1.3 7.5-5 7.5-10v-6L12 2.5z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></g>
+<text class="t-title" x="50" y="414">Soát 4 tầng &amp; Kiểm định độc lập</text>
+<text class="t-body" x="50" y="442">Đối chiếu nguyên tác, bắt sót &amp; sai ý</text>
+<text class="t-body" x="50" y="464">Gỡ văn sượng, giữ trọn Hán–Việt hay</text>
+<path class="chev" d="M 348.0 418.0 L 356.5 425.0 L 348.0 432.0"/>
+<rect class="tile" x="367" y="336" width="306" height="178" rx="14"/>
+<rect class="badge" x="385" y="354" width="38" height="26" rx="8"/>
+<text class="badge-txt" x="404" y="371.5" text-anchor="middle">05</text>
+<g class="ico" transform="translate(629.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M8 17h8"/></g>
+<text class="t-title" x="385" y="414">Hiệu đính &amp; Xuất bản đa dạng</text>
+<text class="t-body" x="385" y="442">Sửa góp ý gọn, bảo vệ chương đã đăng</text>
+<text class="t-body" x="385" y="464">Xuất TXT Hako (chia cụm), MD &amp; EPUB 3</text>
+<path class="chev" d="M 683.0 418.0 L 691.5 425.0 L 683.0 432.0"/>
+<rect class="tile-loop" x="702" y="336" width="306" height="178" rx="14"/>
+<rect class="badge-loop" x="720" y="354" width="38" height="26" rx="8"/>
+<text class="badge-txt-inv" x="739" y="371.5" text-anchor="middle">06</text>
+<g class="ico-loop" transform="translate(964.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.2-4.8L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.2 4.8L20 16"/><path d="M20 20v-4h-4"/></g>
+<text class="t-title-loop" x="720" y="414">Đúc kết bài học cho lô sau</text>
+<text class="t-body-loop" x="720" y="442">Gói lỗi hay lặp thành luật cho lô sau</text>
+<text class="t-body-loop" x="720" y="464">Lô sau mượt hơn, tách bạch từng bộ</text>
+<text class="footer" x="34" y="543">100% trên máy · Không cài gói phụ · Dùng trên mọi AI IDE phổ biến</text>
+<text class="footer" x="1006" y="543" text-anchor="end">Mã nguồn mở · AGPL-3.0-only</text>
 </svg>

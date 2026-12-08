@@ -8,6 +8,8 @@ Subcommands:
 - verify-w2-delivery : Gate W2 unwrapped 3-file folder verification, lineage/ceo_lock/watchlist checks & optional ZIP
 - verify-w2-zip   : Gate W2->ZIP verification, lineage/ceo_lock/watchlist checks & transactional pin
 - intake-raw0     : Gate W4 RAW0 intake, language/parity checks & transactional bind
+- validate-w3-chunk : Gate W3_DIRECT calibrated zh->vi chunk verification & pin
+- merge-w3-direct : Gate W3_DIRECT TOCTOU re-hash, subchunk merge, newterms merge & feedback queue
 - bridge-guard    : Standalone Bridge Guard check
 - check-a51       : Gate A51 W4 close verifier
 - system-stage    : Stage multi-file Tier-3 Core patch proposal under shared/system_patches/pending/
@@ -92,6 +94,7 @@ _STDLIB_CORE_TRACKED_ROOTS = (
     "AGENTS.md",
     ".agents",
     "capabilities",
+    "presets",
     "workflow",
     "novels/_template",
 )
@@ -451,6 +454,11 @@ try:
         EXIT_USAGE,
         HEX64_RE,
         VI_DIACRITIC_RE,
+        W3_RATIO_HARD_HIGH,
+        W3_RATIO_HARD_LOW,
+        W3_RATIO_MIN_CJK,
+        W3_RATIO_WARN_HIGH,
+        W3_RATIO_WARN_LOW,
         NWUArgumentParser,
         NWUError,
         NonBlockingFileLock,
@@ -465,10 +473,15 @@ try:
         check_a51_gate,
         check_input_path,
         check_output_path,
+        check_w3_continuity_stale,
         collect_tracked_core_files,
         compute_core_manifest_sha,
+        compute_w3_chunks_fingerprint,
+        count_cjk_chars,
+        count_nonws_chars,
         dump_json_bytes,
         execute_write_ahead_transaction,
+        extract_valid_chunk_translator_sessions,
         get_batch_dir,
         get_novel_dir,
         helper_system_lease,
@@ -481,8 +494,10 @@ try:
         parse_chapter_range,
         parse_chapters_from_bytes,
         paths_equal,
+        prepare_idempotent_feedback_queue_bytes,
         read_bytes_strict,
         read_json_file,
+        read_negative_keep,
         read_utf8_strict,
         reap_stale_helper_leases,
         resolve_real,
@@ -683,6 +698,83 @@ def _detect_chinese_content(text: str) -> dict[str, Any]:
         "latin_count": latin_count,
         "cjk_ratio": round(cjk_ratio, 4),
     }
+
+
+_LATIN_WORD_RE = re.compile(r"[A-Za-zÀ-ỹĐđ]+")
+
+
+def _assess_vietnamese_density(text: str) -> dict[str, Any]:
+    """Assess target-language Vietnamese diacritic density while allowing bilingual songs/terms (R14-01/R14-05)."""
+    words = _LATIN_WORD_RE.findall(text)
+    word_count = len(words)
+    vi_word_count = sum(1 for w in words if VI_DIACRITIC_RE.search(w))
+    latin_count = len(LATIN_LETTER_RE.findall(text))
+    vi_count = len(VI_DIACRITIC_RE.findall(text))
+    vi_word_ratio = round(vi_word_count / word_count, 4) if word_count > 0 else 0.0
+    vi_char_ratio = round(vi_count / latin_count, 4) if latin_count > 0 else 0.0
+
+    if latin_count >= 12 and vi_count == 0:
+        lang_status = "NON_VI_FAIL"
+    elif word_count == 0 and latin_count == 0 and len(re.sub(r"\s+", "", text)) >= 20:
+        lang_status = "UNCERTAIN"
+    elif 12 <= word_count < 20 and vi_word_count <= 1 and vi_word_ratio < 0.08:
+        lang_status = "UNCERTAIN"
+    elif word_count >= 20:
+        if vi_word_ratio < 0.08 and vi_char_ratio < 0.02:
+            lang_status = "NON_VI_FAIL"
+        elif vi_word_ratio < 0.18:
+            lang_status = "UNCERTAIN"
+        else:
+            lang_status = "VI_PASS"
+    else:
+        lang_status = "VI_PASS"
+
+    return {
+        "lang_status": lang_status,
+        "word_count": word_count,
+        "vi_word_count": vi_word_count,
+        "vi_word_ratio": vi_word_ratio,
+        "latin_count": latin_count,
+        "vi_diacritic_count": vi_count,
+        "vi_char_ratio": vi_char_ratio,
+    }
+
+
+def _resolve_nk_line_in_slice(nk: dict[str, Any], sl: ChapterSlice | None, ch_lines: list[str]) -> int | None:
+    """Resolve 0-based index within ch_lines for a uniquely anchored line/chapter NEGATIVE_KEEP guard."""
+    src_exact = str(nk.get("source_exact") or "")
+    if not src_exact:
+        return None
+    anchor_ref = str(nk.get("anchor_ref") or "").strip()
+    coord_mode = str(nk.get("coord_mode") or "")
+
+    m_abs = re.fullmatch(r"L(\d+)", anchor_ref) if coord_mode == "absolute_line" else None
+    if m_abs is not None and sl is not None:
+        rel_idx = int(m_abs.group(1)) - sl.start_line
+        if 0 <= rel_idx < len(ch_lines) and src_exact in ch_lines[rel_idx]:
+            return rel_idx
+        return None
+
+    m_p = re.fullmatch(r"P(\d+):(.*)", anchor_ref)
+    if m_p is not None and coord_mode in {"nonempty_index", "anchor_quote"}:
+        p_idx = int(m_p.group(1))
+        prefix = m_p.group(2).strip()
+        nonempty = [(ri, ln) for ri, ln in enumerate(ch_lines) if ln.strip()]
+        if 1 <= p_idx <= len(nonempty):
+            ri, ln = nonempty[p_idx - 1]
+            if src_exact in ln and (not prefix or prefix in ln or ln.strip().startswith(prefix)):
+                return ri
+        if prefix:
+            hits = [ri for ri, ln in nonempty if src_exact in ln and prefix in ln]
+            if len(hits) == 1:
+                return hits[0]
+        return None
+
+    if coord_mode == "anchor_quote" and anchor_ref:
+        hits = [ri for ri, ln in enumerate(ch_lines) if src_exact in ln and anchor_ref in ln]
+        if len(hits) == 1:
+            return hits[0]
+    return None
 
 
 def _compute_candidate_bundle_sha(changes: list[dict[str, Any]]) -> str:
@@ -1943,12 +2035,13 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                         f"Chapter {sl.chapter_num} body in {raw0_src.name!r} is Chinese text (Vietnamese heading cannot mask CN body)",
                         {"chapter_id": sl.chapter_num, **body_lang},
                     )
-                if body_lang["latin_count"] >= 12 and body_lang["vi_diacritic_count"] == 0:
+                vi_density = _assess_vietnamese_density(sl.body_text)
+                if vi_density["lang_status"] == "NON_VI_FAIL":
                     raise NWUError(
                         EXIT_GATE_BLOCKED,
                         "NON_VIETNAMESE_RAW0_DETECTED",
-                        f"Chapter {sl.chapter_num} body in {raw0_src.name!r} contains Latin prose with zero Vietnamese diacritics",
-                        {"chapter_id": sl.chapter_num, **body_lang},
+                        f"Chapter {sl.chapter_num} body in {raw0_src.name!r} failed Vietnamese target-language density check ({vi_density})",
+                        {"chapter_id": sl.chapter_num, **body_lang, **vi_density},
                     )
 
             # Verify SOURCE_CLEAN.txt, BATCH_GLOSSARY.json, and STYLE.yaml on disk still match verified delivery receipt (exit 5 on drift)
@@ -1999,10 +2092,60 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                     },
                 )
 
+            # Determine and enforce W3 lane origin & W4 entry criteria (Astra P1-1)
+            req_origin = getattr(args, "origin", None)
+            bs_lane = bs.get("w3_lane")
+            if req_origin == "w3_direct" or (req_origin is None and bs_lane == "agent_direct"):
+                if bs_lane != "agent_direct":
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_ORIGIN_LANE_MISMATCH",
+                        f"--origin w3_direct requires batch w3_lane='agent_direct' (got {bs_lane!r})",
+                    )
+                w3_chunks = bs.get("w3_chunks") or []
+                live_lane_gen = int(bs.get("w3_lane_generation") or 1)
+                if not w3_chunks or not all(
+                    isinstance(c, dict)
+                    and c.get("status") == "validated"
+                    and c.get("lane_generation") == live_lane_gen
+                    for c in w3_chunks
+                ):
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W3_CHUNKS_NOT_ALL_VALIDATED",
+                        "Cannot intake w3_direct RAW0 until all W3_DIRECT chunks are validated and merged",
+                    )
+                pinned_merged_sha = bs.get("w3_merged_raw0_sha")
+                if not isinstance(pinned_merged_sha, str) or raw0_sha != pinned_merged_sha:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_MERGED_RAW0_SHA_MISMATCH",
+                        f"Lane B intake-raw0 requires the exact merged candidate from merge-w3-direct (expected {pinned_merged_sha!r}, got {raw0_sha})",
+                    )
+                live_chunks_fp = compute_w3_chunks_fingerprint(w3_chunks, live_lane_gen)
+                pinned_chunks_fp = bs.get("w3_merged_chunks_fingerprint")
+                if not isinstance(pinned_chunks_fp, str) or pinned_chunks_fp != live_chunks_fp:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_MERGED_CHUNKS_DRIFT",
+                        "Validated W3_DIRECT chunks changed after merge-w3-direct; re-run integrity.py merge-w3-direct before intake-raw0",
+                        {"pinned_fingerprint": pinned_chunks_fp, "live_fingerprint": live_chunks_fp},
+                    )
+                effective_origin = "w3_direct"
+            else:
+                if req_origin == "external_tbl" and bs_lane == "agent_direct":
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_ORIGIN_LANE_MISMATCH",
+                        "Batch w3_lane is 'agent_direct'; call batch.py switch-w3-lane --lane external_tbl before Lane A intake",
+                    )
+                effective_origin = "external_tbl"
+
             # Update BATCH_STATE.json and write RAW0.txt + Reader_CURRENT.txt transactionally
             updated_bs = dict(bs)
             updated_bs["raw0_sha"] = raw0_sha
             updated_bs["reader_current_sha"] = raw0_sha
+            updated_bs["raw0_origin"] = effective_origin
             updated_bs["delivery_id"] = args.delivery_id
             updated_bs["style_yaml_sha"] = matched_receipt["style_yaml_sha"]
             updated_bs["style_yaml_sha_at_raw0"] = matched_receipt["style_yaml_sha"]
@@ -2012,6 +2155,39 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             updated_bs["lineage_proven"] = True
             updated_bs["stage"] = "W4"
             updated_bs["current_gate"] = "W4_INTAKE_DONE"
+            if effective_origin == "w3_direct":
+                lflags = dict(updated_bs["lifecycle_flags"])
+                lflags["gui_imported"] = False
+                updated_bs["lifecycle_flags"] = lflags
+                trans_sessions = list(updated_bs.get("w3_translator_sessions") or [])
+                live_gen_in = int(updated_bs.get("w3_lane_generation") or 1)
+                for w3c in updated_bs.get("w3_chunks") or []:
+                    if not isinstance(w3c, dict):
+                        continue
+                    if isinstance(w3c.get("worker_session_ref"), str) and w3c["worker_session_ref"].strip():
+                        wref = w3c["worker_session_ref"].strip()
+                        if wref not in trans_sessions:
+                            trans_sessions.append(wref)
+                    c_sess = extract_valid_chunk_translator_sessions(w3c, expected_lane_gen=live_gen_in)
+                    for cs_item in c_sess:
+                        if cs_item not in trans_sessions:
+                            trans_sessions.append(cs_item)
+                    if not c_sess:
+                        raise NWUError(
+                            EXIT_GATE_BLOCKED,
+                            "W3_CHUNK_MISSING_TRANSLATOR_ATTRIBUTION",
+                            f"Cannot intake w3_direct RAW0: chunk {w3c.get('chunk_id')} lacks valid per-attempt translator attribution matching (lane_generation, attempt_id, output_sha256)",
+                        )
+                if not trans_sessions:
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W3_MISSING_TRANSLATOR_SESSION_PROVENANCE",
+                        "Cannot intake w3_direct RAW0: BATCH_STATE.json has zero recorded w3_translator_sessions",
+                    )
+                updated_bs["w3_translator_sessions"] = trans_sessions
+                req_sess = getattr(args, "session", None)
+                if isinstance(req_sess, str) and req_sess.strip() in trans_sessions:
+                    updated_bs["w3_contamination_flag"] = "CONTAMINATED"
             chapters_map = {k: dict(v) for k, v in updated_bs["chapters"].items()}
             for ch in expected_active:
                 ch_key = str(ch)
@@ -2052,10 +2228,908 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                 "delivery_id": args.delivery_id,
                 "delivery_receipt": str(matched_receipt_path),
                 "raw0_sha": raw0_sha,
+                "raw0_origin": effective_origin,
+                "gui_imported": updated_bs["lifecycle_flags"]["gui_imported"],
+                "w3_contamination_flag": updated_bs.get("w3_contamination_flag", "CLEAN"),
                 "reader_current_sha": raw0_sha,
                 "style_yaml_sha_at_raw0": matched_receipt["style_yaml_sha"],
                 "chapters_parsed": parsed_nums,
                 "language_metrics": lang,
+                "transaction": tx,
+            }
+
+
+def _check_w3_repetition_source_aware(src_text: str, out_text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Detect repeated >=80-char Vietnamese blocks cross-checked against source repetition (warn 2x, fail >=3x)."""
+    # Normalize whitespace inside paragraphs/sentences to detect both verbatim and mildly re-spaced loops
+    def _extract_blocks(text: str, min_len: int) -> list[str]:
+        blocks: list[str] = []
+        for para in re.split(r"\r?\n+", text):
+            norm = re.sub(r"\s+", " ", para).strip()
+            if len(norm) >= min_len:
+                blocks.append(norm)
+        # Also slide across sentence segments in case an LLM loops inside one huge paragraph
+        sents = [re.sub(r"\s+", " ", s).strip() for s in re.split(r"(?<=[.!?。！？])\s*", text) if s.strip()]
+        for s in sents:
+            if len(s) >= min_len and s not in blocks:
+                blocks.append(s)
+        return blocks
+
+    # Measure max repetition count of substantial CJK blocks (>=25 CJK chars) in source
+    # Keep paragraph counts and sentence counts in SEPARATE dicts so a single-sentence
+    # paragraph is never double-counted as 2x; preserve ASCII digits/letters alongside CJK
+    # so distinct numbered entries ("第1段...", "第2段...") do not collide into false source repeats!
+    src_para_counts: dict[str, int] = {}
+    for para in re.split(r"\r?\n+", src_text):
+        if len(CJK_RE.findall(para)) >= 25:
+            norm_src = "".join(re.findall(r"[\u4e00-\u9fff0-9A-Za-z]+", para))
+            src_para_counts[norm_src] = src_para_counts.get(norm_src, 0) + 1
+    src_sent_counts: dict[str, int] = {}
+    for s in re.split(r"[。！？!?]+", src_text):
+        if len(CJK_RE.findall(s)) >= 25:
+            norm_src = "".join(re.findall(r"[\u4e00-\u9fff0-9A-Za-z]+", s))
+            src_sent_counts[norm_src] = src_sent_counts.get(norm_src, 0) + 1
+    max_src_repeat = max(
+        max(src_para_counts.values(), default=1),
+        max(src_sent_counts.values(), default=1),
+    )
+
+    # Count non-overlapping repeated blocks (>=80 non-ws chars) in Vietnamese output
+    out_para_counts: dict[str, int] = {}
+    for para in re.split(r"\r?\n+", out_text):
+        norm = re.sub(r"\s+", " ", para).strip()
+        if count_nonws_chars(norm) >= 80:
+            out_para_counts[norm] = out_para_counts.get(norm, 0) + 1
+    # Also detect consecutive identical >=80-char sentence runs within one paragraph
+    out_sent_counts: dict[str, int] = {}
+    for para in re.split(r"\r?\n+", out_text):
+        sents = [re.sub(r"\s+", " ", s).strip() for s in re.split(r"(?<=[.!?])\s+", para.strip()) if s.strip()]
+        run_text = ""
+        run_cnt = 0
+        for s in sents:
+            if count_nonws_chars(s) >= 80 and s == run_text:
+                run_cnt += 1
+                out_sent_counts[s] = max(out_sent_counts.get(s, 0), run_cnt)
+            else:
+                run_text = s
+                run_cnt = 1
+
+    combined: dict[str, int] = dict(out_para_counts)
+    for k, v in out_sent_counts.items():
+        combined[k] = max(combined.get(k, 0), v)
+
+    fails: list[dict[str, Any]] = []
+    warns: list[dict[str, Any]] = []
+    for blk, cnt in combined.items():
+        if cnt < 2:
+            continue
+        # If source genuinely repeats at least as many times, do not false-positive
+        if max_src_repeat >= cnt:
+            continue
+        rec = {"count": cnt, "max_source_repeat": max_src_repeat, "preview": blk[:100]}
+        if cnt >= 3:
+            fails.append(rec)
+        elif cnt == 2:
+            warns.append(rec)
+    return fails, warns
+
+
+def _validate_newterms_tsv_bytes(
+    raw_bytes: bytes,
+    mg_doc: dict[str, Any],
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Parse and validate 3-column newterms_<chunk_id>.tsv strictly from already-read bytes (zero TOCTOU)."""
+    errors: list[str] = []
+    items: list[dict[str, str]] = []
+    try:
+        text = raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        return [], [f"NEWTERMS_INVALID_UTF8:{exc}"]
+    ceo_locked: dict[str, str] = {}
+    for t in mg_doc.get("terms", []):
+        if isinstance(t, dict) and t.get("target_lock") == "ceo_lock" and t.get("target"):
+            for v in (t.get("source"), *(t.get("source_variants") or [])):
+                if isinstance(v, str) and v.strip():
+                    ceo_locked[v.strip()] = str(t["target"]).strip()
+
+    seen_src: dict[str, str] = {}
+    for idx, raw_ln in enumerate(text.splitlines(), 1):
+        if not raw_ln.strip():
+            continue
+        cols = raw_ln.split("\t")
+        if len(cols) != 3:
+            errors.append(f"NEWTERMS_BAD_COLUMNS:L{idx}:expected_3_got_{len(cols)}")
+            continue
+        src, tgt, cat = (c.strip() for c in cols)
+        if idx == 1 and (src.lower(), tgt.lower(), cat.lower()) == ("source", "target", "category"):
+            continue
+        if not src or not tgt or not cat:
+            errors.append(f"NEWTERMS_EMPTY_CELL:L{idx}")
+            continue
+        for pat, code in vs.BANNED_METADATA_PATTERNS:
+            if pat.search(src) or pat.search(tgt) or pat.search(cat):
+                errors.append(f"NEWTERMS_BANNED_META:L{idx}:{code}")
+        if src in ceo_locked and ceo_locked[src] != tgt:
+            errors.append(f"NEWTERMS_CEO_LOCK_CONFLICT:L{idx}:{src}:locked={ceo_locked[src]}:got={tgt}")
+        if src in seen_src and seen_src[src] != tgt:
+            errors.append(f"NEWTERMS_INTERNAL_CONFLICT:L{idx}:{src}:{seen_src[src]}_vs_{tgt}")
+        seen_src[src] = tgt
+        items.append({"source": src, "target": tgt, "category": cat})
+    return items, errors
+
+
+def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
+    """Calibrated zh->vi deterministic gate for W3_DIRECT chunk outputs (ratio, headings, 0 CJK, repetition, newterms)."""
+    check_only = bool(getattr(args, "check_only", False))
+    lease_cm = contextlib.nullcontext() if check_only else helper_system_lease(workspace, "integrity:validate-w3-chunk")
+    with lease_cm:
+        novel_id = validate_identifier(args.novel, "--novel")
+        batch_id = validate_identifier(args.batch, "--batch")
+        cid = str(args.chunk_id).strip()
+        attempt_id = int(args.attempt_id)
+        lane_gen = int(args.lane_generation)
+        novel_dir = get_novel_dir(workspace, novel_id)
+        batch_dir = get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+        lock_cm = contextlib.nullcontext() if check_only else novel_commit_lock(novel_dir)
+        with lock_cm:
+            if not batch_dir.is_dir():
+                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+            profile = load_novel_profile(workspace, novel_dir)
+            ab_doc = load_active_batches(workspace, novel_dir)
+            bs = load_batch_state(workspace, batch_dir)
+            if (
+                bs.get("stage") == "CLOSED"
+                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
+                or not any(isinstance(s, dict) and s.get("batch_id") == batch_id for s in ab_doc.get("active_batches", []))
+            ):
+                raise NWUError(EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
+            if bs.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
+                raise NWUError(EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 already bound for batch {batch_id}")
+            if bs.get("w3_lane") != "agent_direct" or int(bs.get("w3_lane_generation") or 0) != lane_gen:
+                raise NWUError(EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", f"Stale lane/generation {lane_gen} (live={bs.get('w3_lane_generation')})")
+
+            chunks = [dict(c) for c in (bs.get("w3_chunks") or [])]
+            tidx = next((i for i, c in enumerate(chunks) if c.get("chunk_id") == cid), None)
+            if tidx is None:
+                raise NWUError(EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {cid!r} not found")
+            cobj = chunks[tidx]
+            if cobj.get("attempt_id") != attempt_id or cobj.get("lane_generation") != lane_gen:
+                raise NWUError(EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", f"Stale attempt_id={attempt_id} (live={cobj.get('attempt_id')})")
+
+            out_rel = cobj.get("output_relpath")
+            out_path = check_input_path(args.output, workspace, novel_id=novel_id) if getattr(args, "output", None) else (batch_dir / str(out_rel))
+            out_real = assert_no_junction_escape(out_path, batch_dir / "staging")
+            if not out_real.is_file():
+                raise NWUError(EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Chunk output file missing: {out_real}")
+
+            src_rel = cobj.get("source_slice_relpath")
+            if not isinstance(src_rel, str):
+                raise NWUError(EXIT_IO, "CHUNK_SOURCE_SLICE_MISSING", f"Chunk {cid} missing source_slice_relpath")
+            src_real = assert_no_junction_escape(batch_dir / src_rel, batch_dir / "staging")
+            src_bytes = read_bytes_strict(src_real)
+            if sha256_bytes(src_bytes) != cobj.get("source_slice_sha256"):
+                raise NWUError(EXIT_CONFLICT, "CHUNK_SOURCE_SLICE_DRIFT", f"Source slice for {cid} drifted on disk")
+            src_text = src_bytes.decode("utf-8", errors="strict")
+
+            out_bytes = read_bytes_strict(out_real)
+            try:
+                out_text = out_bytes.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise NWUError(EXIT_IO, "INVALID_UTF8", f"Chunk output {out_real.name} is not valid UTF-8: {exc}") from exc
+            if not out_text.strip():
+                raise NWUError(EXIT_GATE_BLOCKED, "W3_CHUNK_EMPTY", f"Chunk output {out_real.name} is empty")
+            out_sha = sha256_bytes(out_bytes)
+
+            hard_errors: list[str] = []
+            warnings: list[str] = []
+
+            # 1. Heading check (normal / subchunk 0 vs continuation subchunk >= 1)
+            is_sub = bool(cobj.get("is_subchunk"))
+            sub_idx = int(cobj.get("subchunk_index") or 0) if is_sub else 0
+            parsed_out = parse_chapters_from_bytes(out_bytes, profile, mode="reader")
+            parsed_nums = [sl.chapter_num for sl in parsed_out]
+            expected_chs = list(cobj["chapters"])
+            src_slices_parsed: list[ChapterSlice] = []
+
+            if is_sub and sub_idx > 0:
+                if parsed_nums:
+                    hard_errors.append(f"W3_SUBCHUNK_DUPLICATE_HEADING:{cid}:{parsed_nums}")
+                body_for_ratio = out_text
+                src_for_ratio = src_text
+            else:
+                if parsed_nums != expected_chs:
+                    hard_errors.append(f"W3_HEADING_PARITY_MISMATCH:expected={expected_chs}:got={parsed_nums}")
+                body_for_ratio = "\n".join(sl.body_text for sl in parsed_out) if parsed_out else out_text
+                src_slices_parsed = parse_chapters_from_bytes(src_bytes, profile, mode="source")
+                src_for_ratio = "\n".join(sl.body_text for sl in src_slices_parsed) if src_slices_parsed else src_text
+
+            # 2. Calibrated vi_nonws / zh_cjk ratio (per-chapter when multi-chapter chunk, skip pure TITLE_ONLY chapters)
+            from workflow.helpers._common import read_chapter_map
+            title_only_chs = {
+                int(r["canonical_chapter"])
+                for r in read_chapter_map(novel_dir)
+                if r["edition_id"].casefold() == bs["edition_id"].casefold() and r["status"] == "TITLE_ONLY"
+            }
+            all_title_only = all(ch in title_only_chs for ch in expected_chs)
+            zh_cjk = count_cjk_chars(src_for_ratio)
+            vi_nonws = count_nonws_chars(body_for_ratio)
+            ratio = round(vi_nonws / zh_cjk, 4) if zh_cjk > 0 else 0.0
+            per_chapter_metrics: dict[str, dict[str, Any]] = {}
+            multi_ch_aligned = (not (is_sub and sub_idx > 0)) and len(expected_chs) > 1 and parsed_nums == expected_chs
+            if multi_ch_aligned:
+                src_by_ch = {sl.chapter_num: sl.body_text for sl in src_slices_parsed}
+                out_by_ch = {sl.chapter_num: sl.body_text for sl in parsed_out}
+                for ch in expected_chs:
+                    s_body = src_by_ch.get(ch, "")
+                    o_body = out_by_ch.get(ch, "")
+                    ch_zh = count_cjk_chars(s_body)
+                    ch_vi = count_nonws_chars(o_body)
+                    ch_ratio = round(ch_vi / ch_zh, 4) if ch_zh > 0 else 0.0
+                    per_chapter_metrics[str(ch)] = {"zh_cjk": ch_zh, "vi_nonws": ch_vi, "vi_to_zh_ratio": ch_ratio}
+                    if ch not in title_only_chs and ch_zh >= W3_RATIO_MIN_CJK:
+                        if ch_ratio < W3_RATIO_HARD_LOW or ch_ratio > W3_RATIO_HARD_HIGH:
+                            hard_errors.append(
+                                f"W3_CHAPTER_RATIO_OUT_OF_HARD_BOUNDS:ch={ch}:ratio={ch_ratio}:bounds=[{W3_RATIO_HARD_LOW},{W3_RATIO_HARD_HIGH}]"
+                            )
+                        elif ch_ratio < W3_RATIO_WARN_LOW or ch_ratio > W3_RATIO_WARN_HIGH:
+                            warnings.append(
+                                f"W3_CHAPTER_RATIO_ADVISORY_WARN:ch={ch}:ratio={ch_ratio}:normal=[{W3_RATIO_WARN_LOW},{W3_RATIO_WARN_HIGH}]"
+                            )
+                    elif ch not in title_only_chs and 1 <= ch_zh < 20 and ch_vi == 0:
+                        hard_errors.append(
+                            f"W3_SHORT_CHAPTER_TRUNCATED:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
+                        )
+                    elif ch not in title_only_chs and 20 <= ch_zh < W3_RATIO_MIN_CJK:
+                        src_ne = sum(1 for ln in s_body.splitlines() if ln.strip())
+                        out_ne = sum(1 for ln in o_body.splitlines() if ln.strip())
+                        if ch_vi == 0 or ch_ratio < 1.0:
+                            hard_errors.append(
+                                f"W3_SHORT_CHAPTER_TRUNCATED:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
+                            )
+                        elif ch_ratio < 1.5 or (src_ne >= 4 and out_ne <= 1):
+                            warnings.append(
+                                f"W3_SHORT_CHAPTER_RATIO_WARN:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
+                            )
+                    if ch not in title_only_chs:
+                        ch_lang = _assess_vietnamese_density(o_body)
+                        if ch_lang["lang_status"] == "NON_VI_FAIL":
+                            hard_errors.append(f"W3_NON_VIETNAMESE_OUTPUT:ch={ch}:ratio={ch_lang['vi_word_ratio']}")
+                        elif ch_lang["lang_status"] == "UNCERTAIN":
+                            warnings.append(f"W3_LANGUAGE_DENSITY_UNCERTAIN:ch={ch}:ratio={ch_lang['vi_word_ratio']}")
+            elif not all_title_only and zh_cjk >= W3_RATIO_MIN_CJK:
+                if ratio < W3_RATIO_HARD_LOW or ratio > W3_RATIO_HARD_HIGH:
+                    hard_errors.append(
+                        f"W3_RATIO_OUT_OF_HARD_BOUNDS:ratio={ratio}:bounds=[{W3_RATIO_HARD_LOW},{W3_RATIO_HARD_HIGH}]"
+                    )
+                elif ratio < W3_RATIO_WARN_LOW or ratio > W3_RATIO_WARN_HIGH:
+                    warnings.append(
+                        f"W3_RATIO_ADVISORY_WARN:ratio={ratio}:normal=[{W3_RATIO_WARN_LOW},{W3_RATIO_WARN_HIGH}]"
+                    )
+            elif not all_title_only and not (is_sub and sub_idx > 0) and 1 <= zh_cjk < 20 and vi_nonws == 0:
+                hard_errors.append(
+                    f"W3_SHORT_CHAPTER_TRUNCATED:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
+                )
+            elif not all_title_only and not (is_sub and sub_idx > 0) and 20 <= zh_cjk < W3_RATIO_MIN_CJK:
+                src_ne = sum(1 for ln in src_for_ratio.splitlines() if ln.strip())
+                out_ne = sum(1 for ln in body_for_ratio.splitlines() if ln.strip())
+                if vi_nonws == 0 or ratio < 1.0:
+                    hard_errors.append(
+                        f"W3_SHORT_CHAPTER_TRUNCATED:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
+                    )
+                elif ratio < 1.5 or (src_ne >= 4 and out_ne <= 1):
+                    warnings.append(
+                        f"W3_SHORT_CHAPTER_RATIO_WARN:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
+                    )
+            if not all_title_only and not multi_ch_aligned and body_for_ratio.strip():
+                chunk_lang = _assess_vietnamese_density(body_for_ratio)
+                if chunk_lang["lang_status"] == "NON_VI_FAIL":
+                    hard_errors.append(f"W3_NON_VIETNAMESE_OUTPUT:ratio={chunk_lang['vi_word_ratio']}")
+                elif chunk_lang["lang_status"] == "UNCERTAIN":
+                    warnings.append(f"W3_LANGUAGE_DENSITY_UNCERTAIN:ratio={chunk_lang['vi_word_ratio']}")
+
+            # 3. Zero leftover CJK outside explicit allowlist + chapter/locus-scoped NEGATIVE_KEEP
+            global_allow_cjk: list[str] = []
+            raw_allow = getattr(args, "allow_cjk_terms", None)
+            if isinstance(raw_allow, str) and raw_allow.strip():
+                global_allow_cjk.extend([x.strip() for x in raw_allow.split(",") if x.strip()])
+            nk_recs = read_negative_keep(workspace, novel_dir)
+            ch_set = set(expected_chs)
+            per_ch_nks: dict[int, list[dict[str, Any]]] = {}
+            for nk in nk_recs:
+                sx = nk.get("source_exact")
+                if not isinstance(sx, str) or not sx:
+                    continue
+                if nk.get("scope") in {"batch", "global"}:
+                    global_allow_cjk.append(sx)
+                elif nk["chapter_id"] in ch_set and nk.get("scope") in {"line", "chapter"}:
+                    per_ch_nks.setdefault(nk["chapter_id"], []).append(nk)
+
+            leftover_cjk: list[str] = []
+            if is_sub and sub_idx > 0 and expected_chs:
+                # Continuation subchunk belongs strictly to single chapter expected_chs[0]
+                ch_nks_sub = sorted(
+                    per_ch_nks.get(expected_chs[0], []),
+                    key=lambda x: len(str(x.get("source_exact") or "")),
+                    reverse=True,
+                )
+                sub_lines = out_text.splitlines()
+                orig_sub_lines = list(sub_lines)
+                resolved_sub_lines: list[tuple[int, str]] = []
+                for nk in ch_nks_sub:
+                    if nk.get("scope") == "line" and nk.get("coord_mode") == "anchor_quote":
+                        ri_s = _resolve_nk_line_in_slice(nk, None, orig_sub_lines)
+                        if ri_s is not None:
+                            resolved_sub_lines.append((ri_s, str(nk["source_exact"])))
+                for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
+                    sub_lines = [ln.replace(ex, "") for ln in sub_lines]
+                for ri_s, sx in resolved_sub_lines:
+                    sub_lines[ri_s] = sub_lines[ri_s].replace(sx, "")
+                for nk in ch_nks_sub:
+                    if nk.get("scope") == "chapter":
+                        sx = str(nk["source_exact"])
+                        sub_lines = [ln.replace(sx, "") for ln in sub_lines]
+                leftover_cjk = CJK_RE.findall("\n".join(sub_lines))
+                if leftover_cjk:
+                    hard_errors.append(f"W3_LEFTOVER_CJK:count={len(leftover_cjk)}:sample={''.join(leftover_cjk[:12])}")
+            elif parsed_out:
+                for sl in parsed_out:
+                    ch_lines = (sl.heading_line + "\n" + sl.body_text).splitlines()
+                    orig_ch_lines = list(ch_lines)
+                    ch_nks_sorted = sorted(
+                        per_ch_nks.get(sl.chapter_num, []),
+                        key=lambda x: len(str(x.get("source_exact") or "")),
+                        reverse=True,
+                    )
+                    # Resolve ALL line-scoped NEGATIVE_KEEP anchors on unmodified lines BEFORE scrubbing
+                    resolved_line_scrubs: list[tuple[int, str]] = []
+                    for nk in ch_nks_sorted:
+                        if nk.get("scope") == "line":
+                            rel_idx = _resolve_nk_line_in_slice(nk, sl, orig_ch_lines)
+                            if rel_idx is not None:
+                                resolved_line_scrubs.append((rel_idx, str(nk["source_exact"])))
+                    # Scrub global allows across chapter lines
+                    for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
+                        ch_lines = [ln.replace(ex, "") for ln in ch_lines]
+                    # Apply line-scoped then chapter-scoped NEGATIVE_KEEP strictly in longest-match order
+                    for rel_idx, sx in resolved_line_scrubs:
+                        ch_lines[rel_idx] = ch_lines[rel_idx].replace(sx, "")
+                    for nk in ch_nks_sorted:
+                        if nk.get("scope") == "chapter":
+                            sx = str(nk["source_exact"])
+                            ch_lines = [ln.replace(sx, "") for ln in ch_lines]
+                    ch_leftover = CJK_RE.findall("\n".join(ch_lines))
+                    if ch_leftover:
+                        leftover_cjk.extend(ch_leftover)
+                        hard_errors.append(
+                            f"W3_LEFTOVER_CJK:ch={sl.chapter_num}:count={len(ch_leftover)}:sample={''.join(ch_leftover[:12])}"
+                        )
+            else:
+                scrubbed = out_text
+                for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
+                    scrubbed = scrubbed.replace(ex, "")
+                leftover_cjk = CJK_RE.findall(scrubbed)
+                if leftover_cjk:
+                    hard_errors.append(f"W3_LEFTOVER_CJK:count={len(leftover_cjk)}:sample={''.join(leftover_cjk[:12])}")
+
+            # 4. Source-aware repetition guard (per-chapter when multi-chapter chunk so Ch2 repeat cannot excuse Ch1 loop!)
+            rep_fails: list[dict[str, Any]] = []
+            rep_warns: list[dict[str, Any]] = []
+            if multi_ch_aligned:
+                src_by_ch = {sl.chapter_num: sl.body_text for sl in src_slices_parsed}
+                out_by_ch = {sl.chapter_num: sl.body_text for sl in parsed_out}
+                for ch in expected_chs:
+                    cfails, cwarns = _check_w3_repetition_source_aware(src_by_ch.get(ch, ""), out_by_ch.get(ch, ""))
+                    for rf in cfails:
+                        rf_c = dict(rf, chapter=ch)
+                        rep_fails.append(rf_c)
+                        hard_errors.append(f"W3_REPETITION_LOOP_FAIL:ch={ch}:count={rf['count']}:src_max={rf['max_source_repeat']}")
+                    for rw in cwarns:
+                        rw_c = dict(rw, chapter=ch)
+                        rep_warns.append(rw_c)
+                        warnings.append(f"W3_REPETITION_WARN:ch={ch}:count={rw['count']}:src_max={rw['max_source_repeat']}")
+            else:
+                rep_fails, rep_warns = _check_w3_repetition_source_aware(src_text, out_text)
+                for rf in rep_fails:
+                    hard_errors.append(f"W3_REPETITION_LOOP_FAIL:count={rf['count']}:src_max={rf['max_source_repeat']}")
+                for rw in rep_warns:
+                    warnings.append(f"W3_REPETITION_WARN:count={rw['count']}:src_max={rw['max_source_repeat']}")
+
+            # 5. Optional newterms_<chunk_id>.tsv strict single-read validation (zero TOCTOU)
+            nt_rel = cobj.get("newterms_relpath")
+            nt_path: Path | None = None
+            if getattr(args, "newterms", None):
+                nt_path = assert_no_junction_escape(check_input_path(args.newterms, workspace, novel_id=novel_id), batch_dir / "staging")
+            elif isinstance(nt_rel, str) and (batch_dir / nt_rel).is_file():
+                nt_path = assert_no_junction_escape(batch_dir / nt_rel, batch_dir / "staging")
+            nt_items: list[dict[str, str]] = []
+            nt_sha: str | None = None
+            if nt_path is not None:
+                mg_doc = read_json_file(novel_dir / "MASTER_GLOSSARY.json")
+                nt_bytes = read_bytes_strict(nt_path)
+                nt_sha = sha256_bytes(nt_bytes)
+                nt_items, nt_errs = _validate_newterms_tsv_bytes(nt_bytes, mg_doc)
+                hard_errors.extend(nt_errs)
+                nt_rel = nt_path.relative_to(resolve_real(batch_dir)).as_posix()
+
+            existing_metrics = dict(cobj.get("metrics") or {}) if isinstance(cobj.get("metrics"), dict) else {}
+            existing_pin = existing_metrics.get("continuity_pin") if isinstance(existing_metrics.get("continuity_pin"), dict) else None
+            updated_pin = {k: (list(v) if isinstance(v, list) else v) for k, v in existing_pin.items()} if existing_pin else None
+
+            cont_stale, cont_reason = check_w3_continuity_stale(chunks, tidx, lane_gen)
+            if cont_stale:
+                is_unvalidated_continuous_prereq = (
+                    isinstance(updated_pin, dict)
+                    and updated_pin.get("seam_mode") == "continuous_session_in_order"
+                    and existing_metrics.get("continuity_stale") is not True
+                    and tidx > 0
+                    and chunks[tidx - 1].get("lane_generation") == lane_gen
+                    and chunks[tidx - 1].get("status") in {"pending", "claimed"}
+                )
+                if is_unvalidated_continuous_prereq:
+                    if not check_only:
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "W3_CONTINUITY_PREREQ_UNVALIDATED",
+                            f"Chunk {cid} cannot be canonically validated before predecessor {chunks[tidx - 1]['chunk_id']} ({cont_reason})",
+                        )
+                else:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_CONTINUITY_STALE",
+                        f"Chunk {cid} continuity pin is stale: {cont_reason}",
+                    )
+
+            if not check_only and isinstance(updated_pin, dict) and updated_pin.get("seam_mode") == "continuous_session_in_order" and tidx > 0:
+                prev_c = chunks[tidx - 1]
+                if updated_pin.get("prev_chunk_output_sha256") is None:
+                    updated_pin["prev_chunk_output_sha256"] = prev_c.get("output_sha256")
+                existing_pins = list(updated_pin.get("provisional_newterms_pins") or [])
+                existing_pin_cids = {str(e.get("chunk_id") or "") for e in existing_pins if isinstance(e, dict)}
+                for pc in chunks[:tidx]:
+                    if pc.get("status") == "validated" and pc.get("lane_generation") == lane_gen and pc["chunk_id"] not in existing_pin_cids:
+                        existing_pins.append({"chunk_id": pc["chunk_id"], "newterms_sha256": pc.get("newterms_sha256")})
+                        existing_pin_cids.add(pc["chunk_id"])
+                updated_pin["provisional_newterms_pins"] = existing_pins
+
+            metrics = {
+                "zh_cjk": zh_cjk,
+                "vi_nonws": vi_nonws,
+                "vi_to_zh_ratio": ratio,
+                "per_chapter": per_chapter_metrics,
+                "leftover_cjk_count": len(leftover_cjk),
+                "repetition_fails": len(rep_fails),
+                "repetition_warns": len(rep_warns),
+                "newterms_count": len(nt_items),
+                "warnings": warnings,
+                "validator_receipt": {
+                    "lane_generation": lane_gen,
+                    "attempt_id": attempt_id,
+                    "input_pack_sha256": cobj.get("input_pack_sha256"),
+                    "output_sha256": out_sha,
+                    "newterms_sha256": nt_sha,
+                },
+            }
+            if updated_pin is not None:
+                metrics["continuity_pin"] = updated_pin
+
+            if hard_errors:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W3_CHUNK_VALIDATION_FAILED",
+                    f"W3 chunk {cid} failed validation: {hard_errors[0]}",
+                    {"chunk_id": cid, "errors": hard_errors, "warnings": warnings, "metrics": metrics},
+                )
+
+            if check_only:
+                return {
+                    "status": "PASS",
+                    "gate": "W3_CHUNK_VALIDATE_CHECK_ONLY",
+                    "check_only": True,
+                    "novel_id": novel_id,
+                    "batch_id": batch_id,
+                    "chunk_id": cid,
+                    "attempt_id": attempt_id,
+                    "w3_lane_generation": lane_gen,
+                    "output_sha256": out_sha,
+                    "newterms_sha256": nt_sha,
+                    "metrics": metrics,
+                    "warnings": warnings,
+                }
+
+            was_validated = cobj.get("status") == "validated"
+            old_out_sha = cobj.get("output_sha256")
+            old_nt_sha = cobj.get("newterms_sha256")
+            now = utc_now_iso()
+            cobj["status"] = "validated"
+            cobj["output_relpath"] = out_real.relative_to(resolve_real(batch_dir)).as_posix()
+            cobj["output_sha256"] = out_sha
+            cobj["newterms_relpath"] = nt_rel
+            cobj["newterms_sha256"] = nt_sha
+            cobj["metrics"] = metrics
+            cobj["updated_at"] = now
+            chunks[tidx] = cobj
+
+            if was_validated and (old_out_sha != out_sha or old_nt_sha != nt_sha):
+                for d_idx in range(tidx + 1, len(chunks)):
+                    dc = chunks[d_idx]
+                    if dc.get("lane_generation") != lane_gen or dc.get("status") not in {"claimed", "validated"}:
+                        continue
+                    dm = dict(dc.get("metrics") or {}) if isinstance(dc.get("metrics"), dict) else {}
+                    dp = dm.get("continuity_pin") if isinstance(dm.get("continuity_pin"), dict) else {}
+                    d_prov = [str(p.get("chunk_id") or "") for p in (dp.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
+                    if dp.get("seam_mode") in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                        dm["continuity_stale"] = True
+                        dm["continuity_stale_reason"] = f"upstream chunk {cid} output or provisional_newterms changed after validation"
+                        dc["metrics"] = dm
+
+            updated_bs = dict(bs)
+            updated_bs["w3_chunks"] = chunks
+            # Invalidate any stale pre-existing merge pin atomically whenever a chunk is validated/re-validated
+            updated_bs["w3_merged_raw0_sha"] = None
+            updated_bs["w3_merged_chunks_fingerprint"] = None
+            if updated_bs.get("current_gate") == "W3_DIRECT_MERGED":
+                updated_bs["current_gate"] = "W3_DIRECT_IN_PROGRESS"
+            updated_bs["updated_at"] = now
+            bs_errs = vs.validate_json_schema(updated_bs, vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json"))
+            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
+            if bs_errs:
+                raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
+
+            manifest_doc = {
+                "schema_version": 1,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane": "agent_direct",
+                "w3_lane_generation": lane_gen,
+                "chunks": chunks,
+                "updated_at": now,
+            }
+            tx = execute_write_ahead_transaction(
+                novel_dir,
+                batch_dir / "history",
+                operation="integrity.validate-w3-chunk",
+                batch_id=batch_id,
+                targets=[
+                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
+                    (batch_dir / "staging" / "w3_chunks" / "W3_MANIFEST.json", dump_json_bytes(manifest_doc)),
+                ],
+            )
+            return {
+                "status": "PASS",
+                "gate": "W3_CHUNK_VALIDATE",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "chunk_id": cid,
+                "attempt_id": attempt_id,
+                "w3_lane_generation": lane_gen,
+                "output_sha256": out_sha,
+                "newterms_sha256": nt_sha,
+                "metrics": metrics,
+                "warnings": warnings,
+                "transaction": tx,
+            }
+
+
+def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
+    """TOCTOU-verified merge of all validated W3_DIRECT chunks (incl. a/b/c subchunks), newterms & idempotent feedback."""
+    with helper_system_lease(workspace, "integrity:merge-w3-direct"):
+        novel_id = validate_identifier(args.novel, "--novel")
+        batch_id = validate_identifier(args.batch, "--batch")
+        novel_dir = get_novel_dir(workspace, novel_id)
+        batch_dir = get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+        with novel_commit_lock(novel_dir):
+            if not batch_dir.is_dir():
+                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+            profile = load_novel_profile(workspace, novel_dir)
+            ab_doc = load_active_batches(workspace, novel_dir)
+            bs = load_batch_state(workspace, batch_dir)
+            if (
+                bs.get("stage") == "CLOSED"
+                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
+                or not any(isinstance(s, dict) and s.get("batch_id") == batch_id for s in ab_doc.get("active_batches", []))
+            ):
+                raise NWUError(EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
+            if bs.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
+                raise NWUError(EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 already bound for batch {batch_id}")
+            if bs.get("w3_lane") != "agent_direct":
+                raise NWUError(EXIT_GATE_BLOCKED, "W3_LANE_NOT_DIRECT", f"Batch {batch_id} is not on agent_direct lane")
+
+            lane_gen = int(bs.get("w3_lane_generation") or 1)
+            chunks = [dict(c) for c in (bs.get("w3_chunks") or [])]
+            if not chunks:
+                raise NWUError(EXIT_GATE_BLOCKED, "W3_NO_CHUNKS_PLANNED", "No W3_DIRECT chunks planned")
+
+            not_val = [c["chunk_id"] for c in chunks if c.get("status") != "validated" or c.get("lane_generation") != lane_gen]
+            if not_val:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W3_CHUNKS_INCOMPLETE",
+                    f"Cannot merge W3_DIRECT: chunk(s) not validated in lane_generation {lane_gen}: {not_val}",
+                    {"incomplete_chunks": not_val},
+                )
+
+            mg_doc = read_json_file(novel_dir / "MASTER_GLOSSARY.json")
+            trans_sessions: list[str] = [
+                s.strip() for s in (bs.get("w3_translator_sessions") or []) if isinstance(s, str) and s.strip()
+            ]
+            stitched_segments: list[str] = []
+            merged_newterms: dict[str, dict[str, Any]] = {}
+            new_feedback_items: list[dict[str, Any]] = []
+            now = utc_now_iso()
+
+            seam_chunks: list[dict[str, Any]] = []
+            for tidx_m, cobj in enumerate(chunks):
+                cid = cobj["chunk_id"]
+                cont_stale, cont_reason = check_w3_continuity_stale(chunks, tidx_m, lane_gen)
+                if cont_stale:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "W3_CONTINUITY_STALE",
+                        f"Chunk {cid} continuity pin is stale: {cont_reason}",
+                    )
+                c_pin = (cobj.get("metrics") or {}).get("continuity_pin") if isinstance(cobj.get("metrics"), dict) else None
+                if isinstance(c_pin, dict) and (c_pin.get("w4_seam_check_required") is True or c_pin.get("seam_mode") == "parallel_frozen_source_tail"):
+                    seam_chunks.append(
+                        {
+                            "chunk_id": cid,
+                            "chapters": list(cobj.get("chapters") or []),
+                            "prev_chunk_id": c_pin.get("prev_chunk_id"),
+                            "seam_mode": c_pin.get("seam_mode"),
+                        }
+                    )
+                if isinstance(cobj.get("worker_session_ref"), str) and cobj["worker_session_ref"].strip():
+                    wref = cobj["worker_session_ref"].strip()
+                    if wref not in trans_sessions:
+                        trans_sessions.append(wref)
+                tr_rel = cobj.get("task_result_relpath")
+                if isinstance(tr_rel, str) and (batch_dir / tr_rel).is_file():
+                    tr_p = assert_no_junction_escape(batch_dir / tr_rel, batch_dir / "staging")
+                    with contextlib.suppress(Exception):
+                        tr_doc = read_json_file(tr_p)
+                        if isinstance(tr_doc, dict) and isinstance(tr_doc.get("session_handle"), str) and tr_doc["session_handle"].strip():
+                            sh = tr_doc["session_handle"].strip()
+                            if sh not in trans_sessions:
+                                trans_sessions.append(sh)
+                vrcpt = (cobj.get("metrics") or {}).get("validator_receipt") if isinstance(cobj.get("metrics"), dict) else None
+                if (
+                    not isinstance(vrcpt, dict)
+                    or vrcpt.get("lane_generation") != lane_gen
+                    or vrcpt.get("attempt_id") != cobj.get("attempt_id")
+                    or vrcpt.get("input_pack_sha256") != cobj.get("input_pack_sha256")
+                    or vrcpt.get("output_sha256") != cobj.get("output_sha256")
+                    or vrcpt.get("newterms_sha256") != cobj.get("newterms_sha256")
+                ):
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W3_CHUNK_NOT_VALIDATED_BY_GATE",
+                        f"Chunk {cid} lacks matching validate-w3-chunk receipt; run integrity.py validate-w3-chunk before merging",
+                    )
+                attr_sessions = extract_valid_chunk_translator_sessions(cobj, expected_lane_gen=lane_gen)
+                if not attr_sessions:
+                    raise NWUError(
+                        EXIT_GATE_BLOCKED,
+                        "W3_CHUNK_MISSING_TRANSLATOR_ATTRIBUTION",
+                        f"Chunk {cid} lacks valid per-attempt translator attribution from batch.py w3-record; run w3-record --status validated before merging",
+                    )
+                for s_item in attr_sessions:
+                    if s_item not in trans_sessions:
+                        trans_sessions.append(s_item)
+                out_rel = cobj.get("output_relpath")
+                if not isinstance(out_rel, str):
+                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Chunk {cid} missing output_relpath")
+                out_p = assert_no_junction_escape(batch_dir / out_rel, batch_dir / "staging")
+                if not out_p.is_file():
+                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Missing validated chunk output {cid}: {out_rel}")
+                out_bytes = read_bytes_strict(out_p)
+                if sha256_bytes(out_bytes) != cobj.get("output_sha256"):
+                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Post-validation SHA drift on chunk {cid}: {out_rel}")
+                try:
+                    chunk_text = out_bytes.decode("utf-8", errors="strict").strip()
+                except UnicodeDecodeError as exc:
+                    raise NWUError(EXIT_IO, "INVALID_UTF8", f"Chunk output {cid} is not valid UTF-8: {exc}") from exc
+
+                # Single-read TOCTOU check on newterms file (catching modified, missing, OR newly appeared unvalidated TSV)
+                nt_rel = cobj.get("newterms_relpath")
+                expected_nt_sha = cobj.get("newterms_sha256")
+                nt_exists = isinstance(nt_rel, str) and (batch_dir / nt_rel).is_file()
+                if expected_nt_sha is None:
+                    if nt_exists:
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "NEWTERMS_SHA_DRIFT",
+                            f"Unvalidated newterms file appeared after validation for {cid}: {nt_rel}",
+                        )
+                else:
+                    if not nt_exists:
+                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Validated newterms file missing for {cid}: {nt_rel}")
+                    nt_p = assert_no_junction_escape(batch_dir / str(nt_rel), batch_dir / "staging")
+                    nt_bytes = read_bytes_strict(nt_p)
+                    if sha256_bytes(nt_bytes) != expected_nt_sha:
+                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Post-validation SHA drift on newterms for {cid}: {nt_rel}")
+                    nt_items, nt_errs = _validate_newterms_tsv_bytes(nt_bytes, mg_doc)
+                    if nt_errs:
+                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_VALIDATION_DRIFT", f"Newterms invalid on merge for {cid}: {nt_errs[0]}")
+                    for item in nt_items:
+                        src_k = item["source"]
+                        if src_k in merged_newterms and merged_newterms[src_k]["target"] != item["target"]:
+                            raise NWUError(
+                                EXIT_CONFLICT,
+                                "W3_NEWTERMS_CONFLICT",
+                                f"Cross-chunk newterms conflict for {src_k!r}: {merged_newterms[src_k]['target']!r} vs {item['target']!r}",
+                            )
+                        if src_k not in merged_newterms:
+                            merged_newterms[src_k] = {
+                                "source": src_k,
+                                "target": item["target"],
+                                "category": item["category"],
+                                "chunks": [cid],
+                            }
+                        elif cid not in merged_newterms[src_k]["chunks"]:
+                            merged_newterms[src_k]["chunks"].append(cid)
+                    if nt_items and not cobj.get("feedback_emitted"):
+                        new_feedback_items.append(
+                            {
+                                "feedback_id": f"W3NT_{batch_id}_g{lane_gen}_{cid}",
+                                "source_stage": "W3_DIRECT",
+                                "target_stage": "W4",
+                                "status": "PENDING",
+                                "batch_id": batch_id,
+                                "chunk_id": cid,
+                                "w3_lane_generation": lane_gen,
+                                "newterms_count": len(nt_items),
+                                "sample_terms": [x["source"] for x in nt_items[:5]],
+                                "created_at": now,
+                            }
+                        )
+                        cobj["feedback_emitted"] = True
+
+                # Seamless stitch: sub-chunks b/c/... append onto the same chapter without duplicating heading
+                if cobj.get("is_subchunk") and int(cobj.get("subchunk_index") or 0) > 0 and stitched_segments:
+                    stitched_segments[-1] = stitched_segments[-1].rstrip() + "\n\n" + chunk_text
+                else:
+                    stitched_segments.append(chunk_text)
+
+            merged_text = "\n\n".join(stitched_segments).rstrip() + "\n"
+            merged_bytes = merged_text.encode("utf-8")
+            merged_sha = sha256_bytes(merged_bytes)
+            chunks_fingerprint = compute_w3_chunks_fingerprint(chunks, lane_gen)
+            qpath = batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"
+            arch_qpath = batch_dir / "history" / "WORKFLOW_FEEDBACK_QUEUE_ARCHIVE.jsonl"
+            if seam_chunks:
+                seam_chunks.sort(key=lambda s: str(s.get("chunk_id") or ""))
+                seam_sig = sha256_bytes(
+                    json.dumps(
+                        {"seam_chunks": seam_chunks, "merged_fingerprint": chunks_fingerprint},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                )[:8]
+                base_seam_id = f"W3SEAM_{batch_id}_g{lane_gen}"
+                seen_base_seam = False
+                existing_base_seam_chunks: list[dict[str, Any]] | None = None
+                existing_base_fp: str | None = None
+                for scan_q, scan_root in ((arch_qpath, batch_dir), (qpath, batch_dir / "staging")):
+                    if not scan_q.is_file():
+                        continue
+                    assert_no_junction_escape(scan_q, scan_root, code="PATH_CONTAINMENT_VIOLATION")
+                    for ln in read_utf8_strict(scan_q).splitlines():
+                        s = ln.strip()
+                        if not s:
+                            continue
+                        with contextlib.suppress(Exception):
+                            qobj = strict_json_loads(s)
+                            if isinstance(qobj, dict) and str(qobj.get("feedback_id") or "").strip() == base_seam_id:
+                                seen_base_seam = True
+                                if isinstance(qobj.get("seam_chunks"), list):
+                                    existing_base_seam_chunks = sorted(
+                                        qobj["seam_chunks"], key=lambda sc: str(sc.get("chunk_id") or "")
+                                    )
+                                if isinstance(qobj.get("merged_fingerprint"), str) and qobj["merged_fingerprint"].strip():
+                                    existing_base_fp = qobj["merged_fingerprint"].strip()
+                same_seam = (
+                    existing_base_seam_chunks == seam_chunks
+                    and existing_base_fp == chunks_fingerprint
+                )
+                seam_fid = base_seam_id if (not seen_base_seam or same_seam) else f"{base_seam_id}_{seam_sig}"
+                new_feedback_items.append(
+                    {
+                        "feedback_id": seam_fid,
+                        "source_stage": "W3_DIRECT",
+                        "target_stage": "W4",
+                        "status": "PENDING",
+                        "batch_id": batch_id,
+                        "w3_lane_generation": lane_gen,
+                        "merged_fingerprint": chunks_fingerprint,
+                        "seam_signature": seam_sig,
+                        "seam_chunks": seam_chunks,
+                        "created_at": now,
+                    }
+                )
+
+            # Verify merged chapters match active_chapters 1-to-1 with 0 duplicates
+            merged_slices = parse_chapters_from_bytes(merged_bytes, profile, mode="reader")
+            merged_nums = [sl.chapter_num for sl in merged_slices]
+            expected_active = sorted(bs["active_chapters"])
+            if merged_nums != expected_active:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W3_MERGED_CHAPTER_PARITY_MISMATCH",
+                    f"Merged W3_DIRECT chapters {merged_nums} != expected active_chapters {expected_active}",
+                    {"expected": expected_active, "parsed": merged_nums},
+                )
+
+            merged_out_path = check_output_path(
+                batch_dir / "staging" / "W3_DIRECT_MERGED_RAW0.txt",
+                batch_dir / "staging",
+                workspace,
+                novel_id=novel_id,
+            )
+            newterms_merged_path = check_output_path(
+                batch_dir / "staging" / "w3_newterms_merged.json",
+                batch_dir / "staging",
+                workspace,
+                novel_id=novel_id,
+            )
+            newterms_doc = {
+                "schema_version": 1,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane_generation": lane_gen,
+                "term_count": len(merged_newterms),
+                "terms": [merged_newterms[k] for k in sorted(merged_newterms.keys())],
+                "merged_at": now,
+            }
+
+            if not trans_sessions:
+                raise NWUError(
+                    EXIT_GATE_BLOCKED,
+                    "W3_MISSING_TRANSLATOR_SESSION_PROVENANCE",
+                    "Cannot merge W3_DIRECT chunks without recorded translator session provenance in w3_translator_sessions",
+                )
+            updated_bs = dict(bs)
+            updated_bs["w3_chunks"] = chunks
+            updated_bs["w3_translator_sessions"] = trans_sessions
+            updated_bs["w3_merged_raw0_sha"] = merged_sha
+            updated_bs["w3_merged_chunks_fingerprint"] = chunks_fingerprint
+            updated_bs["current_gate"] = "W3_DIRECT_MERGED"
+            updated_bs["updated_at"] = now
+            bs_errs = vs.validate_json_schema(updated_bs, vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json"))
+            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
+            if bs_errs:
+                raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
+
+            tx_targets: list[tuple[Path, bytes | None]] = [
+                (merged_out_path, merged_bytes),
+                (newterms_merged_path, dump_json_bytes(newterms_doc)),
+                (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
+            ]
+            fb_added = 0
+            if new_feedback_items:
+                qbytes, fb_added, _ = prepare_idempotent_feedback_queue_bytes(qpath, batch_dir, new_feedback_items)
+                if fb_added > 0:
+                    tx_targets.append((qpath, qbytes))
+
+            tx = execute_write_ahead_transaction(
+                novel_dir,
+                batch_dir / "history",
+                operation="integrity.merge-w3-direct",
+                batch_id=batch_id,
+                targets=tx_targets,
+            )
+            return {
+                "status": "PASS",
+                "gate": "W3_DIRECT_MERGE",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane_generation": lane_gen,
+                "merged_raw0_relpath": "staging/W3_DIRECT_MERGED_RAW0.txt",
+                "merged_raw0_sha256": merged_sha,
+                "chapters_merged": merged_nums,
+                "chunks_merged": len(chunks),
+                "newterms_merged_count": len(merged_newterms),
+                "feedback_items_added": fb_added,
                 "transaction": tx,
             }
 
@@ -2348,6 +3422,30 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
     # Verify QA receipt strictly before staging/test/swap
     qa_meta = _verify_qa_receipt(ws_real, patch_id, proposal, qa_receipt)
 
+    # Require explicit --human-review-receipt whenever any Tier-3 change targets presets/** (W2 §1.2 / Astra P1-5)
+    touches_presets = any(str(ch.get("target_relpath", "")).replace("\\", "/").startswith("presets/") for ch in changes)
+    human_receipt_doc: dict[str, Any] | None = None
+    if touches_presets:
+        hr_arg = getattr(args, "human_review_receipt", None)
+        if not hr_arg:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "PRESET_HUMAN_REVIEW_REQUIRED",
+                "Tier-3 changes under presets/ require explicit --human-review-receipt with human_approved=true",
+            )
+        hr_path = check_input_path(hr_arg, ws_real)
+        human_receipt_doc = read_json_file(hr_path, exit_on_bad_json=EXIT_USAGE)
+        if (
+            not isinstance(human_receipt_doc, dict)
+            or human_receipt_doc.get("human_approved") is not True
+            or human_receipt_doc.get("patch_id") != patch_id
+        ):
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "INVALID_HUMAN_REVIEW_RECEIPT",
+                "Human review receipt for presets/ requires human_approved=true and matching patch_id",
+            )
+
     # Load and re-verify staged candidates
     staged_bytes_by_target: dict[str, bytes] = {}
     for ch in changes:
@@ -2429,7 +3527,29 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
                     "post_patch_manifest_sha256": live_now_sha,
                 }
 
-        # TOCTOU verification: live Core manifest + every target base_sha256 must be unchanged
+        # TOCTOU verification: re-verify candidate bundle digest over exact in-memory bytes + live Core manifest (Astra P1-5)
+        in_memory_manifest = [
+            {
+                "target_relpath": ch["target_relpath"].replace("\\", "/"),
+                "base_sha256": ch["base_sha256"],
+                "result_sha256": sha256_bytes(staged_bytes_by_target[ch["target_relpath"].replace("\\", "/")]),
+            }
+            for ch in changes
+        ]
+        live_bundle_sha = _compute_candidate_bundle_sha(in_memory_manifest)
+        if live_bundle_sha != proposal.get("candidate_bundle_sha256") or live_bundle_sha != qa_receipt.get("candidate_bundle_sha256"):
+            raise NWUError(
+                EXIT_CONFLICT,
+                "TIER3_TOCTOU_CANDIDATE_DRIFT",
+                "In-memory candidate bundle digest does not match approved proposal/QA receipt",
+            )
+        if human_receipt_doc is not None and human_receipt_doc.get("candidate_bundle_sha256") != live_bundle_sha:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "TIER3_HUMAN_RECEIPT_BUNDLE_MISMATCH",
+                "Human review receipt candidate_bundle_sha256 does not match in-memory candidate bytes",
+            )
+
         live_tracked_now = collect_tracked_core_files(ws_real)
         live_manifest_now = compute_core_manifest_sha(live_tracked_now)
         if live_manifest_now != pre_manifest_sha:
@@ -2781,6 +3901,25 @@ def build_parser() -> NWUArgumentParser:
     p_raw0.add_argument("--batch", required=True, help="Batch ID")
     p_raw0.add_argument("--raw0", required=True, help="Incoming RAW0 UTF-8 text file")
     p_raw0.add_argument("--delivery-id", required=True, help="Verified W2 delivery_id")
+    p_raw0.add_argument("--origin", default=None, choices=["external_tbl", "w3_direct"], help="Optional explicit RAW0 origin lane")
+    p_raw0.add_argument("--session", default=None, help="Optional W4 session ID for W3->W4 contamination guard")
+
+    p_vw3 = sub.add_parser("validate-w3-chunk", help="Validate W3_DIRECT zh->vi chunk output (ratio, headings, 0 CJK, repetition, newterms)")
+    add_global_flags(p_vw3, suppress_defaults=True)
+    p_vw3.add_argument("--novel", required=True, help="Novel ID")
+    p_vw3.add_argument("--batch", required=True, help="Batch ID")
+    p_vw3.add_argument("--chunk-id", required=True, help="Target chunk_id")
+    p_vw3.add_argument("--attempt-id", type=int, required=True, help="Active attempt_id")
+    p_vw3.add_argument("--lane-generation", type=int, required=True, help="Active w3_lane_generation")
+    p_vw3.add_argument("--output", default=None, help="Optional chunk output path inside batch staging/")
+    p_vw3.add_argument("--newterms", default=None, help="Optional 3-col newterms TSV path inside batch staging/")
+    p_vw3.add_argument("--allow-cjk-terms", default=None, help="Optional comma-separated allowed CJK exception strings")
+    p_vw3.add_argument("--check-only", action="store_true", help="Validate chunk output read-only without mutating BATCH_STATE or W3_MANIFEST")
+
+    p_mw3 = sub.add_parser("merge-w3-direct", help="Re-hash, stitch validated W3_DIRECT chunks into staging RAW0, merge newterms & queue feedback")
+    add_global_flags(p_mw3, suppress_defaults=True)
+    p_mw3.add_argument("--novel", required=True, help="Novel ID")
+    p_mw3.add_argument("--batch", required=True, help="Batch ID")
 
     p_bg = sub.add_parser("bridge-guard", help="Check Bridge Guard for UNRESOLVED/WITNESS source authority")
     add_global_flags(p_bg, suppress_defaults=True)
@@ -2802,6 +3941,7 @@ def build_parser() -> NWUArgumentParser:
     add_global_flags(p_apply, suppress_defaults=True)
     p_apply.add_argument("--patch-id", required=True, help="Staged patch_id")
     p_apply.add_argument("--qa-receipt", required=True, help="Pre-promotion QA receipt JSON path")
+    p_apply.add_argument("--human-review-receipt", default=None, help="Required human approval receipt when modifying presets/")
 
     p_rec = sub.add_parser("system-recover", help="Recover or roll back an interrupted Tier-3 swap journal")
     add_global_flags(p_rec, suppress_defaults=True)
@@ -2821,6 +3961,8 @@ def _dispatch(raw_argv: list[str]) -> tuple[dict[str, Any], bool]:
         "verify-w2-zip": cmd_verify_w2_zip,
         "verify-w2-delivery": cmd_verify_w2_delivery,
         "intake-raw0": cmd_intake_raw0,
+        "validate-w3-chunk": cmd_validate_w3_chunk,
+        "merge-w3-direct": cmd_merge_w3_direct,
         "bridge-guard": cmd_bridge_guard,
         "check-a51": cmd_check_a51,
         "system-stage": cmd_system_stage,

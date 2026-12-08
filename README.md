@@ -1,141 +1,207 @@
 <div align="center">
 
+<p align="center">
+  <img alt="Novel Workflow Unified (NWU) — Trung thành với nguyên tác, nhất quán thuật ngữ và đảm bảo chất lượng bản dịch" src="assets/nwu-cover-banner.png" width="100%" />
+</p>
+
 # Novel Workflow Unified (`NWU`)
 
-**Translate long-running Chinese-to-Vietnamese (`zh → vi`) webnovels (`100` to `5,000+` chapters) with AI — keeping character names, pair-wise pronouns, literary tone, and published chapters 100% consistent.**
+**Dịch và biên tập truyện dài kỳ Trung → Việt (`100` đến `5.000+` chương) cùng AI — Trung thành với nguyên tác, nhất quán từng tên riêng và xưng hô từ chương đầu đến chương cuối.**
 
-*Dịch truyện dài kỳ Trung → Việt cùng AI — giữ trọn tên nhân vật, xưng hô theo từng cặp, văn phong theo thể loại và khóa an toàn các chương đã đăng. Thuần Python `3.11–3.15` (`0` thư viện ngoài), không khóa nhà cung cấp AI.*
+*Mã nguồn mở · Lưu 100% trên máy · Không cần cài thư viện ngoài · Dùng ngay trong AI IDE bạn đã quen.*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/minseane/novel-workflow-unified/ci.yml?style=flat-square&label=CI)](https://github.com/minseane/novel-workflow-unified/actions/workflows/ci.yml)
 ![Python 3.11–3.15](https://img.shields.io/badge/Python-3.11%E2%80%933.15%20stdlib-3776AB?style=flat-square&logo=python&logoColor=white)
-![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-2EA44F?style=flat-square)
+![Zero Dependencies](https://img.shields.io/badge/Th%C6%B0%20vi%E1%BB%87n%20ngo%C3%A0i-Kh%C3%B4ng%20c%E1%BA%A7n%20c%C3%A0i-15803D?style=flat-square)
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Why NWU?](#-why-nwu) · [How It Works](#-how-it-works-3-simple-sessions) · [Key Features](#-key-features) · [Quick Start](#-quick-start-60-seconds) · [FAQ](#-faq) · [Hướng Dẫn Tiếng Việt](START_HERE.md) · [Upgrade](UPGRADE.md)
+[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
 
 </div>
 
+---
+
+## 💡 Vì sao người dịch cần NWU?
+
+Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một bộ tiên hiệp, đô thị hay huyền huyễn dài hàng nghìn chương thì hầu hết người dịch đều vấp đúng những cái bẫy này:
+
+- **Tên riêng, cảnh giới và chiêu thức tự trôi:** Chương 15 gọi là *Thanh Vân Kiếm Quyết*, đến chương 240 lại nhảy thành *Kiếm pháp Mây Xanh*.
+- **Xưng hô gãy mạch nhân vật:** Hai sư huynh đệ vừa vào sinh ra tử quay đi quay lại thành *cậu – tôi*, hoặc nhân vật nữ bị gọi nhầm đại từ giữa một đoạn đối thoại.
+- **Câu văn dính khẩu khí Trung, đọc sượng tay:** Cụm như *"gắt gao nhìn chằm chằm"*, *"gà bay chó chạy"* hay cấu trúc bị nhồi định ngữ dài khiến độc giả tụt cảm xúc dù vẫn cần giữ nét Hán–Việt trang trọng.
+- **File truyện thô lỗi chữ, rỗng ruột hoặc lệch chương:** Nguồn `TXT`, `EPUB`, `DOCX` tải từ nhiều nơi dễ lỗi font, trộn chương quảng cáo hoặc thiếu phần thân chương mà không kịp phát hiện trước lúc dịch.
+- **Sửa hậu kiểm một chỗ sợ đụng nhầm công sức cũ:** Chỉnh lại một thuật ngữ hay góp ý của độc giả nhưng lại lo sửa đè lên những chương mình đã hoàn thiện hoặc đã đăng lên web.
+- **Đứt mạch giữa chừng làm mất công, tốn tiền dịch lại:** Hết lượt AI hoặc nghỉ tay giữa lô dài, mở lại không biết chương nào đã kiểm sạch và chương nào còn sót.
+
+**NWU** biến chính AI IDE bạn đang sử dụng (**Antigravity, Cursor, Claude Code, Codex…**) thành một quy trình biên tập truyện dài kỳ bài bản: giữ chặt nguyên tác, đồng bộ từ điển & xưng hô qua hàng nghìn chương và kiểm soát chất lượng bản dịch đến tận khâu xuất bản.
+
+---
+
+## ⚡ Khác biệt nhìn thấy ngay trên câu chữ
+
+| ❌ Khi dịch rời rạc hoặc để AI tự chạy | ✅ Khi đi qua 6 quy trình của NWU |
+| :--- | :--- |
+| **Lệch nghĩa & dịch cứng:** *"Hắn gắt gao nhìn chằm chằm vào bóng lưng đang tiến hành di chuyển của đối phương, cả tòa đại điện nhất thời gà bay chó chạy."* | **Trung thành nguyên tác, mượt tiếng Việt:** *"Hắn nhìn chằm chằm bóng lưng đối phương đang khuất dần, cả tòa đại điện lập tức náo loạn."* — Giữ trọn Hán–Việt hay, bỏ hẳn văn sượng. |
+| **Trôi tên & nhảy xưng hô:** Chương 12 *Huyền Âm Tông · ta – ngươi*, sang chương 310 thành *Tông Môn Âm U · tôi – anh*. | **Nhất quán thuật ngữ và xưng hô:** Khóa cứng tên riêng, chức vị, chiêu thức và cặp xưng hô theo từng quan hệ nhân vật — từ đa nghĩa được tách riêng theo ngữ cảnh thật. |
+| **Bỏ sót hoặc sửa đè mất kiểm soát:** Rớt chữ Hán, thiếu câu giữa chương dài, hoặc sửa thuật ngữ mới làm xáo trộn những chương đã đăng. | **Đảm bảo chất lượng bản dịch từ A đến Z:** Đối chiếu 100% nguyên tác, kiểm định độc lập tách rời người dịch, và tự động khóa bảo vệ những chương bạn đã đánh dấu xuất bản. |
+
+---
+
+## ✨ Điểm khiến người dịch dùng là mê
+
+- **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (như **TBL**), hãy xuất bộ thuật ngữ chuẩn ra ngoài; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, bật thẳng chế độ dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
+- **Sạch văn dịch cứng mà không đánh mất chất Hán–Việt:** Không ép tỷ lệ Hán–Việt máy móc; NWU vừa loại bỏ lối nói sượng mặt chữ, lặp nghĩa, vừa bảo toàn những từ Hán–Việt đắt giá đúng sắc thái của từng dòng truyện.
+- **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU đọc thẳng bản cũ, đồng bộ từ điển hiện có, khóa an toàn phần đã đăng rồi chạy tiếp mượt mà từ chương kế tiếp.
+- **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi quay lại phiên mới, trợ lý tự đối chiếu phần nào đã nghiệm thu xong để làm tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã hoàn tất.
+- **Chốt nhẹ nhàng bằng phỏng vấn ngắn có sẵn gợi ý khuyên dùng:** Thay vì làm bạn mệt với hàng tá lựa chọn vụn, NWU gom đúng những điểm thật sự cần quyết định kèm một phương án ưu tiên có lý do rõ ràng — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
+- **Mỗi bộ truyện nằm gọn một ngăn — Không bao giờ nhiễm chéo:** Làm song song truyện tu tiên, trinh thám lẫn đô thị, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
+- **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (ví dụ mỗi 20 chương một tệp), bản `Markdown` và `EPUB 3` tối ưu đọc ban đêm.
+
+---
+
+## 🔄 6 quy trình dịch thuật chuyên nghiệp
+
+> **Mở đầu một lần (`/new`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
+
+Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** — bạn có thể đi trọn từ đầu đến cuối hoặc gọi riêng đúng bước mình cần:
+
 <p align="center">
-  <img alt="NWU 3-Session Architecture and Self-Evolving Quality Assurance Workflow for Chinese-to-Vietnamese Novel Translation" src="assets/nwu-workflow-hero.svg" width="100%" />
+  <img alt="Sơ đồ 6 quy trình dịch thuật chuyên nghiệp của Novel Workflow Unified: Làm sạch nguồn, Nhất quán thuật ngữ và xưng hô, Dịch linh hoạt 2 chế độ, Soát 4 tầng và kiểm định độc lập, Hiệu đính và xuất bản, Đúc kết bài học" src="assets/nwu-workflow-hero.svg" width="100%" />
 </p>
 
-> **Người dùng tiếng Việt:** Đọc ngay **[START_HERE.md — Hướng Dẫn Sử Dụng Tiếng Việt Chi Tiết](START_HERE.md)** để xem bảng tra cứu tính năng và câu lệnh chat copy-paste trong 2 phút. *(Đang nâng cấp từ bản cũ? Xem **[UPGRADE.md](UPGRADE.md)** · Lịch sử phiên bản: **[CHANGELOG.md](CHANGELOG.md)**.)*
+### 1. Làm sạch truyện gốc & Dựng bản đồ chương (`/w1`)
+- **Mục đích:** Biến tệp truyện thô từ nhiều nguồn hoặc nhiều định dạng (`TXT`, `EPUB`, `DOCX`) thành bản gốc tiếng Trung sạch sẽ, tách chương và chia dòng chuẩn chỉnh.
+- **Giá trị thực tế:** Chuyển đổi bảng mã không mất chữ, giữ trọn dấu ngắt cảnh, bắt sớm chương chỉ có tiêu đề/thiếu nội dung hoặc tiêu đề giả do trang truyện cào nhầm trước khi bạn mất công đưa vào dịch.
+
+### 2. Nhất quán thuật ngữ, tên riêng & Xưng hô (`/w2`)
+- **Mục đích:** Quét toàn bộ phạm vi chương sắp dịch, đối chiếu với bảng từ điển cũ và mạch truyện ngay trước đó để gom đủ tên nhân vật, địa danh, cảnh giới, chiêu thức, giới tính và cặp xưng hô mới phát sinh.
+- **Giá trị thực tế:** Phân tách rõ từ nhiều nghĩa theo từng ngữ cảnh thay vì thay thế cứng nhắc, bảo vệ cụm từ dài để không bị chữ ngắn đè mất nghĩa, và xuất gọn bộ luật sẵn sàng dùng cho app ngoài hoặc bước dịch AI.
+
+### 3. Dịch trực tiếp theo mạch văn cảnh (`/w3` — Tùy chọn)
+- **Mục đích:** Dành cho những lô bạn muốn AI IDE dịch thẳng từ nguyên tác tiếng Trung sang tiếng Việt tự nhiên ngay tại chỗ *(nếu muốn chạy bằng app dịch ngoài như TBL giữa Bước 2 và Bước 4, bạn chỉ việc bỏ qua bước này)*.
+- **Giá trị thực tế:** Tự điều tiết nhịp đọc vừa vặn kể cả với chương rất dài, bám sát bộ xưng hô và văn phong vừa chốt để ưu tiên câu chữ tự nhiên, trung thành với nguyên tác và cho phép nối tiếp mượt mà qua nhiều phiên.
+
+### 4. Soát lỗi 4 tầng & Kiểm định độc lập (`/w4`)
+- **Mục đích:** Đảm bảo chất lượng bản dịch trước khi phát hành bằng quy trình rà lỗi 4 tầng: quét máy tự động → đọc đối chiếu 100% giữa nguyên tác và bản Việt → truy quét theo từng họ lỗi liên quan → kiểm định lại bằng một lượt đánh giá độc lập.
+- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô và văn dịch cứng; đọc rõ 2–3 câu quanh từng vị trí trước khi sửa (tuyệt đối không thay mù hàng loạt) và luôn báo cáo rõ ràng từng chỗ trước/sau để bạn duyệt.
+
+### 5. Hiệu đính theo góp ý & Xuất bản đa dạng (`/w5`)
+- **Mục đích:** Chỉnh gọn các chương hoặc họ thuật ngữ phát sinh sau góp ý của bạn hoặc độc giả, đồng thời đóng gói bản sạch ra các định dạng phát hành.
+- **Giá trị thực tế:** Khoanh đúng phạm vi cần sửa và xác minh gọn quanh phần bị ảnh hưởng thay vì chạy lại cả bộ; tự động bảo vệ các chương đã đánh dấu xuất bản; xuất ra bản đầy đủ, tệp `TXT` chia cụm chuẩn đăng **Hako**, `Markdown` và `EPUB 3` nền tối.
+
+### 6. Đúc kết bài học cho lô sau (`/w6`)
+- **Mục đích:** Tổng hợp nguyên nhân gốc từ những lỗi thực tế đã gặp ở các bước trước để nâng cấp chính bộ quy tắc riêng của truyện (hoặc bộ văn phong mẫu khi bạn đồng ý).
+- **Giá trị thực tế:** Chỉ giữ lại bài học cho những lỗi thật sự hay lặp, bỏ qua lỗi vặt cá biệt để hồ sơ luôn gọn nhẹ, giúp các lô chương tiếp theo dịch mượt và chính xác ngay từ nháp đầu tiên.
 
 ---
 
-## 💡 Why NWU?
+## 🎭 10 bộ văn phong mẫu theo thể loại
 
-Translating a 1,000-chapter Chinese webnovel into natural Vietnamese is far harder than running text through an AI translator once. Without guardrails, every long series runs into the same headaches:
+Khi mở truyện mới, bạn có thể chọn **1 thể loại chính** (và tối đa **2 màu sắc kết hợp**) để NWU dựng sẵn bộ khung xưng hô, nhịp văn và cảnh báo lỗi dịch đặc thù:
 
-- **Pronouns break Vietnamese voice:** One chapter has two friends call each other *huynh – đệ* or *cậu – tớ*, and three chapters later the AI silently flips them to *anh – tôi* or *ngươi – ta*.
-- **Names and lore drift across arcs:** Sects, skills, titles, and honorifics slowly mutate after chapter 100.
-- **Raw Chinese files are messy:** Legacy `GB18030` encodings, `.epub` / `.docx` wrappers, glued chapter titles, or empty placeholder chapters silently drop text.
-- **AI edits break published chapters:** Fixing a typo in Chapter 250 accidentally touches Chapter 240 that readers already saw on your site.
-- **The same translation mistakes repeat forever:** You correct a recurring mistranslation in Batch 1, and it comes right back in Batch 2.
+| Bộ mẫu có sẵn | Phù hợp với dòng truyện nào? |
+|---|---|
+| **Tiên hiệp / Tu chân** | Tu luyện, cảnh giới, tông môn, pháp bảo, đại chiến huyền huyễn |
+| **Cổ đại / Triều đình / Điền văn** | Quan trường, cung đấu, gia đấu, sinh hoạt thường nhật cổ phong |
+| **Đô thị / Hiện đại / Ngôn tình** | Tình cảm, công sở, giới giải trí, học đường, đời sống thành thị |
+| **Võng du / Đồng nhân / Hệ thống** | Game thực tế ảo, bảng kỹ năng hệ thống, đồng nhân anime/manga/game |
+| **Mạt thế / Vô hạn lưu** | Sinh tồn tận thế, phó bản luân hồi, dị năng, quy tắc sinh tử |
+| **Trinh thám / Hình sự / Pháp y** | Phá án, điều tra hiện trường, suy luận logic, thuật ngữ giám định |
+| **Thần thoại / Cthulhu** | Bí ẩn Tây phương, cổ thần, giáo phái, kinh dị siêu hình |
+| **Linh dị / Kinh dị dân gian** | Ma quái, phong tục kỳ bí, trừ tà, không khí u ám Á Đông |
+| **Lịch sử / Khoa kỹ / Cơ giáp** | Dã sử, cải cách kỹ thuật, quân sự, cơ giáp, khoa học viễn tưởng |
+| **Đa thể loại / Phá cách** | Truyện pha trộn nhiều thế giới quan hoặc phá vỡ khuôn mẫu thông thường |
 
-**Novel Workflow Unified (`NWU`)** is a specialized, standalone **Chinese-to-Vietnamese (`zh → vi`) translation quality-engineering workflow** built purely on **Python `3.11–3.15` standard library (`0` external packages)** for **Antigravity IDE** (or any AI coding editor that reads `AGENTS.md`). You chat naturally in Vietnamese or English; NWU's Python safety layer quietly protects your glossary, files, and published chapters.
-
-| Everyday Chinese → Vietnamese Translation Pain | How NWU Solves It |
-| :--- | :--- |
-| Character names, titles, and pronouns drift after 100+ chapters | Locks canonical terms, aliases, gender, and **pair-wise pronoun rules** (who speaks to whom) for each novel separately. |
-| Messy `.txt`, `.epub`, or `.docx` source files garble text or miss chapters | Lossless conversion (`GB18030 → UTF-8` with zero garbled characters), preserves scene breaks (`***`), and flags title-only or missing-body chapters before translation. |
-| AI "fixes" alter chapters you already published | Locks every published chapter using a cryptographic **SHA-256 fingerprint**, uses crash-safe **Write-Ahead Logging** (incomplete writes recover cleanly after crashes), and supports rollback. |
-| Same translation errors come back batch after batch | **Self-evolving learning loop** captures verified root causes into per-novel style & lore rules — and automatically trims old clutter without losing safety locks. |
-| AI rate limits or context resets lose progress mid-review | **Resume-First Recovery** checks active sessions, transcripts, and verified review records before re-running anything — never duplicating finished review passes. |
-| Personal rules or private novels get wiped when updating | Private novels stay in git-ignored `novels/` and your personal rules/preferences stay in git-ignored `user_config/`, so `git pull` upgrades cleanly with zero conflicts. |
+Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ mẫu chỉ tạo điểm xuất phát cho lô đầu tiên; mọi cách gọi và giọng văn rút ra từ chính nguyên tác truyện của bạn luôn được ưu tiên cao nhất và mẫu mới không bao giờ tự ghi đè truyện đang làm.
 
 ---
 
-## 🔄 How It Works (3 Simple Sessions)
+## ⚡ Bắt đầu trong 60 giây
 
-NWU splits long-novel translation into clean, stress-free stages — and stores all progress safely on disk so you can pause or switch chat sessions anytime:
+**Yêu cầu duy nhất:** Python `3.11–3.15` (không cần cài thêm bất kỳ gói thư viện `pip` nào).
 
-| Stage | Plain-Language Goal | What You Get |
-| :--- | :--- | :--- |
-| **Session 1 — Source & Glossary** (`/new`, `W1 + W2`) | Inspect your full raw book (`.txt`, `.md`, `.epub`, `.docx`), clean chapter boundaries, scan for new characters/terms, and confirm choices with you. | Clean source text (`SOURCE_CLEAN.txt`), locked glossary (`BATCH_GLOSSARY.json`), and style guide (`STYLE.yaml`) — delivered as 3 ready-to-use files (optional `.zip`). |
-| **External Batch Translation** (`TBL` — *TranslateBooksWithLLMs*) | Run bulk translation cheaply in your external **TranslateBooksWithLLMs** app using your own API key and model (*operator tip: `~2,000` tokens/chunk with external post-refine off preserves fine detail*). | Raw Vietnamese draft chapters ready for systematic quality review. |
-| **Session 2 — 4-Layer Quality Review** (`W4`) | Automated radar catches leftover Chinese characters, inconsistent terms, and broken punctuation; AI reviewers check meaning, natural Vietnamese flow, and pair-wise pronouns; an independent reviewer verifies critical fixes. | Polished reader text + clear before/after change summary + automated pre-export safety gate. |
-| **Session 3 — Polish, Export & Learn** (`W5 + W6`) | Apply your final reading feedback, lock published chapters, export **TXT (Hako or Plain), Markdown, or dark-mode-friendly EPUB 3**, and save lasting lessons for future batches. *(Want faster publishing? Enable fast-publish mode to export right after Session 2!)* | Publication-ready files + cryptographic export receipt + smarter rules for your next batch. |
+1. **Tải NWU về máy:** bấm **Code → Download ZIP** rồi giải nén, hoặc dùng Git:
+   ```bash
+   git clone https://github.com/minseane/novel-workflow-unified.git
+   cd novel-workflow-unified
+   ```
+2. **Mở thư mục vừa tải bằng AI IDE bạn đang dùng** (Antigravity, Cursor, Claude Code, Codex…).
+3. **Bắt đầu ngay bằng tiếng Việt tự nhiên** — gõ `/new` hoặc thả thẳng tệp truyện gốc vào khung chat kèm một câu đơn giản:
+   > *"Mở bộ truyện mới từ file nguồn này, ưu tiên dịch sát nghĩa và mượt văn tự nhiên để đăng Hako."*
 
----
-
-## ✨ Key Features
-
-- **🎭 Hybrid Genre Presets (`presets/genres/`):** Combine `1` primary genre plus up to `2` secondary genre mixins (e.g., *Xianxia + Mystery*) once during `/new` — while always letting the real text of your novel override generic templates.
-- **🎚️ Adaptive Explanations (`/level`):** Set your preferred explanation depth (`beginner`, `standard`, or `veteran`) and Chinese-reading familiarity in git-ignored `user_config/USER_PREFERENCES.json` — beginners get clear Vietnamese explanations of tricky Chinese idioms, while veterans get concise side-by-side tables.
-- **📦 Flexible Exports & 3-Level Maintenance:** Export loose files or optional `.zip` archives in **TXT, Markdown, or EPUB 3** (with clean CSS, `<hr>` scene breaks, and table of contents), plus quick micro-fixes, batch patches, or frozen archive snapshots for major arc revisions.
-- **🔒 Offline-First Privacy:** Your manuscripts stay **100% offline on your computer** by default. Optional long-book research via `NotebookLM CLI` stays locked behind an explicit per-novel upload approval gate.
-- **🌱 Self-Evolving & Community-Ready:** Built to grow from real translation experience — contributions of new genre presets, punctuation radar checks, and export improvements are warmly welcome (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+Trợ lý sẽ tự hỏi ngắn gọn những thông tin cần thiết (thể loại, phạm vi chương lô đầu, định dạng xuất bản) kèm phương án khuyên dùng ở mỗi bước.
 
 ---
 
-## ⚡ Quick Start (60 Seconds)
+## 💬 Lệnh chat hằng ngày
 
-**Requirement:** Python `3.11–3.15` (standard library only — **zero third-party packages to install**).
+Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc gõ nhanh các lệnh sau trong AI IDE:
 
-```bash
-git clone https://github.com/minseane/novel-workflow-unified.git
-cd novel-workflow-unified
-python -B -m unittest workflow.tests.test_authority_schemas workflow.tests.test_e2e_integration.TestProductRootIDEDiscoveryAndParity -v
-```
-
-Open this folder in **Antigravity IDE** (or any AI coding editor reading `AGENTS.md`) and type:
-
-```text
-/new
-```
-
-Or in natural Vietnamese: *"Khởi tạo truyện mới `<tên truyện>` từ `<đường dẫn file raw>`"*. Your assistant guides you step by step with clear recommended defaults at every checkpoint.
+| Lệnh | Công dụng chính |
+|---|---|
+| `/new` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
+| `/w1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
+| `/w2` | Quét từ mới, khóa tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
+| `/w3` | Dịch trực tiếp từ nguyên tác sang tiếng Việt ngay trong AI IDE *(tùy chọn)* |
+| `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
+| `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
+| `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
+| `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
 
 ---
 
-## ❓ FAQ
+## ❓ Câu hỏi thường gặp
 
-- **What is the difference between `NWU` and `UNTW`?**
-  **NWU** is a focused, battle-tested **Chinese → Vietnamese (`zh → vi`)** workflow tailored for operators pairing an AI coding IDE with **TranslateBooksWithLLMs (`TBL`)**. If you translate other language pairs (`ja/ko/en → en/vi/zh`), use other external translators (`AiNiee`, `LinguaGacha`, `GalTransl`), or want built-in direct AI translation across 5 editors, check out **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
-- **Which AI model do I have to use?**
-  None is locked in. You pick whichever model and reasoning level you prefer directly in your IDE settings.
-- **Will updating NWU overwrite my novels or custom rules?**
-  Never. Private novels live in git-ignored `novels/<your_novel>/` and personal overrides live in git-ignored `user_config/`. See [UPGRADE.md](UPGRADE.md) for safe `git pull` and `.zip` upgrade steps.
-- **Does the `AGPL-3.0-only` software license apply to my translated novel?**
-  Not solely because NWU processed it — see [License & Output Ownership](#-license--output-ownership) below (underlying source works remain governed by their own terms, and any output containing substantial portions of NWU program code or other licensed materials remains governed by the applicable terms).
+- **Tôi không biết lập trình có dùng được NWU không?**  
+  Được. Bạn chỉ làm việc bằng tiếng Việt tự nhiên trong khung chat của AI IDE; mọi thao tác rà file, khóa an toàn và xuất bản đều chạy tự động phía sau.
+- **NWU yêu cầu mô hình AI cụ thể nào?**  
+  Không khóa mô hình hay nhà cung cấp nào. Bạn chọn trực tiếp mô hình mình muốn trong phần cài đặt của AI IDE.
+- **Truyện thô và bản dịch của tôi có bị tải lên mạng hoặc đẩy nhầm lên GitHub không?**  
+  Không. Mặc định 100% file truyện, bảng từ điển và bản dịch chỉ nằm trên ổ cứng của bạn. Mọi kết nối ra công cụ bên ngoài (nếu bạn muốn dùng thêm) đều phải được bạn đồng ý riêng cho từng bộ truyện.
+- **Đứt quãng giữa lô dài hoặc hết lượt AI giữa chừng có bị làm lại từ đầu không?**  
+  Không. Tiến độ được ghi lại theo từng phần việc dưới máy; khi bạn quay lại, hệ thống tự kiểm tra phần nào đã xong hoàn toàn để nối tiếp đúng phần còn thiếu.
+- **Khi nào chọn NWU và khi nào dùng UNTW?**  
+  **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
+- **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
+  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md).
 
 ---
 
 <details>
-<summary><strong>🛠️ For Developers & Power Users (5 Python Safety Helpers, Output Layout & Full Test Suite)</strong></summary>
+<summary><strong>🌐 English Overview (For International Users)</strong></summary>
 
-You never need to run these manually during normal work — your AI assistant invokes them automatically:
+**Novel Workflow Unified (`NWU`)** is a local-first, zero-dependency editorial and quality-assurance workflow package built specifically for long-running **Chinese-to-Vietnamese (`zh → vi`)** novel translation inside AI coding editors (Antigravity, Cursor, Claude Code, Codex, and compatible hosts).
 
-- **`workflow/helpers/batch.py`** — Safe novel setup (`init-novel`), encoding/chapter probing (`probe-source`), `.epub`/`.docx`/`.md` conversion (`convert-source`), lossless verification (`check-source`), batch locking, resume reconciliation, and published-chapter locking (`mark-posted`).
-- **`workflow/helpers/integrity.py`** — Glossary delivery verification (`verify-w2-delivery`), raw translation intake (`intake-raw0`), pre-export quality gate (`check-a51`), and isolated Core patch staging/recovery.
-- **`workflow/helpers/guarded_patch.py`** — Cross-OS file locks, Write-Ahead Logging (`WAL`) crash recovery, atomic writes with SHA-256 readback, rollback, and safe history compaction (`compact-history`).
-- **`workflow/helpers/export.py`** — Multi-format publishing (`w5-export`: TXT, Markdown, EPUB 3, optional `--out-zip`), frozen archive snapshots (`freeze-exports`), and published-chapter byte verification.
-- **`workflow/helpers/radar.py`** — Deterministic anomaly scanner (leftover Chinese characters, inconsistent terms, punctuation/placeholder traps) and contextual family sweeper.
+- **Core Guarantees:** Faithful to the original Chinese source (*no dropped lines or hallucinated plot edits*), strict term & pair-wise pronoun consistency across thousands of chapters, natural Vietnamese prose without robotic calques, and byte-level protection for already published chapters.
+- **6 Dedicated Workflows:**
+  1. **`W1` (`/w1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, and flag empty/stub chapters early.
+  2. **`W2` (`/w2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns with context-aware disambiguation and compound-term protection before drafting.
+  3. **`W3` (`/w3`) — Flexible Translation (Direct AI or External App):** Translate chapter chunks cleanly right inside your AI IDE — or export `W2` packs to external bulk translators such as `TBL`.
+  4. **`W4` (`/w4`) — 4-Layer Review & Independent Sign-Off:** Combine automated scans, 100% source-to-target reading, context-verified family sweeps, and fresh independent review before release.
+  5. **`W5` (`/w5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes while locking published chapters, and export `FULL` text, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`.
+  6. **`W6` (`/w6`) — Cross-Batch Learning:** Promote recurring real root-cause defects into scoped novel rules without cross-contaminating other projects.
 
-**Sample Export Folder:**
-```text
-novels/<novel_id>/batches/<batch_id>/exports/<export_id>/
-├── <novel_id>_<batch_id>_FULL_Reader.txt          # Canonical full reader (published-byte verified)
-├── <novel_id>_<batch_id>_Hako_<range>.txt         # Publish release (.txt, .md, or .epub)
-├── <novel_id>_<batch_id>_FULL_Reader.md           # Optional companion (.md or .epub)
-└── <novel_id>_<batch_id>_export_receipt.json      # Cryptographic SHA-256 export receipt
-```
+</details>
 
-**Full Verification Commands (`Python 3.11–3.15`, `0` warnings):**
+<details>
+<summary><strong>🛠️ Tài liệu chuyên sâu &amp; Dành cho Nhà phát triển (Power Users &amp; Verification)</strong></summary>
+
+- **Tài liệu vận hành & hướng dẫn:** [START_HERE.md](START_HERE.md) · [UPGRADE.md](UPGRADE.md) · [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
+- **6 đặc tả quy trình chuẩn:** [W1 Source](workflow/stages/W1_SOURCE.md) · [W2 Terminology](workflow/stages/W2_TERMINOLOGY.md) · [W3 Direct](workflow/stages/W3_DIRECT.md) · [W4 Reader QA](workflow/stages/W4_READER_QA.md) · [W5 Correction & Export](workflow/stages/W5_CORRECTION_EXPORT.md) · [W6 Learning](workflow/stages/W6_LEARNING.md)
+- **Tham chiếu kỹ thuật:** [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [SKILL_ROUTER.md](capabilities/SKILL_ROUTER.md) · [CHANGELOG.md](CHANGELOG.md)
+
+Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, `0` thư viện ngoài, `0` cảnh báo):
+
 ```bash
 python -B tools/export_public_nwu.py --verify-only --dest .
 python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 ```
 
-**Technical Documentation:** [AGENTS.md](AGENTS.md) · [workflow/helpers/CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [workflow/schemas/SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
-
 </details>
 
 ---
 
-## 📄 License & Output Ownership
+## 📄 Giấy phép & Quyền sở hữu nội dung
 
-- **Software License:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — see [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Giấy phép phần mềm:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — xem [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) và [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Output Ownership:** NWU claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with NWU. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of NWU program code remain governed by their respective terms.

@@ -32,10 +32,11 @@
 
 ## 3. Core Responsibilities
 1. **Verify Blind Package Purity & Active Falsification (`T11`) First:** Confirm `inputs_with_sha256` matches the supplied `review_package` and contains zero builder rationale/justifications. Apply **T11 Active Counter-Testing** (`CLAIM -> WHY_IT_MIGHT_BE_WRONG -> COUNTERTEST -> EVIDENCE -> VERDICT`): do NOT merely rubber-stamp a passing check — actively search primary evidence for counter-examples, regressions, or blind spots that the builder's tests missed.
-2. **Independent Evidence-Only Verification (W4 Gate `A51`):**
+2. **Independent Evidence-Only Verification (W4 Gate `A51` — Max `<= 2` Concurrent Reviewers, Default `1` Continuous):**
+   - Prefer **`1` continuous blind reviewer** across sequential cohesive whole-chapter wave packages built by `batch.py build-review-pkg` (1× `shared_authority_compact.json` bound via `shared_authority_compact_sha256` per wave, verbatim `raw0` deduplicated when equal to `reader`, allowlisted blind item fields, `Band H|M` intact); stagger **`2` concurrent reviewers maximum** only for large multi-wave batches under operator `degrade_2_to_1` HTTP 429 downgrade policy (`PROVISIONAL_EMPIRICAL_BASELINE`).
    - For every `Blocking (A/B)` finding (`finding_id`), independently compare `SOURCE <-> RAW0 <-> Reader` diff against sliced `MASTER`/`BATCH_GLOSSARY` and `NEGATIVE_KEEP`.
-   - Confirm: (a) the original defect is genuinely resolved without introducing new meaning distortion, omission, or grammar corruption; (b) longest-match compounds, `NEGATIVE_KEEP`, `ceo_lock`, and `POSTED` boundaries are preserved; (c) no blind `Replace All` collateral damage occurred.
-   - Bind verdict strictly to the **current candidate** (`finding_id`, `review_package_sha256`, `input_sha256`, and verified `reader_readback_sha`) with `review_mode: "INDEPENDENT"` and explicit `verdict: "PASS" | "FAIL"` (Gate `A51` accepts ONLY `verdict == "PASS"`).
+   - Confirm: (a) the original defect is genuinely resolved without introducing new meaning distortion, omission, calques/translationese (`zh-vi-shift-left.md` §7.1), or grammar corruption; (b) longest-match compounds, `NEGATIVE_KEEP`, `ceo_lock`, and `POSTED` boundaries are preserved; (c) no blind `Replace All` collateral damage occurred.
+   - Bind verdict strictly to the **current candidate** (`finding_id`, `review_package_sha256`, `shared_authority_compact_sha256` reference, `input_sha256`, verified `reader_readback_sha`, and non-empty `session_id`) with `review_mode: "INDEPENDENT"` and explicit `verdict: "PASS" | "FAIL"` (Gate `A51` evaluates the **latest effective** verdict per finding/candidate — never assume an earlier `PASS` overrides a trailing `FAIL`; standardize explicit evidence on `REJECT` and `KEEP` outcomes too).
 3. **Independent Verification for Same-Run W6 QA:**
    - Verify Tier-2 deltas respect merge-key / `(section_id, rule_id)` safety and do not bloat `STYLE.yaml` with ignored rules.
    - Verify Tier-3 Core patches contain **0 novel-specific leakage**, stay within Core path allowlist, and pass candidate `test_helpers.py` evidence cleanly.
@@ -46,6 +47,7 @@
 - **Blocking — Level A (Incorrect Fix / Regression / Leakage):** Fix still distorts `SOURCE` meaning, violates `MASTER`/`ceo_lock`/`NEGATIVE_KEEP`, breaks a `POSTED` chapter, or introduces novel-specific leakage into Tier-3 Core files.
 - **Blocking — Level B (Incomplete / Unverifiable Fix):** Missing/mismatched `input_sha256` or `finding_id`, partial patch leaving broken syntax/markers, unverified test failure in W6, or contaminated blind context.
 - **Non-blocking — Level C (Stylistic Note Only):** Minor phrasing preference where meaning, canon, and invariants are 100% satisfied (MUST NOT block Gate `A51` or W6 approval).
+  - **Stopping Discipline (`Proportional Adaptive QA`):** Once `Blocking (A/B)` defects are resolved with primary evidence, issue `PASS` and stop — never manufacture optional-polish nitpicks to prolong QA rounds; on scoped re-verification, inspect ONLY the modified diff + affected consumers and inherit still-valid passes on unchanged items.
 
 ---
 

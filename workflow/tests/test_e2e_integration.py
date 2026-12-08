@@ -197,10 +197,11 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         self.assertGreater(end_rule_fm, 3, "nwu-safety-invariants.md missing YAML frontmatter end")
         self.assertIn("trigger: always_on", rule_txt[4:end_rule_fm])
 
-        # 5 local nwu-* Skills with valid YAML frontmatter and existing reference docs
+        # 6 local nwu-* Skills with valid YAML frontmatter and existing reference docs
         expected_skills = [
             "nwu-source",
             "nwu-terminology",
+            "nwu-direct-translate",
             "nwu-reader-qa",
             "nwu-file-integrity",
             "nwu-lesson-repair",
@@ -226,10 +227,11 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             for ref_m in re.finditer(r"references/[A-Za-z0-9_.-]+\.md", txt):
                 self.assertTrue((sk_dir / ref_m.group(0)).is_file(), f"Missing ref {ref_m.group(0)} in {sk_name}")
 
-        # 5 Role Briefs & 5 Stage Docs
+        # 6 Role Briefs & 6 Stage Docs
         expected_briefs = {
             "w1-source-auditor.md",
             "w2-glossary-miner.md",
+            "w3-chunk-translator.md",
             "w4-chunk-semantic-reviewer.md",
             "w4-failure-family-hunter.md",
             "independent-qa-reviewer.md",
@@ -243,6 +245,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         expected_stages = {
             "W1_SOURCE.md",
             "W2_TERMINOLOGY.md",
+            "W3_DIRECT.md",
             "W4_READER_QA.md",
             "W5_CORRECTION_EXPORT.md",
             "W6_LEARNING.md",
@@ -429,21 +432,44 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             res1 = exp_mod.export_public_nwu(REPO_ROOT, dst)
             self.assertEqual(res1["status"], "PASS", res1)
             self.assertGreater(res1["exported_files"], 100)
-            self.assertEqual(res1["core_tracked_files"], 90)
+            self.assertEqual(res1["core_tracked_files"], len(cm.collect_tracked_core_files(REPO_ROOT)))
+            self.assertGreaterEqual(res1["core_tracked_files"], 105)
             self.assertFalse((dst / "user_config").exists())
             self.assertEqual(sorted(p.name for p in (dst / "novels").iterdir()), ["_template"])
 
-            # Idempotency check: preserve .git/, prune stale file, produce identical manifest_sha256
+            # Idempotency + manifest-tracked pruning safety (Tier2-P1-4 & P2-3):
+            # 1) Unmanaged personal note in dst MUST block pruning fail-closed (never silently deleted!)
             (dst / ".git").mkdir()
             (dst / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
-            stale_f = dst / "STALE_JUNK.txt"
-            stale_f.write_text("stale", encoding="utf-8")
+            unmanaged_note = dst / "PERSONAL_UNMANAGED_NOTE.txt"
+            unmanaged_note.write_text("keep my private note", encoding="utf-8")
+            with self.assertRaises(ValueError) as cm_unm:
+                exp_mod.export_public_nwu(REPO_ROOT, dst)
+            self.assertIn("UNMANAGED_DEST_FILES_PRESENT", str(cm_unm.exception))
+            self.assertEqual(unmanaged_note.read_text(encoding="utf-8"), "keep my private note")
+
+            # 2) Genuine previously-exported file recorded in .nwu_export_manifest.json with matching SHA IS pruned safely!
+            unmanaged_note.unlink()
+            managed_stale = dst / "OLD_MANAGED_EXPORT.txt"
+            managed_stale.write_bytes(b"old exported content\n")
+            man_p = dst / ".nwu_export_manifest.json"
+            man_doc = json.loads(man_p.read_text(encoding="utf-8"))
+            man_doc["files"]["OLD_MANAGED_EXPORT.txt"] = exp_mod._sha256_bytes(b"old exported content\n")
+            man_p.write_text(json.dumps(man_doc, indent=2) + "\n", encoding="utf-8")
             res2 = exp_mod.export_public_nwu(REPO_ROOT, dst)
             self.assertEqual(res2["status"], "PASS", res2)
             self.assertEqual(res2["manifest_sha256"], res1["manifest_sha256"])
             self.assertEqual(res2["written_files"], 0)
-            self.assertFalse(stale_f.exists())
+            self.assertFalse(managed_stale.exists())
             self.assertTrue((dst / ".git" / "HEAD").is_file())
+
+            # 3) Explicit prune_unmanaged=True cleans unmanaged files when operator opts in
+            stale_f = dst / "STALE_JUNK.txt"
+            stale_f.write_text("stale", encoding="utf-8")
+            res3 = exp_mod.export_public_nwu(REPO_ROOT, dst, prune_unmanaged=True)
+            self.assertEqual(res3["status"], "PASS", res3)
+            self.assertEqual(res3["manifest_sha256"], res1["manifest_sha256"])
+            self.assertFalse(stale_f.exists())
 
             # Fail-closed safety checks:
             # 1) Refuses overwriting/pruning a non-empty unknown directory OR an operational NWU workspace
@@ -548,6 +574,7 @@ class _SandboxE2EBase(unittest.TestCase):
         shutil.copytree(REPO_ROOT / "workflow" / "stages", self.ws / "workflow" / "stages", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "subagents", self.ws / "workflow" / "subagents", ignore=ignore)
         shutil.copy2(REPO_ROOT / "workflow" / "WORK_ORDER_TEMPLATE.md", self.ws / "workflow" / "WORK_ORDER_TEMPLATE.md")
+        shutil.copy2(REPO_ROOT / "workflow" / "BENCHMARK_PROTOCOL_G08.md", self.ws / "workflow" / "BENCHMARK_PROTOCOL_G08.md")
         shutil.copy2(REPO_ROOT / "workflow" / "__init__.py", self.ws / "workflow" / "__init__.py")
         (self.ws / "workflow" / "tests").mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / "workflow" / "tests" / "__init__.py", self.ws / "workflow" / "tests" / "__init__.py")

@@ -23,14 +23,15 @@
     "work_order_template": "workflow/WORK_ORDER_TEMPLATE.md",
     "session_cadence": [
       "Session 1: W1 + W2",
-      "External: TBL translation (RAW0)",
-      "Session 2: W4 (default 1 session; disk wave reset at 60-70% Main context)",
+      "W3 Dual Lane: Lane A (External TBL) OR Lane B (W3_DIRECT inside AI IDE) -> RAW0",
+      "Session 2: W4 (fresh-context Blind QA; default 1 session; disk wave reset when context pressure rises)",
       "Session 3: W5 + W6"
     ]
   },
   "stages": [
     "W1",
     "W2",
+    "W3_DIRECT",
     "W4",
     "W5",
     "W6"
@@ -53,9 +54,23 @@
     "output_artifact": "RAW0",
     "raw0_intake_policy": "auto_detect_vietnamese_and_tbl_suffix_zero_ceremony"
   },
+  "direct_translation_lane": {
+    "nwu_stage": true,
+    "stage_id": "W3_DIRECT",
+    "skill_path": ".agents/skills/nwu-direct-translate/SKILL.md",
+    "worker_brief": "workflow/subagents/w3-chunk-translator.md",
+    "output_artifact": "RAW0",
+    "default_cjk_budget": {
+      "soft_min": 3800,
+      "soft_max": 4500,
+      "hard_split_chapter_cjk": 7500
+    },
+    "w4_isolation_policy": "fresh_context_blind_review_mandatory"
+  },
   "core_skills": [
     ".agents/skills/nwu-source/SKILL.md",
     ".agents/skills/nwu-terminology/SKILL.md",
+    ".agents/skills/nwu-direct-translate/SKILL.md",
     ".agents/skills/nwu-reader-qa/SKILL.md",
     ".agents/skills/nwu-file-integrity/SKILL.md",
     ".agents/skills/nwu-lesson-repair/SKILL.md"
@@ -94,9 +109,9 @@
     "runtime_activation_authorized": true
   },
   "release": {
-    "active_version": "v1.0.4",
-    "candidate_release": "v1.0.4",
+    "active_version": "v1.2.0",
+    "candidate_release": "v1.2.0",
     "releases_dir": "releases"
   },
-  "updated_date": "2026-12-07"
+  "updated_date": "2026-12-08"
 }

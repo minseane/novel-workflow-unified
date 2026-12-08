@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 import tomllib
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,7 @@ SHARED_PATCH_KEEP_FILES: tuple[str, ...] = (
 )
 
 _SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", "dist", "build"})
+EXPORT_MANIFEST_FILENAME = ".nwu_export_manifest.json"
 _BINARY_SUFFIXES = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2",
     ".pdf", ".zip", ".whl", ".gz", ".epub", ".docx",
@@ -205,6 +207,35 @@ def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
     return dict(sorted(collected.items()))
 
 
+def _is_regular_nonlink_file(path: Path) -> bool:
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or _is_reparse_or_symlink(path):
+        return False
+    return stat.S_ISREG(st.st_mode)
+
+
+def _load_export_manifest(dst: Path) -> dict[str, str] | None:
+    mp = dst / EXPORT_MANIFEST_FILENAME
+    if not mp.exists() and not _is_reparse_or_symlink(mp):
+        return None
+    if not _is_regular_nonlink_file(mp):
+        raise ValueError(f"SYMLINK_OR_INVALID_EXPORT_MANIFEST: {mp}")
+    try:
+        doc = json.loads(mp.read_bytes().decode("utf-8", errors="strict"))
+    except Exception as exc:
+        raise ValueError(f"CORRUPT_EXPORT_MANIFEST: {mp} ({exc})") from exc
+    if not isinstance(doc, dict) or doc.get("schema_version") != 1 or not isinstance(doc.get("files"), dict):
+        raise ValueError(f"INVALID_EXPORT_MANIFEST_SCHEMA: {mp}")
+    out: dict[str, str] = {}
+    for k, v in doc["files"].items():
+        if isinstance(k, str) and isinstance(v, str) and re.match(r"\A[0-9a-f]{64}\Z", v):
+            out[k] = v
+    return out
+
+
 def _compute_export_manifest_sha(dest: Path) -> tuple[str, int]:
     """Compute deterministic SHA-256 over all non-.git exported files in dest."""
     root = dest.resolve(strict=True)
@@ -216,6 +247,8 @@ def _compute_export_manifest_sha(dest: Path) -> tuple[str, int]:
             if fname.endswith(".pyc") or fname == ".DS_Store":
                 continue
             fp = dp / fname
+            if dp == root and fname in {".git", EXPORT_MANIFEST_FILENAME} and _is_regular_nonlink_file(fp):
+                continue
             rel = fp.relative_to(root).as_posix()
             entries[rel] = _sha256_bytes(fp.read_bytes())
     canonical = json.dumps(entries, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -287,15 +320,17 @@ def verify_public_export(
     seen_lower: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         dp = Path(dirpath)
-        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES)
-        for dname in dirnames:
+        for dname in sorted(dirnames):
             if _is_reparse_or_symlink(dp / dname):
                 errors.append(f"SYMLINK_DIR_FORBIDDEN: {(dp / dname).relative_to(root).as_posix()}")
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES and not _is_reparse_or_symlink(dp / d))
         for fname in sorted(filenames):
             fp = dp / fname
             rel = fp.relative_to(root).as_posix()
             if _is_reparse_or_symlink(fp):
                 errors.append(f"SYMLINK_FILE_FORBIDDEN: {rel}")
+                continue
+            if dp == root and fname in {".git", EXPORT_MANIFEST_FILENAME} and _is_regular_nonlink_file(fp):
                 continue
             low = rel.lower()
             if low in seen_lower:
@@ -496,6 +531,7 @@ def export_public_nwu(
     dest: Path,
     *,
     extra_denylist: Path | None = None,
+    prune_unmanaged: bool = False,
 ) -> dict[str, Any]:
     """Perform staged, verified-before-write, idempotent, fail-closed 1-way export to clean Public dest."""
     _assert_no_symlink_components_raw(dest)
@@ -536,40 +572,81 @@ def export_public_nwu(
             stage_summary["errors"] = stage_errors
             return stage_summary
 
-    # Only after 100% of staging checks PASS, preflight-check existing dst for any symlinks/junctions BEFORE pruning!
+    # Only after 100% of staging checks PASS, preflight-check existing dst for any symlinks/junctions AND unmanaged files BEFORE pruning!
+    keep_set = set(files_map.keys())
+    prune_candidates: list[tuple[Path, str | None]] = []
     if dst.exists():
+        prev_manifest = _load_export_manifest(dst)
+        unmanaged_files: list[str] = []
         for dirpath, dirnames, filenames in os.walk(dst, topdown=True, followlinks=False):
             dp = Path(dirpath)
             rel_dir = dp.relative_to(dst).as_posix()
             if rel_dir == ".git" or rel_dir.startswith(".git/"):
                 dirnames[:] = []
                 continue
+            for dname in list(dirnames):
+                if _is_reparse_or_symlink(dp / dname):
+                    raise ValueError(f"SYMLINK_OR_JUNCTION_IN_DEST_FORBIDDEN: {(dp / dname).relative_to(dst).as_posix()}")
             dirnames[:] = [d for d in dirnames if d != ".git"]
-            for name in (*dirnames, *filenames):
-                if _is_reparse_or_symlink(dp / name):
-                    raise ValueError(f"SYMLINK_OR_JUNCTION_IN_DEST_FORBIDDEN: {(dp / name).relative_to(dst).as_posix()}")
+            for fname in filenames:
+                fp = dp / fname
+                if _is_reparse_or_symlink(fp):
+                    raise ValueError(f"SYMLINK_OR_JUNCTION_IN_DEST_FORBIDDEN: {fp.relative_to(dst).as_posix()}")
+                if dp == dst and fname in {".git", EXPORT_MANIFEST_FILENAME} and _is_regular_nonlink_file(fp):
+                    continue
+                rel = fp.relative_to(dst).as_posix()
+                if rel not in keep_set:
+                    if prev_manifest is not None and rel in prev_manifest and _sha256_bytes(fp.read_bytes()) == prev_manifest[rel]:
+                        prune_candidates.append((fp, prev_manifest[rel]))
+                    elif prune_unmanaged:
+                        prune_candidates.append((fp, None))
+                    else:
+                        unmanaged_files.append(rel)
+        if unmanaged_files:
+            raise ValueError(
+                f"UNMANAGED_DEST_FILES_PRESENT: refusing to delete unmanaged or locally modified files in {dst}: {sorted(unmanaged_files)[:10]}"
+            )
     else:
         dst.mkdir(parents=True, exist_ok=True)
 
-    keep_set = set(files_map.keys())
-    for dirpath, _dirnames, filenames in os.walk(dst, topdown=False, followlinks=False):
+    for fp, expected_sha in prune_candidates:
+        if not fp.exists():
+            continue
+        if _is_reparse_or_symlink(fp) or not _is_regular_nonlink_file(fp):
+            raise ValueError(f"SYMLINK_OR_JUNCTION_IN_DEST_FORBIDDEN: {fp.relative_to(dst).as_posix()}")
+        if expected_sha is not None:
+            # Non-overwriting 128-bit UUID quarantine -> verify exact SHA of isolated inode -> unlink, or non-overwriting os.link restore on drift!
+            q_tmp = fp.parent / f".{fp.name}.prune.{os.getpid()}.{uuid.uuid4().hex}"
+            try:
+                os.link(fp, q_tmp)
+                fp.unlink()
+            except OSError:
+                # Fallback if filesystem disallows hardlinks (e.g., FAT/exFAT); os.rename refuses overwrite on Windows
+                if q_tmp.exists() or _is_reparse_or_symlink(q_tmp):
+                    raise ValueError(f"QUARANTINE_COLLISION: {q_tmp.name}")
+                os.rename(fp, q_tmp)
+            if _sha256_bytes(q_tmp.read_bytes()) != expected_sha:
+                try:
+                    os.link(q_tmp, fp)
+                except OSError:
+                    # Do NOT overwrite any concurrently created file at fp; preserve q_tmp intact for operator inspection
+                    pass
+                else:
+                    q_tmp.unlink()
+                raise ValueError(f"CONCURRENT_DEST_FILE_MODIFIED_BEFORE_PRUNE: {fp.relative_to(dst).as_posix()}")
+            q_tmp.unlink()
+        else:
+            fp.unlink()
+    for dirpath, _dirnames, _filenames in os.walk(dst, topdown=False, followlinks=False):
         dp = Path(dirpath)
         rel_dir = dp.relative_to(dst).as_posix()
-        if rel_dir == ".git" or rel_dir.startswith(".git/"):
+        if dp == dst or rel_dir == ".git" or rel_dir.startswith(".git/"):
             continue
-        for fname in filenames:
-            fp = dp / fname
-            rel = fp.relative_to(dst).as_posix()
-            if rel.startswith(".git/"):
-                continue
-            if rel not in keep_set:
-                fp.unlink()
-        if dp != dst:
-            try:
-                if not any(dp.iterdir()):
-                    dp.rmdir()
-            except OSError:
-                pass
+        try:
+            if not any(dp.iterdir()):
+                dp.rmdir()
+        except OSError:
+            pass
 
     written = 0
     unchanged = 0
@@ -591,6 +668,26 @@ def export_public_nwu(
         written += 1
 
     final_errors, summary = verify_public_export(dst, source=src, extra_denylist=extra_denylist)
+    if not final_errors:
+        man_payload = json.dumps(
+            {
+                "schema_version": 1,
+                "active_version": summary["active_version"],
+                "manifest_sha256": summary["manifest_sha256"],
+                "files": {rel: _sha256_bytes(raw) for rel, raw in sorted(files_map.items())},
+            },
+            indent=2,
+            sort_keys=True,
+            ensure_ascii=False,
+        ).encode("utf-8") + b"\n"
+        man_path = dst / EXPORT_MANIFEST_FILENAME
+        man_tmp = dst / f".{EXPORT_MANIFEST_FILENAME}.tmp.{os.getpid()}"
+        try:
+            man_tmp.write_bytes(man_payload)
+            os.replace(man_tmp, man_path)
+        finally:
+            if man_tmp.exists():
+                man_tmp.unlink(missing_ok=True)
     summary["written_files"] = written
     summary["unchanged_files"] = unchanged
     summary["status"] = "FAIL" if final_errors else "PASS"
@@ -604,6 +701,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dest", required=True, help="Target clean Public repository directory (or '.' with --verify-only).")
     parser.add_argument("--verify-only", action="store_true", help="Only run zero-leak, legal, and parity gates on --dest.")
     parser.add_argument("--extra-denylist", default=None, help="Optional operator-local regex denylist file (one regex per line).")
+    parser.add_argument("--prune-unmanaged", action="store_true", help="Explicit opt-in to delete unmanaged files in --dest (e.g., one-time migration of a pre-manifest public clone).")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
     args = parser.parse_args(argv)
 
@@ -623,7 +721,12 @@ def main(argv: list[str] | None = None) -> int:
             summary["errors"] = errors
         else:
             src_path = Path(args.source) if args.source else script_root
-            summary = export_public_nwu(src_path, dest_path, extra_denylist=deny_path)
+            summary = export_public_nwu(
+                src_path,
+                dest_path,
+                extra_denylist=deny_path,
+                prune_unmanaged=bool(args.prune_unmanaged),
+            )
     except Exception as exc:
         err_payload = {"status": "FAIL", "errors": [str(exc)]}
         if args.json:

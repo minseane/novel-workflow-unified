@@ -10,6 +10,7 @@ user_config/
 *.tmp
 .tmp_*
 .stage_*
+.nwu_export_manifest.json
 shared/system_patches/.active_helpers.json
 shared/system_patches/pending/*
 !shared/system_patches/pending/.gitkeep

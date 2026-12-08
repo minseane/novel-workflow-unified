@@ -15,6 +15,7 @@
     "stages",
     "jobs",
     "external_translation_lane",
+    "direct_translation_lane",
     "core_skills",
     "core_helpers",
     "concurrency_model",
@@ -76,7 +77,7 @@
     },
     "stages": {
       "type": "array",
-      "const": ["W1", "W2", "W4", "W5", "W6"]
+      "const": ["W1", "W2", "W3_DIRECT", "W4", "W5", "W6"]
     },
     "jobs": {
       "type": "array",
@@ -111,11 +112,43 @@
         "raw0_intake_policy": { "type": "string", "minLength": 1 }
       }
     },
+    "direct_translation_lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nwu_stage",
+        "stage_id",
+        "skill_path",
+        "worker_brief",
+        "output_artifact",
+        "default_cjk_budget",
+        "w4_isolation_policy"
+      ],
+      "properties": {
+        "nwu_stage": { "type": "boolean", "const": true },
+        "stage_id": { "type": "string", "const": "W3_DIRECT" },
+        "skill_path": { "type": "string", "const": ".agents/skills/nwu-direct-translate/SKILL.md" },
+        "worker_brief": { "type": "string", "const": "workflow/subagents/w3-chunk-translator.md" },
+        "output_artifact": { "type": "string", "const": "RAW0" },
+        "default_cjk_budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["soft_min", "soft_max", "hard_split_chapter_cjk"],
+          "properties": {
+            "soft_min": { "type": "integer", "minimum": 500 },
+            "soft_max": { "type": "integer", "minimum": 1000 },
+            "hard_split_chapter_cjk": { "type": "integer", "minimum": 2000 }
+          }
+        },
+        "w4_isolation_policy": { "type": "string", "minLength": 1 }
+      }
+    },
     "core_skills": {
       "type": "array",
       "const": [
         ".agents/skills/nwu-source/SKILL.md",
         ".agents/skills/nwu-terminology/SKILL.md",
+        ".agents/skills/nwu-direct-translate/SKILL.md",
         ".agents/skills/nwu-reader-qa/SKILL.md",
         ".agents/skills/nwu-file-integrity/SKILL.md",
         ".agents/skills/nwu-lesson-repair/SKILL.md"

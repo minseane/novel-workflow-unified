@@ -1,9 +1,11 @@
 """NWU Helper 1: batch.py — Batch Lifecycle, Tier-1 Concurrency, Chapter Sets & Slicing.
 
 100% Python 3 stdlib, Windows UTF-8 explicit I/O, novel-agnostic.
-Implements all 12 subcommands from workflow/helpers/CLI_INTERFACE.md:
-  parse-range, probe-source, start, resume, close, check-source, pending-terms,
-  slice-window, diff-master, mark-reviewed, mark-hold, mark-posted
+Implements subcommands from workflow/helpers/CLI_INTERFACE.md:
+  init-novel, init-preset-snapshot, parse-range, probe-source, convert-source,
+  start, resume, close, check-source, pending-terms, slice-window, diff-master,
+  mark-reviewed, mark-hold, release-hold, mark-posted, switch-w3-lane, w3-next, w3-record,
+  glossary-query, render-gate-report, build-review-pkg, scan-adoption-inputs, preset-list, preset-scaffold
 """
 
 from __future__ import annotations
@@ -45,6 +47,87 @@ _CJK_STOPWORDS = {
 
 _RULE_ID_LINE_RE = re.compile(r"\[rule_id:\s*([^\]]+)\]")
 _SECTION_HEADING_RE = re.compile(r"^##\s+Section\s+`([^`]+)`")
+_VIP_DIALOGUE_QUOTE_RE = re.compile(r'[“”「」『』"]')
+_VIP_PAYWALL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"VIP\s*章节.*(?:订阅|购买|解锁)", re.IGNORECASE | re.DOTALL),
+    re.compile(r"请(?:先)?(?:订阅|购买|登录|充值).*(?:正版|VIP|完整|继续阅读|后续)", re.IGNORECASE | re.DOTALL),
+    re.compile(r"防盗章|订阅比例不足|未订阅本[章卷]|本[章节](?:为|是)\s*VIP|需要订阅后(?:才能)?阅读", re.IGNORECASE),
+    re.compile(
+        r"(?:本?章节|内容|正文|加载|界面).{0,24}(?:稍后|过(?:一|两)?小时|晚点).*(?:刷新|替换)"
+        r"|(?:稍后|过(?:一|两)?小时|晚点).{0,24}(?:刷新|替换).{0,24}(?:重试|继续|章节|正文)"
+        r"|支持正版.*(?:起点|晋江|纵横|刺猬猫|飞卢)",
+        re.IGNORECASE,
+    ),
+)
+
+
+def _is_vip_paywall_stub(body_stripped: str) -> bool:
+    """Detect short unquoted VIP/anti-piracy paywall stubs without false-positiving dialogue or short valid chapters."""
+    if not body_stripped:
+        return False
+    nonempty = [ln.strip() for ln in body_stripped.splitlines() if ln.strip()]
+    if len(nonempty) > 6 or cm.count_cjk_chars(body_stripped) > 200:
+        return False
+    if _VIP_DIALOGUE_QUOTE_RE.search(body_stripped):
+        return False
+    return any(rx.search(body_stripped) for rx in _VIP_PAYWALL_PATTERNS)
+
+
+def _extract_seeded_preset_canon_rules(snapshot_files: dict[str, bytes], *, max_per_preset: int = 20) -> str:
+    """Project concise actionable rules from resolved preset markdown files into CANON_STYLE.md."""
+    rule_lines: list[str] = ["", "## Section `S00_SEEDED_GENRE_RULES`", ""]
+    rule_idx = 0
+    for srel in sorted(snapshot_files.keys()):
+        if not srel.lower().endswith(".md"):
+            continue
+        text = snapshot_files[srel].decode("utf-8", errors="replace").lstrip("\ufeff")
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", Path(srel).stem).strip("_").upper() or "PRESET"
+        in_fm = False
+        in_comment = False
+        in_fence = False
+        per_file_count = 0
+        for ln_idx, raw_ln in enumerate(text.splitlines(), 1):
+            s = raw_ln.strip()
+            if in_comment:
+                if "-->" in s:
+                    in_comment = False
+                continue
+            if "<!--" in s:
+                if "-->" not in s:
+                    in_comment = True
+                continue
+            if s.startswith(("```", "~~~")):
+                in_fence = not in_fence
+                continue
+            if in_fence or not s:
+                continue
+            if s == "---":
+                if ln_idx == 1:
+                    in_fm = True
+                elif in_fm:
+                    in_fm = False
+                continue
+            if in_fm or s.startswith("#") or set(s) <= {"-", "*"}:
+                continue
+            body = ""
+            if s.startswith(("- ", "* ")):
+                body = s[2:].strip()
+            else:
+                m_num = re.match(r"^\d+\.\s+(.+)$", s)
+                if m_num:
+                    body = m_num.group(1).strip()
+            if not body or body.lower().startswith(("slug:", "display_name:", "description:")):
+                continue
+            rule_idx += 1
+            per_file_count += 1
+            if "[rule_id:" not in body:
+                body = f"{body} [rule_id: S00-PRESET-{slug}-{rule_idx:02d}]"
+            rule_lines.append(f"- {body}")
+            if per_file_count >= max_per_preset:
+                break
+    if rule_idx == 0:
+        return ""
+    return "\n".join(rule_lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +375,8 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             raise cm.NWUError(cm.EXIT_CONFLICT, "ACTIVE_BATCHES_INVALID", ab_errs[0], {"errors": ab_errs})
 
         chapters_list = rng["chapters"]
+        req_w3_lane = getattr(args, "w3_lane", None)
+        eff_w3_lane = req_w3_lane or profile.get("default_w3_lane") or "external_tbl"
         batch_state = {
             "schema_version": 1,
             "novel_id": novel_id,
@@ -335,6 +420,13 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             },
             "chapters_hold": [],
             "chapters_posted": [],
+            "w3_lane": eff_w3_lane,
+            "w3_lane_generation": 1,
+            "raw0_origin": None,
+            "w3_merged_raw0_sha": None,
+            "w3_chunks": [],
+            "w3_translator_sessions": [],
+            "w3_contamination_flag": "CLEAN",
             "last_session_id": args.session,
             "updated_at": now,
         }
@@ -402,12 +494,28 @@ def _find_latest_approved_reader(
             continue
         rpath = bdir / "Reader_CURRENT.txt"
         bspath = bdir / "BATCH_STATE.json"
-        if not rpath.is_file() or not bspath.is_file():
+        if not rpath.is_file():
             continue
+        if not bspath.is_file():
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Missing predecessor BATCH_STATE.json beside Reader_CURRENT.txt in {bdir}",
+            )
         try:
-            bs = cm.strict_json_loads(bspath.read_bytes().decode("utf-8"))
-        except Exception:
-            continue
+            bs = cm.strict_json_loads(cm.read_utf8_strict(bspath))
+        except (cm.NWUError, json.JSONDecodeError, ValueError, OSError) as exc:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Corrupt predecessor BATCH_STATE.json at {bspath}: {exc}",
+            ) from exc
+        if not isinstance(bs, dict):
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Invalid predecessor BATCH_STATE.json structure at {bspath}",
+            )
         if edition_id and str(bs.get("edition_id", "")).casefold() != edition_id.casefold():
             continue
         if bs.get("current_gate") == "ABANDONED":
@@ -558,26 +666,40 @@ def cmd_resume(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         now = cm.utc_now_iso()
         targets: list[tuple[Path, bytes | None]] = []
         new_slot_gen = slot["slot_generation"]
+        w3_contam_warning: str | None = None
+        w3_sessions = list(bs_doc.get("w3_translator_sessions") or [])
+        mark_w3_contam = (
+            bs_doc.get("stage") == "W4"
+            and bs_doc.get("raw0_origin") == "w3_direct"
+            and args.session in w3_sessions
+        )
+        if mark_w3_contam:
+            w3_contam_warning = (
+                f"W4 session {args.session!r} matches a W3_DIRECT translator session; "
+                "batch flagged w3_contamination_flag='CONTAMINATED'. Use a fresh-context Blind Review subagent for W4."
+            )
 
-        if rotated:
-            new_ab = copy.deepcopy(ab_doc)
-            new_ab["updated_at"] = now
-            new_ab["active_batches"][slot_idx]["session_id"] = args.session
-            new_ab["active_batches"][slot_idx]["slot_generation"] = slot["slot_generation"] + 1
-            new_slot_gen = slot["slot_generation"] + 1
-            targets.append((novel_dir / "ACTIVE_BATCHES.json", cm.dump_json_bytes(new_ab)))
-
+        if rotated or (mark_w3_contam and bs_doc.get("w3_contamination_flag") != "CONTAMINATED"):
             new_bs = copy.deepcopy(bs_doc)
-            new_bs["last_session_id"] = args.session
+            if rotated:
+                new_ab = copy.deepcopy(ab_doc)
+                new_ab["updated_at"] = now
+                new_ab["active_batches"][slot_idx]["session_id"] = args.session
+                new_ab["active_batches"][slot_idx]["slot_generation"] = slot["slot_generation"] + 1
+                new_slot_gen = slot["slot_generation"] + 1
+                targets.append((novel_dir / "ACTIVE_BATCHES.json", cm.dump_json_bytes(new_ab)))
+                new_bs["last_session_id"] = args.session
+                prior_sessions.append(args.session)
+                targets.append(
+                    (
+                        sess_hist_path,
+                        cm.dump_json_bytes({"schema_version": 1, "batch_id": batch_id, "sessions": prior_sessions, "updated_at": now}),
+                    )
+                )
+            if mark_w3_contam:
+                new_bs["w3_contamination_flag"] = "CONTAMINATED"
             new_bs["updated_at"] = now
             targets.append((batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)))
-            prior_sessions.append(args.session)
-            targets.append(
-                (
-                    sess_hist_path,
-                    cm.dump_json_bytes({"schema_version": 1, "batch_id": batch_id, "sessions": prior_sessions, "updated_at": now}),
-                )
-            )
             bs_doc = new_bs
 
         if truncated_trailing and new_ledger_bytes is not None:
@@ -634,8 +756,20 @@ def cmd_resume(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
         seen_rules_ver = bs_doc["seen_system_rules_version"]
         live_rules_ver = sys_ver["rules_version"]
+        w3_chunks_list = bs_doc.get("w3_chunks") or []
+        w3_summary = {
+            "w3_lane": bs_doc.get("w3_lane"),
+            "w3_lane_generation": bs_doc.get("w3_lane_generation", 0),
+            "raw0_origin": bs_doc.get("raw0_origin"),
+            "w3_contamination_flag": bs_doc.get("w3_contamination_flag", "CLEAN"),
+            "w3_translator_sessions": list(bs_doc.get("w3_translator_sessions") or []),
+            "total_chunks": len(w3_chunks_list),
+            "validated_chunks": sum(1 for c in w3_chunks_list if isinstance(c, dict) and c.get("status") == "validated"),
+            "claimed_chunks": sum(1 for c in w3_chunks_list if isinstance(c, dict) and c.get("status") == "claimed"),
+            "pending_chunks": sum(1 for c in w3_chunks_list if isinstance(c, dict) and c.get("status") in {"pending", "failed"}),
+        }
 
-        return {
+        res_payload: dict[str, Any] = {
             "status": "OK",
             "operation": "batch.resume",
             "novel_id": novel_id,
@@ -651,6 +785,7 @@ def cmd_resume(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             "remaining_chapters": remaining_chapters,
             "stale_chapters": stale_chapters,
             "recovered_intents": recovered,
+            "w3_status": w3_summary,
             "reconciliation": {
                 "policy": "RESUME_FIRST_REDISPATCH_LAST",
                 "order": ["1_native_runtime_sessions", "2_readonly_transcripts", "3_disk_state_and_receipts"],
@@ -661,6 +796,9 @@ def cmd_resume(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             },
             "transaction": tx,
         }
+        if w3_contam_warning:
+            res_payload["w3_contamination_warning"] = w3_contam_warning
+        return res_payload
 
 
 # ---------------------------------------------------------------------------
@@ -888,15 +1026,34 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     author_note_rx = re.compile(r"^\s*(?:PS|ps|Ps|作者说|作者的话|题外话)\s*[:：]")
     ui_bracket_rx = re.compile(r"(?:【[^】]{1,40}】|\[[^\]]{1,40}\])")
 
+    hyg_max_chars, hyg_openers, hyg_extra = cm.ZH_HYGIENE_MAX_LINE_CHARS, cm.ZH_DIALOGUE_OPENERS, []
+    if getattr(args, "novel", None):
+        probe_nid = cm.validate_identifier(args.novel, "--novel")
+        probe_ndir = cm.get_novel_dir(workspace, probe_nid)
+        hyg_max_chars, hyg_openers, hyg_extra = cm.extract_zh_hygiene_config(cm.load_novel_profile(workspace, probe_ndir))
     candidate_false_headings: list[dict[str, Any]] = []
     author_note_markers = 0
     ui_bracket_markers = 0
+    zh_hygiene_noise_count = 0
+    zh_hygiene_samples: list[dict[str, Any]] = []
+    two_in_one_marker_count = 0
     for idx, ln in enumerate(lines, start=1):
         stripped = ln.strip()
         if author_note_rx.search(stripped):
             author_note_markers += 1
         if ui_bracket_rx.search(stripped):
             ui_bracket_markers += 1
+        if cm.is_zh_hygiene_noise_line(
+            stripped,
+            max_chars=hyg_max_chars,
+            dialogue_openers=hyg_openers,
+            extra_patterns=hyg_extra,
+        ):
+            zh_hygiene_noise_count += 1
+            if len(zh_hygiene_samples) < 10:
+                zh_hygiene_samples.append({"line": idx, "preview": stripped[:120]})
+        if any(mk in stripped for mk in cm.ZH_TWO_IN_ONE_MARKERS) and len(stripped) <= 120:
+            two_in_one_marker_count += 1
         if false_heading_rx.search(stripped) and (
             not standard_heading_rx.match(stripped) or stripped.startswith(("「", "『", '"', "“", "‘", "("))
         ):
@@ -942,6 +1099,10 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         "candidate_false_headings": candidate_false_headings,
         "author_note_marker_count": author_note_markers,
         "ui_bracket_marker_count": ui_bracket_markers,
+        "zh_hygiene_noise_line_count": zh_hygiene_noise_count,
+        "zh_hygiene_samples": zh_hygiene_samples,
+        "zh_hygiene_max_line_chars": hyg_max_chars,
+        "two_in_one_marker_count": two_in_one_marker_count,
         "sampling_strategy": sampling_strategy,
         "recommended_sample_chapters": sample_chapters,
         "suggested_first_w1_range": suggested_first_w1_range,
@@ -1354,6 +1515,20 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         format_issues = _check_profile_format(decoded_text, profile)
         if decoded_text.startswith("\ufeff"):
             format_issues.append("UTF8_BOM_FORBIDDEN")
+        hyg_max_chars, hyg_openers, hyg_extra = cm.extract_zh_hygiene_config(profile)
+        zh_hygiene_noise_count = 0
+        zh_hygiene_samples: list[dict[str, Any]] = []
+        for ln_idx, ln in enumerate(decoded_text.splitlines(), start=1):
+            st_ln = ln.strip()
+            if cm.is_zh_hygiene_noise_line(
+                st_ln,
+                max_chars=hyg_max_chars,
+                dialogue_openers=hyg_openers,
+                extra_patterns=hyg_extra,
+            ):
+                zh_hygiene_noise_count += 1
+                if len(zh_hygiene_samples) < 10:
+                    zh_hygiene_samples.append({"line": ln_idx, "preview": st_ln[:120]})
         slices = cm.parse_chapters_from_bytes(utf8_bytes, profile, mode="source")
 
         # Check duplicate chapter headings
@@ -1402,9 +1577,11 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         classifications: dict[int, dict[str, Any]] = {}
         body_missing_active: list[int] = []
         title_only_chapters: list[int] = []
+        vip_paywall_stub_chapters: list[int] = []
         for ch in reserved_chapters:
             sl = slices_by_ch.get(ch)
             existing_row = existing_cm_by_ch.get(ch)
+            is_vip_stub = False
             if sl is None:
                 status = "BODY_MISSING"
                 title = existing_row["title"] if existing_row else f"Chapter {ch}"
@@ -1412,7 +1589,11 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 title = sl.heading_line
                 body_stripped = sl.body_text.strip()
                 if body_stripped:
-                    if "[TITLE_ONLY]" in body_stripped and len(body_stripped) <= 32:
+                    if _is_vip_paywall_stub(body_stripped):
+                        status = "BODY_MISSING"
+                        is_vip_stub = True
+                        vip_paywall_stub_chapters.append(ch)
+                    elif "[TITLE_ONLY]" in body_stripped and len(body_stripped) <= 32:
                         if existing_row and existing_row["status"] == "BODY_MISSING":
                             status = "BODY_MISSING"
                         else:
@@ -1429,7 +1610,12 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             if ch in prior_excluded and status == "NORMAL" and not args.ceo_exclude_receipt:
                 excluded_chapters.discard(ch)
 
-            classifications[ch] = {"canonical_chapter": ch, "title": title, "status": status}
+            classifications[ch] = {
+                "canonical_chapter": ch,
+                "title": title,
+                "status": status,
+                **({"vip_paywall_stub": True} if is_vip_stub else {}),
+            }
             if status == "TITLE_ONLY":
                 title_only_chapters.append(ch)
             if status == "BODY_MISSING" and ch not in excluded_chapters:
@@ -1553,6 +1739,7 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                     "errors": gate_errors,
                     "body_missing_active": body_missing_active,
                     "title_only_chapters": title_only_chapters,
+                    "vip_paywall_stub_chapters": vip_paywall_stub_chapters,
                     "staged_delta_path": str(staged_delta_path) if staged_delta_path else None,
                 },
             )
@@ -1568,7 +1755,11 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "active_chapters": new_active,
             "excluded_chapters": sorted(excluded_chapters),
             "title_only_chapters": title_only_chapters,
+            "vip_paywall_stub_chapters": vip_paywall_stub_chapters,
             "chapters_parsed": len(slices),
+            "zh_hygiene_max_line_chars": hyg_max_chars,
+            "zh_hygiene_noise_line_count": zh_hygiene_noise_count,
+            "zh_hygiene_samples": zh_hygiene_samples,
             "staged_delta_path": str(staged_delta_path) if staged_delta_path else None,
             "recovered_intents": recovered,
         }
@@ -1711,7 +1902,7 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         if outside:
             raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTERS_OUTSIDE_ACTIVE", f"Requested chapters not in active_chapters: {outside}")
 
-        def _slice_file(src_file: Path, mode_parse: str) -> bytes:
+        def _slice_file(src_file: Path, mode_parse: str) -> tuple[bytes, dict[str, dict[str, int]]]:
             raw = cm.read_bytes_strict(src_file)
             by_ch: dict[int, cm.ChapterSlice] = {}
             for s in cm.parse_chapters_from_bytes(raw, profile, mode=mode_parse):
@@ -1725,7 +1916,14 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             missing = [ch for ch in chapters if ch not in by_ch]
             if missing:
                 raise cm.NWUError(cm.EXIT_IO, "MISSING_CHAPTERS_IN_FILE", f"Chapters {missing} missing from {src_file.name}")
-            return b"".join(by_ch[ch].raw_bytes for ch in chapters)
+            offsets = {
+                str(ch): {
+                    "start_abs_line": by_ch[ch].start_line,
+                    "end_abs_line": by_ch[ch].end_line,
+                }
+                for ch in chapters
+            }
+            return b"".join(by_ch[ch].raw_bytes for ch in chapters), offsets
 
         emitted: dict[str, dict[str, Any]] = {}
         total_bytes = 0
@@ -1755,43 +1953,112 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 total_cjk += len(cm.CJK_RE.findall(data.decode("utf-8")))
 
         mode = args.mode
+        source_offsets: dict[str, dict[str, int]] = {}
+        reader_offsets: dict[str, dict[str, int]] = {}
+        predecessor_state: str | None = None
+        glossary_metrics: dict[str, Any] | None = None
+        shared_global_meta: dict[str, Any] | None = None
+
         if mode == "w2-source":
-            src_bytes = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
+            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
             src_text = src_bytes.decode("utf-8")
             _emit("SOURCE_CLEAN_slice.txt", src_bytes)
 
-            mg = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
-            sliced_terms = [
-                t for t in mg.get("terms", [])
-                if t.get("scope") == "global"
-                or (t.get("source") and t["source"] in src_text)
+            mg_path_sw = novel_dir / "MASTER_GLOSSARY.json"
+            mg_bytes_sw = cm.read_bytes_strict(mg_path_sw)
+            mg = cm.strict_json_loads(mg_bytes_sw.decode("utf-8", errors="strict"))
+            mg_sha_sw = cm.sha256_bytes(mg_bytes_sw)
+            all_terms = [t for t in mg.get("terms", []) if isinstance(t, dict)]
+            global_terms = [t for t in all_terms if t.get("scope") == "global"]
+            matched_terms = [
+                t for t in all_terms
+                if (t.get("source") and t["source"] in src_text)
                 or any(v in src_text for v in t.get("source_variants", []))
             ]
+            glossary_metrics = {
+                "authority_sha256": mg_sha_sw,
+                "total_terms": len(all_terms),
+                "global_terms": len(global_terms),
+                "matched_terms": len(matched_terms),
+                "global_ratio": round(len(global_terms) / len(all_terms), 4) if all_terms else 0.0,
+            }
+            if bool(getattr(args, "shared_global", False)):
+                sg_path = cm.check_output_path(
+                    out_dir.parent / f"W2_SHARED_GLOBAL_TERMS_{mg_sha_sw[:12]}.json",
+                    batch_dir / "staging",
+                    workspace,
+                    novel_id=novel_id,
+                    input_paths=slice_inputs,
+                )
+                sg_doc = {
+                    "schema_version": mg.get("schema_version", 1),
+                    "novel_id": novel_id,
+                    "authority_sha256": mg_sha_sw,
+                    "updated_at": mg.get("updated_at"),
+                    "terms": global_terms,
+                }
+                sg_sha = cm.atomic_write_json(sg_path, sg_doc)
+                shared_global_meta = {
+                    "shared_global_relpath": sg_path.relative_to(cm.resolve_real(batch_dir)).as_posix(),
+                    "shared_global_sha256": sg_sha,
+                    "global_term_count": len(global_terms),
+                }
+                sliced_terms = matched_terms
+            else:
+                sliced_terms = [
+                    t for t in all_terms
+                    if t.get("scope") == "global"
+                    or (t.get("source") and t["source"] in src_text)
+                    or any(v in src_text for v in t.get("source_variants", []))
+                ]
             mg_slice = {
                 "schema_version": mg.get("schema_version", 1),
                 "novel_id": novel_id,
+                "authority_sha256": mg_sha_sw,
                 "updated_at": mg.get("updated_at"),
                 "terms": sliced_terms,
             }
             _emit("MASTER_GLOSSARY_slice.json", cm.dump_json_bytes(mg_slice))
 
-            # Optional latest approved previous Reader excerpt (excluding HOLD chapters)
+            # Optional latest approved previous Reader excerpt (fail-closed on corrupt/missing predecessor state!)
             cur_start = int((bs_doc.get("reserved_range") or {}).get("start") or 0) or None
             prev_reader = _find_latest_approved_reader(novel_dir, batch_dir, edition_id=bs_doc.get("edition_id"), current_range_start=cur_start)
             excerpt = b""
+            predecessor_state = "NO_APPROVED_PREDECESSOR"
             if prev_reader is not None:
                 prev_raw = cm.read_bytes_strict(prev_reader)
                 prev_bs_path = prev_reader.parent / "BATCH_STATE.json"
-                prev_hold: set[int] = set()
-                if prev_bs_path.is_file():
-                    try:
-                        prev_bs = cm.strict_json_loads(prev_bs_path.read_bytes().decode("utf-8"))
-                        prev_hold = set(prev_bs.get("chapters_hold", [])) | {
-                            int(k) for k, v in (prev_bs.get("chapters") or {}).items()
-                            if k.isdigit() and v.get("state") == "hold"
-                        }
-                    except Exception:
-                        prev_hold = set()
+                if not prev_bs_path.is_file():
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "INVALID_PREDECESSOR_STATE",
+                        f"Missing predecessor BATCH_STATE.json beside approved reader {prev_reader}",
+                    )
+                try:
+                    prev_bs = cm.strict_json_loads(cm.read_utf8_strict(prev_bs_path))
+                except (cm.NWUError, json.JSONDecodeError, ValueError) as exc:
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "INVALID_PREDECESSOR_STATE",
+                        f"Corrupt predecessor BATCH_STATE.json at {prev_bs_path}: {exc}",
+                    ) from exc
+                if not isinstance(prev_bs, dict) or not isinstance(prev_bs.get("chapters"), dict):
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "INVALID_PREDECESSOR_STATE",
+                        f"Invalid predecessor BATCH_STATE.json structure at {prev_bs_path}",
+                    )
+                raw_ch_hold = prev_bs.get("chapters_hold", [])
+                if not isinstance(raw_ch_hold, list) or not all(cm.is_strict_int(c) for c in raw_ch_hold):
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "INVALID_PREDECESSOR_STATE",
+                        f"Invalid chapters_hold list in predecessor BATCH_STATE.json at {prev_bs_path}",
+                    )
+                prev_hold = set(raw_ch_hold) | {
+                    int(k) for k, v in prev_bs["chapters"].items()
+                    if k.isdigit() and isinstance(v, dict) and v.get("state") == "hold"
+                }
                 if prev_hold:
                     prev_slices = cm.parse_chapters_from_bytes(prev_raw, profile, mode="reader")
                     filtered = b"".join(sl.raw_bytes for sl in prev_slices if sl.chapter_num not in prev_hold)
@@ -1799,12 +2066,13 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 else:
                     prev_text = cm.read_utf8_strict(prev_reader)
                 excerpt = "\n".join(prev_text.splitlines()[-80:]).encode("utf-8")
+                predecessor_state = "APPROVED_EXCERPT"
             _emit("PREVIOUS_READER_excerpt.txt", excerpt)
 
         elif mode == "w4-semantic":
-            src_bytes = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
-            raw0_bytes = _slice_file(batch_dir / "RAW0.txt", "reader")
-            reader_bytes = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
+            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
+            raw0_bytes, _ = _slice_file(batch_dir / "RAW0.txt", "reader")
+            reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
             src_text = src_bytes.decode("utf-8")
 
             _emit("SOURCE_CLEAN_slice.txt", src_bytes)
@@ -1863,21 +2131,45 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
 
         else:  # w4-blind-vi
             # Strictly ONLY Reader_CURRENT slice (withholds SOURCE, RAW0, glossary, negative_keep!)
-            reader_bytes = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
+            reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
             _emit("Reader_CURRENT_slice.txt", reader_bytes)
 
-        manifest = {
+        ch_offsets_manifest: dict[str, dict[str, int]] = {}
+        for ch in chapters:
+            ck = str(ch)
+            entry_off: dict[str, int] = {}
+            if ck in source_offsets:
+                entry_off["source_start_abs_line"] = source_offsets[ck]["start_abs_line"]
+                entry_off["source_end_abs_line"] = source_offsets[ck]["end_abs_line"]
+            if ck in reader_offsets:
+                entry_off["reader_start_abs_line"] = reader_offsets[ck]["start_abs_line"]
+                entry_off["reader_end_abs_line"] = reader_offsets[ck]["end_abs_line"]
+            if entry_off:
+                ch_offsets_manifest[ck] = entry_off
+
+        manifest: dict[str, Any] = {
             "schema_version": 1,
             "novel_id": novel_id,
             "batch_id": batch_id,
             "mode": mode,
             "authority_version": live_auth_ver,
             "chapters": chapters,
+            "chapter_line_offsets": ch_offsets_manifest,
             "total_bytes": total_bytes,
             "cjk_char_count": total_cjk,
             "files": emitted,
             "generated_at": cm.utc_now_iso(),
         }
+        if source_offsets and str(chapters[0]) in source_offsets:
+            manifest["source_start_abs_line"] = source_offsets[str(chapters[0])]["start_abs_line"]
+        if reader_offsets and str(chapters[0]) in reader_offsets:
+            manifest["reader_start_abs_line"] = reader_offsets[str(chapters[0])]["start_abs_line"]
+        if predecessor_state is not None:
+            manifest["predecessor_state"] = predecessor_state
+        if glossary_metrics is not None:
+            manifest["glossary_metrics"] = glossary_metrics
+        if shared_global_meta is not None:
+            manifest.update(shared_global_meta)
         manifest_path = cm.check_output_path(
             out_dir / "slice_manifest.json",
             batch_dir / "staging",
@@ -1900,6 +2192,12 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "mode": mode,
             "authority_version": live_auth_ver,
             "chapters": chapters,
+            "chapter_line_offsets": ch_offsets_manifest,
+            **({"source_start_abs_line": manifest["source_start_abs_line"]} if "source_start_abs_line" in manifest else {}),
+            **({"reader_start_abs_line": manifest["reader_start_abs_line"]} if "reader_start_abs_line" in manifest else {}),
+            **({"predecessor_state": predecessor_state} if predecessor_state is not None else {}),
+            **({"glossary_metrics": glossary_metrics} if glossary_metrics is not None else {}),
+            **(shared_global_meta if shared_global_meta is not None else {}),
             "out_dir": str(out_dir),
             "manifest_sha256": manifest_sha,
             "files": emitted,
@@ -2084,6 +2382,10 @@ def cmd_diff_master(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
                     ch_entry["reviewed_authority_version"] = live_auth_ver
                     advanced_unaffected.append(ch)
 
+        held_behind_authority = sorted(
+            ch for ch in bs_doc.get("chapters_hold", [])
+            if (new_bs["chapters"].get(str(ch)) or {}).get("reviewed_authority_version", 0) < live_auth_ver
+        )
         new_bs["authority_version"] = live_auth_ver
         new_bs["last_diffed_authority_version"] = live_auth_ver
         new_bs["updated_at"] = cm.utc_now_iso()
@@ -2104,6 +2406,7 @@ def cmd_diff_master(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
             "live_authority_version": live_auth_ver,
             "marked_stale": {str(k): v for k, v in sorted(marked_stale.items())},
             "advanced_unaffected": sorted(advanced_unaffected),
+            "held_chapters_behind_authority": held_behind_authority,
             "recovered_intents": recovered,
             "transaction": tx,
         }
@@ -2428,6 +2731,8 @@ def cmd_mark_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
                 row["edition_id"] = edition_id
                 row["posted_reader_relpath"] = posted_rel
                 row["chapter_byte_sha256"] = new_sha
+                if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
+                    row["status"] = "NORMAL"
                 if not row["title"]:
                     row["title"] = sl.heading_line
             else:
@@ -2713,10 +3018,26 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     }
     primary_genre = getattr(args, "primary_genre", None)
     if primary_genre is not None:
-        prof["primary_genre"] = str(primary_genre).strip()
+        prof["primary_genre"] = cm.validate_genre_slug(str(primary_genre).strip(), "--primary-genre")
     raw_mixins = getattr(args, "secondary_mixins", None) or []
     if raw_mixins:
-        prof["secondary_mixins"] = [str(m).strip() for m in raw_mixins]
+        prof["secondary_mixins"] = [cm.validate_genre_slug(str(m).strip(), "--secondary-mixin") for m in raw_mixins]
+    default_w3_lane = getattr(args, "default_w3_lane", None)
+    if default_w3_lane is not None:
+        prof["default_w3_lane"] = str(default_w3_lane).strip()
+
+    seeded_from, snapshot_files, snapshot_sha = cm.build_preset_snapshot_payload(
+        workspace,
+        prof.get("primary_genre"),
+        list(prof.get("secondary_mixins") or []),
+        baseline_mode="init_seeded",
+    )
+    prof["preset_snapshot_sha256"] = snapshot_sha
+    prof["effective_config"] = {
+        "seeded_from": seeded_from,
+        "zh_hygiene_max_line_chars": cm.ZH_HYGIENE_MAX_LINE_CHARS,
+        "dialogue_openers": list(cm.ZH_DIALOGUE_OPENERS),
+    }
 
     schema_dir = workspace / "workflow" / "schemas"
     prof_schema = vs.load_schema(schema_dir, "NOVEL_PROFILE.schema.json")
@@ -2769,12 +3090,23 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             if src_f.exists() or src_f.is_symlink():
                 cm.assert_no_junction_escape(src_f, tpl_dir)
                 if src_f.is_file():
-                    shutil.copy2(src_f, stage_dir / fname)
+                    if fname == "CANON_STYLE.md":
+                        canon_seed = cm.read_utf8_strict(src_f)
+                        extra_preset_rules = _extract_seeded_preset_canon_rules(snapshot_files)
+                        if extra_preset_rules:
+                            canon_seed = canon_seed.rstrip() + "\n" + extra_preset_rules
+                        cm.atomic_write_bytes(stage_dir / fname, canon_seed.encode("utf-8"), verify_readback=True)
+                    else:
+                        shutil.copy2(src_f, stage_dir / fname)
         cm.atomic_write_json(stage_dir / "NOVEL_PROFILE.json", prof)
         cm.atomic_write_json(stage_dir / "ACTIVE_BATCHES.json", ab_doc)
         cm.atomic_write_json(stage_dir / "MASTER_GLOSSARY.json", mg_doc)
         for rel_sub in ("SOURCE/ORIGINAL", "SOURCE/WITNESSES", "SOURCE/CORRECTED", "batches", "staging"):
             (stage_dir / rel_sub).mkdir(parents=True, exist_ok=True)
+        snap_stage_root = stage_dir / "staging" / "seeded_preset_snapshot"
+        snap_stage_root.mkdir(parents=True, exist_ok=True)
+        for srel, sbytes in snapshot_files.items():
+            cm.atomic_write_bytes(snap_stage_root / srel, sbytes, verify_readback=True)
         if existing_dir is not None and existing_dir.is_dir() and not any(p.name != ".gitkeep" for p in existing_dir.iterdir()):
             for gk in list(existing_dir.iterdir()):
                 if gk.name == ".gitkeep" and gk.is_file():
@@ -2848,8 +3180,2614 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         "display_title": prof["display_title"],
         "primary_genre": prof.get("primary_genre"),
         "secondary_mixins": prof.get("secondary_mixins", []),
+        "default_w3_lane": prof.get("default_w3_lane"),
+        "preset_snapshot_sha256": snapshot_sha,
+        "preset_origin": seeded_from["preset_origin"],
         "post_w4_mode": prof["post_w4_mode"],
         "export_profile": prof["export_profile"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: init-preset-snapshot (One-Time Legacy Baseline Capture, S1-Q3)
+# ---------------------------------------------------------------------------
+
+def cmd_init_preset_snapshot(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Capture one-time reproducible preset snapshot baseline for legacy pre-v1.1.0 novels (0 mutation to locked files)."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        ab_doc = cm.load_active_batches(workspace, novel_dir)
+        if ab_doc.get("active_batches"):
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "ACTIVE_BATCHES_NOT_EMPTY",
+                "Cannot capture legacy preset snapshot baseline while ACTIVE_BATCHES.json is non-empty",
+                {"active_batch_ids": [s.get("batch_id") for s in ab_doc.get("active_batches", [])]},
+            )
+        snap_dir = novel_dir / "staging" / "seeded_preset_snapshot"
+        if (snap_dir / "snapshot_manifest.json").exists():
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_SNAPSHOT_ALREADY_EXISTS",
+                f"Preset snapshot baseline already exists for {novel_id!r}; use guarded_patch.py commit-deltas --stage-context preset-refresh",
+            )
+
+        prof = copy.deepcopy(cm.load_novel_profile(workspace, novel_dir))
+        if getattr(args, "primary_genre", None):
+            prof["primary_genre"] = cm.validate_genre_slug(str(args.primary_genre).strip(), "--primary-genre")
+        if getattr(args, "secondary_mixins", None):
+            prof["secondary_mixins"] = [
+                cm.validate_genre_slug(str(m).strip(), "--secondary-mixin")
+                for m in (args.secondary_mixins or [])
+            ]
+
+        seeded_from, snapshot_files, snapshot_sha = cm.build_preset_snapshot_payload(
+            workspace,
+            prof.get("primary_genre"),
+            list(prof.get("secondary_mixins") or []),
+            baseline_mode="legacy_adopted_baseline",
+        )
+        eff = copy.deepcopy(prof.get("effective_config") or {})
+        eff["seeded_from"] = seeded_from
+        eff.setdefault("zh_hygiene_max_line_chars", cm.ZH_HYGIENE_MAX_LINE_CHARS)
+        eff.setdefault("dialogue_openers", list(cm.ZH_DIALOGUE_OPENERS))
+        prof["effective_config"] = eff
+        prof["preset_snapshot_sha256"] = snapshot_sha
+
+        prof_schema = vs.load_schema(cm.schemas_dir(workspace), "NOVEL_PROFILE.schema.json")
+        errs = vs.validate_json_schema(prof, prof_schema) + vs.validate_novel_profile_invariants(prof)
+        if errs:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_NOVEL_PROFILE", f"Updated NOVEL_PROFILE.json invalid: {errs[0]}", {"errors": errs})
+
+        targets: list[tuple[Path, bytes | None]] = [
+            (novel_dir / "NOVEL_PROFILE.json", cm.dump_json_bytes(prof)),
+        ]
+        for srel, sbytes in sorted(snapshot_files.items()):
+            tpath = cm.check_output_path(
+                snap_dir / srel,
+                novel_dir / "staging",
+                workspace,
+                novel_id=novel_id,
+            )
+            targets.append((tpath, sbytes))
+
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir,
+            novel_dir / "history",
+            operation="batch.init-preset-snapshot",
+            created_dirs=["staging/seeded_preset_snapshot"],
+            targets=targets,
+        )
+        return {
+            "status": "OK",
+            "operation": "batch.init-preset-snapshot",
+            "novel_id": novel_id,
+            "baseline_mode": "legacy_adopted_baseline",
+            "primary_genre": prof.get("primary_genre"),
+            "secondary_mixins": prof.get("secondary_mixins", []),
+            "preset_origin": seeded_from["preset_origin"],
+            "preset_snapshot_sha256": snapshot_sha,
+            "snapshot_files": sorted(snapshot_files.keys()),
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: switch-w3-lane (Pre-RAW0 Lane A <-> Lane B Switch, Astra P1-1/P1-2)
+# ---------------------------------------------------------------------------
+
+def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Switch batch between external_tbl (Lane A) and agent_direct (Lane B) strictly before RAW0 bind."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    target_lane = str(args.lane)
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        _require_batch_dir_inside_lock(batch_dir)
+        ab_doc = cm.load_active_batches(workspace, novel_dir)
+        bs_doc = cm.load_batch_state(workspace, batch_dir)
+        if (
+            bs_doc.get("stage") == "CLOSED"
+            or bs_doc.get("current_gate") in {"CLOSED", "ABANDONED"}
+            or _find_active_slot(ab_doc, batch_id)[0] is None
+        ):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
+
+        # Hard lock BOTH lanes as soon as raw0_sha != None OR RAW0.txt exists (including legacy v1.0.4 batches!)
+        if bs_doc.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "W3_LANE_LOCKED_AFTER_RAW0",
+                f"Cannot switch W3 lane on batch {batch_id}: RAW0 is already bound (raw0_sha={bs_doc.get('raw0_sha')})",
+                {"raw0_sha": bs_doc.get("raw0_sha"), "raw0_origin": bs_doc.get("raw0_origin")},
+            )
+
+        prev_lane = bs_doc.get("w3_lane")
+        prev_gen = int(bs_doc.get("w3_lane_generation") or 0)
+        if prev_lane == target_lane:
+            return {
+                "status": "NOOP",
+                "operation": "batch.switch-w3-lane",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "previous_lane": prev_lane,
+                "w3_lane": target_lane,
+                "previous_generation": prev_gen,
+                "w3_lane_generation": prev_gen,
+                "stage": bs_doc.get("stage"),
+                "message": f"Batch {batch_id} is already on w3_lane={target_lane!r}; preserving live W3 state",
+                "recovered_intents": recovered,
+            }
+        new_gen = prev_gen + 1
+        now = cm.utc_now_iso()
+
+        new_bs = copy.deepcopy(bs_doc)
+        new_bs["w3_lane"] = target_lane
+        new_bs["w3_lane_generation"] = new_gen
+        new_bs["w3_chunks"] = []
+        new_bs["w3_merged_raw0_sha"] = None
+        new_bs["w3_merged_chunks_fingerprint"] = None
+        new_bs.setdefault("raw0_origin", None)
+        new_bs.setdefault("w3_translator_sessions", [])
+        new_bs.setdefault("w3_contamination_flag", "CLEAN")
+
+        w2_ready = bool(
+            new_bs.get("source_clean_sha")
+            and new_bs.get("batch_glossary_sha")
+            and new_bs.get("style_yaml_sha")
+            and new_bs.get("lineage_proven") is True
+        )
+        if target_lane == "agent_direct" and w2_ready:
+            new_bs["stage"] = "W3_DIRECT"
+            new_bs["current_gate"] = "W3_DIRECT_READY"
+        elif target_lane == "external_tbl" and new_bs.get("stage") == "W3_DIRECT":
+            new_bs["stage"] = "W2"
+            new_bs["current_gate"] = "W2_DELIVERY_VERIFIED" if w2_ready else "W2_READY"
+
+        if getattr(args, "session", None):
+            new_bs["last_session_id"] = str(args.session).strip()
+        new_bs["updated_at"] = now
+
+        bs_errs = vs.validate_json_schema(new_bs, vs.load_schema(cm.schemas_dir(workspace), "BATCH_STATE.schema.json"))
+        bs_errs.extend(vs.validate_batch_state_invariants(new_bs))
+        if bs_errs:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
+
+        targets: list[tuple[Path, bytes | None]] = [
+            (batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)),
+        ]
+        manifest_path = batch_dir / "staging" / "w3_chunks" / "W3_MANIFEST.json"
+        if manifest_path.is_file():
+            targets.append(
+                (
+                    manifest_path,
+                    cm.dump_json_bytes(
+                        {
+                            "schema_version": 1,
+                            "novel_id": novel_id,
+                            "batch_id": batch_id,
+                            "w3_lane": target_lane,
+                            "w3_lane_generation": new_gen,
+                            "chunks": [],
+                            "updated_at": now,
+                        }
+                    ),
+                )
+            )
+
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir,
+            batch_dir / "history",
+            operation="batch.switch-w3-lane",
+            batch_id=batch_id,
+            targets=targets,
+        )
+        return {
+            "status": "OK",
+            "operation": "batch.switch-w3-lane",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "previous_lane": prev_lane,
+            "w3_lane": target_lane,
+            "previous_generation": prev_gen,
+            "w3_lane_generation": new_gen,
+            "stage": new_bs["stage"],
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Subcommands: w3-next & w3-record (W3_DIRECT Lane B zh->vi Chunker, Pack Builder & 3-Layer Resume)
+# ---------------------------------------------------------------------------
+
+def _parse_newterms_tsv_bytes_readonly(raw_bytes: bytes) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    txt = raw_bytes.decode("utf-8", errors="strict")
+    for idx, raw_ln in enumerate(txt.splitlines(), 1):
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        parts = [p.strip() for p in raw_ln.split("\t")]
+        if len(parts) != 3:
+            continue
+        if idx == 1 and [p.lower() for p in parts] == ["source", "target", "category"]:
+            continue
+        if all(parts):
+            out.append({"source": parts[0], "target": parts[1], "category": parts[2]})
+    return out
+
+
+def _parse_newterms_tsv_readonly(tsv_path: Path) -> list[dict[str, str]]:
+    if not tsv_path.is_file() or tsv_path.is_symlink():
+        return []
+    return _parse_newterms_tsv_bytes_readonly(cm.read_bytes_strict(tsv_path))
+
+
+def _find_prev_scene_for_batch_start(
+    novel_dir: Path,
+    batch_dir: Path,
+    profile: dict[str, Any],
+    bs_doc: dict[str, Any],
+    *,
+    max_chars: int = 450,
+) -> tuple[str, str]:
+    """Resolve cross-batch continuity tail from latest approved preceding Reader OR adopted local POSTED chapter."""
+    active_chs = sorted(bs_doc.get("active_chapters") or [])
+    first_ch = active_chs[0] if active_chs else int((bs_doc.get("reserved_range") or {}).get("start") or 1)
+    edition_id = bs_doc.get("edition_id")
+
+    prev_reader = _find_latest_approved_reader(
+        novel_dir,
+        batch_dir,
+        edition_id=edition_id,
+        current_range_start=first_ch,
+    )
+    if prev_reader is not None and prev_reader.is_file():
+        prev_raw = cm.read_bytes_strict(prev_reader)
+        prev_slices = cm.parse_chapters_from_bytes(prev_raw, profile, mode="reader")
+        prev_bs_path = prev_reader.parent / "BATCH_STATE.json"
+        prev_hold: set[int] = set()
+        if not prev_bs_path.is_file():
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Missing predecessor BATCH_STATE.json beside approved reader {prev_reader}",
+            )
+        try:
+            pbs = cm.strict_json_loads(cm.read_utf8_strict(prev_bs_path))
+        except (cm.NWUError, json.JSONDecodeError, ValueError) as exc:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Corrupt predecessor BATCH_STATE.json at {prev_bs_path}: {exc}",
+            ) from exc
+        if not isinstance(pbs, dict) or not isinstance(pbs.get("chapters"), dict):
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Invalid predecessor BATCH_STATE.json structure at {prev_bs_path}",
+            )
+        raw_ch_hold = pbs.get("chapters_hold", [])
+        if not isinstance(raw_ch_hold, list) or not all(cm.is_strict_int(c) for c in raw_ch_hold):
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "INVALID_PREDECESSOR_STATE",
+                f"Invalid chapters_hold list in predecessor BATCH_STATE.json at {prev_bs_path}",
+            )
+        prev_hold = set(raw_ch_hold) | {
+            int(k) for k, v in pbs["chapters"].items()
+            if k.isdigit() and isinstance(v, dict) and v.get("state") == "hold"
+        }
+        usable = [sl for sl in prev_slices if sl.chapter_num < first_ch and sl.chapter_num not in prev_hold and sl.body_text.strip()]
+        if usable:
+            tail = usable[-1].body_text.strip()[-max_chars:]
+            return tail, f"previous_batch_reader:Ch{usable[-1].chapter_num}"
+
+    # Fallback: check CHAPTER_MAP.csv for preceding POSTED chapter (including Project Adoption!)
+    cm_path = novel_dir / "CHAPTER_MAP.csv"
+    if cm_path.is_file():
+        with contextlib.suppress(cm.NWUError, OSError):
+            rows = cm.read_chapter_map(novel_dir)
+            ed_cf = str(edition_id or "").casefold()
+            preceding_posted = [
+                (int(r["canonical_chapter"]), r)
+                for r in rows
+                if r["edition_id"].casefold() == ed_cf
+                and r["posted"] == "true"
+                and int(r["canonical_chapter"]) < first_ch
+            ]
+            if preceding_posted:
+                preceding_posted.sort(key=lambda x: x[0])
+                prev_ch_num, prow = preceding_posted[-1]
+                if prow.get("status") == "ADOPTED_EXTERNAL_POSTED" or not prow.get("posted_reader_relpath"):
+                    return (
+                        f"(start of batch; preceding chapter {prev_ch_num} is ADOPTED_EXTERNAL_POSTED with no local reader file)",
+                        f"adopted_external_fallback:Ch{prev_ch_num}",
+                    )
+                relp = prow["posted_reader_relpath"]
+                if vs.is_safe_relative_path(relp):
+                    cand_p = novel_dir / relp
+                    if cand_p.exists() and not cand_p.is_symlink():
+                        cand_real = cm.assert_no_junction_escape(cand_p, novel_dir)
+                        if cand_real.is_file():
+                            c_slices = cm.parse_chapters_from_bytes(cm.read_bytes_strict(cand_real), profile, mode="reader")
+                            match_sl = next((s for s in c_slices if s.chapter_num == prev_ch_num), None)
+                            if match_sl and match_sl.body_text.strip():
+                                return match_sl.body_text.strip()[-max_chars:], f"adopted_local_posted:Ch{prev_ch_num}"
+
+    return "(start of batch)", "none"
+
+
+def _build_w3_static_prefix_text(
+    *,
+    novel_dir: Path,
+    batch_dir: Path,
+    style_yaml_bytes: bytes | None = None,
+) -> tuple[str, int]:
+    """Build static KV-cache prefix sections (STYLE.yaml, pair-wise pronouns, cast gender) once per batch/Work Order."""
+    raw_style = style_yaml_bytes if style_yaml_bytes is not None else cm.read_bytes_strict(batch_dir / "STYLE.yaml")
+    style_clean = cm.extract_clean_style_yaml_body(raw_style.decode("utf-8", errors="strict"))
+    canon_path = novel_dir / "CANON_STYLE.md"
+    pronoun_block = cm.extract_pronoun_matrix_from_canon(cm.read_utf8_strict(canon_path)) if canon_path.is_file() else ""
+
+    mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
+    cast_gender_lines: list[str] = []
+    for term in mg_doc.get("terms", []):
+        if not isinstance(term, dict) or term.get("decision_status") != "approved":
+            continue
+        g = str(term.get("gender") or "").strip().lower()
+        if g not in {"male", "female", "neutral"}:
+            continue
+        src_t = str(term.get("source") or "").strip()
+        tgt_t = str(term.get("target") or "").strip()
+        if src_t and tgt_t:
+            cast_gender_lines.append(f"- {src_t} -> {tgt_t} ({g})")
+    cast_gender_lines.sort()
+
+    parts = [
+        "# NWU W3_DIRECT TRANSLATION PACK (STATIC KV-CACHE PREFIX)",
+        "",
+        "## 1. Compiled Translation Style (STYLE.yaml)",
+        style_clean,
+        "",
+        "## 2. Pair-Wise Pronoun & Addressing Matrix",
+        pronoun_block or "(No extra pair-wise overrides beyond STYLE.yaml)",
+        "",
+        "## 3. Cast Gender Block (Approved Characters Only — Branch C Excluded)",
+        "\n".join(cast_gender_lines) if cast_gender_lines else "(No explicit character genders locked yet)",
+        "",
+    ]
+    return "\n".join(parts), len(cast_gender_lines)
+
+
+def _build_w3_chunk_input_pack(
+    *,
+    workspace: Path,
+    novel_dir: Path,
+    batch_dir: Path,
+    profile: dict[str, Any],
+    bs_doc: dict[str, Any],
+    chunks: list[dict[str, Any]],
+    chunk_idx: int,
+    chunk: dict[str, Any],
+    source_slice_text: str,
+    src_slices_by_ch: dict[int, cm.ChapterSlice],
+    execution_mode: str,
+    lane_generation: int,
+    attempt_id: int,
+    style_yaml_bytes: bytes | None = None,
+    batch_glossary_bytes: bytes | None = None,
+    read_src_slice_fn: Any = None,
+    shared_static_prefix_ref: tuple[str, str, int] | None = None,
+    work_order_id: str | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Build KV-Cache Static-Top (inline or Work-Order shared ref) + Dynamic Per-Chunk zh->vi pack."""
+    if shared_static_prefix_ref is not None:
+        static_rel, static_sha, cast_gender_count = shared_static_prefix_ref
+        top_parts = [
+            "# NWU W3_DIRECT SHARED STATIC PREFIX REFERENCE",
+            f"- `work_order_id`: `{work_order_id or ''}`",
+            f"- `static_prefix_relpath`: `{static_rel}`",
+            f"- `static_prefix_sha256`: `{static_sha}`",
+            "- Load the shared static prefix ONCE per Work Order session before processing the dynamic chunk slices below.",
+            "",
+        ]
+    else:
+        static_text, cast_gender_count = _build_w3_static_prefix_text(
+            novel_dir=novel_dir,
+            batch_dir=batch_dir,
+            style_yaml_bytes=style_yaml_bytes,
+        )
+        static_rel = None
+        static_sha = None
+        top_parts = [static_text]
+
+    # === DYNAMIC PER-CHUNK TAIL ===
+    if batch_glossary_bytes is not None:
+        bg_doc = cm.strict_json_loads(batch_glossary_bytes.decode("utf-8", errors="strict"))
+    else:
+        bg_doc = cm.read_json_file(batch_dir / "BATCH_GLOSSARY.json")
+    window_terms: list[tuple[int, str, dict[str, Any]]] = []
+    for entry in bg_doc.get("terms", []):
+        if not isinstance(entry, dict):
+            continue
+        src_raw = str(entry.get("source") or "")
+        variants = [v.strip() for v in src_raw.split("|") if v.strip()]
+        hit_lens = [len(v) for v in variants if v in source_slice_text]
+        if hit_lens:
+            window_terms.append((max(hit_lens), src_raw, entry))
+    # Longest-match first so compound terms precede shorter substrings
+    window_terms.sort(key=lambda x: (-x[0], x[1]))
+
+    watchlist_hits = [
+        w for w in (bs_doc.get("w4_watchlist") or [])
+        if isinstance(w, dict) and str(w.get("term_cn") or "") in source_slice_text
+    ]
+
+    ch_set = set(chunk["chapters"])
+    nk_all = cm.read_negative_keep(workspace, novel_dir)
+    nk_hits = [r for r in nk_all if r["chapter_id"] in ch_set or r["scope"] in {"batch", "global"}]
+
+    # Rolling provisional_newterms from already-validated earlier chunks in this lane_generation (containment + single-read SHA verified)
+    provisional_terms: list[dict[str, str]] = []
+    provisional_newterms_pins: list[dict[str, Any]] = []
+    seen_prov: set[str] = set()
+    for prev_c in chunks[:chunk_idx]:
+        if prev_c.get("status") != "validated" or prev_c.get("lane_generation") != lane_generation:
+            continue
+        nt_rel = prev_c.get("newterms_relpath")
+        expected_nt_sha = prev_c.get("newterms_sha256")
+        provisional_newterms_pins.append({"chunk_id": prev_c["chunk_id"], "newterms_sha256": expected_nt_sha})
+        nt_exists = isinstance(nt_rel, str) and bool(nt_rel) and (batch_dir / nt_rel).is_file()
+        if expected_nt_sha is None:
+            if nt_exists:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "NEWTERMS_SHA_DRIFT",
+                    f"Unvalidated newterms file appeared for validated chunk {prev_c['chunk_id']}: {nt_rel}",
+                )
+            continue
+        if not nt_exists:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "NEWTERMS_SHA_DRIFT",
+                f"Validated newterms file missing for {prev_c['chunk_id']}: {nt_rel}",
+            )
+        nt_p = cm.assert_no_junction_escape(batch_dir / str(nt_rel), batch_dir / "staging")
+        nt_bytes = cm.read_bytes_strict(nt_p)
+        if cm.sha256_bytes(nt_bytes) != expected_nt_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "NEWTERMS_SHA_DRIFT",
+                f"Post-validation SHA drift on newterms for {prev_c['chunk_id']} while building next pack: {nt_rel}",
+            )
+        for item in _parse_newterms_tsv_bytes_readonly(nt_bytes):
+            if item["source"] not in seen_prov:
+                seen_prov.add(item["source"])
+                provisional_terms.append(item)
+
+    # prev_scene_v2 resolution (honoring sequential, continuous_work_order, parallel_frozen + single-read SHA verification)
+    seam_mode = "batch_start"
+    prev_cid_pin: str | None = None
+    prev_gen_pin: int | None = None
+    prev_out_sha_pin: str | None = None
+    prev_src_sha_pin: str | None = None
+    if chunk_idx > 0:
+        prev_c = chunks[chunk_idx - 1]
+        prev_cid_pin = str(prev_c.get("chunk_id") or "")
+        prev_gen_pin = prev_c.get("lane_generation")
+        prev_src_sha_pin = prev_c.get("source_slice_sha256")
+        if prev_c.get("status") == "validated" and prev_c.get("output_relpath"):
+            prev_out_p = cm.assert_no_junction_escape(batch_dir / str(prev_c["output_relpath"]), batch_dir / "staging")
+            if not prev_out_p.is_file():
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHUNK_SHA_DRIFT",
+                    f"Validated prior chunk output missing while building next pack: {prev_c['output_relpath']}",
+                )
+            prev_out_bytes = cm.read_bytes_strict(prev_out_p)
+            if cm.sha256_bytes(prev_out_bytes) != prev_c.get("output_sha256"):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHUNK_SHA_DRIFT",
+                    f"Post-validation SHA drift on prior chunk {prev_c['chunk_id']} while building next pack",
+                )
+            try:
+                prev_scene = prev_out_bytes.decode("utf-8", errors="strict").strip()[-450:]
+            except UnicodeDecodeError as exc:
+                raise cm.NWUError(cm.EXIT_IO, "INVALID_UTF8", f"Prior chunk {prev_c['chunk_id']} is not valid UTF-8: {exc}") from exc
+            prev_scene_origin = f"prior_validated_chunk:{prev_c['chunk_id']}"
+            seam_mode = "validated_vi_tail"
+            prev_out_sha_pin = prev_c.get("output_sha256")
+        elif execution_mode == "continuous_work_order" and prev_c.get("status") == "claimed" and prev_c.get("lane_generation") == lane_generation:
+            prev_scene = (
+                f"[CONTINUOUS_WORK_ORDER_IN_ORDER:{prev_c['chunk_id']}] "
+                f"Carry forward validated Vietnamese continuity and provisional_newterms from {prev_c['chunk_id']} inside Work Order {work_order_id or ''}."
+            )
+            prev_scene_origin = f"continuous_work_order_in_order:{prev_c['chunk_id']}"
+            seam_mode = "continuous_session_in_order"
+        elif execution_mode == "parallel_frozen":
+            # Frozen parallel worker: ground continuity strictly in prior chunk's SHA-verified SOURCE_CLEAN tail
+            prev_src_rel = prev_c.get("source_slice_relpath")
+            prev_src_sha = prev_c.get("source_slice_sha256")
+            prev_src_txt = None
+            if isinstance(prev_src_rel, str):
+                if read_src_slice_fn is not None:
+                    prev_src_txt = read_src_slice_fn(prev_src_rel, prev_src_sha)
+                else:
+                    ps_p = cm.assert_no_junction_escape(batch_dir / prev_src_rel, batch_dir / "staging")
+                    ps_bytes = cm.read_bytes_strict(ps_p)
+                    if not isinstance(prev_src_sha, str) or cm.sha256_bytes(ps_bytes) != prev_src_sha:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_SOURCE_SLICE_DRIFT", f"Prior source slice {prev_src_rel} drifted on disk")
+                    prev_src_txt = ps_bytes.decode("utf-8", errors="strict")
+            if prev_src_txt:
+                prev_src_tail = prev_src_txt.strip()[-400:]
+                prev_scene = f"[FROZEN_PARALLEL_SOURCE_TAIL]\n{prev_src_tail}"
+                prev_scene_origin = f"parallel_frozen_source_tail:{prev_c['chunk_id']}"
+            else:
+                prev_scene = "(parallel_frozen: no prior source slice)"
+                prev_scene_origin = "parallel_frozen_none"
+            seam_mode = "parallel_frozen_source_tail"
+        else:
+            prev_scene = "(prior chunk not yet validated)"
+            prev_scene_origin = "unvalidated_prior"
+            seam_mode = "unvalidated_prior"
+    else:
+        prev_scene, prev_scene_origin = _find_prev_scene_for_batch_start(novel_dir, batch_dir, profile, bs_doc)
+
+    continuity_pin = {
+        "seam_mode": seam_mode,
+        "w4_seam_check_required": seam_mode == "parallel_frozen_source_tail",
+        "work_order_id": work_order_id,
+        "prev_chunk_id": prev_cid_pin,
+        "prev_chunk_lane_generation": prev_gen_pin,
+        "prev_chunk_output_sha256": prev_out_sha_pin,
+        "prev_source_slice_sha256": prev_src_sha_pin,
+        "provisional_newterms_pins": provisional_newterms_pins if seam_mode in {"validated_vi_tail", "continuous_session_in_order"} else [],
+    }
+
+    # next_head resolution (strictly by next sub-chunk OR next actual active_chapters entry — F3 fix!)
+    next_head = "(end of batch)"
+    next_head_origin = "end_of_batch"
+    if (
+        chunk_idx + 1 < len(chunks)
+        and chunks[chunk_idx + 1].get("is_subchunk")
+        and chunks[chunk_idx + 1].get("chapters") == chunk["chapters"]
+    ):
+        nxt_rel = chunks[chunk_idx + 1].get("source_slice_relpath")
+        nxt_sha = chunks[chunk_idx + 1].get("source_slice_sha256")
+        nxt_txt = None
+        if isinstance(nxt_rel, str):
+            if read_src_slice_fn is not None:
+                nxt_txt = read_src_slice_fn(nxt_rel, nxt_sha)
+            else:
+                ns_p = cm.assert_no_junction_escape(batch_dir / nxt_rel, batch_dir / "staging")
+                ns_bytes = cm.read_bytes_strict(ns_p)
+                if not isinstance(nxt_sha, str) or cm.sha256_bytes(ns_bytes) != nxt_sha:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_SOURCE_SLICE_DRIFT", f"Next subchunk source slice {nxt_rel} drifted on disk")
+                nxt_txt = ns_bytes.decode("utf-8", errors="strict")
+        if nxt_txt:
+            next_head = nxt_txt.strip()[:250]
+            next_head_origin = f"next_subchunk:{chunks[chunk_idx + 1]['chunk_id']}"
+    else:
+        active_sorted = sorted(bs_doc["active_chapters"])
+        max_ch = max(chunk["chapters"])
+        later = [c for c in active_sorted if c > max_ch]
+        if later:
+            nxt_ch = later[0]
+            nxt_sl = src_slices_by_ch.get(nxt_ch)
+            if nxt_sl is not None:
+                next_head = (nxt_sl.heading_line + "\n" + nxt_sl.body_text.strip())[:250]
+                next_head_origin = f"next_active_chapter:Ch{nxt_ch}"
+
+    # Render KV-Cache Static-Top Pack (inline or Work-Order shared static prefix ref)
+    parts: list[str] = top_parts + [
+        "---",
+        f"# DYNAMIC CHUNK CONTEXT — {chunk['chunk_id']} (lane_gen={lane_generation}, attempt={attempt_id}, mode={execution_mode})",
+        "",
+        f"## 4. Window Glossary (Longest-Match First: {len(window_terms)} terms)",
+    ]
+    if window_terms:
+        for _, _, entry in window_terms:
+            g_tag = f" [gender={entry['gender']}]" if entry.get("gender") else ""
+            parts.append(f"- `{entry['source']}` -> **{entry['target']}** ({entry['category']}{g_tag})")
+    else:
+        parts.append("(No batch glossary hits in this chunk)")
+
+    parts.append("")
+    parts.append(f"## 5. Polysemy Watchlist (Branch B/C: {len(watchlist_hits)} alerts)")
+    if watchlist_hits:
+        for w in watchlist_hits:
+            parts.append(
+                f"- [{w['branch']}] `{w['term_cn']}` -> proper: **{w['expected_target']}** | ordinary sense: {w['ordinary_senses_note']}"
+            )
+    else:
+        parts.append("(None in this chunk)")
+
+    parts.append("")
+    parts.append(f"## 6. NEGATIVE_KEEP Guards ({len(nk_hits)} spans)")
+    if nk_hits:
+        for nk in nk_hits:
+            parts.append(f"- Ch.{nk['chapter_id']} [{nk['type']}]: keep `{nk['source_exact']}` ({nk['reason']})")
+    else:
+        parts.append("(None)")
+
+    parts.append("")
+    parts.append(f"## 7. Rolling Provisional New Terms (Read-Only Advisory, Subordinate to Glossary: {len(provisional_terms)})")
+    if provisional_terms:
+        for pt in provisional_terms:
+            parts.append(f"- `{pt['source']}` -> {pt['target']} ({pt['category']})")
+    else:
+        parts.append("(None yet)")
+
+    parts.append("")
+    parts.append(f"## 8. Preceding Context (`prev_scene_v2`, origin={prev_scene_origin})")
+    parts.append(prev_scene)
+    parts.append("")
+    parts.append(f"## 9. Following Lookahead (`next_head`, origin={next_head_origin})")
+    parts.append(next_head)
+    parts.append("")
+    parts.append("## 10. Output & Receipt Contract")
+    parts.append(f"- `chunk_id`: `{chunk['chunk_id']}` | `chapters`: `{chunk['chapters']}` | `is_subchunk`: `{bool(chunk.get('is_subchunk'))}` (index `{chunk.get('subchunk_index')}` / `{chunk.get('subchunk_total')}`)")
+    if chunk.get("is_subchunk") and int(chunk.get("subchunk_index") or 0) > 0:
+        parts.append("- **CONTINUATION SUB-CHUNK RULE:** Do NOT repeat `Chương X` heading; output Vietnamese prose body paragraphs only.")
+    else:
+        parts.append("- **HEADING RULE:** Emit exact `Chương <n>: <Tiêu đề>` for each chapter in this chunk.")
+    parts.append(f"- Write translation UTF-8 to: `{chunk['output_relpath']}`")
+    parts.append(f"- Optional new proper nouns TSV (3 cols `source\\ttarget\\tcategory`) to: `{chunk['newterms_relpath']}`")
+    parts.append(f"- Attempt-scoped TASK_RESULT JSON to: `{chunk['task_result_relpath']}`")
+    parts.append(f"- `continuity_pin`: `{json.dumps(continuity_pin, ensure_ascii=False, sort_keys=True, separators=(',', ':'))}`")
+    parts.append("")
+    parts.append("<TRANSLATE_THIS>")
+    parts.append(source_slice_text.strip())
+    parts.append("</TRANSLATE_THIS>")
+    parts.append("")
+
+    pack_text = "\n".join(parts)
+    meta = {
+        "window_glossary_count": len(window_terms),
+        "watchlist_count": len(watchlist_hits),
+        "negative_keep_count": len(nk_hits),
+        "provisional_newterms_count": len(provisional_terms),
+        "cast_gender_count": cast_gender_count,
+        "prev_scene_origin": prev_scene_origin,
+        "next_head_origin": next_head_origin,
+        "static_prefix_relpath": static_rel,
+        "static_prefix_sha256": static_sha,
+        "continuity_pin": continuity_pin,
+    }
+    return pack_text, meta
+
+
+def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Plan CJK-budgeted W3_DIRECT chunks (incl. >7500 CJK mega-chapter splits) and claim next chunk(s) with 3-layer RESUME FIRST."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+    mode = str(getattr(args, "mode", "sequential") or "sequential")
+    raw_max = int(getattr(args, "max_chunks", 1) or 1)
+    if mode == "sequential":
+        max_chunks = 1
+    elif mode == "parallel_frozen":
+        max_chunks = max(1, min(3, raw_max))
+    else:  # continuous_work_order: operator/Main bounded contiguous Work Order with no hardcoded ceiling
+        max_chunks = max(1, raw_max)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        _require_batch_dir_inside_lock(batch_dir)
+        ab_doc = cm.load_active_batches(workspace, novel_dir)
+        profile = cm.load_novel_profile(workspace, novel_dir)
+        bs_doc = cm.load_batch_state(workspace, batch_dir)
+        if (
+            bs_doc.get("stage") == "CLOSED"
+            or bs_doc.get("current_gate") in {"CLOSED", "ABANDONED"}
+            or _find_active_slot(ab_doc, batch_id)[0] is None
+        ):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
+        if bs_doc.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
+            raise cm.NWUError(cm.EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 is already bound for batch {batch_id}")
+        if bs_doc.get("w3_lane") != "agent_direct":
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "W3_LANE_NOT_DIRECT",
+                f"Batch {batch_id} w3_lane is {bs_doc.get('w3_lane')!r}; run 'batch.py switch-w3-lane --lane agent_direct' first.",
+            )
+
+        # Single-read verified W2 delivery artifacts on disk matching BATCH_STATE SHAs (zero TOCTOU between verify & plan/pack)
+        verified_w2_bytes: dict[str, bytes] = {}
+        for bs_key, fname in (
+            ("source_clean_sha", "SOURCE_CLEAN.txt"),
+            ("batch_glossary_sha", "BATCH_GLOSSARY.json"),
+            ("style_yaml_sha", "STYLE.yaml"),
+        ):
+            pinned = bs_doc.get(bs_key)
+            fpath = batch_dir / fname
+            if not isinstance(pinned, str) or not cm.HEX64_RE.match(pinned) or not fpath.is_file():
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "W3_REQUIRES_VERIFIED_W2",
+                    f"W3_DIRECT requires verified W2 {fname} pinned in BATCH_STATE ({bs_key})",
+                )
+            fbytes = cm.read_bytes_strict(fpath)
+            if cm.sha256_bytes(fbytes) != pinned:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "W3_W2_ARTIFACT_DRIFT",
+                    f"{fname} on disk drifted from BATCH_STATE.{bs_key}",
+                )
+            verified_w2_bytes[fname] = fbytes
+        flags = bs_doc.get("lifecycle_flags") or {}
+        if bs_doc.get("lineage_proven") is not True or flags.get("file_ready") is not True or flags.get("batch_effective") is not True:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "W3_REQUIRES_VERIFIED_W2",
+                "W3_DIRECT requires verified W2 delivery (lineage_proven=true, file_ready=true, batch_effective=true)",
+            )
+        # Always re-verify an actual PASS W2 delivery receipt on disk matching pinned SHAs & delivery_id
+        pinned_del_id = str(bs_doc.get("delivery_id") or "").strip()
+        has_verified_w2_rcpt = False
+        del_dir = batch_dir / "deliveries"
+        if del_dir.is_dir():
+            for rc_p in sorted(del_dir.glob("*.json")):
+                try:
+                    rc_doc = cm.read_json_file(cm.assert_no_junction_escape(rc_p, del_dir), exit_on_bad_json=cm.EXIT_USAGE)
+                except Exception:
+                    continue
+                if not isinstance(rc_doc, dict) or rc_doc.get("verified_pass") is not True:
+                    continue
+                if (
+                    rc_doc.get("novel_id") != bs_doc.get("novel_id")
+                    or rc_doc.get("edition_id") != bs_doc.get("edition_id")
+                    or rc_doc.get("batch_id") != bs_doc.get("batch_id")
+                    or rc_doc.get("source_clean_sha") != bs_doc.get("source_clean_sha")
+                    or rc_doc.get("batch_glossary_sha") != bs_doc.get("batch_glossary_sha")
+                    or rc_doc.get("style_yaml_sha") != bs_doc.get("style_yaml_sha")
+                ):
+                    continue
+                if pinned_del_id and str(rc_doc.get("delivery_id") or "").strip() != pinned_del_id:
+                    continue
+                dfiles = rc_doc.get("delivered_files")
+                if not isinstance(dfiles, dict):
+                    continue
+                member_ok = True
+                for fn_key, raw_w2_b in verified_w2_bytes.items():
+                    actual_sha = cm.sha256_bytes(raw_w2_b)
+                    matched_entry = next(
+                        (meta for k, meta in dfiles.items() if Path(str(k)).name == fn_key and isinstance(meta, dict)),
+                        None,
+                    )
+                    if matched_entry is None or matched_entry.get("sha256") != actual_sha:
+                        member_ok = False
+                        break
+                if not member_ok:
+                    continue
+                has_verified_w2_rcpt = True
+                break
+        if not has_verified_w2_rcpt:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "W3_REQUIRES_VERIFIED_W2",
+                "W3_DIRECT requires a verified PASS W2 delivery receipt in deliveries/ matching pinned delivery_id and SHAs",
+            )
+
+        lane_gen = int(bs_doc.get("w3_lane_generation") or 1)
+        src_bytes = verified_w2_bytes["SOURCE_CLEAN.txt"]
+        src_slices = cm.parse_chapters_from_bytes(src_bytes, profile, mode="source")
+        src_by_ch = {sl.chapter_num: sl for sl in src_slices}
+        active_chs = sorted(bs_doc["active_chapters"])
+        missing_src = [c for c in active_chs if c not in src_by_ch]
+        if missing_src:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_CLEAN_MISSING_CHAPTERS", f"Active chapters missing in SOURCE_CLEAN.txt: {missing_src}")
+
+        new_bs = copy.deepcopy(bs_doc)
+        new_bs["w3_lane_generation"] = lane_gen
+        new_bs.setdefault("w3_translator_sessions", [])
+        new_bs.setdefault("w3_contamination_flag", "CLEAN")
+        chunks: list[dict[str, Any]] = copy.deepcopy(new_bs.get("w3_chunks") or [])
+        tx_targets: list[tuple[Path, bytes | None]] = []
+        created_dirs: list[str] = []
+        now = cm.utc_now_iso()
+
+        w3_root = batch_dir / "staging" / "w3_chunks"
+        if not w3_root.exists():
+            created_dirs.append(f"batches/{batch_id}/staging/w3_chunks")
+
+        # Step 1: Auto-plan chunks if empty
+        planned_now = False
+        if not chunks:
+            w3_cfg = profile.get("w3_chunk_config") or {}
+            soft_max = int(getattr(args, "soft_max_cjk", None) or w3_cfg.get("soft_max_cjk") or cm.W3_SOFT_MAX_CJK)
+            hard_split = int(getattr(args, "hard_split_cjk", None) or w3_cfg.get("hard_split_chapter_cjk") or cm.W3_HARD_SPLIT_CHAPTER_CJK)
+            if soft_max > hard_split:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_BUDGET", f"soft_max_cjk ({soft_max}) > hard_split_cjk ({hard_split})")
+
+            chunk_seq = 0
+            buf_chs: list[int] = []
+            buf_cjk = 0
+
+            def _flush_buf() -> None:
+                nonlocal chunk_seq, buf_chs, buf_cjk
+                if not buf_chs:
+                    return
+                chunk_seq += 1
+                cid = f"chunk_{chunk_seq:03d}"
+                slice_bytes = b"".join(src_by_ch[c].raw_bytes for c in buf_chs)
+                src_rel = f"staging/w3_chunks/sources/{cid}_g{lane_gen}.src.txt"
+                src_p = cm.check_output_path(batch_dir / src_rel, batch_dir / "staging", workspace, novel_id=novel_id)
+                tx_targets.append((src_p, slice_bytes))
+                chunks.append(
+                    {
+                        "chunk_id": cid,
+                        "chapters": list(buf_chs),
+                        "is_subchunk": False,
+                        "subchunk_index": None,
+                        "subchunk_total": None,
+                        "cjk_chars": buf_cjk,
+                        "status": "pending",
+                        "attempt_id": 0,
+                        "lane_generation": lane_gen,
+                        "execution_mode": None,
+                        "source_slice_relpath": src_rel,
+                        "source_slice_sha256": cm.sha256_bytes(slice_bytes),
+                        "input_pack_sha256": None,
+                        "output_relpath": None,
+                        "output_sha256": None,
+                        "newterms_relpath": None,
+                        "newterms_sha256": None,
+                        "task_result_relpath": None,
+                        "worker_session_ref": None,
+                        "feedback_emitted": False,
+                        "metrics": None,
+                        "updated_at": now,
+                    }
+                )
+                buf_chs = []
+                buf_cjk = 0
+
+            for ch in active_chs:
+                sl = src_by_ch[ch]
+                ch_cjk = cm.count_cjk_chars(sl.body_text)
+                if ch_cjk > hard_split:
+                    _flush_buf()
+                    chunk_seq += 1
+                    sub_parts = cm.split_mega_chapter_text(sl.heading_line, sl.body_text, target_cjk=soft_max)
+                    for sub_i, sub_txt in enumerate(sub_parts):
+                        cid = f"chunk_{chunk_seq:03d}{cm.subchunk_suffix(sub_i)}"
+                        sbytes = (sub_txt.rstrip() + "\n").encode("utf-8")
+                        src_rel = f"staging/w3_chunks/sources/{cid}_g{lane_gen}.src.txt"
+                        src_p = cm.check_output_path(batch_dir / src_rel, batch_dir / "staging", workspace, novel_id=novel_id)
+                        tx_targets.append((src_p, sbytes))
+                        chunks.append(
+                            {
+                                "chunk_id": cid,
+                                "chapters": [ch],
+                                "is_subchunk": True,
+                                "subchunk_index": sub_i,
+                                "subchunk_total": len(sub_parts),
+                                "cjk_chars": cm.count_cjk_chars(sub_txt),
+                                "status": "pending",
+                                "attempt_id": 0,
+                                "lane_generation": lane_gen,
+                                "execution_mode": None,
+                                "source_slice_relpath": src_rel,
+                                "source_slice_sha256": cm.sha256_bytes(sbytes),
+                                "input_pack_sha256": None,
+                                "output_relpath": None,
+                                "output_sha256": None,
+                                "newterms_relpath": None,
+                                "newterms_sha256": None,
+                                "task_result_relpath": None,
+                                "worker_session_ref": None,
+                                "feedback_emitted": False,
+                                "metrics": None,
+                                "updated_at": now,
+                            }
+                        )
+                elif ch_cjk > soft_max:
+                    _flush_buf()
+                    buf_chs = [ch]
+                    buf_cjk = ch_cjk
+                    _flush_buf()
+                else:
+                    if buf_chs and (buf_cjk + ch_cjk) > soft_max:
+                        _flush_buf()
+                    buf_chs.append(ch)
+                    buf_cjk += ch_cjk
+            _flush_buf()
+            planned_now = True
+            new_bs["stage"] = "W3_DIRECT"
+            new_bs["current_gate"] = "W3_DIRECT_IN_PROGRESS"
+
+        req_cid = getattr(args, "chunk_id", None)
+        session_ref = getattr(args, "session_ref", None)
+        reclaim = bool(getattr(args, "reclaim", False))
+        force_reclaim = bool(getattr(args, "force_reclaim", False))
+        req_attempt_id = getattr(args, "attempt_id", None)
+        caller_session = getattr(args, "session", None)
+        caller_session = getattr(args, "session", None)
+        if not isinstance(caller_session, str) or not caller_session.strip():
+            raise cm.NWUError(
+                cm.EXIT_USAGE,
+                "MISSING_W3_TRANSLATOR_SESSION",
+                "batch.py w3-next requires a non-empty --session <id> to record translator identity provenance for Gate A51 isolation",
+            )
+        cs = caller_session.strip()
+        if cs not in new_bs["w3_translator_sessions"]:
+            new_bs["w3_translator_sessions"].append(cs)
+        new_bs["last_session_id"] = cs
+
+        # Step 2: Handle non-destructive --session-ref attach on already-claimed chunk (RESUME FIRST)
+        if session_ref and not reclaim:
+            if not req_cid:
+                raise cm.NWUError(cm.EXIT_USAGE, "CHUNK_ID_REQUIRED", "--session-ref requires --chunk-id")
+            target_idx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == req_cid), None)
+            if target_idx is None:
+                raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {req_cid!r} not found in W3 plan")
+            ch_obj = chunks[target_idx]
+            if ch_obj["status"] != "claimed":
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_NOT_CLAIMED", f"Chunk {req_cid} status is {ch_obj['status']!r}, cannot attach session_ref")
+            existing_ref = ch_obj.get("worker_session_ref")
+            if (existing_ref and existing_ref != session_ref) or ch_obj["attempt_id"] > 1:
+                if req_attempt_id is None:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
+                        f"Chunk {req_cid} already has session_ref or attempt_id > 1; pass explicit --attempt-id {ch_obj['attempt_id']}",
+                    )
+            if req_attempt_id is not None and req_attempt_id != ch_obj["attempt_id"]:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "STALE_ATTEMPT_REJECTED",
+                    f"Attempt mismatch for {req_cid}: requested {req_attempt_id}, live {ch_obj['attempt_id']}",
+                )
+            wref = str(session_ref).strip()
+            ch_obj["worker_session_ref"] = wref
+            if wref and wref not in new_bs["w3_translator_sessions"]:
+                new_bs["w3_translator_sessions"].append(wref)
+            ch_obj["updated_at"] = now
+            new_bs["w3_chunks"] = chunks
+            new_bs["updated_at"] = now
+            manifest_doc = {
+                "schema_version": 1,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane": "agent_direct",
+                "w3_lane_generation": lane_gen,
+                "chunks": chunks,
+                "updated_at": now,
+            }
+            tx_targets.append((batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)))
+            tx_targets.append((w3_root / "W3_MANIFEST.json", cm.dump_json_bytes(manifest_doc)))
+            tx = cm.execute_write_ahead_transaction(
+                novel_dir, batch_dir / "history", operation="batch.w3-next.attach", batch_id=batch_id, targets=tx_targets
+            )
+            return {
+                "status": "OK",
+                "action": "attached_session_ref",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane_generation": lane_gen,
+                "chunk_id": req_cid,
+                "attempt_id": ch_obj["attempt_id"],
+                "worker_session_ref": ch_obj["worker_session_ref"],
+                "transaction": tx,
+            }
+
+        # Step 3: Select chunk index(es) to claim or reclaim
+        def _is_chunk_fresh_validated(idx: int, c: dict[str, Any]) -> bool:
+            return c.get("status") == "validated" and c.get("lane_generation") == lane_gen and not cm.check_w3_continuity_stale(chunks, idx, lane_gen)[0]
+
+        def _is_chunk_claimable(idx: int, c: dict[str, Any]) -> bool:
+            return c.get("status") in {"pending", "failed"} or (
+                c.get("status") == "validated" and cm.check_w3_continuity_stale(chunks, idx, lane_gen)[0]
+            )
+
+        def _assert_in_order_frontier(target_idx: int, target_cid: str) -> None:
+            if mode in {"sequential", "continuous_work_order"}:
+                for p_idx in range(target_idx):
+                    pc = chunks[p_idx]
+                    if not _is_chunk_fresh_validated(p_idx, pc):
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "W3_PRIOR_CHUNK_NOT_VALIDATED",
+                            f"Cannot claim {target_cid} in {mode} mode before predecessor {pc['chunk_id']} (status={pc.get('status')!r}) is validated",
+                            {"prior_chunk_id": pc["chunk_id"], "prior_status": pc.get("status"), "requested_chunk_id": target_cid},
+                        )
+
+        claim_indices: list[int] = []
+        if reclaim:
+            if not req_cid:
+                raise cm.NWUError(cm.EXIT_USAGE, "CHUNK_ID_REQUIRED", "--reclaim requires --chunk-id")
+            tidx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == req_cid), None)
+            if tidx is None:
+                raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {req_cid!r} not found")
+            ch_obj = chunks[tidx]
+            if _is_chunk_fresh_validated(tidx, ch_obj):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_ALREADY_VALIDATED", f"Chunk {req_cid} is already validated")
+            if req_attempt_id is not None and req_attempt_id != ch_obj["attempt_id"]:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "STALE_ATTEMPT_REJECTED",
+                    f"Reclaim attempt mismatch for {req_cid}: requested {req_attempt_id}, live {ch_obj['attempt_id']}",
+                )
+            if ch_obj["status"] == "claimed" and not force_reclaim:
+                out_rel = ch_obj.get("output_relpath")
+                if isinstance(out_rel, str) and (batch_dir / out_rel).is_file() and (batch_dir / out_rel).stat().st_size > 0:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "CHUNK_OUTPUT_EXISTS_VALIDATE_FIRST",
+                        f"Chunk {req_cid} attempt {ch_obj['attempt_id']} already has non-empty output {out_rel}; validate first or pass --force-reclaim",
+                    )
+                if ch_obj.get("worker_session_ref"):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "CHUNK_HAS_RESUMABLE_SESSION",
+                        f"Chunk {req_cid} has resumable worker_session_ref={ch_obj['worker_session_ref']!r}; resume first or pass --force-reclaim",
+                    )
+            if ch_obj["attempt_id"] > 0 and req_attempt_id is None:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
+                    f"Reclaiming {req_cid} (live attempt_id={ch_obj['attempt_id']}) requires explicit --attempt-id {ch_obj['attempt_id']} to prevent concurrent reclaim races",
+                )
+            _assert_in_order_frontier(tidx, req_cid)
+            claim_indices = [tidx]
+        elif req_cid:
+            tidx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == req_cid), None)
+            if tidx is None:
+                raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {req_cid!r} not found")
+            if not _is_chunk_claimable(tidx, chunks[tidx]):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHUNK_NOT_CLAIMABLE",
+                    f"Chunk {req_cid} has status {chunks[tidx]['status']!r}; use --reclaim if reclaiming a claimed chunk",
+                )
+            _assert_in_order_frontier(tidx, req_cid)
+            claim_indices = [tidx]
+        else:
+            if mode in {"sequential", "continuous_work_order"}:
+                # In-order modes refuse skipping past an unvalidated claimed chunk; continuous_work_order claims contiguous frontier chunks.
+                for i, c in enumerate(chunks):
+                    if c["status"] == "claimed":
+                        if not claim_indices:
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "W3_PRIOR_CHUNK_NOT_VALIDATED",
+                                f"Chunk {c['chunk_id']} (attempt {c['attempt_id']}) is still claimed; validate/resume it first or use --mode parallel_frozen",
+                                {"claimed_chunk_id": c["chunk_id"], "attempt_id": c["attempt_id"], "worker_session_ref": c.get("worker_session_ref")},
+                            )
+                        break
+                    if _is_chunk_claimable(i, c):
+                        claim_indices.append(i)
+                        if mode == "sequential" or len(claim_indices) >= max_chunks:
+                            break
+                    elif claim_indices:
+                        break
+            else:
+                for i, c in enumerate(chunks):
+                    if _is_chunk_claimable(i, c):
+                        claim_indices.append(i)
+                        if len(claim_indices) >= max_chunks:
+                            break
+
+        if not claim_indices:
+            all_val = all(_is_chunk_fresh_validated(i, c) for i, c in enumerate(chunks))
+            if planned_now:
+                new_bs["w3_chunks"] = chunks
+                new_bs["updated_at"] = now
+                tx_targets.append((batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)))
+                cm.execute_write_ahead_transaction(
+                    novel_dir, batch_dir / "history", operation="batch.w3-next.plan", batch_id=batch_id, created_dirs=created_dirs, targets=tx_targets
+                )
+            return {
+                "status": "ALL_DONE" if all_val else "NO_CLAIMABLE_CHUNKS",
+                "operation": "batch.w3-next",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "w3_lane_generation": lane_gen,
+                "total_chunks": len(chunks),
+                "validated_chunks": sum(1 for i, c in enumerate(chunks) if _is_chunk_fresh_validated(i, c)),
+                "claimed_chunks": [],
+                "ready_for_merge": all_val,
+            }
+
+        # Read source slices from in-memory tx_targets (if just planned) or disk with containment + single-read SHA verification
+        pending_target_bytes = {os.path.normcase(os.fspath(p)): b for p, b in tx_targets if b is not None}
+
+        def _get_src_slice_text(rel_p: str, expected_sha: str | None = None) -> str:
+            full_p = cm.assert_no_junction_escape(batch_dir / rel_p, batch_dir / "staging")
+            nc = os.path.normcase(os.fspath(full_p))
+            if nc in pending_target_bytes:
+                raw = pending_target_bytes[nc]
+            else:
+                if not full_p.is_file():
+                    raise cm.NWUError(cm.EXIT_IO, "CHUNK_SOURCE_SLICE_MISSING", f"Source slice missing on disk: {rel_p}")
+                raw = cm.read_bytes_strict(full_p)
+            if not isinstance(expected_sha, str) or not cm.HEX64_RE.match(expected_sha) or cm.sha256_bytes(raw) != expected_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHUNK_SOURCE_SLICE_DRIFT",
+                    f"Source slice {rel_p} SHA does not match planned source_slice_sha256",
+                )
+            try:
+                return raw.decode("utf-8", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise cm.NWUError(cm.EXIT_IO, "INVALID_UTF8", f"Source slice {rel_p} is not valid UTF-8: {exc}") from exc
+
+        req_wo_id = getattr(args, "work_order_id", None)
+        if req_wo_id is not None:
+            wo_id: str | None = cm.validate_identifier(str(req_wo_id).strip(), "--work-order-id")
+        elif mode == "continuous_work_order":
+            first_c = chunks[claim_indices[0]]
+            first_att = int(first_c.get("attempt_id") or 0) + 1
+            wo_id = f"wo_g{lane_gen}_{first_c['chunk_id']}_a{first_att}"
+        else:
+            wo_id = None
+
+        static_rel: str | None = None
+        static_sha: str | None = None
+        shared_static_prefix_ref: tuple[str, str, int] | None = None
+        if mode == "continuous_work_order":
+            static_txt, static_cast_cnt = _build_w3_static_prefix_text(
+                novel_dir=novel_dir,
+                batch_dir=batch_dir,
+                style_yaml_bytes=verified_w2_bytes["STYLE.yaml"],
+            )
+            static_bytes = static_txt.encode("utf-8")
+            static_sha = cm.sha256_bytes(static_bytes)
+            static_rel = f"staging/w3_chunks/packs/{wo_id}_static_prefix.md"
+            static_p = cm.check_output_path(batch_dir / static_rel, batch_dir / "staging", workspace, novel_id=novel_id)
+            packs_dir = batch_dir / "staging" / "w3_chunks" / "packs"
+            if packs_dir.is_dir():
+                for pk in sorted(packs_dir.glob("*.pack.md")):
+                    cm.assert_no_junction_escape(pk, batch_dir / "staging")
+                    hdr = "\n".join(cm.read_utf8_strict(pk).splitlines()[:12])
+                    if f"- `work_order_id`: `{wo_id}`" in hdr:
+                        m_sha = re.search(r"- `static_prefix_sha256`: `([0-9a-f]{64})`", hdr)
+                        if (not m_sha) or (m_sha.group(1) != static_sha):
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "WORK_ORDER_STATIC_PREFIX_CONFLICT",
+                                f"Existing pack {pk.name} already binds --work-order-id {wo_id} to a different or missing static prefix SHA; choose a distinct --work-order-id",
+                                {
+                                    "work_order_id": wo_id,
+                                    "static_prefix_relpath": static_rel,
+                                    "existing_sha256": m_sha.group(1) if m_sha else None,
+                                    "new_sha256": static_sha,
+                                },
+                            )
+            if static_p.is_file():
+                existing_static_sha = cm.sha256_bytes(cm.read_bytes_strict(static_p))
+                if existing_static_sha != static_sha:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "WORK_ORDER_STATIC_PREFIX_CONFLICT",
+                        f"Work order static prefix {static_rel} already exists with different SHA; choose a distinct --work-order-id",
+                        {
+                            "work_order_id": wo_id,
+                            "static_prefix_relpath": static_rel,
+                            "existing_sha256": existing_static_sha,
+                            "new_sha256": static_sha,
+                        },
+                    )
+            else:
+                tx_targets.append((static_p, static_bytes))
+            shared_static_prefix_ref = (static_rel, static_sha, static_cast_cnt)
+
+        # Snapshot pre-claim status of downstream chunks to invalidate if an upstream chunk is reclaimed/retried
+        pre_claim_statuses = [c.get("status") for c in chunks]
+
+        claimed_out: list[dict[str, Any]] = []
+        for idx_c in claim_indices:
+            cobj = chunks[idx_c]
+            new_att = int(cobj.get("attempt_id") or 0) + 1
+            cid = cobj["chunk_id"]
+            cobj["status"] = "claimed"
+            cobj["attempt_id"] = new_att
+            cobj["lane_generation"] = lane_gen
+            cobj["execution_mode"] = mode
+            cobj["output_relpath"] = f"staging/w3_chunks/{cid}_g{lane_gen}_a{new_att}.txt"
+            cobj["output_sha256"] = None
+            cobj["newterms_relpath"] = f"staging/w3_chunks/newterms_{cid}_g{lane_gen}_a{new_att}.tsv"
+            cobj["newterms_sha256"] = None
+            cobj["task_result_relpath"] = f"staging/w3_chunks/{cid}.g{lane_gen}.a{new_att}.task_result.json"
+            wref = str(session_ref).strip() if session_ref else None
+            cobj["worker_session_ref"] = wref
+            if wref and wref not in new_bs["w3_translator_sessions"]:
+                new_bs["w3_translator_sessions"].append(wref)
+            cobj["metrics"] = None
+            cobj["updated_at"] = now
+
+            if pre_claim_statuses[idx_c] in {"claimed", "failed", "validated"}:
+                for d_idx in range(idx_c + 1, len(chunks)):
+                    if pre_claim_statuses[d_idx] not in {"claimed", "validated"}:
+                        continue
+                    dc = chunks[d_idx]
+                    if dc.get("lane_generation") != lane_gen:
+                        continue
+                    d_metrics = dict(dc.get("metrics") or {}) if isinstance(dc.get("metrics"), dict) else {}
+                    d_pin = d_metrics.get("continuity_pin") if isinstance(d_metrics.get("continuity_pin"), dict) else {}
+                    d_seam = d_pin.get("seam_mode")
+                    d_prov = [str(p.get("chunk_id") or "") for p in (d_pin.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
+                    if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                        d_metrics["continuity_stale"] = True
+                        d_metrics["continuity_stale_reason"] = f"upstream chunk {cid} reclaimed/retried as attempt {new_att}"
+                        dc["metrics"] = d_metrics
+
+            slice_txt = _get_src_slice_text(str(cobj["source_slice_relpath"]), cobj.get("source_slice_sha256"))
+            pack_txt, pack_meta = _build_w3_chunk_input_pack(
+                workspace=workspace,
+                novel_dir=novel_dir,
+                batch_dir=batch_dir,
+                profile=profile,
+                bs_doc=new_bs,
+                chunks=chunks,
+                chunk_idx=idx_c,
+                chunk=cobj,
+                source_slice_text=slice_txt,
+                src_slices_by_ch=src_by_ch,
+                execution_mode=mode,
+                lane_generation=lane_gen,
+                attempt_id=new_att,
+                style_yaml_bytes=verified_w2_bytes["STYLE.yaml"],
+                batch_glossary_bytes=verified_w2_bytes["BATCH_GLOSSARY.json"],
+                read_src_slice_fn=_get_src_slice_text,
+                shared_static_prefix_ref=shared_static_prefix_ref,
+                work_order_id=wo_id,
+            )
+            pack_bytes = pack_txt.encode("utf-8")
+            pack_sha = cm.sha256_bytes(pack_bytes)
+            pack_rel = f"staging/w3_chunks/packs/{cid}_g{lane_gen}_a{new_att}.pack.md"
+            pack_p = cm.check_output_path(batch_dir / pack_rel, batch_dir / "staging", workspace, novel_id=novel_id)
+            tx_targets.append((pack_p, pack_bytes))
+            cobj["input_pack_sha256"] = pack_sha
+            cobj["metrics"] = {"continuity_pin": pack_meta["continuity_pin"]}
+
+            claimed_out.append(
+                {
+                    "chunk_id": cid,
+                    "chapters": cobj["chapters"],
+                    "is_subchunk": bool(cobj.get("is_subchunk")),
+                    "subchunk_index": cobj.get("subchunk_index"),
+                    "subchunk_total": cobj.get("subchunk_total"),
+                    "cjk_chars": cobj["cjk_chars"],
+                    "attempt_id": new_att,
+                    "lane_generation": lane_gen,
+                    "execution_mode": mode,
+                    "work_order_id": wo_id,
+                    "input_pack_relpath": pack_rel,
+                    "input_pack_sha256": pack_sha,
+                    "output_relpath": cobj["output_relpath"],
+                    "newterms_relpath": cobj["newterms_relpath"],
+                    "task_result_relpath": cobj["task_result_relpath"],
+                    "pack_meta": pack_meta,
+                }
+            )
+
+        new_bs["w3_chunks"] = chunks
+        new_bs["w3_merged_raw0_sha"] = None
+        new_bs["w3_merged_chunks_fingerprint"] = None
+        new_bs["stage"] = "W3_DIRECT"
+        new_bs["current_gate"] = "W3_DIRECT_IN_PROGRESS"
+        new_bs["updated_at"] = now
+
+        bs_errs = vs.validate_json_schema(new_bs, vs.load_schema(cm.schemas_dir(workspace), "BATCH_STATE.schema.json"))
+        bs_errs.extend(vs.validate_batch_state_invariants(new_bs))
+        if bs_errs:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
+
+        manifest_doc = {
+            "schema_version": 1,
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "w3_lane": "agent_direct",
+            "w3_lane_generation": lane_gen,
+            "chunks": chunks,
+            "updated_at": now,
+        }
+        tx_targets.append((batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)))
+        tx_targets.append((w3_root / "W3_MANIFEST.json", cm.dump_json_bytes(manifest_doc)))
+
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir,
+            batch_dir / "history",
+            operation="batch.w3-next",
+            batch_id=batch_id,
+            created_dirs=created_dirs,
+            targets=tx_targets,
+        )
+        return {
+            "status": "OK",
+            "operation": "batch.w3-next",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "planned_now": planned_now,
+            "w3_lane_generation": lane_gen,
+            "execution_mode": mode,
+            "work_order_id": wo_id,
+            "static_prefix_relpath": static_rel,
+            "static_prefix_sha256": static_sha,
+            "total_chunks": len(chunks),
+            "claimed_chunks": claimed_out,
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+
+
+def cmd_w3_record(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Record attempt-scoped W3 chunk result under lock, rejecting stale lane/attempt/pack digests and emitting idempotent feedback."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    cid = str(args.chunk_id).strip()
+    attempt_id = int(args.attempt_id)
+    lane_gen = int(args.lane_generation)
+    input_pack_sha = str(args.input_pack_sha).strip()
+    target_status = str(args.status)
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        _require_batch_dir_inside_lock(batch_dir)
+        ab_doc = cm.load_active_batches(workspace, novel_dir)
+        bs_doc = cm.load_batch_state(workspace, batch_dir)
+        if (
+            bs_doc.get("stage") == "CLOSED"
+            or bs_doc.get("current_gate") in {"CLOSED", "ABANDONED"}
+            or _find_active_slot(ab_doc, batch_id)[0] is None
+        ):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
+        if bs_doc.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
+            raise cm.NWUError(cm.EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 already bound for batch {batch_id}")
+        if bs_doc.get("w3_lane") != "agent_direct":
+            raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", f"Batch {batch_id} is not in agent_direct lane")
+        live_gen = int(bs_doc.get("w3_lane_generation") or 0)
+        if lane_gen != live_gen:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_ATTEMPT_REJECTED",
+                f"Stale w3_lane_generation={lane_gen} (live={live_gen}); worker result rejected",
+            )
+
+        chunks: list[dict[str, Any]] = copy.deepcopy(bs_doc.get("w3_chunks") or [])
+        tidx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == cid), None)
+        if tidx is None:
+            raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {cid!r} not found")
+        cobj = chunks[tidx]
+        if cobj.get("attempt_id") != attempt_id or cobj.get("lane_generation") != live_gen:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_ATTEMPT_REJECTED",
+                f"Stale attempt_id={attempt_id} for {cid} (live attempt={cobj.get('attempt_id')}, live gen={live_gen})",
+            )
+        if cobj.get("input_pack_sha256") != input_pack_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_ATTEMPT_REJECTED",
+                f"input_pack_sha256 mismatch for {cid} (expected {cobj.get('input_pack_sha256')}, got {input_pack_sha})",
+            )
+
+        # Validate optional attempt-scoped TASK_RESULT JSON (canonical batch-relative staging/w3_chunks/ root)
+        tr_rel_recorded = cobj.get("task_result_relpath")
+        tr_session_handle: str | None = None
+        if getattr(args, "task_result", None):
+            tr_path = cm.check_input_path(args.task_result, workspace, novel_id=novel_id)
+            cm.assert_no_junction_escape(tr_path, batch_dir / "staging")
+            tr_doc = cm.read_json_file(tr_path)
+            tr_schema = vs.load_schema(cm.schemas_dir(workspace), "TASK_RESULT.schema.json")
+            tr_errs = vs.validate_json_schema(tr_doc, tr_schema)
+            tr_errs.extend(vs.validate_task_result_invariants(tr_doc, allowed_staging_root="staging/w3_chunks"))
+            if tr_errs:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TASK_RESULT", f"TASK_RESULT invalid: {tr_errs[0]}", {"errors": tr_errs})
+            if tr_doc.get("role") != "w3-chunk-translator":
+                raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_TASK_RESULT_ROLE", f"Expected role 'w3-chunk-translator', got {tr_doc.get('role')!r}")
+            if tr_doc.get("chunk_id") not in {None, cid} or tr_doc.get("attempt_id") not in {None, attempt_id}:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", "TASK_RESULT chunk_id/attempt_id mismatch")
+            if tr_doc.get("w3_lane_generation") not in {None, live_gen}:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", "TASK_RESULT w3_lane_generation mismatch")
+            if tr_doc.get("input_pack_sha256") not in {None, input_pack_sha}:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", "TASK_RESULT input_pack_sha256 mismatch")
+            if isinstance(tr_doc.get("session_handle"), str) and tr_doc["session_handle"].strip():
+                tr_session_handle = tr_doc["session_handle"].strip()
+            tr_rel_recorded = tr_path.relative_to(cm.resolve_real(batch_dir)).as_posix()
+
+        now = cm.utc_now_iso()
+        new_bs = copy.deepcopy(bs_doc)
+        new_bs.setdefault("w3_translator_sessions", [])
+        chunk_translator_sessions: list[str] = []
+        for cand_sess in (tr_session_handle, cobj.get("worker_session_ref"), getattr(args, "session", None)):
+            if isinstance(cand_sess, str) and cand_sess.strip():
+                cs = cand_sess.strip()
+                if cs not in chunk_translator_sessions:
+                    chunk_translator_sessions.append(cs)
+                if cs not in new_bs["w3_translator_sessions"]:
+                    new_bs["w3_translator_sessions"].append(cs)
+        if not chunk_translator_sessions:
+            raise cm.NWUError(
+                cm.EXIT_USAGE,
+                "MISSING_W3_TRANSLATOR_SESSION",
+                "batch.py w3-record requires a non-empty --session, worker_session_ref, or TASK_RESULT.session_handle",
+            )
+
+        tx_targets: list[tuple[Path, bytes | None]] = []
+        feedback_added = 0
+
+        if target_status == "validated":
+            vrcpt = (cobj.get("metrics") or {}).get("validator_receipt") if isinstance(cobj.get("metrics"), dict) else None
+            if (
+                not isinstance(vrcpt, dict)
+                or vrcpt.get("lane_generation") != live_gen
+                or vrcpt.get("attempt_id") != attempt_id
+                or vrcpt.get("input_pack_sha256") != input_pack_sha
+                or not isinstance(vrcpt.get("output_sha256"), str)
+                or not cm.HEX64_RE.match(vrcpt["output_sha256"])
+            ):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "W3_CHUNK_NOT_VALIDATED_BY_GATE",
+                    f"Chunk {cid} cannot be recorded as validated without passing integrity.py validate-w3-chunk for lane_generation={live_gen}, attempt_id={attempt_id}, input_pack_sha256={input_pack_sha}",
+                )
+            cont_stale, cont_reason = cm.check_w3_continuity_stale(chunks, tidx, live_gen)
+            if cont_stale:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "W3_CONTINUITY_STALE",
+                    f"Chunk {cid} cannot be recorded as validated because continuity pin is stale: {cont_reason}",
+                )
+            out_rel = cobj.get("output_relpath")
+            if not isinstance(out_rel, str):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_OUTPUT_MISSING", f"Chunk {cid} has no output_relpath")
+            out_p = cm.assert_no_junction_escape(batch_dir / out_rel, batch_dir / "staging")
+            if not out_p.is_file():
+                raise cm.NWUError(cm.EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Chunk output missing on disk: {out_rel}")
+            live_out_sha = cm.sha256_file(out_p)
+            validated_sha = vrcpt["output_sha256"]
+            cli_out_sha = getattr(args, "output_sha", None)
+            if live_out_sha != validated_sha or (cli_out_sha is not None and cli_out_sha != validated_sha):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHUNK_OUTPUT_SHA_MISMATCH",
+                    f"Chunk {cid} output SHA does not match validate-w3-chunk receipt (validated={validated_sha}, live={live_out_sha}, cli={cli_out_sha})",
+                )
+            cobj["status"] = "validated"
+            cobj["output_sha256"] = validated_sha
+            cobj["task_result_relpath"] = tr_rel_recorded
+            metrics_obj = dict(cobj.get("metrics") or {})
+            metrics_obj["translator_attribution"] = {
+                "lane_generation": live_gen,
+                "attempt_id": attempt_id,
+                "output_sha256": validated_sha,
+                "sessions": list(chunk_translator_sessions),
+            }
+            cobj["metrics"] = metrics_obj
+
+            # Idempotent feedback emission for validated chunk newterms keyed by (batch_id, chunk_id, lane_generation)
+            nt_rel = cobj.get("newterms_relpath")
+            expected_nt_sha = vrcpt.get("newterms_sha256")
+            nt_exists = isinstance(nt_rel, str) and (batch_dir / nt_rel).is_file()
+            if expected_nt_sha is None:
+                if nt_exists:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "NEWTERMS_SHA_DRIFT",
+                        f"Unvalidated newterms file appeared after validation for {cid}: {nt_rel}",
+                    )
+            else:
+                if not nt_exists:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Validated newterms file missing for {cid}: {nt_rel}")
+                nt_p = cm.assert_no_junction_escape(batch_dir / str(nt_rel), batch_dir / "staging")
+                nt_bytes = cm.read_bytes_strict(nt_p)
+                if cm.sha256_bytes(nt_bytes) != expected_nt_sha:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Newterms SHA drift on w3-record for {cid}: {nt_rel}")
+                parsed_nt = _parse_newterms_tsv_bytes_readonly(nt_bytes)
+                if parsed_nt and not cobj.get("feedback_emitted"):
+                    fb_id = f"W3NT_{batch_id}_g{live_gen}_{cid}"
+                    fb_item = {
+                        "feedback_id": fb_id,
+                        "source_stage": "W3_DIRECT",
+                        "target_stage": "W4",
+                        "status": "PENDING",
+                        "batch_id": batch_id,
+                        "chunk_id": cid,
+                        "w3_lane_generation": live_gen,
+                        "newterms_count": len(parsed_nt),
+                        "sample_terms": [x["source"] for x in parsed_nt[:5]],
+                        "created_at": now,
+                    }
+                    qpath = batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"
+                    qbytes, added_cnt, _ = cm.prepare_idempotent_feedback_queue_bytes(qpath, batch_dir, [fb_item])
+                    if added_cnt > 0:
+                        tx_targets.append((qpath, qbytes))
+                        feedback_added = added_cnt
+                    cobj["feedback_emitted"] = True
+        else:
+            cobj["status"] = "failed"
+            cobj["output_sha256"] = None
+            cobj["newterms_sha256"] = None
+            cobj["metrics"] = None
+            cobj["task_result_relpath"] = tr_rel_recorded
+            new_bs["w3_merged_raw0_sha"] = None
+            new_bs["w3_merged_chunks_fingerprint"] = None
+            for dc in chunks[tidx + 1:]:
+                if dc.get("lane_generation") != live_gen or dc.get("status") not in {"claimed", "validated"}:
+                    continue
+                d_metrics = dict(dc.get("metrics") or {}) if isinstance(dc.get("metrics"), dict) else {}
+                d_pin = d_metrics.get("continuity_pin") if isinstance(d_metrics.get("continuity_pin"), dict) else {}
+                d_seam = d_pin.get("seam_mode")
+                d_prov = [str(p.get("chunk_id") or "") for p in (d_pin.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
+                if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                    d_metrics["continuity_stale"] = True
+                    d_metrics["continuity_stale_reason"] = f"upstream chunk {cid} recorded failed"
+                    dc["metrics"] = d_metrics
+
+        cobj["updated_at"] = now
+        new_bs["w3_chunks"] = chunks
+        new_bs["updated_at"] = now
+        bs_errs = vs.validate_json_schema(new_bs, vs.load_schema(cm.schemas_dir(workspace), "BATCH_STATE.schema.json"))
+        bs_errs.extend(vs.validate_batch_state_invariants(new_bs))
+        if bs_errs:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
+
+        manifest_doc = {
+            "schema_version": 1,
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "w3_lane": "agent_direct",
+            "w3_lane_generation": live_gen,
+            "chunks": chunks,
+            "updated_at": now,
+        }
+        tx_targets.append((batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)))
+        tx_targets.append((batch_dir / "staging" / "w3_chunks" / "W3_MANIFEST.json", cm.dump_json_bytes(manifest_doc)))
+
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir, batch_dir / "history", operation="batch.w3-record", batch_id=batch_id, targets=tx_targets
+        )
+        return {
+            "status": "OK",
+            "operation": "batch.w3-record",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "chunk_id": cid,
+            "attempt_id": attempt_id,
+            "w3_lane_generation": live_gen,
+            "chunk_status": cobj["status"],
+            "feedback_items_added": feedback_added,
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Subcommand: scan-adoption-inputs (Read-Only Project Adoption Inventory & 4-Bucket Triage)
+# ---------------------------------------------------------------------------
+
+def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
+    name_low = path.name.casefold()
+    ext = path.suffix.lower()
+    sha = cm.sha256_bytes(raw_bytes)
+    size = len(raw_bytes)
+
+    if size == 0 or ext in {".tmp", ".bak", ".log", ".ds_store"} or name_low.startswith("~$"):
+        return {
+            "path": str(path),
+            "name": path.name,
+            "bytes": size,
+            "sha256": sha,
+            "encoding": "empty" if size == 0 else "noise",
+            "artifact_type": "noise",
+            "recommended_bucket": "DISCARD_NOISE",
+            "reason": "Empty or temporary/backup file",
+        }
+
+    encoding = "binary"
+    text = ""
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            cand = raw_bytes.decode(enc, errors="strict")
+            if "\ufffd" not in cand:
+                encoding = enc
+                text = cand
+                break
+        except UnicodeDecodeError:
+            continue
+
+    lines = text.splitlines() if text else []
+    cjk_cnt = cm.count_cjk_chars(text) if text else 0
+    vi_cnt = len(cm.VI_DIACRITIC_RE.findall(text)) if text else 0
+    vi_ch_headings = sum(1 for ln in lines if cm.VI_CHAPTER_HEADING_RE.match(ln.strip()))
+
+    if any(k in name_low for k in ("glossary", "tu_dien", "tudien", "term", "dict", "name")):
+        atype = "glossary"
+        bucket = "ADOPT" if ext in {".json", ".csv", ".tsv", ".txt"} else "QUARANTINE_REFERENCE"
+        reason = "Detected legacy glossary/terminology asset (requires schema normalization & Stop 1 conflict review)"
+    elif any(k in name_low for k in ("style", "pronoun", "xung_ho", "canon", "voice", "rule")):
+        atype = "style_rules"
+        bucket = "ADOPT" if encoding != "binary" else "QUARANTINE_REFERENCE"
+        reason = "Detected style/pronoun guidance document"
+    elif any(k in name_low for k in ("error", "issue", "lesson", "bug", "qa")):
+        atype = "error_log"
+        bucket = "QUARANTINE_REFERENCE"
+        reason = "Historical error/QA notes; review before promoting to DOMAIN_ERRORS_AND_LORE.md"
+    elif any(k in name_low for k in ("lore", "wiki", "world", "char", "nhan_vat")):
+        atype = "lore_doc"
+        bucket = "QUARANTINE_REFERENCE"
+        reason = "Reference world/character dossier"
+    elif vi_ch_headings >= 2 or (any(k in name_low for k in ("posted", "published", "hako", "reader", "ban_dich")) and vi_cnt > 50):
+        atype = "posted_chapters"
+        bucket = "ADOPT"
+        reason = f"Detected Vietnamese translated/posted chapters ({vi_ch_headings} chapter headings)"
+    elif vi_cnt > 50 and cjk_cnt < vi_cnt:
+        atype = "sample_translation"
+        bucket = "ADOPT"
+        reason = "Detected Vietnamese sample translation for voice calibration"
+    elif encoding == "binary":
+        atype = "unknown"
+        bucket = "QUARANTINE_REFERENCE"
+        reason = "Binary or non-UTF8/GB18030 file; quarantine for manual inspection"
+    else:
+        atype = "unknown"
+        bucket = "CONFLICT_REVIEW"
+        reason = "Unclassified text file; inspect during Stop 1 Grilling"
+
+    return {
+        "path": str(path),
+        "name": path.name,
+        "bytes": size,
+        "sha256": sha,
+        "encoding": encoding,
+        "line_count": len(lines),
+        "cjk_chars": cjk_cnt,
+        "vi_diacritics": vi_cnt,
+        "vi_chapter_headings": vi_ch_headings,
+        "artifact_type": atype,
+        "recommended_bucket": bucket,
+        "reason": reason,
+    }
+
+
+def cmd_scan_adoption_inputs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only inventory and 4-bucket triage for Project Adoption (/new for in-progress zh->vi novels)."""
+    raw_paths: list[str] = list(args.paths or [])
+    if not raw_paths:
+        raise cm.NWUError(cm.EXIT_USAGE, "EMPTY_ADOPTION_PATHS", "--paths requires at least one file or directory")
+
+    files_to_scan: list[Path] = []
+    seen_real: set[str] = set()
+    for rp in raw_paths:
+        p = cm.check_input_path(rp, workspace)
+        if not p.exists():
+            raise cm.NWUError(cm.EXIT_IO, "ADOPTION_PATH_NOT_FOUND", f"Adoption input path not found: {rp}")
+        if p.is_file():
+            nc = os.path.normcase(os.fspath(p))
+            if nc not in seen_real:
+                seen_real.add(nc)
+                files_to_scan.append(p)
+        elif p.is_dir():
+            for dp, dnames, fnames in os.walk(p, topdown=True, followlinks=False):
+                dnames[:] = sorted(d for d in dnames if d not in {".git", "__pycache__"})
+                for fn in sorted(fnames):
+                    fp = Path(dp) / fn
+                    if fp.is_symlink():
+                        continue
+                    fp_real = cm.assert_no_junction_escape(fp, p)
+                    nc = os.path.normcase(os.fspath(fp_real))
+                    if nc not in seen_real:
+                        seen_real.add(nc)
+                        files_to_scan.append(fp_real)
+
+    inventory: list[dict[str, Any]] = []
+    bucket_counts: dict[str, int] = {
+        "ADOPT": 0,
+        "CONFLICT_REVIEW": 0,
+        "QUARANTINE_REFERENCE": 0,
+        "DISCARD_NOISE": 0,
+    }
+    digest_entries: list[dict[str, Any]] = []
+    for fp in sorted(files_to_scan, key=lambda x: os.path.normcase(os.fspath(x))):
+        raw_b = cm.read_bytes_strict(fp)
+        rec = _classify_adoption_file(fp, raw_b)
+        inventory.append(rec)
+        bucket_counts[rec["recommended_bucket"]] = bucket_counts.get(rec["recommended_bucket"], 0) + 1
+        digest_entries.append({"name": rec["name"], "bytes": rec["bytes"], "sha256": rec["sha256"]})
+
+    manifest_sha = cm.sha256_bytes(
+        json.dumps(digest_entries, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    )
+    return {
+        "status": "OK",
+        "operation": "batch.scan-adoption-inputs",
+        "read_only": True,
+        "file_count": len(inventory),
+        "bucket_counts": bucket_counts,
+        "input_manifest_sha256": manifest_sha,
+        "files": inventory,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Subcommands: preset-list & preset-scaffold (user_config/presets/genres/)
+# ---------------------------------------------------------------------------
+
+def cmd_preset_list(workspace: Path, _args: argparse.Namespace) -> dict[str, Any]:
+    """List tracked and personal user_config/presets/genres/ presets (precedence: user > tracked)."""
+    presets = cm.list_available_genre_presets(workspace)
+    return {
+        "status": "OK",
+        "operation": "batch.preset-list",
+        "precedence": "user_config/presets/genres > presets/genres",
+        "count": len(presets),
+        "presets": presets,
+    }
+
+
+def cmd_preset_scaffold(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Create a personal reusable zh->vi genre preset under git-ignored user_config/presets/genres/."""
+    scope = str(getattr(args, "scope", "user") or "user")
+    if scope != "user":
+        raise cm.NWUError(
+            cm.EXIT_GATE_BLOCKED,
+            "TRACKED_PRESET_REQUIRES_TIER3_HUMAN_REVIEW",
+            "preset-scaffold only supports --scope user; shared presets/genres/ require Tier-3 human-reviewed patch or PR",
+        )
+    slug = cm.validate_genre_slug(str(args.slug).strip(), "--slug")
+    from_slug = getattr(args, "from_slug", None)
+
+    ws_real = cm.resolve_real(workspace)
+    uc_dir = ws_real / "user_config"
+    if uc_dir.exists() or uc_dir.is_symlink():
+        uc_dir = cm.assert_no_junction_escape(uc_dir, ws_real)
+    genres_dir = uc_dir / "presets" / "genres"
+    genres_dir.mkdir(parents=True, exist_ok=True)
+    genres_real = cm.assert_no_junction_escape(genres_dir, ws_real)
+    dst_path = cm.check_output_path(genres_real / f"{slug}.md", genres_real, ws_real)
+    if dst_path.exists():
+        raise cm.NWUError(cm.EXIT_CONFLICT, "PRESET_ALREADY_EXISTS", f"Personal preset already exists: user_config/presets/genres/{slug}.md")
+
+    if from_slug:
+        base_slug = cm.validate_genre_slug(str(from_slug).strip(), "--from")
+        base_path, base_origin = cm.resolve_genre_preset(ws_real, base_slug)
+        content_bytes = cm.read_bytes_strict(base_path)
+    else:
+        base_slug = None
+        base_origin = None
+        content_bytes = (
+            f"# Personal zh -> vi Genre Preset: `{slug}`\n\n"
+            "## 1. [HARD] Invariants\n"
+            "- Keep locked glossary names, pair-wise pronouns, and numeric scales (`万/亿/成`) exact.\n\n"
+            "## 2. [DEFAULT] Register & Prose Voice\n"
+            "- Natural literary Vietnamese tuned to this sub-genre.\n\n"
+            "## 3. [STYLE_OPTION] Editorial Locks (Decide at /new)\n"
+            "- Define genre-specific addressing and terminology defaults.\n\n"
+            "## 4. [EXCEPTION] Artistic-Intent Guards\n"
+            "- Preserve intentional colloquialisms, irony, or fractured dialogue.\n"
+        ).encode("utf-8")
+
+    sha = cm.atomic_write_bytes(dst_path, content_bytes, verify_readback=True)
+    return {
+        "status": "OK",
+        "operation": "batch.preset-scaffold",
+        "scope": "user",
+        "slug": slug,
+        "from_slug": base_slug,
+        "from_origin": base_origin,
+        "relpath": dst_path.relative_to(ws_real).as_posix(),
+        "sha256": sha,
+        "bytes": len(content_bytes),
+    }
+
+
+def cmd_release_hold(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Release HOLD chapters back into releasable_chapters, marking stale if authority advanced."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    chapters = cm.parse_chapter_selection(args.chapters)
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        _require_batch_dir_inside_lock(batch_dir)
+        bs_doc = cm.load_batch_state(workspace, batch_dir)
+        active_set = set(bs_doc["active_chapters"])
+        invalid = [ch for ch in chapters if ch not in active_set]
+        if invalid:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTERS_NOT_ACTIVE", f"Chapters not in active_chapters: {invalid}")
+
+        live_auth_ver = cm.get_live_authority_version(novel_dir)
+        new_bs = copy.deepcopy(bs_doc)
+        hold_set = set(new_bs["chapters_hold"])
+        rel_set = set(new_bs["releasable_chapters"])
+        stale_on_release: list[int] = []
+        pending_on_release: list[int] = []
+
+        for ch in chapters:
+            ch_key = str(ch)
+            entry = new_bs["chapters"][ch_key]
+            if entry["state"] != "hold":
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTER_NOT_ON_HOLD", f"Chapter {ch} is in state {entry['state']!r}, not 'hold'")
+            hold_set.discard(ch)
+            rel_set.add(ch)
+            entry["hold_receipt_ref"] = None
+            if entry["reviewed_authority_version"] < live_auth_ver:
+                entry["state"] = "stale"
+                stale_on_release.append(ch)
+            else:
+                entry["state"] = "pending"
+                pending_on_release.append(ch)
+
+        new_bs["chapters_hold"] = sorted(hold_set)
+        new_bs["releasable_chapters"] = sorted(rel_set)
+        new_bs["authority_version"] = max(new_bs["authority_version"], live_auth_ver)
+        new_bs["updated_at"] = cm.utc_now_iso()
+
+        bs_errs = vs.validate_batch_state_invariants(new_bs)
+        if bs_errs:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "BATCH_STATE_INVARIANT", bs_errs[0], {"errors": bs_errs})
+
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir,
+            batch_dir / "history",
+            operation="batch.release-hold",
+            batch_id=batch_id,
+            targets=[(batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs))],
+        )
+        return {
+            "status": "OK",
+            "operation": "batch.release-hold",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "released_chapters": chapters,
+            "stale_chapters": sorted(stale_on_release),
+            "pending_chapters": sorted(pending_on_release),
+            "live_authority_version": live_auth_ver,
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+
+
+def cmd_glossary_query(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Safely query MASTER_GLOSSARY.json + NEGATIVE_KEEP guards with path containment, SHA lock, and deterministic cursor."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    scope_filter = str(getattr(args, "scope", "all") or "all")
+    raw_limit = getattr(args, "limit", None)
+    limit = 50 if raw_limit is None else int(raw_limit)
+    if limit < 1 or limit > 500:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_LIMIT", f"--limit must be within 1..500, got {limit}")
+
+    exp_sha = getattr(args, "expected_authority_sha", None)
+    if exp_sha is not None and not cm.HEX64_RE.match(exp_sha):
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_AUTHORITY_SHA", "--expected-authority-sha must be 64 lowercase hex characters")
+
+    query_str = getattr(args, "query", None)
+    query_norm = str(query_str).strip() if isinstance(query_str, str) else ""
+
+    text_blob: str | None = None
+    text_sha = ""
+    raw_tf = getattr(args, "text_file", None)
+    if raw_tf is not None:
+        tf_path = cm.check_input_path(raw_tf, workspace, novel_id=novel_id)
+        if not tf_path.is_file():
+            raise cm.NWUError(cm.EXIT_IO, "TEXT_FILE_NOT_FOUND", f"--text-file not found: {raw_tf}")
+        text_bytes = cm.read_bytes_strict(tf_path)
+        text_sha = cm.sha256_bytes(text_bytes)
+        text_blob = cm.read_utf8_strict(tf_path)
+
+    mg_path = novel_dir / "MASTER_GLOSSARY.json"
+    if not mg_path.is_file():
+        raise cm.NWUError(cm.EXIT_IO, "MASTER_GLOSSARY_MISSING", f"Missing MASTER_GLOSSARY.json for novel {novel_id}")
+    mg_bytes = cm.read_bytes_strict(mg_path)
+    auth_sha = cm.sha256_bytes(mg_bytes)
+    if exp_sha is not None and exp_sha != auth_sha:
+        raise cm.NWUError(
+            cm.EXIT_CONFLICT,
+            "STALE_AUTHORITY",
+            f"MASTER_GLOSSARY.json SHA mismatch: expected {exp_sha}, live {auth_sha}",
+            {
+                "query_status": "STALE",
+                "expected_authority_sha": exp_sha,
+                "live_authority_sha": auth_sha,
+            },
+        )
+
+    mg_doc = cm.strict_json_loads(mg_bytes.decode("utf-8", errors="strict"))
+    terms = [t for t in (mg_doc.get("terms") or []) if isinstance(t, dict)]
+    nk_all = cm.read_negative_keep(workspace, novel_dir)
+    nk_by_source: dict[str, list[dict[str, Any]]] = {}
+    for nk in nk_all:
+        sx = str(nk.get("source_exact") or "").strip()
+        if sx:
+            nk_by_source.setdefault(sx, []).append(nk)
+
+    matches: list[dict[str, Any]] = []
+    q_cf = query_norm.casefold()
+    for term in terms:
+        if scope_filter != "all" and str(term.get("scope") or "") != scope_filter:
+            continue
+        src = str(term.get("source") or "").strip()
+        variants = [str(v).strip() for v in (term.get("source_variants") or []) if str(v).strip()]
+        all_vars = ([src] if src else []) + [v for v in variants if v != src]
+        if query_norm:
+            tid = str(term.get("canonical_id") or term.get("term_id") or "").strip()
+            tgt = str(term.get("target") or "").strip()
+            if not (q_cf in tid.casefold() or q_cf in tgt.casefold() or any(q_cf in v.casefold() for v in all_vars)):
+                continue
+        if text_blob is not None:
+            if not any(v in text_blob for v in all_vars):
+                continue
+        linked_nk: list[dict[str, Any]] = []
+        for v in all_vars:
+            linked_nk.extend(nk_by_source.get(v, []))
+        matches.append({"term": term, "negative_keep": linked_nk})
+
+    nk_path_q = novel_dir / "NEGATIVE_KEEP.jsonl"
+    nk_sha_q = cm.sha256_file(nk_path_q) if nk_path_q.is_file() else ("0" * 64)
+    sig_payload = {
+        "novel_id": novel_id,
+        "query": query_norm,
+        "text_sha": text_sha,
+        "scope": scope_filter,
+        "authority_sha256": auth_sha,
+        "negative_keep_sha256": nk_sha_q,
+    }
+    cursor_token = cm.sha256_bytes(cm.dump_json_bytes(sig_payload))[:16]
+    offset = 0
+    raw_cursor = getattr(args, "cursor", None)
+    if raw_cursor is not None:
+        m_cur = re.fullmatch(r"([0-9a-f]{16}):(\d+)", str(raw_cursor).strip())
+        if not m_cur or m_cur.group(1) != cursor_token:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "INVALID_OR_STALE_CURSOR",
+                "Cursor does not match query signature or live MASTER_GLOSSARY authority SHA",
+                {"expected_cursor_prefix": cursor_token, "live_authority_sha": auth_sha},
+            )
+        offset = int(m_cur.group(2))
+        if (len(matches) == 0 and offset > 0) or (len(matches) > 0 and offset >= len(matches)):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "INVALID_OR_STALE_CURSOR",
+                f"Cursor offset {offset} out of range for total matches {len(matches)}",
+            )
+
+    page = matches[offset : offset + limit]
+    next_off = offset + len(page)
+    truncated = next_off < len(matches)
+    next_cursor = f"{cursor_token}:{next_off}" if truncated else None
+    query_status = "PARTIAL_CURSOR" if truncated else ("OK" if matches else "NO_HIT")
+
+    return {
+        "status": "OK",
+        "operation": "batch.glossary-query",
+        "novel_id": novel_id,
+        "query_status": query_status,
+        "authority_sha256": auth_sha,
+        "authority_version": cm.get_live_authority_version(novel_dir),
+        "total_matches": len(matches),
+        "returned_count": len(page),
+        "offset": offset,
+        "limit": limit,
+        "truncated": truncated,
+        "next_cursor": next_cursor,
+        "results": page,
+    }
+
+
+_GATE_STATUS_ORDER = ("DECISION_REQUIRED", "PROPOSED_CHANGE", "KEEP", "UNCHANGED")
+_GATE_STATUS_ALIASES = {
+    "DECISION_REQUIRED": "DECISION_REQUIRED",
+    "NEED_DECISION": "DECISION_REQUIRED",
+    "CONFLICT": "DECISION_REQUIRED",
+    "HOLD": "DECISION_REQUIRED",
+    "ESCALATE": "DECISION_REQUIRED",
+    "PROPOSED_CHANGE": "PROPOSED_CHANGE",
+    "FIX": "PROPOSED_CHANGE",
+    "PATCH": "PROPOSED_CHANGE",
+    "UPDATE": "PROPOSED_CHANGE",
+    "ADD": "PROPOSED_CHANGE",
+    "KEEP": "KEEP",
+    "UNCHANGED": "UNCHANGED",
+    "NO_CHANGE": "UNCHANGED",
+    "NOOP": "UNCHANGED",
+}
+
+
+def _norm_gate_item(raw: dict[str, Any], idx: int) -> dict[str, Any]:
+    item_id = str(raw.get("id") or raw.get("item_id") or raw.get("finding_id") or raw.get("canonical_id") or raw.get("term_id") or "").strip()
+    if (
+        not item_id
+        or any(ch.isspace() for ch in item_id)
+        or "[" in item_id
+        or "]" in item_id
+        or "-->" in item_id
+    ):
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "INVALID_GATE_ITEM",
+            f"Gate item #{idx} requires non-empty id without whitespace, '[', ']', or '-->' (got {item_id!r})",
+        )
+    raw_st = str(raw.get("status") or raw.get("action") or "PROPOSED_CHANGE").strip().upper()
+    norm_st = _GATE_STATUS_ALIASES.get(raw_st)
+    if norm_st is None:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_GATE_ITEM", f"Gate item {item_id!r} has unsupported status {raw_st!r}")
+    location = str(raw.get("location") or "")
+    reason = str(raw.get("reason") or "")
+    before = str(raw.get("before") or "")
+    after = str(raw.get("after") or "")
+    return {
+        "id": item_id,
+        "status": norm_st,
+        "location": location,
+        "before": before,
+        "after": after,
+        "reason": reason,
+    }
+
+
+def _parse_items_bytes(raw_bytes: bytes, path: Path) -> list[dict[str, Any]]:
+    try:
+        raw_txt = raw_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise cm.NWUError(cm.EXIT_IO, "INVALID_UTF8", f"Items file {path} is not valid UTF-8: {exc}") from exc
+    st = raw_txt.strip()
+    if not st:
+        return []
+    if st[0] in {"[", "{"}:
+        try:
+            parsed = cm.strict_json_loads(st)
+        except (json.JSONDecodeError, ValueError):
+            parsed = None
+        if isinstance(parsed, list):
+            if not all(isinstance(x, dict) for x in parsed):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ITEMS_FILE", f"JSON array in {path} must contain only objects")
+            return parsed
+        if isinstance(parsed, dict) and "items" in parsed:
+            raw_list = parsed.get("items")
+            if not isinstance(raw_list, list) or not all(isinstance(x, dict) for x in raw_list):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ITEMS_FILE", f"JSON 'items' in {path} must be an array of objects")
+            return raw_list
+    out: list[dict[str, Any]] = []
+    for lno, ln in enumerate(raw_txt.splitlines(), 1):
+        if not ln.strip():
+            continue
+        try:
+            obj = cm.strict_json_loads(ln)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ITEMS_FILE", f"Invalid JSONL at line {lno} in {path}: {exc}") from exc
+        if not isinstance(obj, dict):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ITEMS_FILE", f"Expected JSON object at line {lno} in {path}")
+        out.append(obj)
+    return out
+
+
+def _load_items_json_or_jsonl(path: Path) -> list[dict[str, Any]]:
+    return _parse_items_bytes(cm.read_bytes_strict(path), path)
+
+
+def _render_verbatim_block(item_id: str, field_name: str, value: str) -> list[str]:
+    runs = re.findall(r"`+", value)
+    max_run = max((len(r) for r in runs), default=2)
+    fence_len = max(3, max_run + 1)
+    fence = "`" * fence_len
+    return [
+        f"#### {field_name} <!-- nwu_field:{item_id}:{field_name}:{fence_len} -->",
+        f"{fence}nwu-verbatim",
+        *value.split("\n"),
+        fence,
+    ]
+
+
+def _verify_rendered_gate_report(report_text: str, expected_items: list[dict[str, Any]]) -> None:
+    """Post-render deterministic verifier confirming 100% ID coverage, 0 duplicates, and exact verbatim fidelity."""
+    lines = report_text.split("\n")
+    parsed_items: dict[str, dict[str, Any]] = {}
+    parsed_order: list[str] = []
+    i = 0
+    item_hdr_re = re.compile(r"^### ITEM ([^\s\[]+) \[status=([A-Z_]+)\]$")
+    field_hdr_re = re.compile(r"^#### ([A-Z_]+) <!-- nwu_field:(.+):([A-Z_]+):(\d+) -->$")
+
+    current_id: str | None = None
+    while i < len(lines):
+        ln = lines[i]
+        m_item = item_hdr_re.match(ln)
+        if m_item:
+            iid, ist = m_item.group(1), m_item.group(2)
+            if iid in parsed_items:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Duplicate item ID in rendered report: {iid}")
+            parsed_items[iid] = {"status": ist, "fields": {}}
+            parsed_order.append(iid)
+            current_id = iid
+            i += 1
+            continue
+        m_fld = field_hdr_re.match(ln)
+        if m_fld:
+            fld_name, f_iid, f_name2, flen_str = m_fld.groups()
+            if current_id is None or f_iid != current_id or fld_name != f_name2:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Mismatched field header at line {i + 1}")
+            fence = "`" * int(flen_str)
+            if i + 1 >= len(lines) or lines[i + 1] != f"{fence}nwu-verbatim":
+                raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Missing verbatim opening fence for {current_id}.{fld_name}")
+            j = i + 2
+            collected: list[str] = []
+            while j < len(lines) and lines[j] != fence:
+                collected.append(lines[j])
+                j += 1
+            if j >= len(lines):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Unclosed verbatim fence for {current_id}.{fld_name}")
+            parsed_items[current_id]["fields"][fld_name] = "\n".join(collected)
+            i = j + 1
+            continue
+        i += 1
+
+    exp_ids = [it["id"] for it in expected_items]
+    if len(parsed_order) != len(exp_ids) or set(parsed_order) != set(exp_ids):
+        missing = sorted(set(exp_ids) - set(parsed_order))
+        extra = sorted(set(parsed_order) - set(exp_ids))
+        raise cm.NWUError(
+            cm.EXIT_CONFLICT,
+            "GATE_REPORT_VERIFICATION_FAILED",
+            f"Rendered report ID mismatch: missing={missing[:5]}, extra={extra[:5]}",
+        )
+    for exp in expected_items:
+        p = parsed_items[exp["id"]]
+        if p["status"] != exp["status"]:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Status mismatch on {exp['id']}: {p['status']} != {exp['status']}")
+        flds = p["fields"]
+        if exp["status"] == "UNCHANGED":
+            if "BEFORE" in flds or "AFTER" in flds:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"UNCHANGED item {exp['id']} emitted forbidden BEFORE/AFTER block")
+            for k_up, k_lo in (("LOCATION", "location"), ("REASON", "reason")):
+                if flds.get(k_up) != exp[k_lo]:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Verbatim mismatch on {exp['id']}.{k_up}")
+        else:
+            for k_up, k_lo in (("LOCATION", "location"), ("BEFORE", "before"), ("AFTER", "after"), ("REASON", "reason")):
+                if flds.get(k_up) != exp[k_lo]:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "GATE_REPORT_VERIFICATION_FAILED", f"Verbatim mismatch on {exp['id']}.{k_up}")
+
+
+def cmd_render_gate_report(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Deterministic pure renderer + post-render verifier for W2/W4 gate transparency reports."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    stage = str(args.stage).strip().lower()
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=True)
+
+    items_path = cm.check_input_path(args.items, workspace, novel_id=novel_id)
+    if not items_path.is_file():
+        raise cm.NWUError(cm.EXIT_IO, "ITEMS_FILE_NOT_FOUND", f"--items file not found: {args.items}")
+    items_raw_bytes = cm.read_bytes_strict(items_path)
+    items_sha = cm.sha256_bytes(items_raw_bytes)
+    raw_items = _parse_items_bytes(items_raw_bytes, items_path)
+    items: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for idx, r in enumerate(raw_items, 1):
+        norm = _norm_gate_item(r, idx)
+        if norm["id"] in seen_ids:
+            raise cm.NWUError(cm.EXIT_USAGE, "DUPLICATE_GATE_ITEM_ID", f"Duplicate gate item id {norm['id']!r}")
+        seen_ids.add(norm["id"])
+        items.append(norm)
+
+    raw_out = cm.resolve_real(args.out)
+    allowed_out_root = (
+        batch_dir / "deliveries"
+        if cm.is_within(raw_out, cm.resolve_real(batch_dir / "deliveries"))
+        else batch_dir / "staging"
+    )
+    allowed_out_root.mkdir(parents=True, exist_ok=True)
+    out_path = cm.check_output_path(
+        args.out,
+        allowed_out_root,
+        workspace,
+        novel_id=novel_id,
+        input_paths=[items_path],
+    )
+
+    manifest_arg = getattr(args, "manifest_out", None) or (str(out_path) + ".manifest.json")
+    manifest_path = cm.check_output_path(
+        manifest_arg,
+        allowed_out_root,
+        workspace,
+        novel_id=novel_id,
+        input_paths=[items_path, out_path],
+    )
+
+    by_status: dict[str, list[dict[str, Any]]] = {st: [] for st in _GATE_STATUS_ORDER}
+    for it in items:
+        by_status[it["status"]].append(it)
+
+    counts_by_status = {st: len(by_status[st]) for st in _GATE_STATUS_ORDER}
+    lines: list[str] = [
+        f"# NWU {stage.upper()} Gate Transparency Report — `{novel_id}` / `{batch_id}`",
+        "",
+        "## Summary & ID Index",
+        f"- `total_items`: {len(items)}",
+    ]
+    for st in _GATE_STATUS_ORDER:
+        id_list = ", ".join(it["id"] for it in by_status[st]) if by_status[st] else "(none)"
+        lines.append(f"- `{st}` ({len(by_status[st])}): {id_list}")
+    lines.append("")
+
+    for st in _GATE_STATUS_ORDER:
+        lines.append(f"## Section: {st}")
+        lines.append("")
+        if not by_status[st]:
+            lines.append("_(No items in this section)_")
+            lines.append("")
+            continue
+        for it in by_status[st]:
+            lines.append(f"### ITEM {it['id']} [status={it['status']}]")
+            lines.extend(_render_verbatim_block(it["id"], "LOCATION", it["location"]))
+            if it["status"] != "UNCHANGED":
+                lines.extend(_render_verbatim_block(it["id"], "BEFORE", it["before"]))
+                lines.extend(_render_verbatim_block(it["id"], "AFTER", it["after"]))
+            lines.extend(_render_verbatim_block(it["id"], "REASON", it["reason"]))
+            lines.append("")
+
+    rendered_text = "\n".join(lines).rstrip() + "\n"
+    _verify_rendered_gate_report(rendered_text, items)
+    report_bytes = rendered_text.encode("utf-8")
+    report_body_sha = cm.atomic_write_bytes(out_path, report_bytes, verify_readback=True)
+
+    # Double-check readback file against post-render verifier
+    readback_text = cm.read_utf8_strict(out_path)
+    _verify_rendered_gate_report(readback_text, items)
+
+    input_manifest: list[dict[str, str]] = [
+        {"name": items_path.name, "sha256": items_sha},
+    ]
+    for cand_p in (
+        batch_dir / "BATCH_STATE.json",
+        batch_dir / "Reader_CURRENT.txt",
+        novel_dir / "MASTER_GLOSSARY.json",
+        novel_dir / "NEGATIVE_KEEP.jsonl",
+    ):
+        if cand_p.is_file():
+            input_manifest.append({"name": cand_p.name, "sha256": cm.sha256_file(cand_p)})
+
+    ack_snapshot_sha = cm.sha256_bytes(
+        cm.dump_json_bytes(
+            {
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "stage": stage,
+                "items_sha256": input_manifest[0]["sha256"],
+                "report_body_sha256": report_body_sha,
+                "item_ids": [it["id"] for it in items],
+            }
+        )
+    )
+    manifest_doc = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "stage": stage,
+        "item_count": len(items),
+        "counts_by_status": counts_by_status,
+        "item_ids": [it["id"] for it in items],
+        "report_path": str(out_path),
+        "report_body_sha256": report_body_sha,
+        "ack_snapshot_sha256": ack_snapshot_sha,
+        "input_files": input_manifest,
+        "veto_contract": {
+            "pre_commit": "reject_in_staging",
+            "post_commit": "guarded_delta_or_rollback",
+        },
+        "verified": True,
+        "generated_at": cm.utc_now_iso(),
+    }
+    manifest_sha = cm.atomic_write_json(manifest_path, manifest_doc)
+
+    return {
+        "status": "OK",
+        "operation": "batch.render-gate-report",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "stage": stage,
+        "item_count": len(items),
+        "counts_by_status": counts_by_status,
+        "out_path": str(out_path),
+        "report_body_sha256": report_body_sha,
+        "manifest_path": str(manifest_path),
+        "manifest_sha256": manifest_sha,
+        "ack_snapshot_sha256": ack_snapshot_sha,
+        "verified": True,
+    }
+
+
+_NON_BLIND_STRIP_KEYS = {
+    "translator_note",
+    "self_review",
+    "blind_vi_note",
+    "rationale",
+    "fixer_note",
+    "model_name",
+    "author_opinion",
+}
+
+
+_BLIND_REVIEW_ITEM_ALLOWLIST = {
+    "finding_id",
+    "item_id",
+    "id",
+    "chapter_id",
+    "line",
+    "coord_mode",
+    "anchor",
+    "anchor_ref",
+    "category",
+    "issue_type",
+    "blocking_level",
+    "source_term",
+    "source",
+    "raw0",
+    "reader",
+    "candidate_target",
+    "scene_context",
+    "context",
+    "snippet",
+    "ceo_lock",
+    "negative_keep",
+    "band",
+    "raw0_same_as_reader",
+    "scene_cluster_id",
+    "input_sha256",
+    "reader_readback_sha",
+}
+
+
+def _strip_non_blind_fields(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {
+            k: _strip_non_blind_fields(v)
+            for k, v in obj.items()
+            if k not in _NON_BLIND_STRIP_KEYS
+        }
+    if isinstance(obj, list):
+        return [_strip_non_blind_fields(x) for x in obj]
+    return obj
+
+
+def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Assemble blind, scene-clustered, compact W4 Independent QA wave packages capped at <=2 concurrent reviewers."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    max_conc = int(getattr(args, "max_concurrent", 1))
+    if max_conc not in {1, 2}:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MAX_CONCURRENT", f"--max-concurrent must be 1 or 2 (hard CEO cap), got {max_conc}")
+    raw_wmi = getattr(args, "wave_max_items", None)
+    raw_wmb = getattr(args, "wave_max_bytes", None)
+    wave_max_items = 120 if raw_wmi is None else int(raw_wmi)
+    wave_max_bytes = 180000 if raw_wmb is None else int(raw_wmb)
+    scene_radius = int(getattr(args, "scene_radius", 2))
+    if wave_max_items < 1 or wave_max_bytes < 512 or scene_radius < 0:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_REVIEW_PKG_BUDGET", "wave budgets must be positive integers and scene-radius >= 0")
+
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=True)
+    items_path = cm.check_input_path(args.items, workspace, novel_id=novel_id)
+    if not items_path.is_file():
+        raise cm.NWUError(cm.EXIT_IO, "ITEMS_FILE_NOT_FOUND", f"--items file not found: {args.items}")
+    items_raw_bytes = cm.read_bytes_strict(items_path)
+    items_sha = cm.sha256_bytes(items_raw_bytes)
+    raw_items = _parse_items_bytes(items_raw_bytes, items_path)
+
+    staging_root = batch_dir / "staging"
+    staging_root.mkdir(parents=True, exist_ok=True)
+    out_dir = cm.check_output_path(
+        args.out_dir,
+        staging_root,
+        workspace,
+        novel_id=novel_id,
+        input_paths=[items_path],
+        allow_dir_root=True,
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    cleaned_items: list[dict[str, Any]] = []
+    touched_chapters: set[int] = set()
+    ref_sources: set[str] = set()
+    band_h_count = 0
+    band_m_count = 0
+
+    for idx, raw_it in enumerate(raw_items, 1):
+        stripped = _strip_non_blind_fields(raw_it)
+        if not isinstance(stripped, dict):
+            continue
+        clean = {k: stripped[k] for k in stripped if k in _BLIND_REVIEW_ITEM_ALLOWLIST}
+        if "raw0" in clean and "reader" in clean and clean["raw0"] == clean["reader"]:
+            clean.pop("raw0")
+            clean["raw0_same_as_reader"] = True
+        cat = str(clean.get("category") or clean.get("issue_type") or "").casefold()
+        is_band_h = (
+            clean.get("ceo_lock") is True
+            or clean.get("negative_keep") is True
+            or str(clean.get("blocking_level") or "") == "A"
+            or cat in {"polysemy", "pronoun", "title"}
+        )
+        clean["band"] = "H" if is_band_h else "M"
+        if is_band_h:
+            band_h_count += 1
+        else:
+            band_m_count += 1
+        ch_val = clean.get("chapter_id")
+        if cm.is_strict_int(ch_val):
+            touched_chapters.add(ch_val)
+        if isinstance(clean.get("source_term"), str) and clean["source_term"].strip():
+            ref_sources.add(clean["source_term"].strip())
+        if "item_id" not in clean and "finding_id" not in clean and "id" not in clean:
+            clean["item_id"] = f"PKG_{idx:04d}"
+        cleaned_items.append(clean)
+
+    # Cluster nearby lines per chapter within +-scene_radius
+    by_ch: dict[int, list[dict[str, Any]]] = {}
+    for it in cleaned_items:
+        ch_k = it["chapter_id"] if cm.is_strict_int(it.get("chapter_id")) else 0
+        by_ch.setdefault(ch_k, []).append(it)
+    for ch_k, ch_items in sorted(by_ch.items()):
+        ch_items.sort(key=lambda x: (int(x["line"]) if cm.is_strict_int(x.get("line")) else 0, str(x.get("finding_id") or x.get("item_id") or x.get("id") or "")))
+        cluster_idx = 0
+        prev_ln: int | None = None
+        for it in ch_items:
+            ln_v = int(it["line"]) if cm.is_strict_int(it.get("line")) else None
+            if prev_ln is None or ln_v is None or abs(ln_v - prev_ln) > scene_radius:
+                cluster_idx += 1
+            it["scene_cluster_id"] = f"ch{ch_k}_sc{cluster_idx:03d}"
+            if ln_v is not None:
+                prev_ln = ln_v
+
+    # Build 1x shared_authority_compact.json scoped strictly to touched chapters/items
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    combined_ch_text_parts: list[str] = []
+    for fname, pmode in (("SOURCE_CLEAN.txt", "source"), ("Reader_CURRENT.txt", "reader")):
+        fpath = batch_dir / fname
+        if fpath.is_file():
+            with contextlib.suppress(cm.NWUError, OSError):
+                for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(fpath), profile, mode=pmode):
+                    if sl.chapter_num in touched_chapters:
+                        combined_ch_text_parts.append(sl.heading_line + "\n" + sl.body_text)
+    combined_ch_text = "\n".join(combined_ch_text_parts)
+
+    mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
+    compact_terms: list[dict[str, Any]] = []
+    for t in (mg_doc.get("terms") or []) if isinstance(mg_doc, dict) else []:
+        if not isinstance(t, dict):
+            continue
+        vars_t = [str(t.get("source") or "").strip()] + [str(v).strip() for v in (t.get("source_variants") or [])]
+        vars_t = [v for v in vars_t if v]
+        if any(v in ref_sources or (combined_ch_text and v in combined_ch_text) for v in vars_t):
+            compact_terms.append(
+                {
+                    k: t[k]
+                    for k in ("canonical_id", "term_id", "source", "source_variants", "target", "scope", "target_lock", "decision_status", "senses", "sense", "notes")
+                    if k in t
+                }
+            )
+    nk_all = cm.read_negative_keep(workspace, novel_dir)
+    compact_nk = [
+        {
+            k: nk[k]
+            for k in ("keep_id", "chapter_id", "scope", "coord_mode", "anchor_ref", "source_exact", "type", "verdict_tag")
+            if k in nk
+        }
+        for nk in nk_all
+        if nk["chapter_id"] in touched_chapters
+        or (nk["scope"] in {"batch", "global"} and (not combined_ch_text or nk["source_exact"] in combined_ch_text or nk["source_exact"] in ref_sources))
+    ]
+    shared_auth_path = cm.check_output_path(
+        out_dir / "shared_authority_compact.json",
+        out_dir,
+        workspace,
+        novel_id=novel_id,
+        input_paths=[items_path],
+    )
+    shared_auth_sha = cm.atomic_write_json(
+        shared_auth_path,
+        {
+            "schema_version": 1,
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "touched_chapters": sorted(touched_chapters),
+            "terms": compact_terms,
+            "negative_keep": compact_nk,
+        },
+    )
+
+    # Partition into contiguous whole-chapter waves (never split one chapter across waves!)
+    waves_grouped: list[tuple[list[int], list[dict[str, Any]], bytes]] = []
+    cur_chs: list[int] = []
+    cur_items: list[dict[str, Any]] = []
+    cur_bytes = 0
+    for ch_k, ch_items in sorted(by_ch.items()):
+        ch_bytes_lines = [json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n" for it in ch_items]
+        ch_b = "".join(ch_bytes_lines).encode("utf-8")
+        if cur_items and (len(cur_items) + len(ch_items) > wave_max_items or cur_bytes + len(ch_b) > wave_max_bytes):
+            payload_b = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in cur_items).encode("utf-8")
+            waves_grouped.append((cur_chs, cur_items, payload_b))
+            cur_chs = []
+            cur_items = []
+            cur_bytes = 0
+        if ch_k > 0:
+            cur_chs.append(ch_k)
+        cur_items.extend(ch_items)
+        cur_bytes += len(ch_b)
+    if cur_items or not waves_grouped:
+        payload_b = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in cur_items).encode("utf-8")
+        waves_grouped.append((cur_chs, cur_items, payload_b))
+
+    wave_manifests: list[dict[str, Any]] = []
+    total_payload_bytes = 0
+    for w_idx, (w_chs, w_items, w_bytes) in enumerate(waves_grouped, 1):
+        w_id = f"wave_{w_idx:02d}"
+        w_name = f"{w_id}.jsonl"
+        wp = cm.check_output_path(out_dir / w_name, out_dir, workspace, novel_id=novel_id, input_paths=[items_path])
+        w_sha = cm.atomic_write_bytes(wp, w_bytes, verify_readback=True)
+        total_payload_bytes += len(w_bytes)
+        wave_manifests.append(
+            {
+                "wave_id": w_id,
+                "relpath": w_name,
+                "chapters": sorted(w_chs),
+                "item_count": len(w_items),
+                "bytes": len(w_bytes),
+                "review_package_sha256": w_sha,
+                "shared_authority_compact_sha256": shared_auth_sha,
+            }
+        )
+
+    if len(wave_manifests) <= 1:
+        rec_topo = "1_SINGLE"
+    elif max_conc == 2 and (band_h_count > 0 or total_payload_bytes > wave_max_bytes):
+        rec_topo = "2_CONCURRENT_STAGGERED"
+    else:
+        rec_topo = "1_SERIAL_WAVES"
+
+    pkg_manifest = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "max_concurrent_reviewers": max_conc,
+        "recommended_topology": rec_topo,
+        "baseline_status": "PROVISIONAL_EMPIRICAL_BASELINE",
+        "http_429_circuit_breaker": "degrade_2_to_1",
+        "shared_authority_compact": "shared_authority_compact.json",
+        "shared_authority_compact_sha256": shared_auth_sha,
+        "total_items": len(cleaned_items),
+        "total_bytes": total_payload_bytes,
+        "band_h_count": band_h_count,
+        "band_m_count": band_m_count,
+        "waves": wave_manifests,
+        "generated_at": cm.utc_now_iso(),
+    }
+    pkg_manifest_path = cm.check_output_path(
+        out_dir / "review_pkg_manifest.json",
+        out_dir,
+        workspace,
+        novel_id=novel_id,
+        input_paths=[items_path],
+    )
+    pkg_manifest_sha = cm.atomic_write_json(pkg_manifest_path, pkg_manifest)
+    return {
+        "status": "OK",
+        "operation": "batch.build-review-pkg",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "out_dir": str(out_dir),
+        "recommended_topology": rec_topo,
+        "baseline_status": "PROVISIONAL_EMPIRICAL_BASELINE",
+        "max_concurrent_reviewers": max_conc,
+        "total_items": len(cleaned_items),
+        "wave_count": len(wave_manifests),
+        "shared_authority_compact_sha256": shared_auth_sha,
+        "manifest_path": str(pkg_manifest_path),
+        "manifest_sha256": pkg_manifest_sha,
+        "waves": wave_manifests,
     }
 
 
@@ -2868,12 +5806,19 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--title", default=None)
     sp.add_argument("--primary-genre", default=None)
     sp.add_argument("--secondary-mixin", action="append", default=None, dest="secondary_mixins")
+    sp.add_argument("--default-w3-lane", default=None, choices=["external_tbl", "agent_direct"])
     sp.add_argument("--post-w4-mode", default="full_w5_w6", choices=["full_w5_w6", "fast_publish_after_w4"])
     sp.add_argument("--publish-format", default="hako_txt", choices=["hako_txt", "plain_txt", "markdown", "epub", "custom"])
     sp.add_argument("--reader-format", default="txt", choices=["txt", "markdown", "epub"])
     sp.add_argument("--source-input-format", default="txt", choices=["txt", "epub", "docx", "md", "pdf", "other"])
     sp.add_argument("--check-only", action="store_true")
     sp.add_argument("--register-local", action="store_true")
+
+    sp = sub.add_parser("init-preset-snapshot")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--primary-genre", default=None)
+    sp.add_argument("--secondary-mixin", action="append", default=None, dest="secondary_mixins")
 
     sp = sub.add_parser("parse-range")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -2883,6 +5828,7 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--source", required=True)
     sp.add_argument("--source-encoding", default=None)
+    sp.add_argument("--novel", default=None)
 
     sp = sub.add_parser("convert-source")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -2897,6 +5843,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--edition", default=None)
     sp.add_argument("--session", required=True)
     sp.add_argument("--bridge-receipt", default=None)
+    sp.add_argument("--w3-lane", default=None, choices=["external_tbl", "agent_direct"])
 
     sp = sub.add_parser("resume")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -2938,6 +5885,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--chapters", required=True)
     sp.add_argument("--mode", required=True, choices=["w2-source", "w4-semantic", "w4-blind-vi"])
     sp.add_argument("--out-dir", required=True)
+    sp.add_argument("--shared-global", action="store_true")
 
     sp = sub.add_parser("diff-master")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -2959,6 +5907,12 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--chapters", required=True)
     sp.add_argument("--ceo-hold-receipt", required=True)
 
+    sp = sub.add_parser("release-hold")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--chapters", required=True)
+
     sp = sub.add_parser("mark-posted")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
@@ -2966,6 +5920,85 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--range", required=True)
     sp.add_argument("--reader", required=True)
     sp.add_argument("--ceo-republish-receipt", default=None)
+
+    sp = sub.add_parser("switch-w3-lane")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--lane", required=True, choices=["external_tbl", "agent_direct"])
+    sp.add_argument("--session", default=None)
+
+    sp = sub.add_parser("w3-next")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--session", default=None)
+    sp.add_argument("--mode", default="sequential", choices=["sequential", "parallel_frozen", "continuous_work_order"])
+    sp.add_argument("--work-order-id", default=None)
+    sp.add_argument("--max-chunks", type=int, default=1)
+    sp.add_argument("--chunk-id", default=None)
+    sp.add_argument("--session-ref", default=None)
+    sp.add_argument("--attempt-id", type=int, default=None)
+    sp.add_argument("--reclaim", action="store_true")
+    sp.add_argument("--force-reclaim", action="store_true")
+    sp.add_argument("--soft-max-cjk", type=int, default=None)
+    sp.add_argument("--hard-split-cjk", type=int, default=None)
+
+    sp = sub.add_parser("w3-record")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--chunk-id", required=True)
+    sp.add_argument("--attempt-id", type=int, required=True)
+    sp.add_argument("--lane-generation", type=int, required=True)
+    sp.add_argument("--input-pack-sha", required=True)
+    sp.add_argument("--status", required=True, choices=["validated", "failed"])
+    sp.add_argument("--task-result", default=None)
+    sp.add_argument("--output-sha", default=None)
+    sp.add_argument("--session", default=None)
+
+    sp = sub.add_parser("scan-adoption-inputs")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--paths", nargs="+", required=True)
+
+    sp = sub.add_parser("preset-list")
+    cm.add_global_flags(sp, suppress_defaults=True)
+
+    sp = sub.add_parser("preset-scaffold")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--scope", default="user", choices=["user", "tracked"])
+    sp.add_argument("--slug", required=True)
+    sp.add_argument("--from", default=None, dest="from_slug")
+
+    sp = sub.add_parser("glossary-query")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--query", default=None)
+    sp.add_argument("--text-file", default=None)
+    sp.add_argument("--expected-authority-sha", default=None)
+    sp.add_argument("--scope", default="all", choices=["all", "global", "contextual"])
+    sp.add_argument("--limit", type=int, default=50)
+    sp.add_argument("--cursor", default=None)
+
+    sp = sub.add_parser("render-gate-report")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--stage", required=True, choices=["w2", "w4"])
+    sp.add_argument("--items", required=True)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--manifest-out", default=None)
+
+    sp = sub.add_parser("build-review-pkg")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--items", required=True)
+    sp.add_argument("--out-dir", required=True)
+    sp.add_argument("--max-concurrent", type=int, default=1)
+    sp.add_argument("--wave-max-items", type=int, default=120)
+    sp.add_argument("--wave-max-bytes", type=int, default=180000)
+    sp.add_argument("--scene-radius", type=int, default=2)
 
     return p
 
@@ -2978,6 +6011,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
 
     handlers = {
         "init-novel": lambda: cmd_init_novel(workspace, args),
+        "init-preset-snapshot": lambda: cmd_init_preset_snapshot(workspace, args),
         "parse-range": lambda: cmd_parse_range(args),
         "probe-source": lambda: cmd_probe_source(workspace, args),
         "convert-source": lambda: cmd_convert_source(workspace, args),
@@ -2990,9 +6024,19 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "diff-master": lambda: cmd_diff_master(workspace, args),
         "mark-reviewed": lambda: cmd_mark_reviewed(workspace, args),
         "mark-hold": lambda: cmd_mark_hold(workspace, args),
+        "release-hold": lambda: cmd_release_hold(workspace, args),
         "mark-posted": lambda: cmd_mark_posted(workspace, args),
+        "switch-w3-lane": lambda: cmd_switch_w3_lane(workspace, args),
+        "w3-next": lambda: cmd_w3_next(workspace, args),
+        "w3-record": lambda: cmd_w3_record(workspace, args),
+        "glossary-query": lambda: cmd_glossary_query(workspace, args),
+        "render-gate-report": lambda: cmd_render_gate_report(workspace, args),
+        "build-review-pkg": lambda: cmd_build_review_pkg(workspace, args),
+        "scan-adoption-inputs": lambda: cmd_scan_adoption_inputs(workspace, args),
+        "preset-list": lambda: cmd_preset_list(workspace, args),
+        "preset-scaffold": lambda: cmd_preset_scaffold(workspace, args),
     }
-    is_readonly_probe = args.subcommand == "probe-source" or (
+    is_readonly_probe = args.subcommand in {"probe-source", "scan-adoption-inputs", "preset-list"} or (
         args.subcommand == "init-novel" and bool(getattr(args, "check_only", False))
     )
     if is_readonly_probe:

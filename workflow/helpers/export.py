@@ -966,35 +966,75 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 companion_bytes = _build_epub_bytes(f"{profile.get('display_title') or novel_id} ({batch_id} FULL)", novel_id, full_payloads)
             companion_sha = cm.sha256_bytes(companion_bytes)
 
-        # Assemble Publish output in requested format
-        hako_chunks: list[bytes] = []
-        publish_plain_payloads: list[tuple[int, bytes]] = []
+        # Assemble Publish output in requested format (single file or split into N-chapter parts)
+        raw_split_n = getattr(args, "hako_split_chapters", None)
+        split_n: int | None = None
+        if raw_split_n is not None:
+            if not cm.is_strict_int(raw_split_n) or raw_split_n < 1:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_HAKO_SPLIT", f"--hako-split-chapters must be an integer >= 1, got {raw_split_n!r}")
+            split_n = raw_split_n
+
+        hako_item_map: dict[int, bytes] = {}
+        plain_item_map: dict[int, bytes] = {}
         author_notes_stripped_chapters: list[int] = []
         for ch in requested_hako_chapters:
             if publish_format == "hako_txt":
                 chunk, stripped = _format_hako_chapter(by_ch[ch], profile, sep_regexes)
-                hako_chunks.append(chunk)
+                hako_item_map[ch] = chunk
             else:
                 chunk, stripped = _format_publish_chapter_plain(by_ch[ch], profile, sep_regexes)
-                hako_chunks.append(chunk)
-                publish_plain_payloads.append((ch, chunk))
+                hako_item_map[ch] = chunk
+                plain_item_map[ch] = chunk
             if stripped:
                 author_notes_stripped_chapters.append(ch)
 
-        if publish_format == "plain_txt":
-            hako_member_name = f"{novel_id}_{batch_id}_Plain_{hako_canonical}.txt"
-            hako_bytes = b"".join(hako_chunks)
-        elif publish_format == "markdown":
-            hako_member_name = f"{novel_id}_{batch_id}_Publish_{hako_canonical}.md"
-            hako_bytes = _render_markdown_bytes(publish_plain_payloads)
-        elif publish_format == "epub":
-            hako_member_name = f"{novel_id}_{batch_id}_Publish_{hako_canonical}.epub"
-            hako_bytes = _build_epub_bytes(f"{profile.get('display_title') or novel_id} ({hako_canonical})", novel_id, publish_plain_payloads)
+        def _render_publish_part(part_chs: list[int], part_canon: str) -> tuple[str, bytes]:
+            part_chunks = [hako_item_map[c] for c in part_chs]
+            part_plain = [(c, plain_item_map[c]) for c in part_chs if c in plain_item_map]
+            if publish_format == "plain_txt":
+                return f"{novel_id}_{batch_id}_Plain_{part_canon}.txt", b"".join(part_chunks)
+            if publish_format == "markdown":
+                return f"{novel_id}_{batch_id}_Publish_{part_canon}.md", _render_markdown_bytes(part_plain)
+            if publish_format == "epub":
+                return f"{novel_id}_{batch_id}_Publish_{part_canon}.epub", _build_epub_bytes(
+                    f"{profile.get('display_title') or novel_id} ({part_canon})",
+                    novel_id,
+                    part_plain,
+                )
+            return f"{novel_id}_{batch_id}_Hako_{part_canon}.txt", b"".join(part_chunks)
+
+        hako_parts_data: list[tuple[str, bytes, str, list[int], str]] = []
+        if split_n is None:
+            pm_name, pm_bytes = _render_publish_part(requested_hako_chapters, hako_canonical)
+            hako_parts_data.append((pm_name, pm_bytes, cm.sha256_bytes(pm_bytes), list(requested_hako_chapters), hako_canonical))
         else:
-            hako_member_name = f"{novel_id}_{batch_id}_Hako_{hako_canonical}.txt"
-            hako_bytes = b"".join(hako_chunks)
-        hako_sha = cm.sha256_bytes(hako_bytes)
-        expected_members = [full_member_name, hako_member_name]
+            for idx_s in range(0, len(requested_hako_chapters), split_n):
+                part_chs = requested_hako_chapters[idx_s : idx_s + split_n]
+                is_contig = part_chs == list(range(part_chs[0], part_chs[-1] + 1))
+                part_canon = (
+                    f"C{part_chs[0]}"
+                    if len(part_chs) == 1
+                    else (f"C{part_chs[0]}_{part_chs[-1]}" if is_contig else f"C{part_chs[0]}_to_C{part_chs[-1]}_n{len(part_chs)}")
+                )
+                pm_name, pm_bytes = _render_publish_part(part_chs, part_canon)
+                hako_parts_data.append((pm_name, pm_bytes, cm.sha256_bytes(pm_bytes), part_chs, part_canon))
+
+        hako_member_name, hako_bytes, hako_sha, _, _ = hako_parts_data[0]
+        hako_parts_receipt: list[dict[str, Any]] | None = (
+            [
+                {
+                    "member": pm,
+                    "sha256": psha,
+                    "bytes": len(pb),
+                    "chapters": pchs,
+                    "range_canonical": pcan,
+                }
+                for pm, pb, psha, pchs, pcan in hako_parts_data
+            ]
+            if split_n is not None
+            else None
+        )
+        expected_members = [full_member_name, *[pm for pm, _, _, _, _ in hako_parts_data]]
 
         # Pre-validate out_dir_path inside lock before building or staging any artifacts
         if out_dir_path is not None:
@@ -1027,7 +1067,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr(full_member_name, full_out_bytes)
-                zf.writestr(hako_member_name, hako_bytes)
+                for pm, pb, _, _, _ in hako_parts_data:
+                    zf.writestr(pm, pb)
             zip_bytes = zip_buf.getvalue()
             out_zip_sha = cm.sha256_bytes(zip_bytes)
 
@@ -1069,9 +1110,13 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 "manifest_path": frozen_prior_info["manifest_path"],
             }
 
+        if split_n is not None and hako_parts_receipt is not None:
+            receipt_doc["hako_split_chapters"] = split_n
+            receipt_doc["hako_parts"] = hako_parts_receipt
+
         staged_pay_items: list[tuple[str, bytes, str]] = [
             (full_member_name, full_out_bytes, full_out_sha),
-            (hako_member_name, hako_bytes, hako_sha),
+            *[(pm, pb, psha) for pm, pb, psha, _, _ in hako_parts_data],
         ]
         if companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
             staged_pay_items.append((companion_member_name, companion_bytes, companion_sha))
@@ -1085,13 +1130,18 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     "sha256": full_out_sha,
                     "bytes": len(full_out_bytes),
                 },
-                hako_member_name: {
-                    "role": "Hako",
-                    "path": str(out_dir_path / hako_member_name),
-                    "sha256": hako_sha,
-                    "bytes": len(hako_bytes),
-                },
             }
+            for pm, pb, psha, pchs, pcan in hako_parts_data:
+                exported_files[pm] = {
+                    "role": "Hako",
+                    "path": str(out_dir_path / pm),
+                    "sha256": psha,
+                    "bytes": len(pb),
+                    **({"chapters": pchs, "range_canonical": pcan} if split_n is not None else {}),
+                }
+            if hako_parts_receipt is not None:
+                for p_rec in hako_parts_receipt:
+                    p_rec["path"] = exported_files[p_rec["member"]]["path"]
             if companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
                 comp_path = str(out_dir_path / companion_member_name)
                 exported_files[companion_member_name] = {
@@ -1108,6 +1158,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             receipt_doc["exported_files"] = exported_files
             receipt_doc["full_reader_path"] = exported_files[full_member_name]["path"]
             receipt_doc["hako_path"] = exported_files[hako_member_name]["path"]
+            if split_n is not None:
+                receipt_doc["hako_paths"] = [exported_files[pm]["path"] for pm, _, _, _, _ in hako_parts_data]
 
         if out_zip_path is not None and out_zip_sha is not None:
             receipt_doc["out_zip_name"] = out_zip_path.name
@@ -1121,18 +1173,23 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     "sha256": full_out_sha,
                     "bytes": len(full_out_bytes),
                 },
-                {
-                    "name": hako_member_name,
-                    "role": "Hako",
-                    "sha256": hako_sha,
-                    "bytes": len(hako_bytes),
-                },
+                *[
+                    {
+                        "name": pm,
+                        "role": "Hako",
+                        "sha256": psha,
+                        "bytes": len(pb),
+                    }
+                    for pm, pb, psha, _, _ in hako_parts_data
+                ],
             ]
 
         def _stage_and_verify_zip(zip_bytes_in: bytes, staged_zip_target: Path) -> str:
             staged_sha = cm.atomic_write_bytes(staged_zip_target, zip_bytes_in, verify_readback=True)
-            max_mem = max(cm.DEFAULT_ZIP_MAX_MEMBER_BYTES, len(full_out_bytes) + 1024, len(hako_bytes) + 1024)
-            max_tot = max(cm.DEFAULT_ZIP_MAX_TOTAL_BYTES, len(full_out_bytes) + len(hako_bytes) + 2048)
+            max_part_bytes = max((len(pb) for _, pb, _, _, _ in hako_parts_data), default=0)
+            sum_part_bytes = sum(len(pb) for _, pb, _, _, _ in hako_parts_data)
+            max_mem = max(cm.DEFAULT_ZIP_MAX_MEMBER_BYTES, len(full_out_bytes) + 1024, max_part_bytes + 1024)
+            max_tot = max(cm.DEFAULT_ZIP_MAX_TOTAL_BYTES, len(full_out_bytes) + sum_part_bytes + 4096)
             try:
                 with zipfile.ZipFile(staged_zip_target, mode="r") as zf:
                     infos = zf.infolist()
@@ -1144,11 +1201,11 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                                 "ZIP_SUBFOLDER_FORBIDDEN",
                                 f"ZIP member must be flat at root (0 subfolders): {info.filename!r}",
                             )
-                    if len(names) != 2 or set(names) != set(expected_members):
+                    if len(names) != len(expected_members) or set(names) != set(expected_members):
                         raise cm.NWUError(
                             cm.EXIT_IO,
                             "ZIP_MEMBER_MISMATCH",
-                            f"Expected exact 2 flat members {expected_members}, got {names}",
+                            f"Expected exact {len(expected_members)} flat members {expected_members}, got {names}",
                         )
                     z_budget = {"total_bytes": 0}
                     z_data_map: dict[str, bytes] = {}
@@ -1170,8 +1227,9 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                             ) from exc
                     if cm.sha256_bytes(z_data_map[full_member_name]) != full_out_sha:
                         raise cm.NWUError(cm.EXIT_IO, "ZIP_FULL_READER_SHA_MISMATCH", "FULL Reader member SHA mismatch")
-                    if cm.sha256_bytes(z_data_map[hako_member_name]) != hako_sha:
-                        raise cm.NWUError(cm.EXIT_IO, "ZIP_HAKO_SHA_MISMATCH", "Hako member SHA mismatch")
+                    for pm, _pb, psha, _, _ in hako_parts_data:
+                        if cm.sha256_bytes(z_data_map[pm]) != psha:
+                            raise cm.NWUError(cm.EXIT_IO, "ZIP_HAKO_SHA_MISMATCH", f"Hako member SHA mismatch on {pm}")
             except zipfile.BadZipFile as exc:
                 raise cm.NWUError(cm.EXIT_IO, "BAD_ZIP_FILE", f"Written ZIP is corrupt: {exc}") from exc
             return staged_sha
@@ -1299,13 +1357,17 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             result["exported_files"] = exported_files
             result["full_reader_path"] = exported_files[full_member_name]["path"]
             result["hako_path"] = exported_files[hako_member_name]["path"]
+            if split_n is not None and hako_parts_receipt is not None:
+                result["hako_split_chapters"] = split_n
+                result["hako_parts"] = hako_parts_receipt
+                result["hako_paths"] = [exported_files[pm]["path"] for pm, _, _, _, _ in hako_parts_data]
             if companion_member_name is not None:
                 result["companion_reader_path"] = exported_files[companion_member_name]["path"]
                 result["companion_reader_sha256"] = companion_sha
         if out_zip_path is not None and out_zip_sha is not None:
             result["out_zip"] = str(out_zip_path)
             result["out_zip_sha256"] = out_zip_sha
-            result["zip_members"] = [full_member_name, hako_member_name]
+            result["zip_members"] = expected_members
         return result
 
 
@@ -1331,6 +1393,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp_dir.add_argument("--novel", required=True)
     sp_dir.add_argument("--batch", required=True)
     sp_dir.add_argument("--hako-range", required=True)
+    sp_dir.add_argument("--hako-split-chapters", type=int, default=None)
     sp_dir.add_argument("--out-dir", required=True)
     sp_dir.add_argument("--out-zip", default=None)
     sp_dir.add_argument("--publish-format", choices=["hako_txt", "plain_txt", "markdown", "epub"], default=None)
@@ -1344,6 +1407,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
     sp.add_argument("--hako-range", required=True)
+    sp.add_argument("--hako-split-chapters", type=int, default=None)
     sp.add_argument("--out-zip", required=True)
     sp.add_argument("--maintenance-tier", choices=["micro_fix", "batch_patch", "canon_revision"], default=None)
     sp.add_argument("--ceo-override-posted", action="store_true")

@@ -73,6 +73,7 @@ CORE_TRACKED_ROOTS = (
     "AGENTS.md",
     ".agents",
     "capabilities",
+    "presets",
     "workflow",
     "novels/_template",
 )
@@ -1965,13 +1966,34 @@ def verify_bridge_guard(
     }
 
 
+_CAND_ABS_LINE_RE = re.compile(r"^C(\d+):L(\d+)(?::|$)")
+
+
+def _extract_candidate_abs_line(rec: dict[str, Any], chapter_id: int) -> int | None:
+    """Return 1-based Reader line number when finding uses absolute_line + C<ch>:L<n> candidate_key."""
+    if rec.get("coord_mode") != "absolute_line":
+        return None
+    ckey = rec.get("candidate_key")
+    if not isinstance(ckey, str):
+        return None
+    m = _CAND_ABS_LINE_RE.match(ckey.strip())
+    if m is None:
+        return None
+    ch_part, line_part = int(m.group(1)), int(m.group(2))
+    if ch_part != chapter_id or line_part < 1:
+        return None
+    return line_part
+
+
 def _chapter_unchanged_since_reader_sha(
     batch_dir: Path,
     chapter_id: int,
     recorded_sha: str | None,
     live_reader_sha: str | None,
+    *,
+    candidate_line: int | None = None,
 ) -> bool:
-    """Verify via Reader delta chain that chapter_id was untouched between recorded_sha and live_reader_sha."""
+    """Verify via Reader delta chain that chapter_id (or candidate_line under 1-to-1 single-line edits) is untouched between SHAs."""
     if not isinstance(recorded_sha, str) or not HEX64_RE.match(recorded_sha):
         return False
     if not isinstance(live_reader_sha, str) or not HEX64_RE.match(live_reader_sha):
@@ -2003,6 +2025,33 @@ def _chapter_unchanged_since_reader_sha(
             aff_set = set(aff)
             if chapter_id not in aff_set:
                 adj.setdefault(bsha, []).append((asha, aff_set))
+            elif candidate_line is not None and ddoc.get("kind") == "reader_patch":
+                edits = ddoc.get("edits")
+                if isinstance(edits, list) and edits:
+                    edited_lines: set[int] = set()
+                    line_safe = True
+                    for ed in edits:
+                        if not isinstance(ed, dict):
+                            line_safe = False
+                            break
+                        lno = ed.get("line")
+                        b_ln = ed.get("before_line")
+                        a_ln = ed.get("after_line")
+                        if (
+                            not is_strict_int(lno)
+                            or lno < 1
+                            or not isinstance(b_ln, str)
+                            or not isinstance(a_ln, str)
+                            or "\n" in b_ln
+                            or "\r" in b_ln
+                            or "\n" in a_ln
+                            or "\r" in a_ln
+                        ):
+                            line_safe = False
+                            break
+                        edited_lines.add(lno)
+                    if line_safe and candidate_line not in edited_lines:
+                        adj.setdefault(bsha, []).append((asha, aff_set))
     visited: set[str] = {recorded_sha}
     queue = deque([recorded_sha])
     while queue:
@@ -2079,9 +2128,61 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
 
     # Global contamination and SELF_REVIEW / BLIND_VI_READER closing-substitution check across ENTIRE ledger
     # (Allows BLIND_VI_READER to OPEN a finding that is later closed by INDEPENDENT PASS, while blocking any substitution as verification/PASS!)
+    w3_translator_sessions: set[str] = {
+        s.strip() for s in (bs.get("w3_translator_sessions") or []) if isinstance(s, str) and s.strip()
+    }
+    is_w3_direct_batch = bs.get("raw0_origin") == "w3_direct"
+    w3_contaminated = bs.get("w3_contamination_flag") == "CONTAMINATED"
+    w3_chunks_list = bs.get("w3_chunks") or []
+    bs_lane_gen = int(bs.get("w3_lane_generation") or 1)
+    if is_w3_direct_batch and (not is_strict_int(bs.get("w3_lane_generation")) or bs["w3_lane_generation"] < 1):
+        violations.append("A51_W3_INVALID_LANE_GENERATION")
+    for w3c in w3_chunks_list:
+        if not isinstance(w3c, dict):
+            continue
+        if isinstance(w3c.get("worker_session_ref"), str) and w3c["worker_session_ref"].strip():
+            w3_translator_sessions.add(w3c["worker_session_ref"].strip())
+        c_sessions = extract_valid_chunk_translator_sessions(w3c, expected_lane_gen=bs_lane_gen)
+        if c_sessions:
+            w3_translator_sessions.update(c_sessions)
+        elif is_w3_direct_batch:
+            violations.append(f"A51_W3_CHUNK_MISSING_TRANSLATOR_SESSION:{w3c.get('chunk_id')}")
+    if is_w3_direct_batch and (not w3_translator_sessions or not w3_chunks_list):
+        violations.append("A51_W3_MISSING_TRANSLATOR_SESSION_PROVENANCE")
+
+    latest_indep_by_key: dict[tuple[int, str, str], str] = {}
     for idx, rec in enumerate(records, 1):
         if rec.get("verdict") == "BLIND_CONTEXT_CONTAMINATED":
             violations.append(f"A51_BLIND_CONTEXT_CONTAMINATED:L{idx}")
+        rec_sess = str(rec.get("session_id") or "").strip()
+        if is_w3_direct_batch and rec_sess and rec_sess in w3_translator_sessions:
+            if (
+                rec.get("review_mode") == "INDEPENDENT"
+                or rec.get("state") in {"semantic_reviewed", "verified"}
+                or rec.get("action_status") in {"applied_verified", "kept"}
+            ):
+                violations.append(f"A51_W3_TRANSLATOR_SESSION_CONTAMINATED_QA:L{idx}:session={rec_sess}")
+        if rec.get("review_mode") == "INDEPENDENT":
+            ch_v = rec.get("chapter_id")
+            in_sha_v = rec.get("input_sha256")
+            verdict_v = str(rec.get("verdict") or "")
+            if (
+                is_strict_int(ch_v)
+                and in_sha_v
+                and verdict_v
+                and verdict_v != "N/A"
+                and (
+                    not is_w3_direct_batch
+                    or (rec_sess and rec_sess not in w3_translator_sessions)
+                    or (verdict_v != "PASS" and not rec_sess)
+                )
+            ):
+                fid_v = rec.get("finding_id")
+                ckey_v = rec.get("candidate_key")
+                fkey_v = str(fid_v or ckey_v or "__CHAPTER__")
+                latest_indep_by_key[(ch_v, in_sha_v, fkey_v)] = verdict_v
+                if fid_v and ckey_v and (ch_v, in_sha_v, str(ckey_v)) in latest_indep_by_key:
+                    latest_indep_by_key[(ch_v, in_sha_v, str(ckey_v))] = verdict_v
         if rec.get("review_mode") in {"SELF_REVIEW", "BLIND_VI_READER"}:
             is_closing_rec = (
                 rec.get("verdict") == "PASS"
@@ -2090,6 +2191,13 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             )
             if is_closing_rec:
                 violations.append(f"A51_REVIEW_SUBSTITUTION_FORBIDDEN:L{idx}:{rec.get('review_mode')}")
+    verdicts_by_ch_sha: dict[tuple[int, str], list[str]] = {}
+    for (ch_v, in_sha_v, _), verdict_v in latest_indep_by_key.items():
+        verdicts_by_ch_sha.setdefault((ch_v, in_sha_v), []).append(verdict_v)
+    clean_independent_by_ch: dict[int, set[str]] = {}
+    for (ch_v, in_sha_v), vs_list in verdicts_by_ch_sha.items():
+        if vs_list and all(v == "PASS" for v in vs_list):
+            clean_independent_by_ch.setdefault(ch_v, set()).add(in_sha_v)
 
     # Track per-chapter radar_done, semantic_reviewed, findings, open warnings, fix loops, patches, summaries
     radar_done_by_ch: dict[int, set[str]] = {}
@@ -2201,7 +2309,13 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                             is_resolved = (
                                 latest.get("review_mode") == "INDEPENDENT"
                                 and latest.get("verdict") == "PASS"
-                                and _chapter_unchanged_since_reader_sha(batch_dir, ch, latest.get("reader_readback_sha"), live_reader_sha)
+                                and _chapter_unchanged_since_reader_sha(
+                                    batch_dir,
+                                    ch,
+                                    latest.get("reader_readback_sha"),
+                                    live_reader_sha,
+                                    candidate_line=_extract_candidate_abs_line(latest, ch),
+                                )
                             )
                             if not is_resolved and bfid not in bound_fids:
                                 violations.append(f"A51_HOLD_RECEIPT_MISSING_BLOCKING_FINDING:{ch}:{bfid}")
@@ -2225,13 +2339,17 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             violations.append(f"A51_MISSING_RADAR_DONE:{ch}")
         if not ch_in_sha or ch_in_sha not in semantic_done_by_ch.get(ch, set()):
             violations.append(f"A51_MISSING_SEMANTIC_REVIEWED:{ch}")
+        # If W3_DIRECT batch was flagged CONTAMINATED, require fresh non-translator INDEPENDENT PASS per releasable chapter
+        if is_w3_direct_batch and w3_contaminated and ch in releasable_set:
+            if not ch_in_sha or ch_in_sha not in clean_independent_by_ch.get(ch, set()):
+                violations.append(f"A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA:{ch}")
 
     # (3) Zero open warnings in releasable_chapters lacking terminal status
     for (ch, wkey), latest in warning_status.items():
         if ch not in releasable_set:
             continue
         act_st = latest.get("action_status")
-        if act_st == "open":
+        if act_st in {"open", "escalated"}:
             violations.append(f"A51_OPEN_WARNING_UNRESOLVED:{ch}:{wkey}")
         elif act_st == "unresolved_receipted":
             ev = latest.get("evidence_ref")
@@ -2276,6 +2394,9 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             ):
                 violations.append(f"A51_BLOCKING_SUBSTITUTION_FORBIDDEN:{ch}:{fid}:{r.get('review_mode')}")
         latest = recs[-1]
+        latest_sess = str(latest.get("session_id") or "").strip()
+        if is_w3_direct_batch and latest_sess in w3_translator_sessions:
+            violations.append(f"A51_BLOCKING_CONTAMINATED_TRANSLATOR_SESSION:{ch}:{fid}:{latest_sess}")
         if latest.get("review_mode") != "INDEPENDENT" or latest.get("verdict") != "PASS":
             violations.append(
                 f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:mode={latest.get('review_mode')}:verdict={latest.get('verdict')}"
@@ -2328,23 +2449,48 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         if not pkg_ok:
                             violations.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch}:{fid}")
                         else:
-                            has_pass = any(
-                                d.get("finding_id") == fid
-                                and d.get("verdict") == "PASS"
-                                and d.get("review_mode") == "INDEPENDENT"
-                                and d.get("input_sha256") == ch_in_sha
-                                and d.get("reader_readback_sha") == rec_rsha
-                                for d in pkg_recs
-                            )
+                            matched_pkg = [d for d in pkg_recs if d.get("finding_id") == fid]
                             has_contam = any(
-                                d.get("finding_id") == fid and d.get("verdict") == "BLIND_CONTEXT_CONTAMINATED"
-                                for d in pkg_recs
+                                d.get("verdict") == "BLIND_CONTEXT_CONTAMINATED"
+                                or (
+                                    is_w3_direct_batch
+                                    and d.get("review_mode") == "INDEPENDENT"
+                                    and str(d.get("session_id") or "").strip() in w3_translator_sessions
+                                )
+                                for d in matched_pkg
                             )
-                            if not has_pass or has_contam:
+                            cand_pkg = [
+                                d for d in matched_pkg
+                                if d.get("input_sha256") == ch_in_sha
+                                and d.get("reader_readback_sha") == rec_rsha
+                            ]
+                            latest_pkg = cand_pkg[-1] if cand_pkg else None
+                            latest_sess = str(latest.get("session_id") or "").strip()
+                            pkg_sess = str(latest_pkg.get("session_id") or "").strip() if latest_pkg else ""
+                            session_ok = (
+                                (bool(latest_sess) and pkg_sess == latest_sess)
+                                if ((is_w3_direct_batch and w3_contaminated) or pkg_sess)
+                                else bool(latest_sess)
+                            )
+                            has_effective_pass = (
+                                latest_pkg is not None
+                                and latest_pkg.get("verdict") == "PASS"
+                                and latest_pkg.get("review_mode") == "INDEPENDENT"
+                                and latest_pkg.get("input_sha256") == ch_in_sha
+                                and latest_pkg.get("reader_readback_sha") == rec_rsha
+                                and session_ok
+                            )
+                            if not has_effective_pass or has_contam:
                                 violations.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch}:{fid}")
             if latest.get("input_sha256") != ch_in_sha:
                 violations.append(f"A51_BLOCKING_STALE_INPUT_SHA:{ch}:{fid}")
-            if not _chapter_unchanged_since_reader_sha(batch_dir, ch, latest.get("reader_readback_sha"), live_reader_sha):
+            if not _chapter_unchanged_since_reader_sha(
+                batch_dir,
+                ch,
+                latest.get("reader_readback_sha"),
+                live_reader_sha,
+                candidate_line=_extract_candidate_abs_line(latest, ch),
+            ):
                 violations.append(f"A51_BLOCKING_STALE_READER_SHA:{ch}:{fid}")
 
     # Check unresolved fix_loop_count >= 2 on releasable_chapters
@@ -2357,7 +2503,13 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             resolved = (
                 latest.get("review_mode") == "INDEPENDENT"
                 and latest.get("verdict") == "PASS"
-                and _chapter_unchanged_since_reader_sha(batch_dir, ch, latest.get("reader_readback_sha"), live_reader_sha)
+                and _chapter_unchanged_since_reader_sha(
+                    batch_dir,
+                    ch,
+                    latest.get("reader_readback_sha"),
+                    live_reader_sha,
+                    candidate_line=_extract_candidate_abs_line(latest, ch),
+                )
             )
             if not resolved:
                 violations.append(f"A51_FIX_LOOP_CAP_UNRESOLVED:{ch}:{root_id}:{ckey}")
@@ -2431,7 +2583,7 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         violations.append("A51_MISSING_W1_W4_SUMMARY")
 
     # (7) Zero unresolved PENDING W4 feedback queue entries across batch & novel staging queues
-    violations.extend(_check_w4_feedback_queues(novel_dir, batch_dir))
+    violations.extend(_check_w4_feedback_queues(novel_dir, batch_dir, bs=bs))
 
     if violations:
         raise NWUError(
@@ -2455,10 +2607,13 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
     }
 
 
-def _check_w4_feedback_queues(novel_dir: Path, batch_dir: Path) -> list[str]:
+def _check_w4_feedback_queues(novel_dir: Path, batch_dir: Path, bs: dict[str, Any] | None = None) -> list[str]:
     """Enforce zero unresolved PENDING target_stage=='W4' items across batch & novel WORKFLOW_FEEDBACK_QUEUE.jsonl."""
     violations: list[str] = []
     terminal_statuses = {"DONE", "DEFERRED", "NO_PROMOTION"}
+    batch_w4_ids: set[str] = set()
+    batch_seam_cids_by_id: dict[str, set[str]] = {}
+    batch_seam_fp_by_id: dict[str, str | None] = {}
     queues = (
         ("batch", batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", batch_dir),
         ("novel", novel_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl", novel_dir),
@@ -2476,7 +2631,7 @@ def _check_w4_feedback_queues(novel_dir: Path, batch_dir: Path) -> list[str]:
             violations.append(f"A51_FEEDBACK_QUEUE_CORRUPT:{scope_label}:decode_error")
             continue
 
-        w4_items: dict[str, tuple[str, int]] = {}
+        w4_items: dict[tuple[str, str], tuple[str, int]] = {}
         for idx, ln in enumerate(text.splitlines(), 1):
             s = ln.strip()
             if not s:
@@ -2508,16 +2663,118 @@ def _check_w4_feedback_queues(novel_dir: Path, batch_dir: Path) -> list[str]:
                     break
             typed_key: tuple[str, str] = ("id", raw_id) if raw_id else ("anon", f"L{idx}")
 
+            tracked_w4 = False
             if stage == "W4":
                 w4_items[typed_key] = (status, idx)
+                tracked_w4 = True
             elif stage == "" and raw_id and typed_key in w4_items:
                 w4_items[typed_key] = (status, idx)
+                tracked_w4 = True
+
+            if tracked_w4 and scope_label == "batch" and raw_id:
+                batch_w4_ids.add(raw_id)
+                if isinstance(obj.get("seam_chunks"), list):
+                    batch_seam_cids_by_id[raw_id] = {
+                        str(sc.get("chunk_id") or "").strip()
+                        for sc in obj["seam_chunks"]
+                        if isinstance(sc, dict) and str(sc.get("chunk_id") or "").strip()
+                    }
+                if isinstance(obj.get("merged_fingerprint"), str) and obj["merged_fingerprint"].strip():
+                    batch_seam_fp_by_id[raw_id] = obj["merged_fingerprint"].strip()
 
         for (_kind, disp_key), (eff_status, _line_no) in w4_items.items():
             if eff_status not in terminal_statuses:
                 violations.append(
                     f"A51_W4_FEEDBACK_PENDING:{scope_label}:{disp_key}:{eff_status or 'MISSING_STATUS'}"
                 )
+
+    arch_qpath = batch_dir / "history" / "WORKFLOW_FEEDBACK_QUEUE_ARCHIVE.jsonl"
+    if arch_qpath.exists() or arch_qpath.is_symlink():
+        assert_no_junction_escape(arch_qpath, batch_dir, code="PATH_CONTAINMENT_VIOLATION")
+        if not arch_qpath.is_file():
+            violations.append("A51_FEEDBACK_QUEUE_INVALID:batch_archive:not_a_file")
+        else:
+            try:
+                arch_text = read_utf8_strict(arch_qpath)
+            except NWUError:
+                violations.append("A51_FEEDBACK_QUEUE_CORRUPT:batch_archive:decode_error")
+                arch_text = ""
+            arch_w4_status: dict[str, str] = {}
+            arch_seam_cids: dict[str, set[str]] = {}
+            arch_seam_fp: dict[str, str | None] = {}
+            for idx, ln in enumerate(arch_text.splitlines(), 1):
+                s = ln.strip()
+                if not s:
+                    continue
+                try:
+                    obj = strict_json_loads(s)
+                except (json.JSONDecodeError, ValueError):
+                    violations.append(f"A51_FEEDBACK_QUEUE_CORRUPT:batch_archive:L{idx}")
+                    continue
+                if not isinstance(obj, dict):
+                    violations.append(f"A51_FEEDBACK_QUEUE_CORRUPT:batch_archive:L{idx}:non_dict")
+                    continue
+                raw_stage = obj.get("target_stage")
+                stage = (raw_stage or "").strip().upper() if isinstance(raw_stage, str) else ""
+                raw_status = obj.get("status")
+                status = (raw_status or "").strip().upper() if isinstance(raw_status, str) else ""
+                raw_id = ""
+                for kf in ("feedback_id", "id", "item_id"):
+                    kv = obj.get(kf)
+                    if isinstance(kv, str) and kv.strip():
+                        raw_id = kv.strip()
+                        break
+                if not raw_id:
+                    continue
+                if stage == "W4" or (stage == "" and raw_id in arch_w4_status):
+                    arch_w4_status[raw_id] = status
+                    if isinstance(obj.get("seam_chunks"), list):
+                        arch_seam_cids[raw_id] = {
+                            str(sc.get("chunk_id") or "").strip()
+                            for sc in obj["seam_chunks"]
+                            if isinstance(sc, dict) and str(sc.get("chunk_id") or "").strip()
+                        }
+                    if isinstance(obj.get("merged_fingerprint"), str) and obj["merged_fingerprint"].strip():
+                        arch_seam_fp[raw_id] = obj["merged_fingerprint"].strip()
+            for raw_id, eff_st in arch_w4_status.items():
+                if eff_st in terminal_statuses and raw_id not in batch_w4_ids:
+                    batch_w4_ids.add(raw_id)
+                    if raw_id in arch_seam_cids:
+                        batch_seam_cids_by_id[raw_id] = arch_seam_cids[raw_id]
+                    if raw_id in arch_seam_fp:
+                        batch_seam_fp_by_id[raw_id] = arch_seam_fp[raw_id]
+
+    if isinstance(bs, dict) and bs.get("raw0_origin") == "w3_direct":
+        lane_gen = int(bs.get("w3_lane_generation") or 1)
+        batch_id = str(bs.get("batch_id") or "")
+        seam_prefix = f"W3SEAM_{batch_id}_g{lane_gen}"
+        req_seam_cids = [
+            str(cobj.get("chunk_id") or "")
+            for cobj in (bs.get("w3_chunks") or [])
+            if isinstance(cobj, dict)
+            and cobj.get("lane_generation") == lane_gen
+            and (
+                ((cobj.get("metrics") or {}).get("continuity_pin") or {}).get("w4_seam_check_required") is True
+                or ((cobj.get("metrics") or {}).get("continuity_pin") or {}).get("seam_mode") == "parallel_frozen_source_tail"
+            )
+            and str(cobj.get("chunk_id") or "").strip()
+        ]
+        if req_seam_cids:
+            live_fp = bs.get("w3_merged_chunks_fingerprint")
+            live_fp_s = live_fp.strip() if isinstance(live_fp, str) and live_fp.strip() else None
+            req_set = set(req_seam_cids)
+            covered_cids: set[str] = set()
+            for fid in batch_w4_ids:
+                if not (fid == seam_prefix or fid.startswith(f"{seam_prefix}_")):
+                    continue
+                if live_fp_s is None or batch_seam_fp_by_id.get(fid) != live_fp_s:
+                    continue
+                if batch_seam_cids_by_id.get(fid, set()) == req_set:
+                    covered_cids.update(batch_seam_cids_by_id.get(fid, ()))
+            for cid in req_seam_cids:
+                if cid not in covered_cids:
+                    violations.append(f"A51_W4_SEAM_FEEDBACK_MISSING:{cid}")
+
     return violations
 
 
@@ -2549,6 +2806,746 @@ def collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
 def compute_core_manifest_sha(tracked_files: dict[str, dict[str, Any]]) -> str:
     canonical = json.dumps(tracked_files, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return sha256_bytes(canonical)
+
+
+# ---------------------------------------------------------------------------
+# W3_DIRECT Shared Helpers, zh Hygiene Guard & Genre Preset Snapshot Lifecycle
+# ---------------------------------------------------------------------------
+
+W3_SOFT_MIN_CJK = 3800
+W3_SOFT_MAX_CJK = 4500
+W3_HARD_SPLIT_CHAPTER_CJK = 7500
+W3_RATIO_HARD_LOW = 2.15
+W3_RATIO_HARD_HIGH = 4.90
+W3_RATIO_WARN_LOW = 2.55
+W3_RATIO_WARN_HIGH = 4.15
+W3_RATIO_MIN_CJK = 300
+
+ZH_HYGIENE_MAX_LINE_CHARS = 200
+ZH_DIALOGUE_OPENERS: tuple[str, ...] = ("“", "「", "『", '"')
+ZH_NOISE_LINE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*[（(]本章完[）)]\s*$"),
+    re.compile(r"^\s*[（(]?全文完[）)]?\s*$"),
+    re.compile(r"^[ \t]*(?:求月票|求推荐票|求订阅|求收藏|求打赏|求追读|请假条|上架感言|完本感言)(?:[！!。.：:，,]+)?[ \t]*$"),
+    re.compile(
+        r"^[ \t]*(?:本章未完[，,。！!]*(?:请点击下一页|点击下一页|待续|$)|未完待续[！!。.]*$|"
+        r"请点击下一页继续阅读|点击下一页继续阅读|手机用户请浏览|请记住本书首发域名|天才一秒记住本站地址|"
+        r"一秒记住|最新章节请访问|(?:笔趣阁|69书吧).{0,25}(?:www\.|http|\.com|\.net|\.cc|\.org|最新章节|无弹窗|首发|手机版|阅读)|"
+        r"无弹窗(?:小说|全文|阅读)).*$"
+    ),
+    re.compile(r"^\s*(?:PS|ps|P\.S\.)[:：]\s*(?:求|感谢|今天|明天|这章).*$"),
+    re.compile(r"^\s*(?:感谢|多谢).{0,25}(?:打赏|月票|推荐票|盟主|白银盟).*$"),
+    re.compile(r"^\s*(?:防盗章|防盗章节|正文将于.{0,20}替换|.{0,20}防盗.{0,20}请刷新).{0,40}$"),
+    re.compile(r"^\s*备案号[:：].*$"),
+)
+ZH_TWO_IN_ONE_MARKERS: tuple[str, ...] = ("二合一", "三合一", "大章", "合并章", "两章合一", "补更")
+
+_SCENE_BREAK_LINE_RE = re.compile(r"^\s*(?:\*{3,}|\*\s+\*\s+\*|-{3,}|={3,}|—{3,}|＊{3,}|─{3,})\s*$")
+_RULE_TAG_STRIP_RE = re.compile(r"`?\[(?:rule_id|status|scope|owner|source|ref|since)\s*:[^\]]*\]`?\s*", re.IGNORECASE)
+SAFE_GENRE_SLUG_RE = re.compile(r"\A[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?\Z")
+
+
+def count_cjk_chars(text: str) -> int:
+    return len(CJK_RE.findall(text))
+
+
+def count_nonws_chars(text: str) -> int:
+    return len(re.sub(r"\s+", "", text))
+
+
+def extract_zh_hygiene_config(profile: dict[str, Any] | None) -> tuple[int, tuple[str, ...], list[re.Pattern[str]]]:
+    """Read effective_config zh hygiene guard settings from NOVEL_PROFILE.json with safe defaults."""
+    eff = profile.get("effective_config") if isinstance(profile, dict) else None
+    if not isinstance(eff, dict):
+        return ZH_HYGIENE_MAX_LINE_CHARS, ZH_DIALOGUE_OPENERS, []
+    raw_max = eff.get("zh_hygiene_max_line_chars")
+    max_chars = raw_max if is_strict_int(raw_max) and 40 <= raw_max <= 400 else ZH_HYGIENE_MAX_LINE_CHARS
+    raw_openers = eff.get("dialogue_openers")
+    if isinstance(raw_openers, list) and all(isinstance(x, str) and x for x in raw_openers) and raw_openers:
+        openers: tuple[str, ...] = tuple(raw_openers)
+    else:
+        openers = ZH_DIALOGUE_OPENERS
+    extra_compiled: list[re.Pattern[str]] = []
+    raw_extra = eff.get("noise_line_patterns")
+    if isinstance(raw_extra, list):
+        for pat in raw_extra:
+            if isinstance(pat, str) and pat:
+                try:
+                    extra_compiled.append(re.compile(pat))
+                except re.error as exc:
+                    raise NWUError(
+                        EXIT_USAGE,
+                        "INVALID_ZH_HYGIENE_PATTERN",
+                        f"Invalid regex in effective_config.noise_line_patterns: {pat!r}: {exc}",
+                    ) from exc
+    return max_chars, openers, extra_compiled
+
+
+def extract_valid_chunk_translator_sessions(
+    chunk: dict[str, Any],
+    *,
+    expected_lane_gen: int | None = None,
+) -> list[str]:
+    """Return validated per-attempt translator sessions iff bound to chunk's (lane_generation, attempt_id, output_sha256)."""
+    if not isinstance(chunk, dict):
+        return []
+    t_attr = (chunk.get("metrics") or {}).get("translator_attribution") if isinstance(chunk.get("metrics"), dict) else None
+    if not isinstance(t_attr, dict):
+        return []
+    req_gen = expected_lane_gen if expected_lane_gen is not None else chunk.get("lane_generation")
+    out_sha = chunk.get("output_sha256")
+    if (
+        t_attr.get("lane_generation") != req_gen
+        or t_attr.get("attempt_id") != chunk.get("attempt_id")
+        or not isinstance(out_sha, str)
+        or not HEX64_RE.match(out_sha)
+        or t_attr.get("output_sha256") != out_sha
+    ):
+        return []
+    raw_s = t_attr.get("sessions")
+    if not isinstance(raw_s, list):
+        return []
+    return [s.strip() for s in raw_s if isinstance(s, str) and s.strip()]
+
+
+def compute_w3_chunks_fingerprint(chunks: list[dict[str, Any]], lane_generation: int) -> str:
+    """Compute a deterministic SHA-256 fingerprint over the validated W3_DIRECT chunk set & per-attempt attribution."""
+    canonical_items: list[dict[str, Any]] = []
+    for c in chunks:
+        if not isinstance(c, dict):
+            continue
+        t_attr = (c.get("metrics") or {}).get("translator_attribution") if isinstance(c.get("metrics"), dict) else None
+        canonical_items.append(
+            {
+                "chunk_id": c.get("chunk_id"),
+                "chapters": list(c.get("chapters") or []),
+                "is_subchunk": bool(c.get("is_subchunk")),
+                "subchunk_index": c.get("subchunk_index"),
+                "status": c.get("status"),
+                "lane_generation": c.get("lane_generation"),
+                "attempt_id": c.get("attempt_id"),
+                "source_slice_sha256": c.get("source_slice_sha256"),
+                "input_pack_sha256": c.get("input_pack_sha256"),
+                "output_sha256": c.get("output_sha256"),
+                "newterms_sha256": c.get("newterms_sha256"),
+                "translator_attribution": t_attr,
+            }
+        )
+    payload = json.dumps(
+        {"w3_lane_generation": int(lane_generation), "chunks": canonical_items},
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return sha256_bytes(payload)
+
+
+def is_zh_hygiene_noise_line(
+    line: str,
+    *,
+    max_chars: int = ZH_HYGIENE_MAX_LINE_CHARS,
+    dialogue_openers: tuple[str, ...] = ZH_DIALOGUE_OPENERS,
+    extra_patterns: list[re.Pattern[str]] | None = None,
+) -> bool:
+    """Return True iff line is a standalone zh platform noise line (guarded by <=max_chars and non-dialogue start)."""
+    stripped = line.strip()
+    if not stripped:
+        return False
+    if len(stripped) > max_chars:
+        return False
+    if any(stripped.startswith(op) for op in dialogue_openers):
+        return False
+    for rx in ZH_NOISE_LINE_PATTERNS:
+        if rx.search(stripped):
+            return True
+    if extra_patterns:
+        for rx in extra_patterns:
+            if rx.search(stripped):
+                return True
+    return False
+
+
+def subchunk_suffix(index: int) -> str:
+    """Map 0 -> 'a', 1 -> 'b', ..., 25 -> 'z', 26 -> 'aa'."""
+    if index < 0:
+        raise ValueError("subchunk index must be >= 0")
+    if index < 26:
+        return chr(ord("a") + index)
+    hi = (index // 26) - 1
+    lo = index % 26
+    return chr(ord("a") + hi) + chr(ord("a") + lo)
+
+
+def _split_oversized_unit_by_cjk(text: str, max_cjk: int) -> list[str]:
+    """Iteratively split a single oversized text unit so every slice stays <= max_cjk CJK chars (preferring punctuation)."""
+    limit = max(500, max_cjk)
+    if count_cjk_chars(text) <= limit:
+        return [text]
+    out: list[str] = []
+    rem = text.strip()
+    break_chars = frozenset("。！？!?\n；;，,、 ")
+    while rem and count_cjk_chars(rem) > limit:
+        cjk_seen = 0
+        cut_pos = len(rem)
+        last_good_break: int | None = None
+        min_break_cjk = int(limit * 0.6)
+        for i, ch in enumerate(rem):
+            if CJK_RE.match(ch):
+                cjk_seen += 1
+            if cjk_seen >= min_break_cjk and ch in break_chars:
+                last_good_break = i + 1
+            if cjk_seen >= limit:
+                cut_pos = last_good_break if last_good_break is not None else (i + 1)
+                break
+        if cut_pos <= 0 or cut_pos >= len(rem):
+            cut_pos = max(1, len(rem) // 2)
+        seg = rem[:cut_pos].strip()
+        if seg:
+            out.append(seg)
+        rem = rem[cut_pos:].strip()
+    if rem:
+        out.append(rem)
+    return out
+
+
+def split_mega_chapter_text(heading_line: str, body_text: str, target_cjk: int = W3_SOFT_MAX_CJK) -> list[str]:
+    """Deterministically split an oversized chapter into N >= 2 balanced sub-chunks without duplicating heading."""
+    clean_body = body_text.strip("\r\n")
+    total_cjk = count_cjk_chars(clean_body)
+    eff_target = max(500, target_cjk)
+    n_parts = max(2, math.ceil(max(1, total_cjk) / eff_target))
+
+    # Prefer paragraph blocks separated by blank lines; fall back to lines, sentences, or CJK-budgeted splits
+    raw_paras = [p.strip() for p in re.split(r"\r?\n\s*\r?\n", clean_body) if p.strip()]
+    units: list[str]
+    joiner: str
+    if len(raw_paras) >= n_parts and max((count_cjk_chars(p) for p in raw_paras), default=0) <= eff_target:
+        units = raw_paras
+        joiner = "\n\n"
+    else:
+        raw_lines = [ln.strip() for ln in clean_body.splitlines() if ln.strip()]
+        if len(raw_lines) >= n_parts and max((count_cjk_chars(ln) for ln in raw_lines), default=0) <= eff_target:
+            units = raw_lines
+            joiner = "\n"
+        else:
+            # Split any oversized block along sentence endings first, then CJK budget so every unit <= eff_target
+            base_blocks = raw_paras if len(raw_paras) > 1 else raw_lines
+            expanded: list[str] = []
+            for blk in base_blocks:
+                if count_cjk_chars(blk) <= eff_target:
+                    expanded.append(blk)
+                else:
+                    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", blk) if s.strip()]
+                    for s in sents:
+                        expanded.extend(_split_oversized_unit_by_cjk(s, eff_target))
+            units = expanded if len(expanded) >= 2 else _split_oversized_unit_by_cjk(clean_body, max(500, total_cjk // n_parts))
+            joiner = "\n\n" if len(raw_paras) > 1 else ""
+
+    if len(units) < 2:
+        mid = len(clean_body) // 2
+        p0 = clean_body[:mid].strip()
+        p1 = clean_body[mid:].strip()
+        return [f"{heading_line}\n\n{p0}", p1]
+
+    n_parts = min(n_parts, len(units))
+    unit_cjk = [max(1, count_cjk_chars(u)) for u in units]
+    total_weight = sum(unit_cjk)
+    cum: list[int] = []
+    acc = 0
+    for w in unit_cjk:
+        acc += w
+        cum.append(acc)
+
+    ideal_part = total_weight / n_parts
+    cuts: list[int] = []
+    prev_cut = 0
+    for k in range(1, n_parts):
+        target_w = k * ideal_part
+        min_idx = prev_cut + 1
+        max_idx = len(units) - (n_parts - k)
+        if min_idx >= max_idx:
+            cuts.append(min_idx)
+            prev_cut = min_idx
+            continue
+        # First check for explicit scene-break boundary within +-35% of ideal chunk size around target_w
+        best_scene: int | None = None
+        best_scene_dist = float("inf")
+        tol = ideal_part * 0.35
+        for idx in range(min_idx, max_idx + 1):
+            if _SCENE_BREAK_LINE_RE.match(units[idx - 1]):
+                dist = abs(cum[idx - 1] - target_w)
+                if dist <= tol and dist < best_scene_dist:
+                    best_scene_dist = dist
+                    best_scene = idx
+        if best_scene is not None:
+            chosen = best_scene
+        else:
+            chosen = min(range(min_idx, max_idx + 1), key=lambda i: (abs(cum[i - 1] - target_w), i))
+        cuts.append(chosen)
+        prev_cut = chosen
+
+    bounds = [0, *cuts, len(units)]
+    parts: list[str] = []
+    for p_idx in range(len(bounds) - 1):
+        seg = joiner.join(units[bounds[p_idx] : bounds[p_idx + 1]]).strip()
+        if p_idx == 0:
+            parts.append(f"{heading_line}\n\n{seg}")
+        else:
+            parts.append(seg)
+    return parts
+
+
+def extract_clean_style_yaml_body(style_yaml_text: str) -> str:
+    """Validate STYLE.yaml and extract strictly the dedented translation: |- body (zero workflow metadata)."""
+    errs = vs.validate_style_yaml(style_yaml_text)
+    if errs:
+        raise NWUError(EXIT_GATE_BLOCKED, "INVALID_STYLE_YAML", f"STYLE.yaml invalid: {errs[0]}", {"errors": errs})
+    lines = style_yaml_text.split("\n")
+    body_lines: list[str] = []
+    in_block = False
+    indent: int | None = None
+    for ln in lines:
+        if not in_block:
+            if ln.strip() == "translation: |-":
+                in_block = True
+            continue
+        if not ln.strip():
+            body_lines.append("")
+            continue
+        if ln[0] != " ":
+            break
+        lead = len(ln) - len(ln.lstrip(" "))
+        if indent is None:
+            indent = lead
+        body_lines.append(ln[indent:] if len(ln) >= indent else ln.strip())
+    return "\n".join(body_lines).strip()
+
+
+def extract_pronoun_matrix_from_canon(canon_text: str) -> str:
+    """Extract clean Pair-Wise Pronoun / Addressing rules from CANON_STYLE.md with all [rule_id:...] tags stripped."""
+    cleaned = re.sub(r"<!--.*?-->", "", canon_text, flags=re.DOTALL)
+    lines = cleaned.splitlines()
+    selected: list[str] = []
+    in_pronoun_section = False
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("#"):
+            low = s.casefold()
+            in_pronoun_section = any(
+                kw in low for kw in ("pronoun", "xưng hô", "xung ho", "addressing", "pair-wise", "s01", "voice")
+            )
+            continue
+        if in_pronoun_section and s:
+            no_tag = _RULE_TAG_STRIP_RE.sub("", s).strip()
+            if no_tag and not no_tag.startswith("```"):
+                selected.append(no_tag)
+    return "\n".join(selected[:40]).strip()
+
+
+def validate_genre_slug(slug: str, label: str = "genre") -> str:
+    if not isinstance(slug, str) or not SAFE_GENRE_SLUG_RE.match(slug):
+        raise NWUError(
+            EXIT_USAGE,
+            "INVALID_GENRE_SLUG",
+            f"Unsafe or invalid genre slug for {label}: {slug!r} (expected lowercase [a-z0-9_-], 2-50 chars)",
+            {"field": label, "value": slug},
+        )
+    if ".." in slug or slug.upper() in vs.WINDOWS_RESERVED_NAMES:
+        raise NWUError(EXIT_CONFLICT, "UNSAFE_GENRE_SLUG", f"Reserved or unsafe genre slug: {slug!r}")
+    return slug
+
+
+def resolve_genre_preset(workspace: Path, slug: str) -> tuple[Path, str]:
+    """Resolve genre preset strictly via user_config/presets/genres/ > presets/genres/ with containment checks."""
+    clean_slug = validate_genre_slug(slug, "genre")
+    ws_real = resolve_real(workspace)
+    user_dir = ws_real / "user_config" / "presets" / "genres"
+    if user_dir.exists() or user_dir.is_symlink():
+        user_real = assert_no_junction_escape(user_dir, ws_real)
+        if user_real.is_dir():
+            cand_u = user_real / f"{clean_slug}.md"
+            if cand_u.exists() or cand_u.is_symlink():
+                cand_u_real = assert_no_junction_escape(cand_u, user_real)
+                if cand_u_real.is_file():
+                    return cand_u_real, "user"
+    tracked_dir = ws_real / "presets" / "genres"
+    if tracked_dir.exists() or tracked_dir.is_symlink():
+        tracked_real = assert_no_junction_escape(tracked_dir, ws_real)
+        if tracked_real.is_dir():
+            cand_t = tracked_real / f"{clean_slug}.md"
+            if cand_t.exists() or cand_t.is_symlink():
+                cand_t_real = assert_no_junction_escape(cand_t, tracked_real)
+                if cand_t_real.is_file():
+                    return cand_t_real, "tracked"
+    raise NWUError(
+        EXIT_IO,
+        "GENRE_PRESET_NOT_FOUND",
+        f"Genre preset {clean_slug!r} not found in user_config/presets/genres/ or presets/genres/",
+        {"slug": clean_slug},
+    )
+
+
+def list_available_genre_presets(workspace: Path) -> list[dict[str, Any]]:
+    """List all tracked and user genre presets with deterministic precedence (user > tracked)."""
+    ws_real = resolve_real(workspace)
+    entries: dict[str, dict[str, Any]] = {}
+    for origin, rel_base in (("tracked", "presets/genres"), ("user", "user_config/presets/genres")):
+        d = ws_real / rel_base
+        if not d.exists() and not d.is_symlink():
+            continue
+        d_real = assert_no_junction_escape(d, ws_real)
+        if not d_real.is_dir():
+            continue
+        for fp in sorted(d_real.glob("*.md")):
+            fp_real = assert_no_junction_escape(fp, d_real)
+            slug = fp_real.stem
+            if not SAFE_GENRE_SLUG_RE.match(slug):
+                continue
+            raw = read_bytes_strict(fp_real)
+            prev = entries.get(slug)
+            entries[slug] = {
+                "slug": slug,
+                "active_origin": origin,
+                "active_relpath": fp_real.relative_to(ws_real).as_posix(),
+                "sha256": sha256_bytes(raw),
+                "bytes": len(raw),
+                "overrides_tracked": bool(origin == "user" and prev is not None),
+            }
+    return [entries[k] for k in sorted(entries.keys())]
+
+
+def _get_workspace_preset_release_version(workspace: Path) -> str:
+    ws_path = workspace / "WORKSPACE.json"
+    if ws_path.is_file() and not ws_path.is_symlink():
+        try:
+            doc = read_json_file(ws_path)
+            ver = str((doc.get("release") or {}).get("active_version") or "").strip()
+            if ver:
+                return ver
+        except Exception:
+            pass
+    return "v1.1.0"
+
+
+def build_preset_snapshot_payload(
+    workspace: Path,
+    primary_genre: str | None,
+    secondary_mixins: list[str],
+    *,
+    baseline_mode: str,
+) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    """Build reproducible seeded_preset_snapshot manifest, file map, and deterministic SHA-256."""
+    ws_real = resolve_real(workspace)
+    slugs: list[str] = []
+    if isinstance(primary_genre, str) and primary_genre.strip():
+        slugs.append(validate_genre_slug(primary_genre.strip(), "primary_genre"))
+    for mx in secondary_mixins:
+        if isinstance(mx, str) and mx.strip():
+            s = validate_genre_slug(mx.strip(), "secondary_mixin")
+            if s not in slugs:
+                slugs.append(s)
+
+    seeded_files: list[dict[str, str]] = []
+    snapshot_files: dict[str, bytes] = {}
+    origins: set[str] = set()
+    for slug in slugs:
+        fpath, origin = resolve_genre_preset(ws_real, slug)
+        raw = read_bytes_strict(fpath)
+        fsha = sha256_bytes(raw)
+        snap_rel = f"{origin}/{slug}.md"
+        snapshot_files[snap_rel] = raw
+        origins.add(origin)
+        seeded_files.append(
+            {
+                "slug": slug,
+                "origin": origin,
+                "relpath": fpath.relative_to(ws_real).as_posix(),
+                "sha256": fsha,
+            }
+        )
+
+    seeded_files.sort(key=lambda x: (x["slug"], x["origin"], x["relpath"]))
+    if not origins:
+        preset_origin = "template_only"
+    elif len(origins) == 1:
+        preset_origin = next(iter(origins))
+    else:
+        preset_origin = "mixed"
+
+    digest_input = json.dumps(
+        {
+            "primary_genre": primary_genre.strip() if isinstance(primary_genre, str) and primary_genre.strip() else None,
+            "secondary_mixins": [s for s in slugs if s != (primary_genre.strip() if isinstance(primary_genre, str) else None)],
+            "seeded_files": seeded_files,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    snapshot_sha = sha256_bytes(digest_input)
+    release_ver = _get_workspace_preset_release_version(ws_real)
+
+    seeded_from = {
+        "primary_genre": primary_genre.strip() if isinstance(primary_genre, str) and primary_genre.strip() else None,
+        "secondary_mixins": [s for s in slugs if s != (primary_genre.strip() if isinstance(primary_genre, str) else None)],
+        "preset_origin": preset_origin,
+        "preset_release_version": release_ver,
+        "preset_snapshot_sha256": snapshot_sha,
+        "baseline_mode": baseline_mode,
+        "seeded_files": seeded_files,
+    }
+    manifest_doc = {
+        "schema_version": 1,
+        "preset_snapshot_sha256": snapshot_sha,
+        "baseline_mode": baseline_mode,
+        "preset_release_version": release_ver,
+        "preset_origin": preset_origin,
+        "primary_genre": seeded_from["primary_genre"],
+        "secondary_mixins": seeded_from["secondary_mixins"],
+        "files": [
+            {
+                "slug": item["slug"],
+                "origin": item["origin"],
+                "source_relpath": item["relpath"],
+                "snapshot_relpath": f"{item['origin']}/{item['slug']}.md",
+                "sha256": item["sha256"],
+            }
+            for item in seeded_files
+        ],
+        "captured_at": utc_now_iso(),
+    }
+    snapshot_files["snapshot_manifest.json"] = dump_json_bytes(manifest_doc)
+    return seeded_from, snapshot_files, snapshot_sha
+
+
+def build_selective_refreshed_snapshot(
+    workspace: Path,
+    baseline_manifest: dict[str, Any],
+    approved_updates: dict[str, tuple[str, str, bytes, str]],
+    baseline_snap_files: dict[str, bytes],
+) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    """Rebuild seeded_preset_snapshot selectively: update ONLY approved slugs, preserving unapproved baseline bytes verbatim."""
+    ws_real = resolve_real(workspace)
+    primary_genre = baseline_manifest.get("primary_genre")
+    secondary_mixins = list(baseline_manifest.get("secondary_mixins") or [])
+    base_files = list(baseline_manifest.get("files") or [])
+
+    seeded_files: list[dict[str, str]] = []
+    snapshot_files: dict[str, bytes] = {}
+    origins: set[str] = set()
+
+    for entry in base_files:
+        slug = str(entry["slug"])
+        if slug in approved_updates:
+            new_origin, new_src_rel, new_bytes, new_sha = approved_updates[slug]
+            snap_rel = f"{new_origin}/{slug}.md"
+            snapshot_files[snap_rel] = new_bytes
+            origins.add(new_origin)
+            seeded_files.append(
+                {
+                    "slug": slug,
+                    "origin": new_origin,
+                    "relpath": new_src_rel,
+                    "sha256": new_sha,
+                }
+            )
+        else:
+            old_origin = str(entry["origin"])
+            old_src_rel = str(entry["source_relpath"])
+            old_snap_rel = str(entry["snapshot_relpath"])
+            old_sha = str(entry["sha256"])
+            if old_snap_rel not in baseline_snap_files:
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "PRESET_SNAPSHOT_BASELINE_DRIFT",
+                    f"Missing baseline snapshot bytes for unapproved preset {old_snap_rel}",
+                )
+            snapshot_files[old_snap_rel] = baseline_snap_files[old_snap_rel]
+            origins.add(old_origin)
+            seeded_files.append(
+                {
+                    "slug": slug,
+                    "origin": old_origin,
+                    "relpath": old_src_rel,
+                    "sha256": old_sha,
+                }
+            )
+
+    seeded_files.sort(key=lambda x: (x["slug"], x["origin"], x["relpath"]))
+    if not origins:
+        preset_origin = "template_only"
+    elif len(origins) == 1:
+        preset_origin = next(iter(origins))
+    else:
+        preset_origin = "mixed"
+
+    digest_input = json.dumps(
+        {
+            "primary_genre": primary_genre,
+            "secondary_mixins": secondary_mixins,
+            "seeded_files": seeded_files,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    snapshot_sha = sha256_bytes(digest_input)
+    release_ver = _get_workspace_preset_release_version(ws_real)
+
+    seeded_from = {
+        "primary_genre": primary_genre,
+        "secondary_mixins": secondary_mixins,
+        "preset_origin": preset_origin,
+        "preset_release_version": release_ver,
+        "preset_snapshot_sha256": snapshot_sha,
+        "baseline_mode": "refreshed",
+        "seeded_files": seeded_files,
+    }
+    manifest_doc = {
+        "schema_version": 1,
+        "preset_snapshot_sha256": snapshot_sha,
+        "baseline_mode": "refreshed",
+        "preset_release_version": release_ver,
+        "preset_origin": preset_origin,
+        "primary_genre": primary_genre,
+        "secondary_mixins": secondary_mixins,
+        "files": [
+            {
+                "slug": item["slug"],
+                "origin": item["origin"],
+                "source_relpath": item["relpath"],
+                "snapshot_relpath": f"{item['origin']}/{item['slug']}.md",
+                "sha256": item["sha256"],
+            }
+            for item in seeded_files
+        ],
+        "captured_at": utc_now_iso(),
+    }
+    snapshot_files["snapshot_manifest.json"] = dump_json_bytes(manifest_doc)
+    return seeded_from, snapshot_files, snapshot_sha
+
+
+def verify_seeded_preset_snapshot_on_disk(novel_dir: Path, profile: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Fail-closed verifier for novels/<id>/staging/seeded_preset_snapshot/ against NOVEL_PROFILE.json."""
+    eff = profile.get("effective_config")
+    seeded_from = eff.get("seeded_from") if isinstance(eff, dict) else None
+    profile_sha = (
+        seeded_from.get("preset_snapshot_sha256")
+        if isinstance(seeded_from, dict) and isinstance(seeded_from.get("preset_snapshot_sha256"), str)
+        else profile.get("preset_snapshot_sha256")
+    )
+    snap_dir = novel_dir / "staging" / "seeded_preset_snapshot"
+    manifest_path = snap_dir / "snapshot_manifest.json"
+    if not isinstance(profile_sha, str) or not HEX64_RE.match(profile_sha) or not manifest_path.is_file():
+        raise NWUError(
+            EXIT_GATE_BLOCKED,
+            "MISSING_PRESET_SNAPSHOT_BASELINE",
+            "Missing reproducible preset snapshot baseline in staging/seeded_preset_snapshot/ or NOVEL_PROFILE.json; "
+            "run 'batch.py init-preset-snapshot --novel <id>' once before running preset-refresh.",
+            {"novel_id": profile.get("novel_id")},
+        )
+    snap_real = assert_no_junction_escape(snap_dir, novel_dir)
+    man_real = assert_no_junction_escape(manifest_path, snap_real)
+    man_doc = read_json_file(man_real, exit_on_bad_json=EXIT_CONFLICT)
+    if not isinstance(man_doc, dict) or man_doc.get("preset_snapshot_sha256") != profile_sha:
+        raise NWUError(
+            EXIT_CONFLICT,
+            "PRESET_SNAPSHOT_BASELINE_DRIFT",
+            "On-disk snapshot_manifest.json preset_snapshot_sha256 does not match NOVEL_PROFILE.json",
+            {"profile_sha": profile_sha, "manifest_sha": man_doc.get("preset_snapshot_sha256") if isinstance(man_doc, dict) else None},
+        )
+    files_list = man_doc.get("files")
+    if not isinstance(files_list, list):
+        raise NWUError(EXIT_CONFLICT, "PRESET_SNAPSHOT_BASELINE_DRIFT", "Malformed files[] in snapshot_manifest.json")
+
+    recomputed_seeded: list[dict[str, str]] = []
+    for item in files_list:
+        if not isinstance(item, dict):
+            raise NWUError(EXIT_CONFLICT, "PRESET_SNAPSHOT_BASELINE_DRIFT", "Invalid entry in snapshot_manifest.json")
+        srel = item.get("snapshot_relpath")
+        if not isinstance(srel, str) or not vs.is_safe_relative_path(srel):
+            raise NWUError(EXIT_CONFLICT, "PRESET_SNAPSHOT_BASELINE_DRIFT", f"Unsafe snapshot_relpath: {srel!r}")
+        fp = assert_no_junction_escape(snap_real / srel, snap_real)
+        if not fp.is_file():
+            raise NWUError(EXIT_CONFLICT, "PRESET_SNAPSHOT_BASELINE_DRIFT", f"Missing snapshot file on disk: {srel}")
+        actual_sha = sha256_file(fp)
+        if actual_sha != item.get("sha256"):
+            raise NWUError(
+                EXIT_CONFLICT,
+                "PRESET_SNAPSHOT_BASELINE_DRIFT",
+                f"Snapshot file {srel} drifted on disk (expected {item.get('sha256')}, got {actual_sha})",
+            )
+        recomputed_seeded.append(
+            {
+                "slug": str(item.get("slug", "")),
+                "origin": str(item.get("origin", "")),
+                "relpath": str(item.get("source_relpath", "")),
+                "sha256": actual_sha,
+            }
+        )
+    recomputed_seeded.sort(key=lambda x: (x["slug"], x["origin"], x["relpath"]))
+    digest_input = json.dumps(
+        {
+            "primary_genre": man_doc.get("primary_genre"),
+            "secondary_mixins": man_doc.get("secondary_mixins", []),
+            "seeded_files": recomputed_seeded,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    recomputed_sha = sha256_bytes(digest_input)
+    if recomputed_sha != profile_sha:
+        raise NWUError(
+            EXIT_CONFLICT,
+            "PRESET_SNAPSHOT_BASELINE_DRIFT",
+            f"Recomputed preset_snapshot_sha256 ({recomputed_sha}) != NOVEL_PROFILE.json ({profile_sha})",
+        )
+    return man_doc, profile_sha
+
+
+def prepare_idempotent_feedback_queue_bytes(
+    queue_path: Path,
+    scope_root: Path,
+    new_items: list[dict[str, Any]],
+) -> tuple[bytes, int, int]:
+    """Merge new WORKFLOW_FEEDBACK_QUEUE.jsonl items idempotently by feedback_id without altering existing lines."""
+    existing_raw = b""
+    existing_ids: set[str] = set()
+    if queue_path.exists() or queue_path.is_symlink():
+        qreal = assert_no_junction_escape(queue_path, scope_root)
+        if qreal.is_file():
+            existing_raw = read_bytes_strict(qreal)
+            existing_text = existing_raw.decode("utf-8", errors="strict")
+            for ln in existing_text.splitlines():
+                s = ln.strip()
+                if not s:
+                    continue
+                obj = strict_json_loads(s)
+                if isinstance(obj, dict):
+                    for kf in ("feedback_id", "id", "item_id"):
+                        kv = obj.get(kf)
+                        if isinstance(kv, str) and kv.strip():
+                            existing_ids.add(kv.strip())
+                            break
+    to_append: list[bytes] = []
+    added = 0
+    skipped = 0
+    for item in new_items:
+        fid = str(item.get("feedback_id") or "").strip()
+        if fid and fid in existing_ids:
+            skipped += 1
+            continue
+        if fid:
+            existing_ids.add(fid)
+        to_append.append((json.dumps(item, ensure_ascii=False) + "\n").encode("utf-8"))
+        added += 1
+    if not to_append:
+        return existing_raw, 0, skipped
+    prefix = existing_raw
+    if prefix and not prefix.endswith(b"\n"):
+        prefix = prefix + b"\n"
+    return prefix + b"".join(to_append), added, skipped
 
 
 # ---------------------------------------------------------------------------
@@ -2622,6 +3619,65 @@ def run_cli_main(handler: Any, argv: list[str] | None = None) -> int:
             sys.stdout.write(json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
         sys.stderr.write(f"[UNEXPECTED_ERROR] {exc}\n")
         return EXIT_IO
+
+
+VALID_W3_SEAM_MODES = frozenset({
+    "batch_start",
+    "validated_vi_tail",
+    "continuous_session_in_order",
+    "parallel_frozen_source_tail",
+    "unvalidated_prior",
+})
+
+
+def check_w3_continuity_stale(
+    chunks: list[dict[str, Any]],
+    chunk_idx: int,
+    live_lane_gen: int,
+) -> tuple[bool, str | None]:
+    """Fail-closed seam/provisional-newterm freshness check for W3_DIRECT chunks (G08 C2-03)."""
+    cobj = chunks[chunk_idx]
+    metrics = cobj.get("metrics") if isinstance(cobj.get("metrics"), dict) else {}
+    if metrics.get("continuity_stale") is True:
+        return True, str(metrics.get("continuity_stale_reason") or "upstream continuity invalidated")
+    if "continuity_pin" not in metrics or metrics.get("continuity_pin") is None:
+        return False, None
+    pin = metrics.get("continuity_pin")
+    if not isinstance(pin, dict) or not pin:
+        return True, "invalid continuity_pin"
+
+    seam_mode = pin.get("seam_mode")
+    if not isinstance(seam_mode, str) or seam_mode not in VALID_W3_SEAM_MODES:
+        return True, f"invalid continuity_pin seam_mode: {seam_mode!r}"
+    w4_req = pin.get("w4_seam_check_required")
+    if not isinstance(w4_req, bool) or w4_req != (seam_mode == "parallel_frozen_source_tail"):
+        return True, f"continuity_pin w4_seam_check_required={w4_req!r} mismatches seam_mode={seam_mode!r}"
+    ex_m = cobj.get("execution_mode")
+    if ex_m is not None and not isinstance(ex_m, str):
+        return True, f"invalid chunk execution_mode: {ex_m!r}"
+    if seam_mode == "unvalidated_prior" and isinstance(ex_m, str) and ex_m in {"sequential", "continuous_work_order"}:
+        return True, "in-order chunk missing validated predecessor (unvalidated_prior)"
+
+    by_cid = {str(c.get("chunk_id") or ""): c for c in chunks[:chunk_idx]}
+    if seam_mode in {"validated_vi_tail", "continuous_session_in_order"}:
+        prev_cid = pin.get("prev_chunk_id")
+        prev_c = by_cid.get(str(prev_cid)) if prev_cid else (chunks[chunk_idx - 1] if chunk_idx > 0 else None)
+        if prev_c is None or prev_c.get("lane_generation") != live_lane_gen or prev_c.get("status") != "validated":
+            return True, f"predecessor {prev_cid or '?'} not validated in lane_generation {live_lane_gen}"
+        pinned_prev_sha = pin.get("prev_chunk_output_sha256")
+        live_prev_sha = prev_c.get("output_sha256")
+        if pinned_prev_sha is not None and pinned_prev_sha != live_prev_sha:
+            return True, f"predecessor {prev_cid or prev_c.get('chunk_id')} output_sha256 drifted"
+
+    for np_entry in (pin.get("provisional_newterms_pins") or []):
+        if not isinstance(np_entry, dict):
+            continue
+        p_cid = str(np_entry.get("chunk_id") or "")
+        p_chunk = by_cid.get(p_cid)
+        if p_chunk is None or p_chunk.get("lane_generation") != live_lane_gen or p_chunk.get("newterms_sha256") != np_entry.get("newterms_sha256"):
+            return True, f"provisional_newterms SHA drifted for predecessor {p_cid}"
+
+    return False, None
 
 
 def add_global_flags(parser: argparse.ArgumentParser, suppress_defaults: bool = False) -> None:

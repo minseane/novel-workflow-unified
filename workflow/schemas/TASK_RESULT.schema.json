@@ -30,6 +30,7 @@
       "enum": [
         "w1-source-auditor",
         "w2-glossary-miner",
+        "w3-chunk-translator",
         "w4-chunk-semantic-reviewer",
         "w4-failure-family-hunter",
         "independent-qa-reviewer"
@@ -91,6 +92,22 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "w3_lane_generation": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "attempt_id": {
+      "type": ["integer", "null"],
+      "minimum": 1
+    },
+    "chunk_id": {
+      "type": ["string", "null"],
+      "pattern": "^chunk_[0-9]{3,4}(?:[a-z]{1,2})?$"
+    },
+    "input_pack_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
     }
   }
 }

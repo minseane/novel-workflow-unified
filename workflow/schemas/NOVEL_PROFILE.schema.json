@@ -112,6 +112,64 @@
       "type": "string",
       "enum": ["full_w5_w6", "fast_publish_after_w4"]
     },
+    "default_w3_lane": {
+      "type": "string",
+      "enum": ["external_tbl", "agent_direct"]
+    },
+    "w3_chunk_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "soft_min_cjk": { "type": "integer", "minimum": 500, "maximum": 10000 },
+        "soft_max_cjk": { "type": "integer", "minimum": 1000, "maximum": 12000 },
+        "hard_split_chapter_cjk": { "type": "integer", "minimum": 2000, "maximum": 20000 }
+      }
+    },
+    "preset_snapshot_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "effective_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seeded_from": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary_genre": { "type": ["string", "null"] },
+            "secondary_mixins": {
+              "type": "array",
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?$" }
+            },
+            "preset_origin": { "type": "string", "enum": ["user", "tracked", "mixed", "template_only"] },
+            "preset_release_version": { "type": "string", "minLength": 1 },
+            "preset_snapshot_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+            "baseline_mode": { "type": "string", "enum": ["init_seeded", "legacy_adopted_baseline", "refreshed"] },
+            "seeded_files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["slug", "origin", "relpath", "sha256"],
+                "properties": {
+                  "slug": { "type": "string", "minLength": 1 },
+                  "origin": { "type": "string", "enum": ["user", "tracked"] },
+                  "relpath": { "type": "string", "minLength": 1 },
+                  "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                }
+              }
+            }
+          }
+        },
+        "zh_hygiene_max_line_chars": { "type": "integer", "minimum": 40, "maximum": 400 },
+        "dialogue_openers": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "noise_line_patterns": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "future_batch_overrides": { "type": "object" }
+      }
+    },
     "export_profile": {
       "type": "object",
       "additionalProperties": false,

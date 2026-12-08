@@ -1,8 +1,8 @@
 """NWU Helper 3: guarded_patch.py — Atomic Reader Patching, Tier-2 7-File Merge & Delta Rollback.
 
 100% Python 3 stdlib, Windows UTF-8 explicit I/O, novel-agnostic.
-Implements all 3 subcommands from workflow/helpers/CLI_INTERFACE.md:
-  apply-reader, commit-deltas, rollback
+Implements subcommands from workflow/helpers/CLI_INTERFACE.md:
+  apply-reader, commit-deltas (batch | new-adoption | preset-refresh | maintenance), rollback, compact-history
 """
 
 from __future__ import annotations
@@ -60,9 +60,19 @@ def _verify_ceo_lock_receipt(
     novel_id: str,
     receipt_ref: Any,
     required_source: str,
+    *,
+    edition_id: str,
+    target_locus: str,
+    op: str,
+    before_sha: str,
+    after_sha: str | None,
 ) -> bool:
-    """Verify a genuine CEO lock-override receipt file on disk (never trust bare inline boolean)."""
+    """Verify a scoped CEO lock-override receipt bound to edition, locus/key, op, and before/after SHA."""
     if not isinstance(receipt_ref, str) or not receipt_ref.strip():
+        return False
+    if not cm.HEX64_RE.match(before_sha):
+        return False
+    if after_sha is not None and not cm.HEX64_RE.match(after_sha):
         return False
     rpath = cm.check_input_path(receipt_ref, workspace, novel_id=novel_id)
     if not rpath.is_file():
@@ -72,10 +82,98 @@ def _verify_ceo_lock_receipt(
         return False
     if str(doc.get("novel_id", "")).casefold() != novel_id.casefold():
         return False
-    allowed_sources = doc.get("unlocked_sources") or doc.get("terms") or []
-    if not isinstance(allowed_sources, list):
-        return False
-    return required_source in [str(x).strip() for x in allowed_sources]
+    raw_grants = doc.get("grants")
+    if isinstance(raw_grants, list):
+        grants = [g for g in raw_grants if isinstance(g, dict)]
+    else:
+        grants = [doc]
+    top_edition = str(doc.get("edition_id") or "").strip()
+    empty_sha = cm.sha256_bytes(b"")
+    for g in grants:
+        g_ed = str(g.get("edition_id") or top_edition).strip()
+        if not g_ed or g_ed.casefold() != edition_id.casefold():
+            continue
+        if str(g.get("op") or "").strip() != op:
+            continue
+        g_src = str(g.get("source") if g.get("source") is not None else (g.get("target_key") or "")).strip()
+        if g_src != required_source:
+            continue
+        g_locus = str(g.get("target_locus") if g.get("target_locus") is not None else (g.get("target_key") or "")).strip()
+        if g_locus != target_locus:
+            continue
+        if str(g.get("expected_before_sha") or "").strip() != before_sha:
+            continue
+        g_after = g.get("expected_after_sha")
+        if after_sha is None:
+            if g_after not in (None, "", empty_sha):
+                continue
+        elif str(g_after or "").strip() != after_sha:
+            continue
+        return True
+    return False
+
+
+def _nk_locus_key(rec: dict[str, Any]) -> tuple[int, str, str, str, str]:
+    """Full locus key for NEGATIVE_KEEP records so distinct line/anchor loci in one chapter never collide."""
+    return (
+        int(rec["chapter_id"]),
+        str(rec["source_exact"]),
+        str(rec.get("coord_mode") or ""),
+        str(rec.get("anchor_ref") or ""),
+        str(rec.get("scope") or ""),
+    )
+
+
+def _resolve_nk_anchored_line(
+    nk: dict[str, Any],
+    live_sl: cm.ChapterSlice | None,
+    live_ch_lines: list[str],
+) -> int | None:
+    """Resolve a unique 1-based line number for line/chapter-scoped NEGATIVE_KEEP anchors; None if unresolved/ambiguous."""
+    if live_sl is None or not live_ch_lines:
+        return None
+    src_exact = str(nk.get("source_exact") or "")
+    if not src_exact:
+        return None
+    anchor_ref = str(nk.get("anchor_ref") or "").strip()
+    coord_mode = str(nk.get("coord_mode") or "")
+
+    line_m = re.fullmatch(r"L(\d+)", anchor_ref) if coord_mode == "absolute_line" else None
+    if line_m is not None:
+        anchored_line = int(line_m.group(1))
+        rel_idx = anchored_line - live_sl.start_line
+        if 0 <= rel_idx < len(live_ch_lines) and src_exact in live_ch_lines[rel_idx]:
+            return anchored_line
+        return None
+
+    p_m = re.fullmatch(r"P(\d+):(.*)", anchor_ref)
+    if p_m is not None and coord_mode in {"nonempty_index", "anchor_quote"}:
+        p_idx = int(p_m.group(1))
+        prefix = p_m.group(2).strip()
+        nonempty = [
+            (live_sl.start_line + rel_i, ln)
+            for rel_i, ln in enumerate(live_ch_lines)
+            if ln.strip()
+        ]
+        if 1 <= p_idx <= len(nonempty):
+            cand_ln, cand_txt = nonempty[p_idx - 1]
+            if src_exact in cand_txt and (not prefix or prefix in cand_txt or cand_txt.strip().startswith(prefix)):
+                return cand_ln
+        if prefix:
+            hits = [abs_ln for abs_ln, ln in nonempty if src_exact in ln and prefix in ln]
+            if len(hits) == 1:
+                return hits[0]
+        return None
+
+    if coord_mode == "anchor_quote" and anchor_ref:
+        hits = [
+            live_sl.start_line + rel_i
+            for rel_i, ln in enumerate(live_ch_lines)
+            if src_exact in ln and anchor_ref in ln
+        ]
+        if len(hits) == 1:
+            return hits[0]
+    return None
 
 
 def _find_owner_chapter(line_num_1based: int, slices: list[cm.ChapterSlice]) -> int | None:
@@ -144,18 +242,10 @@ def _check_reader_guards(
             src_exact = nk["source_exact"]
             if not src_exact:
                 continue
-            anchor_ref = str(nk.get("anchor_ref") or "")
-            line_m = (
-                re.fullmatch(r"L(\d+)", anchor_ref)
-                if (nk.get("scope") == "chapter" and nk.get("coord_mode") == "absolute_line" and nk["chapter_id"] == ch and live_sl is not None)
-                else None
-            )
-            if line_m is not None:
-                anchored_line = int(line_m.group(1))
-                rel_idx = anchored_line - live_sl.start_line
-                if 0 <= rel_idx < len(live_ch_lines) and src_exact in live_ch_lines[rel_idx]:
-                    if ed.get("line") != anchored_line:
-                        continue
+            if nk.get("scope") == "line" and nk["chapter_id"] == ch and live_sl is not None:
+                anchored_line = _resolve_nk_anchored_line(nk, live_sl, live_ch_lines)
+                if anchored_line is not None and ed.get("line") != anchored_line:
+                    continue
             if after_line.count(src_exact) < before_line.count(src_exact):
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
@@ -167,7 +257,17 @@ def _check_reader_guards(
         # 3. ceo_lock guard from MASTER_GLOSSARY.json (requires verified CEO receipt file, never bare boolean)
         for src_term, locked_target in ceo_locked_targets:
             if locked_target and after_line.count(locked_target) < before_line.count(locked_target):
-                if not _verify_ceo_lock_receipt(workspace, bs_doc["novel_id"], ed.get("ceo_lock_receipt"), src_term):
+                if not _verify_ceo_lock_receipt(
+                    workspace,
+                    bs_doc["novel_id"],
+                    ed.get("ceo_lock_receipt"),
+                    src_term,
+                    edition_id=str(bs_doc.get("edition_id") or ""),
+                    target_locus=f"ch{ch}:L{ed.get('line')}",
+                    op="apply_reader",
+                    before_sha=cm.sha256_bytes(before_line.encode("utf-8")),
+                    after_sha=cm.sha256_bytes(after_line.encode("utf-8")),
+                ):
                     raise cm.NWUError(
                         cm.EXIT_CONFLICT,
                         "CEO_LOCK_VIOLATION",
@@ -386,6 +486,21 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 f"apply-reader cannot add, remove, reorder, or renumber chapter headings ({before_ch_nums} -> {after_ch_nums})",
                 {"before_chapters": before_ch_nums, "after_chapters": after_ch_nums},
             )
+        if profile.get("lock_chapter_headings", True) and patch_doc.get("allow_heading_edit") is not True:
+            before_headings = {s.chapter_num: s.heading_line for s in slices}
+            after_headings = {s.chapter_num: s.heading_line for s in after_slices}
+            drifted_headings = [
+                {"chapter_id": ch_n, "before": before_headings[ch_n], "after": after_headings[ch_n]}
+                for ch_n in before_ch_nums
+                if before_headings.get(ch_n) != after_headings.get(ch_n)
+            ]
+            if drifted_headings:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "CHAPTER_HEADING_LOCKED",
+                    f"apply-reader cannot modify locked chapter heading text without explicit allow_heading_edit=true: {drifted_headings[0]}",
+                    {"drifted_headings": drifted_headings},
+                )
 
         affected_chapters = sorted({e["chapter_id"] for e in resolved_edits})
         now = cm.utc_now_iso()
@@ -475,6 +590,8 @@ def _apply_master_glossary_ops(
     workspace: Path,
     mg_doc: dict[str, Any],
     ops: list[dict[str, Any]],
+    *,
+    default_edition_id: str = "default",
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     new_mg = copy.deepcopy(mg_doc)
     terms: list[dict[str, Any]] = new_mg["terms"]
@@ -503,8 +620,21 @@ def _apply_master_glossary_ops(
                 statuses.append("NOOP")
                 continue
             existing = terms[idx]
+            if op_item.get("edition_id") is not None and str(op_item["edition_id"]).strip().casefold() != default_edition_id.casefold():
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"op_item edition_id {op_item.get('edition_id')!r} conflicts with active edition {default_edition_id!r}")
+            del_ed = default_edition_id
+            del_locus = str(existing.get("canonical_id") or existing.get("term_id") or existing.get("source") or "").strip()
+            del_bsha = cm.sha256_bytes(cm.dump_json_bytes(existing))
             if existing.get("target_lock") == "ceo_lock" and not _verify_ceo_lock_receipt(
-                workspace, mg_doc.get("novel_id", ""), op_item.get("ceo_lock_receipt"), str(existing.get("source", "")).strip()
+                workspace,
+                mg_doc.get("novel_id", ""),
+                op_item.get("ceo_lock_receipt"),
+                str(existing.get("source", "")).strip(),
+                edition_id=del_ed,
+                target_locus=del_locus,
+                op="master_glossary_delete",
+                before_sha=del_bsha,
+                after_sha=None,
             ):
                 raise cm.NWUError(cm.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"Cannot delete ceo_lock term {mkey} without verified ceo_lock_receipt")
             if op_item.get("expected_version") is not None:
@@ -557,12 +687,26 @@ def _apply_master_glossary_ops(
             if existing == term_payload:
                 statuses.append("NOOP")
                 continue
+            if op_item.get("edition_id") is not None and str(op_item["edition_id"]).strip().casefold() != default_edition_id.casefold():
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"op_item edition_id {op_item.get('edition_id')!r} conflicts with active edition {default_edition_id!r}")
+            upd_ed = default_edition_id
+            upd_locus = str(existing.get("canonical_id") or existing.get("term_id") or existing.get("source") or "").strip()
+            upd_bsha = cm.sha256_bytes(cm.dump_json_bytes(existing))
+            upd_asha = cm.sha256_bytes(cm.dump_json_bytes(term_payload))
             if existing.get("target_lock") == "ceo_lock" and not _verify_ceo_lock_receipt(
-                workspace, mg_doc.get("novel_id", ""), op_item.get("ceo_lock_receipt"), str(existing.get("source", "")).strip()
+                workspace,
+                mg_doc.get("novel_id", ""),
+                op_item.get("ceo_lock_receipt"),
+                str(existing.get("source", "")).strip(),
+                edition_id=upd_ed,
+                target_locus=upd_locus,
+                op="master_glossary_update",
+                before_sha=upd_bsha,
+                after_sha=upd_asha,
             ):
                 protected_changed = any(
                     existing.get(fld) != term_payload.get(fld)
-                    for fld in ("target", "target_lock", "authority_tier", "source_variants", "decision_status")
+                    for fld in ("target", "target_lock", "authority_tier", "source_variants", "decision_status", "scope")
                 )
                 if protected_changed:
                     raise cm.NWUError(
@@ -623,14 +767,13 @@ def _apply_negative_keep_ops(
     novel_id: str,
     records: list[dict[str, Any]],
     ops: list[dict[str, Any]],
+    *,
+    default_edition_id: str = "default",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     new_recs = copy.deepcopy(records)
     changes: list[dict[str, Any]] = []
     statuses: list[str] = []
     schema = vs.load_schema(cm.schemas_dir(workspace), "NEGATIVE_KEEP.schema.json")
-
-    def _nkey(r: dict[str, Any]) -> tuple[int, str]:
-        return (int(r["chapter_id"]), str(r["source_exact"]))
 
     for op_item in ops:
         op = op_item.get("op", "upsert")
@@ -641,13 +784,71 @@ def _apply_negative_keep_ops(
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"NEGATIVE_KEEP delete requires strict positive integer chapter_id, got {raw_ch!r}")
             ch_id = raw_ch
             src_ex = str(op_item.get("source_exact", (rec or {}).get("source_exact", "")))
-            idx = next((i for i, r in enumerate(new_recs) if _nkey(r) == (ch_id, src_ex)), None)
-            if idx is None:
+            keep_id_arg = op_item.get("keep_id") or ((rec or {}).get("keep_id") if isinstance(rec, dict) else None)
+            coord_arg = op_item.get("coord_mode") or ((rec or {}).get("coord_mode") if isinstance(rec, dict) else None)
+            anchor_arg = op_item.get("anchor_ref") or ((rec or {}).get("anchor_ref") if isinstance(rec, dict) else None)
+            scope_arg = op_item.get("scope") or ((rec or {}).get("scope") if isinstance(rec, dict) else None)
+            if keep_id_arg:
+                match_indices = [i for i, r in enumerate(new_recs) if str(r.get("keep_id") or "") == str(keep_id_arg)]
+                has_explicit_ch = "chapter_id" in op_item or (isinstance(rec, dict) and "chapter_id" in rec)
+                has_explicit_sx = "source_exact" in op_item or (isinstance(rec, dict) and "source_exact" in rec)
+                for mi in match_indices:
+                    mr = new_recs[mi]
+                    if has_explicit_ch and int(mr["chapter_id"]) != ch_id:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "MERGE_CONFLICT",
+                            f"NEGATIVE_KEEP delete keep_id={keep_id_arg!r} chapter_id conflict: delta={ch_id}, existing={mr['chapter_id']}",
+                        )
+                    if has_explicit_sx and str(mr.get("source_exact") or "") != src_ex:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "MERGE_CONFLICT",
+                            f"NEGATIVE_KEEP delete keep_id={keep_id_arg!r} source_exact conflict",
+                        )
+            elif coord_arg is not None or anchor_arg is not None or scope_arg is not None:
+                match_indices = [
+                    i for i, r in enumerate(new_recs)
+                    if int(r["chapter_id"]) == ch_id
+                    and str(r["source_exact"]) == src_ex
+                    and (coord_arg is None or str(r.get("coord_mode") or "") == str(coord_arg))
+                    and (anchor_arg is None or str(r.get("anchor_ref") or "") == str(anchor_arg))
+                    and (scope_arg is None or str(r.get("scope") or "") == str(scope_arg))
+                ]
+            else:
+                match_indices = [
+                    i for i, r in enumerate(new_recs)
+                    if int(r["chapter_id"]) == ch_id and str(r["source_exact"]) == src_ex
+                ]
+            if not match_indices:
                 statuses.append("NOOP")
                 continue
+            if len(match_indices) > 1:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "AMBIGUOUS_NEGATIVE_KEEP_DELETE",
+                    f"Ambiguous NEGATIVE_KEEP delete for ({ch_id}, {src_ex!r}) matched {len(match_indices)} loci; supply keep_id or full locus keys",
+                )
+            idx = match_indices[0]
             existing_del = new_recs[idx]
+            if op_item.get("edition_id") is not None and str(op_item["edition_id"]).strip().casefold() != default_edition_id.casefold():
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"op_item edition_id {op_item.get('edition_id')!r} conflicts with active edition {default_edition_id!r}")
+            del_ed = default_edition_id
+            del_locus = str(
+                existing_del.get("keep_id")
+                or f"ch{existing_del['chapter_id']}:{existing_del.get('anchor_ref', '')}:{existing_del['source_exact']}"
+            )
+            del_bsha = cm.sha256_bytes(cm.dump_json_bytes(existing_del))
             if existing_del.get("type") == "ceo_lock" and not _verify_ceo_lock_receipt(
-                workspace, novel_id, op_item.get("ceo_lock_receipt"), str(existing_del.get("source_exact", ""))
+                workspace,
+                novel_id,
+                op_item.get("ceo_lock_receipt"),
+                str(existing_del.get("source_exact", "")),
+                edition_id=del_ed,
+                target_locus=del_locus,
+                op="negative_keep_delete",
+                before_sha=del_bsha,
+                after_sha=None,
             ):
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
@@ -665,7 +866,7 @@ def _apply_negative_keep_ops(
                     f"Deleting NEGATIVE_KEEP record ({ch_id}, {src_ex!r}) requires expected_before or allow_overwrite=true",
                 )
             removed = new_recs.pop(idx)
-            changes.append({"target": "NEGATIVE_KEEP.jsonl", "op": "delete", "key": [ch_id, src_ex], "before": removed, "after": None})
+            changes.append({"target": "NEGATIVE_KEEP.jsonl", "op": "delete", "key": list(_nk_locus_key(removed)), "before": removed, "after": None})
             statuses.append("MERGE")
             continue
 
@@ -674,9 +875,11 @@ def _apply_negative_keep_ops(
         errs = vs.validate_json_schema(rec, schema)
         if errs:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_NEGATIVE_KEEP", errs[0], {"errors": errs})
-        k = _nkey(rec)
-        idx = next((i for i, r in enumerate(new_recs) if _nkey(r) == k), None)
+        k = _nk_locus_key(rec)
+        idx = next((i for i, r in enumerate(new_recs) if _nk_locus_key(r) == k), None)
         if idx is None:
+            if any(str(r.get("keep_id") or "") == str(rec["keep_id"]) for r in new_recs):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "MERGE_CONFLICT", f"NEGATIVE_KEEP duplicate keep_id {rec['keep_id']!r} on another locus")
             new_recs.append(copy.deepcopy(rec))
             changes.append({"target": "NEGATIVE_KEEP.jsonl", "op": "add", "key": list(k), "before": None, "after": copy.deepcopy(rec)})
             statuses.append("MERGE")
@@ -685,8 +888,25 @@ def _apply_negative_keep_ops(
             if existing == rec:
                 statuses.append("NOOP")
                 continue
+            if op_item.get("edition_id") is not None and str(op_item["edition_id"]).strip().casefold() != default_edition_id.casefold():
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CEO_LOCK_VIOLATION", f"op_item edition_id {op_item.get('edition_id')!r} conflicts with active edition {default_edition_id!r}")
+            upd_ed = default_edition_id
+            upd_locus = str(
+                existing.get("keep_id")
+                or f"ch{existing['chapter_id']}:{existing.get('anchor_ref', '')}:{existing['source_exact']}"
+            )
+            upd_bsha = cm.sha256_bytes(cm.dump_json_bytes(existing))
+            upd_asha = cm.sha256_bytes(cm.dump_json_bytes(rec))
             if existing.get("type") == "ceo_lock" and not _verify_ceo_lock_receipt(
-                workspace, novel_id, op_item.get("ceo_lock_receipt"), str(existing.get("source_exact", ""))
+                workspace,
+                novel_id,
+                op_item.get("ceo_lock_receipt"),
+                str(existing.get("source_exact", "")),
+                edition_id=upd_ed,
+                target_locus=upd_locus,
+                op="negative_keep_update",
+                before_sha=upd_bsha,
+                after_sha=upd_asha,
             ):
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
@@ -858,6 +1078,8 @@ def _apply_chapter_map_ops(
     rows: list[dict[str, str]],
     ops: list[dict[str, Any]],
     ceo_override_posted: bool,
+    *,
+    allow_adopt_external_posted: bool = False,
 ) -> tuple[list[dict[str, str]], list[dict[str, Any]], list[str]]:
     new_rows = copy.deepcopy(rows)
     changes: list[dict[str, Any]] = []
@@ -913,6 +1135,12 @@ def _apply_chapter_map_ops(
         ck = _ckey(norm_row)
         idx = next((i for i, r in enumerate(new_rows) if _ckey(r) == ck), None)
         if idx is None:
+            if norm_row["status"] == "ADOPTED_EXTERNAL_POSTED" and not allow_adopt_external_posted:
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "ADOPTED_EXTERNAL_POSTED_ONLY_IN_NEW_ADOPTION",
+                    f"CHAPTER_MAP row {ck} cannot enter status 'ADOPTED_EXTERNAL_POSTED' outside --stage-context new-adoption",
+                )
             new_rows.append(norm_row)
             changes.append(
                 {
@@ -946,6 +1174,12 @@ def _apply_chapter_map_ops(
                     cm.EXIT_CONFLICT,
                     "CHAPTER_MAP_EXPECTED_BEFORE_REQUIRED",
                     f"Updating existing CHAPTER_MAP row {ck} requires expected_before or allow_overwrite=true",
+                )
+            if norm_row["status"] == "ADOPTED_EXTERNAL_POSTED" and existing["status"] != "ADOPTED_EXTERNAL_POSTED" and not allow_adopt_external_posted:
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "ADOPTED_EXTERNAL_POSTED_ONLY_IN_NEW_ADOPTION",
+                    f"CHAPTER_MAP row {ck} cannot transition into 'ADOPTED_EXTERNAL_POSTED' outside --stage-context new-adoption",
                 )
             # Protect ALL columns on POSTED rows unless --ceo-override-posted
             if existing["posted"] == "true" and not ceo_override_posted:
@@ -1099,16 +1333,41 @@ def _get_by_keypath(doc: dict[str, Any], keypath: str) -> Any:
     return cur
 
 
-def _set_by_keypath(doc: dict[str, Any], keypath: str, value: Any) -> None:
+def _try_get_by_keypath(doc: dict[str, Any], keypath: str) -> tuple[bool, Any]:
+    cur: Any = doc
+    for part in keypath.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return False, None
+        cur = cur[part]
+    return True, cur
+
+
+def _set_by_keypath(doc: dict[str, Any], keypath: str, value: Any, *, create_parents: bool = False) -> None:
     parts = keypath.split(".")
     cur: Any = doc
     for part in parts[:-1]:
-        if not isinstance(cur, dict) or part not in cur:
-            raise cm.NWUError(cm.EXIT_CONFLICT, "KEYPATH_NOT_FOUND", f"Key path {keypath!r} not found in NOVEL_PROFILE.json")
+        if not isinstance(cur, dict):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "KEYPATH_INVALID", f"Parent of {keypath!r} is not an object")
+        if part not in cur:
+            if create_parents:
+                cur[part] = {}
+            else:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "KEYPATH_NOT_FOUND", f"Key path {keypath!r} not found in NOVEL_PROFILE.json")
         cur = cur[part]
     if not isinstance(cur, dict):
         raise cm.NWUError(cm.EXIT_CONFLICT, "KEYPATH_INVALID", f"Parent of {keypath!r} is not an object")
     cur[parts[-1]] = copy.deepcopy(value)
+
+
+def _delete_by_keypath(doc: dict[str, Any], keypath: str) -> None:
+    parts = keypath.split(".")
+    cur: Any = doc
+    for part in parts[:-1]:
+        if not isinstance(cur, dict) or part not in cur:
+            return
+        cur = cur[part]
+    if isinstance(cur, dict):
+        cur.pop(parts[-1], None)
 
 
 def _apply_novel_profile_ops(
@@ -1116,6 +1375,8 @@ def _apply_novel_profile_ops(
     live_bytes: bytes,
     profile_doc: dict[str, Any],
     ops: list[dict[str, Any]],
+    *,
+    allow_create_keys: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     new_doc = copy.deepcopy(profile_doc)
     cur_sha = cm.sha256_bytes(live_bytes)
@@ -1146,7 +1407,23 @@ def _apply_novel_profile_ops(
             for kpath, spec in key_patches.items():
                 if not isinstance(spec, dict) or "expected_before" not in spec or "after" not in spec:
                     raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"key_patches[{kpath!r}] requires expected_before and after")
-                cur_val = _get_by_keypath(new_doc, kpath)
+                existed, cur_val = _try_get_by_keypath(new_doc, kpath)
+                if not existed:
+                    if not allow_create_keys or spec["expected_before"] is not None:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "KEYPATH_NOT_FOUND", f"Key path {kpath!r} not found in NOVEL_PROFILE.json")
+                    _set_by_keypath(new_doc, kpath, spec["after"], create_parents=True)
+                    changes.append(
+                        {
+                            "target": "NOVEL_PROFILE.json",
+                            "mode": "patch_keys",
+                            "key_path": kpath,
+                            "existed_before": False,
+                            "before": None,
+                            "after": copy.deepcopy(spec["after"]),
+                        }
+                    )
+                    statuses.append("MERGE")
+                    continue
                 if cur_val == spec["after"]:
                     statuses.append("NOOP")
                     continue
@@ -1162,6 +1439,7 @@ def _apply_novel_profile_ops(
                         "target": "NOVEL_PROFILE.json",
                         "mode": "patch_keys",
                         "key_path": kpath,
+                        "existed_before": True,
                         "before": copy.deepcopy(cur_val),
                         "after": copy.deepcopy(spec["after"]),
                     }
@@ -1209,14 +1487,187 @@ def _apply_novel_profile_ops(
     return new_doc, changes, statuses
 
 
+_PRESET_REFRESH_ALLOWED_TARGETS = frozenset({"CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md", "NOVEL_PROFILE.json"})
+
+
+def _validate_preset_refresh_ops(
+    workspace: Path,
+    raw_ops: list[dict[str, Any]],
+    baseline_manifest: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str, bytes, str]]]:
+    """Enforce S1-Q3 strict allowlist, single-read SHA provenance, baseline old_sha256 parity & replace_future_config."""
+    provenance_records: list[dict[str, Any]] = []
+    approved_updates: dict[str, tuple[str, str, bytes, str]] = {}
+    ws_real = cm.resolve_real(workspace)
+    base_by_slug: dict[str, dict[str, Any]] = {
+        str(item["slug"]): item
+        for item in (baseline_manifest.get("files") or [])
+        if isinstance(item, dict) and isinstance(item.get("slug"), str)
+    }
+
+    for idx, op in enumerate(raw_ops, 1):
+        tgt = op.get("target")
+        if tgt not in _PRESET_REFRESH_ALLOWED_TARGETS:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "PRESET_REFRESH_FORBIDDEN_TARGET",
+                f"preset-refresh hard-blocks target {tgt!r}; only {sorted(_PRESET_REFRESH_ALLOWED_TARGETS)} are permitted",
+                {"target": tgt, "line": idx},
+            )
+        if op.get("operator_approved") is not True:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "PRESET_REFRESH_OPERATOR_APPROVAL_REQUIRED",
+                f"preset-refresh op line {idx} requires operator_approved=true",
+            )
+        rule_action = op.get("rule_action")
+        if rule_action not in {"additive_rule", "replace_future_config"}:
+            raise cm.NWUError(
+                cm.EXIT_USAGE,
+                "PRESET_REFRESH_INVALID_RULE_ACTION",
+                f"preset-refresh op line {idx} requires rule_action in ('additive_rule', 'replace_future_config')",
+            )
+        preset_rel = op.get("preset_relpath")
+        old_sha = op.get("old_sha256")
+        new_sha = op.get("new_sha256")
+        if not isinstance(preset_rel, str) or not vs.is_safe_relative_path(preset_rel):
+            raise cm.NWUError(cm.EXIT_USAGE, "PRESET_REFRESH_INVALID_PROVENANCE", f"Line {idx} invalid preset_relpath: {preset_rel!r}")
+        norm_prel = preset_rel.replace("\\", "/")
+        if norm_prel.startswith("user_config/presets/genres/") and norm_prel.endswith(".md"):
+            p_origin = "user"
+        elif norm_prel.startswith("presets/genres/") and norm_prel.endswith(".md"):
+            p_origin = "tracked"
+        else:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_REFRESH_INVALID_PROVENANCE",
+                f"Line {idx} preset_relpath must reside under presets/genres/*.md or user_config/presets/genres/*.md: {norm_prel!r}",
+            )
+        if not isinstance(old_sha, str) or not cm.HEX64_RE.match(old_sha):
+            raise cm.NWUError(cm.EXIT_USAGE, "PRESET_REFRESH_INVALID_PROVENANCE", f"Line {idx} requires 64-hex old_sha256 matching baseline snapshot")
+        if not isinstance(new_sha, str) or not cm.HEX64_RE.match(new_sha):
+            raise cm.NWUError(cm.EXIT_USAGE, "PRESET_REFRESH_INVALID_PROVENANCE", f"Line {idx} invalid new_sha256")
+
+        live_preset = cm.assert_no_junction_escape(ws_real / norm_prel, ws_real)
+        if not live_preset.is_file():
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_REFRESH_SOURCE_SHA_MISMATCH",
+                f"Line {idx} live preset {norm_prel} missing",
+            )
+        slug = cm.validate_genre_slug(live_preset.stem, "preset_relpath")
+        active_preset_path, active_origin = cm.resolve_genre_preset(ws_real, slug)
+        if active_origin != p_origin or not cm.paths_equal(live_preset, active_preset_path):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_REFRESH_SHADOWED_BY_USER_OVERRIDE",
+                f"Line {idx} preset {norm_prel} ({p_origin}) is shadowed by active {active_origin} preset {active_preset_path.relative_to(ws_real).as_posix()}; refresh the active preset instead",
+            )
+        base_entry = base_by_slug.get(slug)
+        if base_entry is None:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_REFRESH_UNKNOWN_BASELINE_PRESET",
+                f"Line {idx} preset slug {slug!r} is not part of this novel's seeded preset baseline ({sorted(base_by_slug.keys())})",
+            )
+        if base_entry.get("sha256") != old_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "PRESET_REFRESH_BASELINE_SHA_MISMATCH",
+                f"Line {idx} old_sha256 ({old_sha}) does not match baseline snapshot SHA ({base_entry.get('sha256')}) for preset {slug!r}",
+            )
+        # Single-read live preset bytes so SHA verification and snapshot write share identical bytes (zero TOCTOU)
+        if slug in approved_updates:
+            _, prev_rel, _, prev_sha = approved_updates[slug]
+            if prev_rel != norm_prel or prev_sha != new_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "PRESET_REFRESH_CONFLICTING_OPS",
+                    f"Line {idx} conflicts with earlier preset-refresh provenance for slug {slug!r}",
+                )
+        else:
+            live_bytes = cm.read_bytes_strict(live_preset)
+            if cm.sha256_bytes(live_bytes) != new_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "PRESET_REFRESH_SOURCE_SHA_MISMATCH",
+                    f"Line {idx} live preset {norm_prel} SHA does not match provenance new_sha256",
+                )
+            approved_updates[slug] = (p_origin, norm_prel, live_bytes, new_sha)
+
+        if tgt == "NOVEL_PROFILE.json":
+            if rule_action != "replace_future_config" or op.get("mode") != "patch_keys":
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "PRESET_REFRESH_PROFILE_SCOPE_VIOLATION",
+                    "preset-refresh on NOVEL_PROFILE.json requires rule_action='replace_future_config' and mode='patch_keys'",
+                )
+            kpatches = op.get("key_patches")
+            if not isinstance(kpatches, dict) or not kpatches:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", "NOVEL_PROFILE patch_keys must be non-empty")
+            for kpath in kpatches:
+                if not kpath.startswith("effective_config.") or kpath == "effective_config.":
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "PRESET_REFRESH_PROFILE_SCOPE_VIOLATION",
+                        f"preset-refresh may ONLY patch explicit child keys under NOVEL_PROFILE.json#effective_config.<subkey> (blocked key_path={kpath!r})",
+                    )
+                if kpath == "effective_config.seeded_from" or kpath.startswith("effective_config.seeded_from."):
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "PRESET_REFRESH_PROFILE_SCOPE_VIOLATION",
+                        "effective_config.seeded_from is atomically managed by preset-refresh snapshot sync",
+                    )
+
+        provenance_records.append(
+            {
+                "target": tgt,
+                "slug": slug,
+                "preset_relpath": norm_prel,
+                "old_sha256": old_sha,
+                "new_sha256": new_sha,
+                "rule_action": rule_action,
+                "operator_approved": True,
+            }
+        )
+    return provenance_records, approved_updates
+
+
+def _read_snapshot_tree_bytes(novel_dir: Path) -> dict[str, str]:
+    """Capture current staging/seeded_preset_snapshot/ UTF-8 file contents for atomic rollback."""
+    snap_dir = novel_dir / "staging" / "seeded_preset_snapshot"
+    if not snap_dir.is_dir():
+        return {}
+    snap_real = cm.assert_no_junction_escape(snap_dir, novel_dir)
+    out: dict[str, str] = {}
+    for fp in sorted(snap_real.rglob("*")):
+        if fp.is_file() and not fp.is_symlink():
+            rel = fp.relative_to(snap_real).as_posix()
+            out[rel] = cm.read_utf8_strict(fp)
+    return out
+
+
 def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
-    batch_id = cm.validate_identifier(args.batch, "--batch")
+    stage_context = str(getattr(args, "stage_context", "batch") or "batch")
+    batch_arg = getattr(args, "batch", None)
+    if stage_context == "batch":
+        if not batch_arg:
+            raise cm.NWUError(cm.EXIT_USAGE, "MISSING_BATCH_ID", "--batch is required when --stage-context is 'batch'")
+        batch_id: str | None = cm.validate_identifier(batch_arg, "--batch")
+    else:
+        batch_id = cm.validate_identifier(batch_arg, "--batch") if batch_arg else None
+
     novel_dir = cm.get_novel_dir(workspace, novel_id)
-    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False) if batch_id else None
     deltas_path = cm.check_input_path(args.deltas, workspace, novel_id=novel_id)
 
-    raw_text = cm.read_utf8_strict(deltas_path)
+    deltas_bytes = cm.read_bytes_strict(deltas_path)
+    deltas_sha = cm.sha256_bytes(deltas_bytes)
+    try:
+        raw_text = deltas_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise cm.NWUError(cm.EXIT_IO, "INVALID_UTF8", f"Deltas file {deltas_path} is not valid UTF-8: {exc}") from exc
     raw_ops: list[dict[str, Any]] = []
     for idx, ln in enumerate(raw_text.splitlines(), 1):
         if not ln.strip():
@@ -1239,19 +1690,178 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
     for op in raw_ops:
         ops_by_file.setdefault(op["target"], []).append(op)
 
+    adoption_doc: dict[str, Any] | None = None
+    adoption_receipt_sha: str | None = None
+    if stage_context == "new-adoption":
+        ar_arg = getattr(args, "adoption_receipt", None)
+        if not ar_arg:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "ADOPTION_RECEIPT_REQUIRED",
+                "--stage-context new-adoption requires --adoption-receipt <adoption_manifest.json>",
+            )
+        ar_path = cm.check_input_path(ar_arg, workspace, novel_id=novel_id)
+        ar_bytes = cm.read_bytes_strict(ar_path)
+        adoption_receipt_sha = cm.sha256_bytes(ar_bytes)
+        try:
+            adoption_doc = cm.strict_json_loads(ar_bytes.decode("utf-8", errors="strict"))
+        except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ADOPTION_RECEIPT", f"Cannot parse adoption_manifest.json: {exc}") from exc
+
+    preset_provenance: list[dict[str, Any]] = []
+    if stage_context == "preset-refresh" and not raw_ops:
+        raise cm.NWUError(cm.EXIT_USAGE, "EMPTY_PRESET_REFRESH_DELTAS", "preset-refresh requires at least one delta operation")
+    if stage_context == "maintenance" and not raw_ops:
+        raise cm.NWUError(cm.EXIT_USAGE, "EMPTY_MAINTENANCE_DELTAS", "maintenance requires at least one delta operation")
+
     with cm.novel_commit_lock(novel_dir) as recovered:
-        if not batch_dir.is_dir():
-            raise cm.NWUError(cm.EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+        if stage_context == "batch":
+            assert batch_dir is not None
+            if not batch_dir.is_dir():
+                raise cm.NWUError(cm.EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+        elif stage_context == "maintenance":
+            ab_doc_maint = cm.load_active_batches(workspace, novel_dir)
+            if ab_doc_maint.get("active_batches"):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "MAINTENANCE_REQUIRES_QUIESCENCE",
+                    "maintenance commit-deltas requires ACTIVE_BATCHES == [] under .novel.lock",
+                )
+        prof_for_ed = cm.load_novel_profile(workspace, novel_dir)
+        default_edition_id = str(
+            (cm.load_batch_state(workspace, batch_dir).get("edition_id") if batch_dir and batch_dir.is_dir() else None)
+            or prof_for_ed.get("primary_edition_id")
+            or ((prof_for_ed.get("editions") or [{}])[0].get("edition_id") if prof_for_ed.get("editions") else "")
+            or "default"
+        ).strip()
+
+        live_auth_ver = cm.get_live_authority_version(novel_dir)
+        extra_tx_targets: list[tuple[Path, bytes | None]] = []
+        preset_snapshot_before: dict[str, str] | None = None
+        preset_snapshot_after_shas: dict[str, str] | None = None
+        refreshed_seeded_from: dict[str, Any] | None = None
+        refreshed_snap_sha: str | None = None
+
+        # Admission gates for new-adoption (Astra P1-3)
+        if stage_context == "new-adoption":
+            assert adoption_doc is not None
+            prof_check = cm.load_novel_profile(workspace, novel_dir)
+            ab_doc = cm.load_active_batches(workspace, novel_dir)
+            if ab_doc.get("active_batches"):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "ADOPTION_ACTIVE_BATCHES_NOT_EMPTY",
+                    "new-adoption requires ACTIVE_BATCHES == []",
+                )
+            if (
+                not isinstance(adoption_doc, dict)
+                or adoption_doc.get("ceo_approved") is not True
+                or str(adoption_doc.get("novel_id", "")).casefold() != novel_id.casefold()
+                or str(adoption_doc.get("primary_edition_id", "")).casefold() != prof_check["primary_edition_id"].casefold()
+                or adoption_doc.get("initial_authority_version") != 1
+                or not isinstance(adoption_doc.get("input_manifest_sha256"), str)
+                or not cm.HEX64_RE.match(adoption_doc["input_manifest_sha256"])
+                or not isinstance(adoption_doc.get("deltas_sha256"), str)
+                or not cm.HEX64_RE.match(adoption_doc["deltas_sha256"])
+            ):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "INVALID_ADOPTION_RECEIPT",
+                    "adoption_manifest.json must bind ceo_approved=true, matching novel_id, primary_edition_id, initial_authority_version=1, 64-hex input_manifest_sha256, and 64-hex deltas_sha256",
+                )
+            if adoption_doc["deltas_sha256"] != deltas_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "ADOPTION_DELTAS_SHA_MISMATCH",
+                    f"Adoption deltas SHA-256 ({deltas_sha}) does not match CEO-approved adoption_manifest.json deltas_sha256 ({adoption_doc['deltas_sha256']})",
+                )
+            consumed_path = novel_dir / "history" / "adoption_consumed.json"
+            if consumed_path.is_file():
+                c_doc = cm.read_json_file(consumed_path)
+                if (
+                    delta_id is not None
+                    and c_doc.get("delta_id") == delta_id
+                    and c_doc.get("input_manifest_sha256") == adoption_doc["input_manifest_sha256"]
+                    and c_doc.get("deltas_sha256") == deltas_sha
+                ):
+                    prev_dp = novel_dir / "history" / "deltas" / f"{delta_id}.json"
+                    if prev_dp.is_file():
+                        prev_d = cm.read_json_file(prev_dp)
+                        after_map = prev_d.get("file_shas_after") or {}
+                        if after_map and all(
+                            (novel_dir / fn).is_file() and cm.sha256_file(novel_dir / fn) == fsha
+                            for fn, fsha in after_map.items()
+                        ):
+                            return {
+                                "status": "NOOP",
+                                "operation": "guarded_patch.commit-deltas",
+                                "stage_context": "new-adoption",
+                                "novel_id": novel_id,
+                                "delta_id": delta_id,
+                                "authority_version": live_auth_ver,
+                                "message": "Adoption delta already committed (idempotent retry)",
+                                "recovered_intents": recovered,
+                            }
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "ADOPTION_RECEIPT_ALREADY_CONSUMED",
+                    f"Adoption receipt already consumed for novel {novel_id!r}; new-adoption is strictly one-time at init",
+                )
+            if live_auth_ver != 1:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "ADOPTION_WINDOW_CLOSED_AUTHORITY_VERSION",
+                    f"new-adoption requires authority_version == 1 (live={live_auth_ver})",
+                )
+            deltas_dir = novel_dir / "history" / "deltas"
+            if deltas_dir.is_dir() and any(deltas_dir.glob("*.json")):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "ADOPTION_WINDOW_CLOSED_HISTORY_NONEMPTY",
+                    "new-adoption requires empty history/deltas/ (refusing adoption on mature novel)",
+                )
+
+        # Admission gates for preset-refresh under .novel.lock (S1-Q3)
+        if stage_context == "preset-refresh":
+            ab_doc = cm.load_active_batches(workspace, novel_dir)
+            if ab_doc.get("active_batches"):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "PRESET_REFRESH_ACTIVE_BATCHES_NOT_EMPTY",
+                    "preset-refresh requires ACTIVE_BATCHES == [] under .novel.lock",
+                )
+            prof_live = cm.load_novel_profile(workspace, novel_dir)
+            base_manifest_doc, _ = cm.verify_seeded_preset_snapshot_on_disk(novel_dir, prof_live)
+            preset_provenance, approved_preset_updates = _validate_preset_refresh_ops(workspace, raw_ops, base_manifest_doc)
+            preset_snapshot_before = _read_snapshot_tree_bytes(novel_dir)
+            baseline_snap_bytes = {k: v.encode("utf-8") for k, v in preset_snapshot_before.items()}
+            refreshed_seeded_from, new_snap_files, refreshed_snap_sha = cm.build_selective_refreshed_snapshot(
+                workspace,
+                base_manifest_doc,
+                approved_preset_updates,
+                baseline_snap_bytes,
+            )
+            snap_root = novel_dir / "staging" / "seeded_preset_snapshot"
+            preset_snapshot_after_shas = {}
+            for srel, sbytes in sorted(new_snap_files.items()):
+                sp = cm.check_output_path(snap_root / srel, novel_dir / "staging", workspace, novel_id=novel_id)
+                extra_tx_targets.append((sp, sbytes))
+                preset_snapshot_after_shas[srel] = cm.sha256_bytes(sbytes)
+            # Unlink any stale snapshot files that no longer exist in new_snap_files
+            for old_rel in sorted(set(preset_snapshot_before.keys()) - set(new_snap_files.keys())):
+                old_p = cm.check_output_path(snap_root / old_rel, novel_dir / "staging", workspace, novel_id=novel_id)
+                extra_tx_targets.append((old_p, None))
+
         if not raw_ops:
             return {
                 "status": "NOOP",
                 "operation": "guarded_patch.commit-deltas",
+                "stage_context": stage_context,
                 "message": "Empty deltas file",
                 "recovered_intents": recovered,
             }
         assert delta_id is not None
         delta_path = novel_dir / "history" / "deltas" / f"{delta_id}.json"
-        live_auth_ver = cm.get_live_authority_version(novel_dir)
         all_changes: list[dict[str, Any]] = []
         all_statuses: list[str] = []
         file_targets: list[tuple[Path, bytes | None]] = []
@@ -1266,7 +1876,12 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
                 mg_doc = cm.strict_json_loads(before_b.decode("utf-8", errors="strict"))
             except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MASTER_GLOSSARY", f"Cannot parse MASTER_GLOSSARY.json: {exc}") from exc
-            new_mg, chs, sts = _apply_master_glossary_ops(workspace, mg_doc, ops_by_file["MASTER_GLOSSARY.json"])
+            new_mg, chs, sts = _apply_master_glossary_ops(
+                workspace,
+                mg_doc,
+                ops_by_file["MASTER_GLOSSARY.json"],
+                default_edition_id=default_edition_id,
+            )
             all_statuses.extend(sts)
             if chs:
                 after_b = cm.dump_json_bytes(new_mg)
@@ -1280,7 +1895,13 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             p = novel_dir / "NEGATIVE_KEEP.jsonl"
             before_b = cm.read_bytes_strict(p) if p.is_file() else b""
             nk_recs = cm.read_negative_keep(workspace, novel_dir)
-            new_recs, chs, sts = _apply_negative_keep_ops(workspace, novel_id, nk_recs, ops_by_file["NEGATIVE_KEEP.jsonl"])
+            new_recs, chs, sts = _apply_negative_keep_ops(
+                workspace,
+                novel_id,
+                nk_recs,
+                ops_by_file["NEGATIVE_KEEP.jsonl"],
+                default_edition_id=default_edition_id,
+            )
             all_statuses.extend(sts)
             if chs:
                 after_b = cm.dump_jsonl_bytes(new_recs)
@@ -1314,7 +1935,10 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             before_b = cm.read_bytes_strict(p)
             cm_rows = cm.read_chapter_map(novel_dir)
             new_rows, chs, sts = _apply_chapter_map_ops(
-                cm_rows, ops_by_file["CHAPTER_MAP.csv"], ceo_override_posted=bool(args.ceo_override_posted)
+                cm_rows,
+                ops_by_file["CHAPTER_MAP.csv"],
+                ceo_override_posted=bool(args.ceo_override_posted),
+                allow_adopt_external_posted=(stage_context == "new-adoption"),
             )
             all_statuses.extend(sts)
             if chs:
@@ -1340,12 +1964,53 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
                     file_before_bytes_b64_or_text[md_name] = live_text
                     all_changes.extend(chs)
 
-        if "NOVEL_PROFILE.json" in ops_by_file:
+        if "NOVEL_PROFILE.json" in ops_by_file or stage_context == "preset-refresh":
             p = novel_dir / "NOVEL_PROFILE.json"
             before_b = cm.read_bytes_strict(p)
             prof_doc = cm.load_novel_profile(workspace, novel_dir)
-            new_prof, chs, sts = _apply_novel_profile_ops(workspace, before_b, prof_doc, ops_by_file["NOVEL_PROFILE.json"])
-            all_statuses.extend(sts)
+            if "NOVEL_PROFILE.json" in ops_by_file:
+                new_prof, chs, sts = _apply_novel_profile_ops(
+                    workspace,
+                    before_b,
+                    prof_doc,
+                    ops_by_file["NOVEL_PROFILE.json"],
+                    allow_create_keys=(stage_context in {"preset-refresh", "new-adoption"}),
+                )
+                all_statuses.extend(sts)
+            else:
+                new_prof = copy.deepcopy(prof_doc)
+                chs = []
+            if stage_context == "preset-refresh" and refreshed_seeded_from is not None and refreshed_snap_sha is not None:
+                eff = copy.deepcopy(new_prof.get("effective_config") or {})
+                old_snap = new_prof.get("preset_snapshot_sha256")
+                eff["seeded_from"] = refreshed_seeded_from
+                new_prof["effective_config"] = eff
+                new_prof["preset_snapshot_sha256"] = refreshed_snap_sha
+                if old_snap != refreshed_snap_sha or prof_doc.get("effective_config") != eff:
+                    chs.append(
+                        {
+                            "target": "NOVEL_PROFILE.json",
+                            "mode": "patch_keys",
+                            "key_path": "preset_snapshot_sha256",
+                            "existed_before": "preset_snapshot_sha256" in prof_doc,
+                            "before": old_snap,
+                            "after": refreshed_snap_sha,
+                        }
+                    )
+                    chs.append(
+                        {
+                            "target": "NOVEL_PROFILE.json",
+                            "mode": "patch_keys",
+                            "key_path": "effective_config.seeded_from",
+                            "existed_before": isinstance(prof_doc.get("effective_config"), dict) and "seeded_from" in prof_doc["effective_config"],
+                            "before": copy.deepcopy((prof_doc.get("effective_config") or {}).get("seeded_from")),
+                            "after": copy.deepcopy(refreshed_seeded_from),
+                        }
+                    )
+                errs_pr = vs.validate_json_schema(new_prof, vs.load_schema(cm.schemas_dir(workspace), "NOVEL_PROFILE.schema.json"))
+                errs_pr.extend(vs.validate_novel_profile_invariants(new_prof))
+                if errs_pr:
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_NOVEL_PROFILE", f"Refreshed NOVEL_PROFILE invalid: {errs_pr[0]}", {"errors": errs_pr})
             if chs:
                 after_b = cm.dump_json_bytes(new_prof)
                 file_targets.append((p, after_b))
@@ -1358,6 +2023,7 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             return {
                 "status": "NOOP",
                 "operation": "guarded_patch.commit-deltas",
+                "stage_context": stage_context,
                 "novel_id": novel_id,
                 "batch_id": batch_id,
                 "authority_version": live_auth_ver,
@@ -1370,9 +2036,10 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
 
         new_auth_ver = live_auth_ver + 1
         now = cm.utc_now_iso()
-        delta_record = {
+        delta_record: dict[str, Any] = {
             "schema_version": 1,
             "kind": "tier2_delta",
+            "stage_context": stage_context,
             "delta_id": delta_id,
             "novel_id": novel_id,
             "batch_id": batch_id,
@@ -1385,6 +2052,33 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             "rolled_back": False,
             "created_at": now,
         }
+        if stage_context == "new-adoption" and adoption_doc is not None:
+            delta_record["adoption_manifest_sha256"] = adoption_doc["input_manifest_sha256"]
+            delta_record["adoption_deltas_sha256"] = deltas_sha
+            delta_record["adoption_receipt_sha256"] = adoption_receipt_sha
+            extra_tx_targets.append(
+                (
+                    novel_dir / "history" / "adoption_consumed.json",
+                    cm.dump_json_bytes(
+                        {
+                            "schema_version": 1,
+                            "novel_id": novel_id,
+                            "primary_edition_id": adoption_doc["primary_edition_id"],
+                            "delta_id": delta_id,
+                            "input_manifest_sha256": adoption_doc["input_manifest_sha256"],
+                            "deltas_sha256": deltas_sha,
+                            "adoption_receipt_sha256": adoption_receipt_sha,
+                            "consumed_at": now,
+                        }
+                    ),
+                )
+            )
+        if stage_context == "preset-refresh":
+            delta_record["preset_refresh_provenance"] = preset_provenance
+            delta_record["preset_snapshot_before"] = preset_snapshot_before or {}
+            delta_record["preset_snapshot_after_shas"] = preset_snapshot_after_shas or {}
+            delta_record["preset_snapshot_sha256_after"] = refreshed_snap_sha
+
         meta_doc = {
             "schema_version": 1,
             "novel_id": novel_id,
@@ -1394,23 +2088,26 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
         }
         delta_path = novel_dir / "history" / "deltas" / f"{delta_id}.json"
         meta_path = novel_dir / "history" / "authority_meta.json"
+        intent_dir = (batch_dir / "history") if batch_dir is not None else (novel_dir / "history")
 
         tx = cm.execute_write_ahead_transaction(
             novel_dir,
-            batch_dir / "history",
-            operation="guarded_patch.commit-deltas",
+            intent_dir,
+            operation=f"guarded_patch.commit-deltas:{stage_context}",
             delta_id=delta_id,
             batch_id=batch_id,
             targets=[
                 *file_targets,
+                *extra_tx_targets,
                 (meta_path, cm.dump_json_bytes(meta_doc)),
                 (delta_path, cm.dump_json_bytes(delta_record)),
             ],
         )
 
-        return {
+        res_dict: dict[str, Any] = {
             "status": "OK",
             "operation": "guarded_patch.commit-deltas",
+            "stage_context": stage_context,
             "novel_id": novel_id,
             "batch_id": batch_id,
             "delta_id": delta_id,
@@ -1421,6 +2118,10 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             "recovered_intents": recovered,
             "transaction": tx,
         }
+        if stage_context == "preset-refresh":
+            res_dict["preset_snapshot_sha256"] = refreshed_snap_sha
+            res_dict["preset_refresh_provenance"] = preset_provenance
+        return res_dict
 
 
 # ---------------------------------------------------------------------------
@@ -1719,7 +2420,13 @@ def _rollback_tier2_delta(
             recs = cm.read_negative_keep(workspace, novel_dir)
             for chg in reversed(chgs):
                 k = tuple(chg["key"])
-                idx = next((i for i, r in enumerate(recs) if (int(r["chapter_id"]), str(r["source_exact"])) == k), None)
+                if len(k) == 5:
+                    idx = next((i for i, r in enumerate(recs) if _nk_locus_key(r) == k), None)
+                else:
+                    matches_legacy = [i for i, r in enumerate(recs) if (int(r["chapter_id"]), str(r["source_exact"])) == k]
+                    if len(matches_legacy) > 1:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "ROLLBACK_CONFLICT_AMBIGUOUS", f"Legacy NEGATIVE_KEEP rollback key {k} matched {len(matches_legacy)} loci")
+                    idx = matches_legacy[0] if matches_legacy else None
                 if chg["op"] == "add":
                     if idx is None or recs[idx] != chg["after"]:
                         raise cm.NWUError(cm.EXIT_CONFLICT, "ROLLBACK_CONFLICT_OVERWRITTEN", f"NEGATIVE_KEEP key {k} overwritten")
@@ -1819,12 +2526,28 @@ def _rollback_tier2_delta(
                 kp = chg["key_path"]
                 if _get_by_keypath(prof, kp) != chg["after"]:
                     raise cm.NWUError(cm.EXIT_CONFLICT, "ROLLBACK_CONFLICT_OVERWRITTEN", f"NOVEL_PROFILE key {kp} overwritten by intervening commit")
-                _set_by_keypath(prof, kp, chg["before"])
+                if chg.get("existed_before") is False:
+                    _delete_by_keypath(prof, kp)
+                else:
+                    _set_by_keypath(prof, kp, chg["before"])
             errs = vs.validate_json_schema(prof, vs.load_schema(cm.schemas_dir(workspace), "NOVEL_PROFILE.schema.json"))
             errs.extend(vs.validate_novel_profile_invariants(prof))
             if errs:
                 raise cm.NWUError(cm.EXIT_CONFLICT, "ROLLBACK_SCHEMA_ERROR", errs[0])
             targets.append((fpath, cm.dump_json_bytes(prof)))
+
+    # If rolling back a preset-refresh delta, atomically restore staging/seeded_preset_snapshot/ as well!
+    if delta.get("stage_context") == "preset-refresh" and isinstance(delta.get("preset_snapshot_before"), dict):
+        snap_before: dict[str, str] = delta["preset_snapshot_before"]
+        snap_after_shas: dict[str, str] = delta.get("preset_snapshot_after_shas") or {}
+        snap_root = novel_dir / "staging" / "seeded_preset_snapshot"
+        for srel, stxt in sorted(snap_before.items()):
+            sp = cm.check_output_path(snap_root / srel, novel_dir / "staging", workspace, novel_id=delta["novel_id"])
+            targets.append((sp, stxt.encode("utf-8")))
+        for added_rel in sorted(set(snap_after_shas.keys()) - set(snap_before.keys())):
+            ap = cm.check_output_path(snap_root / added_rel, novel_dir / "staging", workspace, novel_id=delta["novel_id"])
+            if ap.is_file() and cm.sha256_file(ap) == snap_after_shas.get(added_rel):
+                targets.append((ap, None))
 
     # Bump authority_version and record rollback delta so diff-master catches authority reversion
     live_auth_ver = cm.get_live_authority_version(novel_dir)
@@ -2910,8 +3633,10 @@ def build_parser() -> cm.NWUArgumentParser:
     sp = sub.add_parser("commit-deltas")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
-    sp.add_argument("--batch", required=True)
+    sp.add_argument("--batch", default=None)
     sp.add_argument("--deltas", required=True)
+    sp.add_argument("--stage-context", default="batch", choices=["batch", "new-adoption", "preset-refresh", "maintenance"])
+    sp.add_argument("--adoption-receipt", default=None)
     sp.add_argument("--ceo-override-posted", action="store_true")
 
     sp = sub.add_parser("rollback")

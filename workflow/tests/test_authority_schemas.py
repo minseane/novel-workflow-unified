@@ -883,5 +883,133 @@ class TestStrictJsonAndReleaseContainment(unittest.TestCase):
             self.assertTrue(any("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:a55=[]" in e for e in errs_unhash), errs_unhash)
 
 
+class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
+    """Schema & invariant proofs for NWU v1.1.0 W3_DIRECT, ADOPTED_EXTERNAL_POSTED, and preset snapshot fields."""
+
+    def test_v110_batch_state_w3_direct_and_task_result_schemas(self) -> None:
+        bs_schema = load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json")
+        bs = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
+        # Legacy v1.0.4 batch_state without any v1.1.0 optional fields MUST remain 100% valid
+        self.assertEqual(validate_json_schema(bs, bs_schema), [])
+        self.assertEqual(validate_batch_state_invariants(bs), [])
+
+        # W3_DIRECT Lane B populated fields MUST pass cleanly
+        bs["stage"] = "W3_DIRECT"
+        bs["w3_lane"] = "agent_direct"
+        bs["w3_lane_generation"] = 2
+        bs["raw0_origin"] = "w3_direct"
+        bs["w3_merged_raw0_sha"] = "a" * 64
+        bs["w3_translator_sessions"] = ["S_W3_01"]
+        bs["w3_contamination_flag"] = "CLEAN"
+        bs["w3_chunks"] = [
+            {
+                "chunk_id": "chunk_001a",
+                "chapters": [1],
+                "is_subchunk": True,
+                "subchunk_index": 0,
+                "subchunk_total": 2,
+                "cjk_chars": 4100,
+                "status": "validated",
+                "attempt_id": 1,
+                "lane_generation": 2,
+                "execution_mode": "sequential",
+                "source_slice_relpath": "staging/w3_chunks/sources/chunk_001a_g2.src.txt",
+                "source_slice_sha256": "b" * 64,
+                "input_pack_sha256": "c" * 64,
+                "output_relpath": "staging/w3_chunks/chunk_001a_g2_a1.txt",
+                "output_sha256": "d" * 64,
+                "newterms_relpath": None,
+                "newterms_sha256": None,
+                "task_result_relpath": "staging/w3_chunks/chunk_001a.g2.a1.task_result.json",
+                "worker_session_ref": "S_W3_01",
+                "feedback_emitted": False,
+                "metrics": {"ratio": 3.12},
+                "updated_at": "2026-12-07T00:00:00Z",
+            }
+        ]
+        self.assertEqual(validate_json_schema(bs, bs_schema), [])
+        self.assertEqual(validate_batch_state_invariants(bs), [])
+
+        # Banned legacy stage token W3_TRANSLATION MUST fail schema validation
+        bs_bad = copy.deepcopy(bs)
+        bs_bad["stage"] = "W3_TRANSLATION"
+        self.assertTrue(validate_json_schema(bs_bad, bs_schema))
+
+        # TASK_RESULT w3-chunk-translator role + integer attempt_id / w3_lane_generation
+        tr_schema = load_schema(SCHEMAS_DIR, "TASK_RESULT.schema.json")
+        tr_ok = {
+            "schema_version": 1,
+            "work_order_id": "WO_W3_01",
+            "role": "w3-chunk-translator",
+            "status": "DONE",
+            "staging_outputs": [{"path": "staging/w3_chunks/chunk_001a_g2_a1.txt", "sha256": "d" * 64}],
+            "summary_lines": 4,
+            "blocking_count": 0,
+            "non_blocking_count": 0,
+            "escalate_reason": None,
+            "w3_lane_generation": 2,
+            "attempt_id": 1,
+            "chunk_id": "chunk_001a",
+            "input_pack_sha256": "c" * 64,
+        }
+        self.assertEqual(validate_json_schema(tr_ok, tr_schema), [])
+
+    def test_v110_adopted_external_posted_and_novel_profile_effective_config(self) -> None:
+        # ADOPTED_EXTERNAL_POSTED allows empty posted_reader_relpath & chapter_byte_sha256 with adopted_external: proof
+        hdr = "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes\n"
+        csv_ok = (
+            hdr
+            + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,true,,,adopted_external:hako_live_2026\n"
+            + "2,2,2,2,default,第2章 二,NORMAL,false,,,pending\n"
+            + "3,3,3,3,default,第3章 三,ADOPTED_EXTERNAL_POSTED,true,,,adopted_external:hako_live_2026\n"
+        )
+        self.assertEqual(validate_chapter_map_csv(csv_ok), [])
+
+        # ADOPTED_EXTERNAL_POSTED with posted=false OR missing adopted_external: note MUST fail
+        csv_bad_posted = hdr + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,false,,,adopted_external:proof\n"
+        self.assertTrue(validate_chapter_map_csv(csv_bad_posted))
+
+        csv_bad_note = hdr + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,true,,,no_prefix\n"
+        self.assertTrue(validate_chapter_map_csv(csv_bad_note))
+
+        # NOVEL_PROFILE optional default_w3_lane, preset_snapshot_sha256, effective_config
+        np_schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")
+        prof = copy.deepcopy(_load_json(POS_DIR / "novel_profile_lf.json"))
+        prof["default_w3_lane"] = "agent_direct"
+        prof["preset_snapshot_sha256"] = "e" * 64
+        prof["effective_config"] = {
+            "seeded_from": {
+                "primary_genre": "xianxia_cultivation",
+                "secondary_mixins": [],
+                "preset_origin": "tracked",
+                "preset_release_version": "v1.1.0",
+                "preset_snapshot_sha256": "e" * 64,
+                "baseline_mode": "init_seeded",
+                "seeded_files": [
+                    {
+                        "slug": "xianxia_cultivation",
+                        "origin": "tracked",
+                        "relpath": "presets/genres/xianxia_cultivation.md",
+                        "sha256": "f" * 64,
+                    }
+                ],
+            },
+            "zh_hygiene_max_line_chars": 200,
+            "dialogue_openers": ["“", "「"],
+            "noise_line_patterns": ["^求月票"],
+            "future_batch_overrides": {"note": "future_only"},
+        }
+        self.assertEqual(validate_json_schema(prof, np_schema), [])
+        self.assertEqual(validate_novel_profile_invariants(prof), [])
+
+        # Workspace keeps external_translation_lane AND adds direct_translation_lane + W3_DIRECT + 6 core skills
+        ws_doc = _load_json(NWU_ROOT / "WORKSPACE.json")
+        self.assertIn("external_translation_lane", ws_doc)
+        self.assertIn("direct_translation_lane", ws_doc)
+        self.assertIn("W3_DIRECT", ws_doc["stages"])
+        self.assertIn(".agents/skills/nwu-direct-translate/SKILL.md", ws_doc["core_skills"])
+        self.assertEqual(len(ws_doc["core_skills"]), 6)
+
+
 if __name__ == "__main__":
     unittest.main()

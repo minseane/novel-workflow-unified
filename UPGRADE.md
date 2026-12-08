@@ -1,8 +1,42 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.2.0`**.
 
-> **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`).
+> **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
+
+---
+
+## Upgrading from `v1.1.1` to `v1.2.0`
+- **Zero forced migration:** All existing `v1.1.1`, `v1.1.0`, and pre-`v1.1.0` batches and novels remain 100% backward compatible.
+- **What's new in `v1.2.0` (`G08` + `G12`):**
+  - Optional bounded continuous `W3_DIRECT` Work Orders via `batch.py w3-next --mode continuous_work_order --max-chunks <N> [--work-order-id <id>]` (shared static prefix per Work Order, read-only `integrity.py validate-w3-chunk --check-only` for workers, fail-closed `continuity_pin` / `W3_CONTINUITY_STALE` enforcement, and `W3SEAM_*` queue generation for `parallel_frozen` seams; see [workflow/BENCHMARK_PROTOCOL_G08.md](workflow/BENCHMARK_PROTOCOL_G08.md)).
+  - Trigger-driven Cold-Shelf index in [presets/RARE_CASE_INDEX.md](presets/RARE_CASE_INDEX.md) (`RC-01`..`RC-06` + `NEVER_COLD_SHELF` safety boundary).
+
+## Upgrading from `v1.1.0` to `v1.1.1`
+- **Zero forced migration:** All `v1.1.0` and pre-`v1.1.0` batches/novels work out of the box.
+- **Note on new safety & QA tooling:**
+  - `guarded_patch.py apply-reader` and `commit-deltas` now require scoped `ceo_lock_receipt` fields (`edition_id`, `target_locus`/`target_key`, `op`, `expected_before_sha`, `expected_after_sha`) when unlocking `ceo_lock`, and lock chapter headings by default unless `allow_heading_edit: true`.
+  - New helpers available immediately: `batch.py release-hold`, `batch.py glossary-query`, `batch.py render-gate-report`, `batch.py build-review-pkg` (`<= 2` concurrent W4 reviewers), `--shared-global` (`slice-window`), `--stage-context maintenance` (`guarded_patch.py commit-deltas` when `ACTIVE_BATCHES == []`), and `--hako-split-chapters <N>` (`export.py w5-export`/`w5-zip`).
+  - `/new` records one-time host + AI agent + optional external AI preference inside `user_config/USER_PREFERENCES.json` (`R15-01`).
+
+## Upgrading Existing Pre-`v1.1.0` Novels (Opt-In `preset-refresh` & `W3_DIRECT`)
+
+All existing pre-`v1.1.0` novels and batches continue working **out of the box with zero forced migration**:
+- Existing batches without `w3_lane` or `raw0_origin` default cleanly to Lane A (`external_tbl`) and keep `switch-w3-lane` hard-locked whenever `raw0_sha != None`.
+- Existing novels keep their locked `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, and `CHAPTER_MAP.csv` completely untouched (`Zero Live-Link`).
+- **Optional — Enable `W3_DIRECT` (Lane B Direct AI Translation) on a future batch:** pass `--w3-lane agent_direct` to `batch.py start`, or switch any pre-`RAW0` batch via `batch.py switch-w3-lane --novel <id> --batch <batch_id> --lane agent_direct --session <session_id> --json`.
+- **Optional — Pull selective upgrades from the `v1.1.0` 10-preset library into an existing pre-`v1.1.0` novel (between batches, `ACTIVE_BATCHES == []`):**
+  1. Seal a reproducible preset baseline snapshot once (zero mutations to locked authority/chapter files):
+     ```powershell
+     python workflow/helpers/batch.py init-preset-snapshot --novel <novel_id> --primary-genre <slug> --json
+     ```
+     *(If skipped, `preset-refresh` fails closed with `MISSING_PRESET_SNAPSHOT_BASELINE` so nothing is ever guessed.)*
+  2. Stage ONLY the approved rules/hygiene updates targeting `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, and/or `NOVEL_PROFILE.json#effective_config` (`replace_future_config`, with `operator_approved: true` provenance) and commit atomically:
+     ```powershell
+     python workflow/helpers/guarded_patch.py commit-deltas --novel <novel_id> --stage-context preset-refresh --deltas <refresh_deltas.jsonl> --json
+     ```
+     This hard-blocks `CHAPTER_MAP.csv` (`POSTED`), `MASTER_GLOSSARY.json` (`ceo_lock`), `NEGATIVE_KEEP.jsonl`, and `ISSUES_AND_LESSONS.csv`, atomically updates `staging/seeded_preset_snapshot/`, and supports full `guarded_patch.py rollback --novel <novel_id> --delta-id <delta_id>`.
+- **Optional — Personal cross-novel presets:** Run `python workflow/helpers/batch.py preset-scaffold --slug <my_slug> --scope user --json` to create a git-ignored preset under `user_config/presets/genres/` (`user > tracked`, zero `git pull` conflicts).
 
 ## Before You Upgrade
 1. Confirm no batch helper command is mid-execution, check `novels/<novel_id>/ACTIVE_BATCHES.json` has no active `in_progress` batch if the release updates `workflow/helpers/*.py` or `workflow/schemas/*.json`, and verify `shared/system_patches/pending/` has no unapplied Tier-3 patches.

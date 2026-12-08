@@ -6,9 +6,17 @@ Use this compact contract whenever Main Orchestrator delegates a bounded task to
 work_order_id: "<WO_YYYYMMDD_STAGE_SEQ>"
 novel_id: "<novel_id | CORE>"
 batch_id: "<batch_id | NONE>"
-stage: "<W1 | W2 | W4 | W5 | W6 | QA>"
+stage: "<W1 | W2 | W3_DIRECT | W4 | W5 | W6 | QA>"
 owner_job: "<JOB1_SOURCE | JOB2_TERMINOLOGY | JOB3_REVIEW_ONLY | JOB4_FILE_OPS>"
-role_brief_ref: "workflow/subagents/<role-brief>.md"
+role_brief_ref: "workflow/subagents/<role-brief>.md" # e.g., w3-chunk-translator.md for W3_DIRECT
+w3_direct_attempt: # Required ONLY when stage == W3_DIRECT
+  w3_lane_generation: 1
+  attempt_id: 1
+  chunk_id: "<chunk_id>"
+  input_pack_sha256: "<64-hex>"
+  execution_mode: "sequential" # sequential | continuous_work_order | parallel_frozen
+  static_prefix_relpath: "<optional packs/<work_order_id>_static_prefix.md for continuous_work_order>"
+  static_prefix_sha256: "<optional 64-hex>"
 delegation:
   depth: 1
   model: "inherit" # Standard mode: keep "inherit". Orchestrator split mode ON: assign routine/bulk scans to Executor tier instead of burning Orchestrator via inherit.
@@ -42,7 +50,7 @@ negative_constraints:
   - "Do not leak data or rules across novels."
 
 does_not_count:
-  - "Claiming clean/verified without actual chapter read or SHA readback."
+  - "Claiming clean/verified without actual chapter read or SHA readback (workers use validate-w3-chunk --check-only read-only; Main is sole canonical writer)."
   - "Treating radar_done with 0 warnings as semantic_reviewed."
   - "Reporting SELF_REVIEW or BLIND_VI_READER as INDEPENDENT for Blocking findings."
   - "Ignoring tool errors or empty stdout as 0 errors."

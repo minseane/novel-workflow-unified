@@ -85,7 +85,7 @@ CHAPTER_MAP_HEADERS = [
     "notes",
 ]
 
-VALID_CHAPTER_MAP_STATUS = {"NORMAL", "TITLE_ONLY", "BODY_MISSING"}
+VALID_CHAPTER_MAP_STATUS = {"NORMAL", "TITLE_ONLY", "BODY_MISSING", "ADOPTED_EXTERNAL_POSTED"}
 
 ISSUES_LESSONS_HEADERS = [
     "issue_id",
@@ -100,7 +100,7 @@ ISSUES_LESSONS_HEADERS = [
     "updated_at",
 ]
 
-VALID_STAGES = {"W1", "W2", "W4", "W5", "W6"}
+VALID_STAGES = {"W1", "W2", "W3_DIRECT", "W4", "W5", "W6"}
 VALID_ISSUE_STATUS = {"OPEN", "IN_PROGRESS", "CLOSED", "DEFERRED", "ERRATA"}
 
 VALID_ROOT_CAUSE_TYPES = {
@@ -672,6 +672,37 @@ def validate_novel_profile_invariants(doc: dict[str, Any]) -> list[str]:
                 if isinstance(primary_genre, str) and primary_genre.strip() and mc == primary_genre.casefold():
                     errors.append(f"NOVEL_PROFILE_MIXIN_DUPLICATES_PRIMARY_GENRE:{m}")
 
+    w3_cfg = doc.get("w3_chunk_config")
+    if isinstance(w3_cfg, dict):
+        smin = w3_cfg.get("soft_min_cjk", 3800)
+        smax = w3_cfg.get("soft_max_cjk", 4500)
+        hsplit = w3_cfg.get("hard_split_chapter_cjk", 7500)
+        if isinstance(smin, int) and isinstance(smax, int) and smin > smax:
+            errors.append("NOVEL_PROFILE_W3_CHUNK_MIN_EXCEEDS_MAX")
+        if isinstance(smax, int) and isinstance(hsplit, int) and smax > hsplit:
+            errors.append("NOVEL_PROFILE_W3_CHUNK_MAX_EXCEEDS_HARD_SPLIT")
+
+    eff_cfg = doc.get("effective_config")
+    top_snap_sha = doc.get("preset_snapshot_sha256")
+    if isinstance(eff_cfg, dict):
+        seeded_from = eff_cfg.get("seeded_from")
+        if isinstance(seeded_from, dict):
+            nested_snap_sha = seeded_from.get("preset_snapshot_sha256")
+            if isinstance(top_snap_sha, str) and isinstance(nested_snap_sha, str) and top_snap_sha != nested_snap_sha:
+                errors.append("NOVEL_PROFILE_PRESET_SNAPSHOT_SHA_MISMATCH")
+        raw_noise = eff_cfg.get("noise_line_patterns")
+        if isinstance(raw_noise, list):
+            for idx, pat in enumerate(raw_noise):
+                if not isinstance(pat, str):
+                    errors.append(f"NOVEL_PROFILE_INVALID_NOISE_PATTERN_TYPE:noise_line_patterns[{idx}]")
+                    continue
+                try:
+                    nrx = re.compile(pat)
+                    if nrx.search("") is not None:
+                        errors.append(f"NOVEL_PROFILE_ZERO_WIDTH_REGEX:noise_line_patterns[{idx}]")
+                except re.error as exc:
+                    errors.append(f"NOVEL_PROFILE_INVALID_REGEX:noise_line_patterns[{idx}]:{exc}")
+
     return errors
 
 
@@ -804,6 +835,72 @@ def validate_batch_state_invariants(doc: dict[str, Any], live_master_sha: str | 
             errors.append("BATCH_STATE_STYLE_MUTATED_AFTER_RAW0")
         if not doc.get("reader_current_sha"):
             errors.append("BATCH_STATE_RAW0_MISSING_READER_CURRENT_SHA")
+
+    raw0_origin = doc.get("raw0_origin")
+    w3_lane = doc.get("w3_lane")
+    if raw0_origin == "w3_direct" and w3_lane == "external_tbl":
+        errors.append("BATCH_STATE_RAW0_ORIGIN_LANE_CONFLICT")
+    if raw0_origin == "external_tbl" and w3_lane == "agent_direct":
+        errors.append("BATCH_STATE_RAW0_ORIGIN_LANE_CONFLICT")
+
+    w3_chunks = doc.get("w3_chunks")
+    if isinstance(w3_chunks, list):
+        seen_cids: set[str] = set()
+        for idx, ch_item in enumerate(w3_chunks):
+            if not isinstance(ch_item, dict):
+                errors.append(f"BATCH_STATE_W3_CHUNK_NOT_OBJECT:{idx}")
+                continue
+            cid = str(ch_item.get("chunk_id", ""))
+            if cid in seen_cids:
+                errors.append(f"BATCH_STATE_W3_DUPLICATE_CHUNK_ID:{cid}")
+            seen_cids.add(cid)
+            for cnum in ch_item.get("chapters", []):
+                if isinstance(cnum, int) and not isinstance(cnum, bool) and not (start <= cnum <= end):
+                    errors.append(f"BATCH_STATE_W3_CHUNK_CHAPTER_OUTSIDE_RANGE:{cid}:{cnum}")
+            if ch_item.get("status") == "validated":
+                out_sha = ch_item.get("output_sha256")
+                att = ch_item.get("attempt_id", 0)
+                if not isinstance(out_sha, str) or not HEX64_RE.match(out_sha):
+                    errors.append(f"BATCH_STATE_W3_VALIDATED_MISSING_SHA:{cid}")
+                if not isinstance(att, int) or isinstance(att, bool) or att < 1:
+                    errors.append(f"BATCH_STATE_W3_VALIDATED_INVALID_ATTEMPT:{cid}")
+            ch_metrics = ch_item.get("metrics")
+            if isinstance(ch_metrics, dict) and "continuity_pin" in ch_metrics and ch_metrics["continuity_pin"] is not None:
+                cpin = ch_metrics["continuity_pin"]
+                valid_seam_modes = {
+                    "batch_start",
+                    "validated_vi_tail",
+                    "continuous_session_in_order",
+                    "parallel_frozen_source_tail",
+                    "unvalidated_prior",
+                }
+                seam_mode = cpin.get("seam_mode") if isinstance(cpin, dict) else None
+                w4_req = cpin.get("w4_seam_check_required") if isinstance(cpin, dict) else None
+                exec_mode = ch_item.get("execution_mode")
+                if (
+                    not isinstance(cpin, dict)
+                    or not isinstance(seam_mode, str)
+                    or seam_mode not in valid_seam_modes
+                    or not isinstance(w4_req, bool)
+                    or w4_req != (seam_mode == "parallel_frozen_source_tail")
+                    or (exec_mode is not None and not isinstance(exec_mode, str))
+                    or (isinstance(exec_mode, str) and exec_mode in {"sequential", "continuous_work_order"} and seam_mode == "unvalidated_prior")
+                ):
+                    errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
+                else:
+                    p_pins = cpin.get("provisional_newterms_pins")
+                    if p_pins is not None:
+                        if not isinstance(p_pins, list) or any(
+                            not isinstance(pe, dict)
+                            or not isinstance(pe.get("chunk_id"), str)
+                            or not pe.get("chunk_id").strip()
+                            or (
+                                pe.get("newterms_sha256") is not None
+                                and (not isinstance(pe.get("newterms_sha256"), str) or not HEX64_RE.match(pe["newterms_sha256"]))
+                            )
+                            for pe in p_pins
+                        ):
+                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
 
     return errors
 
@@ -965,7 +1062,17 @@ def validate_chapter_map_csv(text: str) -> list[str]:
             errors.append(f"CHAPTER_MAP_INVALID_STATUS:{idx}:{rec['status']}")
         if rec["posted"] not in {"true", "false"}:
             errors.append(f"CHAPTER_MAP_INVALID_POSTED_BOOL:{idx}:{rec['posted']}")
-        if rec["posted"] == "true":
+        if rec["status"] == "ADOPTED_EXTERNAL_POSTED":
+            if rec["posted"] != "true":
+                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_MUST_BE_POSTED:{idx}")
+            if rec["posted_reader_relpath"] != "":
+                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_NONEMPTY_RELPATH:{idx}")
+            if rec["chapter_byte_sha256"] != "":
+                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_NONEMPTY_SHA:{idx}")
+            notes_val = rec["notes"].strip()
+            if not notes_val.startswith("adopted_external:") or not notes_val[len("adopted_external:"):].strip():
+                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_MISSING_PROOF:{idx}")
+        elif rec["posted"] == "true":
             if not is_safe_relative_path(rec["posted_reader_relpath"]):
                 errors.append(f"CHAPTER_MAP_POSTED_INVALID_RELPATH:{idx}")
             if not HEX64_RE.match(rec["chapter_byte_sha256"]):
