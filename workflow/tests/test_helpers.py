@@ -173,10 +173,23 @@ class HelperTestBase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def _mark_batch_postable(self, bdir: Path, reader_path: Path | None = None) -> None:
+        """Mark a synthetic test batch post-A51 verified with live reader_current_sha."""
+        bs_p = bdir / "BATCH_STATE.json"
+        bs = cm.read_json_file(bs_p)
+        bs["stage"] = "W5"
+        bs["lifecycle_flags"]["semantic_verified"] = True
+        rp = reader_path or (bdir / "Reader_CURRENT.txt")
+        if rp.is_file():
+            bs["reader_current_sha"] = cm.sha256_file(rp)
+        _write_json(bs_p, bs)
+
     def _seed_workspace(self, ws: Path, include_mini_test_helpers: bool = False) -> None:
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
         for fname in (
             "AGENTS.md",
+            "CLAUDE.md",
+            "nwu.py",
             "README.md",
             "START_HERE.md",
             "UPGRADE.md",
@@ -196,6 +209,8 @@ class HelperTestBase(unittest.TestCase):
                 shutil.copytree(REPO_ROOT / dname, ws / dname, ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "schemas", ws / "workflow" / "schemas", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "helpers", ws / "workflow" / "helpers", ignore=ignore)
+        if (REPO_ROOT / "workflow" / "adapters").is_dir():
+            shutil.copytree(REPO_ROOT / "workflow" / "adapters", ws / "workflow" / "adapters", ignore=ignore)
         shutil.copy2(REPO_ROOT / "workflow" / "__init__.py", ws / "workflow" / "__init__.py")
         (ws / "workflow" / "tests").mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / "workflow" / "tests" / "__init__.py", ws / "workflow" / "tests" / "__init__.py")
@@ -214,6 +229,17 @@ class HelperTestBase(unittest.TestCase):
                 "    unittest.main()\n"
             )
             (ws / "workflow" / "tests" / "test_helpers.py").write_text(mini, encoding="utf-8")
+            mini_schema = (
+                "import unittest\n"
+                "from pathlib import Path\n"
+                "from workflow.tests import validate_schemas as vs\n"
+                "class MiniSchemaStageCheck(unittest.TestCase):\n"
+                "    def test_validate_schemas_in_staging(self):\n"
+                "        self.assertTrue(Path(vs.__file__).is_file())\n"
+                "if __name__ == '__main__':\n"
+                "    unittest.main()\n"
+            )
+            (ws / "workflow" / "tests" / "test_authority_schemas.py").write_text(mini_schema, encoding="utf-8")
 
         sp = ws / "shared" / "system_patches"
         for sub in ("pending", "applied", "backups"):
@@ -1075,6 +1101,7 @@ class TestTier2GuardedPatchRollbackAndCrashRecovery(HelperTestBase):
         self.assertEqual(rb3["code"], "ROLLBACK_CONFLICT_OVERWRITTEN")
 
         # Mark Ch 3 POSTED -> rollback of DLT_R_C blocked (exit 5) unless --ceo-override-posted
+        self._mark_batch_postable(bdir, reader)
         rc, _, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ALPHA", "--batch", bid, "--range", "3-3", "--reader", str(reader)])
         self.assertEqual(rc, 0)
         rc, rb_post, _ = self.run_cli("guarded_patch.py", ["rollback", "--novel", "SYNTH_ALPHA", "--batch", bid, "--delta-id", "DLT_R_C"])
@@ -1290,6 +1317,7 @@ class TestW5ExportRadarAndTier3SystemPatches(HelperTestBase):
         reader = bdir / "Reader_CURRENT.txt"
 
         # Mark Ch 1 POSTED and Ch 3 HOLD
+        self._mark_batch_postable(bdir, reader)
         rc, out_p, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ALPHA", "--batch", bid, "--range", "1-1", "--reader", str(reader)])
         self.assertEqual(rc, 0, out_p)
         ch1_posted_sha = out_p["updated_chapters"][0]["chapter_byte_sha256"]
@@ -1667,6 +1695,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         reader = bdir / "Reader_CURRENT.txt"
 
         # 1. Mark Ch 1 POSTED, then delete Ch 1 from Reader_CURRENT.txt -> w5-zip MUST fail with exit 5!
+        self._mark_batch_postable(bdir, reader)
         rc, _, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ALPHA", "--batch", bid, "--range", "1-1", "--reader", str(reader)])
         self.assertEqual(rc, 0)
         only_c2_c3 = "Chương 2: Thí luyện\n\nNội dung hai.\n\nChương 3: Đường về\n\nNội dung ba.\n"
@@ -1779,6 +1808,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         _write_json(hold_r, {"ceo_approved": True, "novel_id": "SYNTH_ALPHA", "batch_id": bid, "chapters": [3], "blocking_finding_ids": []})
         rc, _, _ = self.run_cli("batch.py", ["mark-hold", "--novel", "SYNTH_ALPHA", "--batch", bid, "--chapters", "3", "--ceo-hold-receipt", str(hold_r)])
         self.assertEqual(rc, 0)
+        self._mark_batch_postable(bdir)
         rc_mp, out_mp, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ALPHA", "--batch", bid, "--range", "3-3", "--reader", str(bdir / "Reader_CURRENT.txt")])
         self.assertEqual(rc_mp, 3, out_mp)
         self.assertEqual(out_mp["code"], "POST_NON_RELEASABLE_CHAPTER")
@@ -2026,6 +2056,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         rc_sw, out_sw, _ = self.run_cli("batch.py", ["slice-window", "--novel", "SYNTH_ALPHA", "--batch", bid, "--chapters", "1-2", "--mode", "w4-blind-vi", "--out-dir", str(bdir / "staging" / "dup_win")])
         self.assertEqual(rc_sw, 5, out_sw)
         self.assertEqual(out_sw["code"], "DUPLICATE_CHAPTER_HEADING")
+        self._mark_batch_postable(bdir, reader_path)
         rc_mp, out_mp, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ALPHA", "--batch", bid, "--range", "1-1", "--reader", str(reader_path)])
         self.assertEqual(rc_mp, 5, out_mp)
         self.assertEqual(out_mp["code"], "DUPLICATE_CHAPTER_HEADING")
@@ -2091,6 +2122,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         #    verify-w2-zip missing delivery_id/ceo_lock, intake-raw0 empty NORMAL body, Bridge Guard on new edition
         ndir_pb, bdir_pb, bid_pb, _ = self.setup_w2_and_raw0("SYNTH_PB")
         r_pb = bdir_pb / "Reader_CURRENT.txt"
+        self._mark_batch_postable(bdir_pb, r_pb)
         self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_PB", "--batch", bid_pb, "--range", "1-1", "--reader", str(r_pb)])[0], 0)
         p_drift = bdir_pb / "staging" / "p_drift.json"
         _write_json(p_drift, {
@@ -2194,6 +2226,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
 
         # 2. Cross-batch POSTED isolation: Ch.1 POSTED in C1_2 must NOT block apply-reader or rollback in C3_4
         ndir_iso, bdir_12, bid_12, _ = self.setup_w2_and_raw0("SYNTH_ISO", "1-3", session="S12")
+        self._mark_batch_postable(bdir_12)
         self.assertEqual(
             self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ISO", "--batch", bid_12, "--range", "1-1", "--reader", str(bdir_12 / "Reader_CURRENT.txt")])[0],
             0,
@@ -3264,6 +3297,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         self.assertEqual(rc_mh, 0, (out_mh, err_mh))
 
         # 4. CHAPTER_MAP POSTED row status mutation blocked; NEGATIVE_KEEP delete rejects stale expected_before
+        self._mark_batch_postable(bdir, reader)
         self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_R6", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
         cm_rows = cm.read_chapter_map(ndir)
         row1 = next(r for r in cm_rows if r["canonical_chapter"] == "1")
@@ -3297,7 +3331,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
                 tmp_root = Path(tmp_dir)
                 trap_root = Path(trap_dir)
                 t3_ws = tmp_root / "ws"
-                for d in ("AGENTS.md", ".agents", "capabilities", "workflow", "novels/_template", "shared/system_patches/pending", "shared/system_patches/applied", "shared/system_patches/backups", "shared/system_patches/SYSTEM_VERSIONS.json"):
+                for d in ("AGENTS.md", "CLAUDE.md", "nwu.py", ".agents", "capabilities", "presets", "workflow", "novels/_template", "shared/system_patches/pending", "shared/system_patches/applied", "shared/system_patches/backups", "shared/system_patches/SYSTEM_VERSIONS.json"):
                     src = REPO_ROOT / d
                     dst = t3_ws / d
                     if src.is_dir():
@@ -3466,6 +3500,7 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         self.assertEqual(self.run_cli("guarded_patch.py", ["commit-deltas", "--novel", "SYNTH_R7", "--batch", bid, "--deltas", str(d_nk_del_ng)])[0], 5)
 
         # P1-4: CHAPTER_MAP POSTED row blocks title / publish_index mutation without --ceo-override-posted
+        self._mark_batch_postable(bdir, reader)
         self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_R7", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
         row1 = next(r for r in cm.read_chapter_map(ndir) if r["canonical_chapter"] == "1")
         d_cm_pub = bdir / "staging" / "d_cm_pub.jsonl"
@@ -3633,8 +3668,8 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
 
         # 3. export.py w5-export: direct 2-TXT export (0 ZIP by default) + POSTED guard + optional --out-zip
         reader = bdir / "Reader_CURRENT.txt"
-        self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_PC", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
         self._make_w4_a51_ready("SYNTH_PC", bid, [1, 2, 3], cm.sha256_file(bdir / "RAW0.txt"), cm.sha256_file(reader))
+        self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_PC", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
 
         exp_dir = bdir / "exports" / "exp_pc_01"
         rc_pblk, _, _ = self.run_cli("export.py", ["w5-export", "--novel", "SYNTH_PC", "--batch", bid, "--hako-range", "1-3", "--out-dir", str(exp_dir)])
@@ -3810,8 +3845,8 @@ class TestBlindQAFalsificationRegressions(HelperTestBase):
         reader = bdir / "Reader_CURRENT.txt"
         bs_cur = cm.read_json_file(bdir / "BATCH_STATE.json")
 
-        self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_FMT", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
         self._make_w4_a51_ready("SYNTH_FMT", bid, [1, 2, 3], bs_cur["raw0_sha"], bs_cur["reader_current_sha"])
+        self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_FMT", "--batch", bid, "--range", "1-1", "--reader", str(reader)])[0], 0)
 
         # Export 1 (older, pointed by CHAPTER_MAP ch1 posted_reader_relpath): plain_txt
         e1 = bdir / "exports" / "exp_1"
@@ -6448,6 +6483,7 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
         self.assertEqual(out_bba["code"], "ADOPTED_EXTERNAL_POSTED_ONLY_IN_NEW_ADOPTION")
         rdr_p = bdir / "Reader_CURRENT.txt"
         _write_bytes(rdr_p, "Chương 1: Một\n\nNội dung 1.\n\nChương 2: Hai\n\nNội dung 2.\n\nChương 3: Ba\n\nNội dung 3.\n".encode("utf-8"))
+        self._mark_batch_postable(bdir, rdr_p)
         rc_mp_no, out_mp_no, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_ADOPT", "--batch", out_st["batch_id"], "--range", "1-1", "--reader", str(rdr_p)])
         self.assertEqual(rc_mp_no, cm.EXIT_CONFLICT)
         ch1_span_bytes = "Chương 1: Một\n\nNội dung 1.\n\n".encode("utf-8")
@@ -7800,6 +7836,7 @@ class TestV120G08AndG12(HelperTestBase):
         self.assertEqual(rc_m, 0, (out_m, err_m))
         q_items = [json.loads(ln) for ln in (bdir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl").read_text(encoding="utf-8").splitlines() if ln.strip()]
         self.assertEqual([it["feedback_id"] for it in q_items], [f"W3NT_{bid}_g1_chunk_001"])
+        self.assertTrue(isinstance(q_items[0].get("summary"), str) and "candidate term(s)" in q_items[0]["summary"], q_items[0])
 
         # 4. Incremental pin check: chunk_001 pre-validated -> WO claims chunk_002 + chunk_003 (with nt2 on chunk_002) -> chunk_003 pins BOTH!
         _, bdir_inc, bid_inc, _ = self._setup_w3_multi_ch("SYNTH_G08INC", 3)
@@ -8224,6 +8261,237 @@ class TestV120G08AndG12(HelperTestBase):
         self.assertIn("`W4` `Reader_CURRENT.txt`", bm_text)
         for bad_thresh in ("65%", "12,000"):
             self.assertNotIn(bad_thresh, bm_text)
+
+
+class TestBuild1WP0WP2Regressions(HelperTestBase):
+    """Positive & negative regressions for BUILD 1 (WP0 + WP1 + WP2) hardening."""
+
+    def test_wp0_doc_only_tier3_classifier_and_invariant_guard(self) -> None:
+        from workflow.helpers import integrity as h_int
+
+        self.assertTrue(h_int._is_pure_doc_tier3_patch([{"target_relpath": "workflow/WORK_ORDER_TEMPLATE.md"}]))
+        self.assertTrue(h_int._is_pure_doc_tier3_patch([{"target_relpath": "AGENTS.md"}, {"target_relpath": "workflow/stages/W4_READER_QA.md"}]))
+        for must_full in (
+            [],
+            [{"target_relpath": "workflow/helpers/batch.py"}],
+            [{"target_relpath": "workflow/schemas/BATCH_STATE.schema.json"}],
+            [{"target_relpath": "presets/genres/fantasy_xianxia.md"}],
+            [{"target_relpath": "presets/RARE_CASE_INDEX.md"}],
+            [{"target_relpath": "novels/_template/CANON_STYLE.md"}],
+            [{"target_relpath": "workflow/BENCHMARK_PROTOCOL_G08.md"}],
+            [{"target_relpath": "AGENTS.md"}, {"target_relpath": "workflow/helpers/radar.py"}],
+        ):
+            self.assertFalse(h_int._is_pure_doc_tier3_patch(must_full), must_full)
+
+        # Doc-only staging wrapper MUST catch AGENTS.md > 24000 bytes!
+        with tempfile.TemporaryDirectory(prefix="nwu_doc_inv_") as tmp_d:
+            st_ws = Path(os.path.realpath(tmp_d))
+            self._seed_workspace(st_ws, include_mini_test_helpers=True)
+            shutil.copy2(REPO_ROOT / "workflow" / "tests" / "test_authority_schemas.py", st_ws / "workflow" / "tests" / "test_authority_schemas.py")
+            shutil.copytree(REPO_ROOT / "workflow" / "tests" / "fixtures", st_ws / "workflow" / "tests" / "fixtures")
+            (st_ws / "AGENTS.md").write_bytes(b"# AGENTS\n" + (b"x" * 24500))
+            with self.assertRaises(cm.NWUError) as ctx_sz:
+                h_int._run_staging_test_suite(st_ws, doc_only=True)
+            self.assertEqual(ctx_sz.exception.code, "STAGING_TESTS_FAILED")
+            self.assertIn("24000", ctx_sz.exception.details.get("stderr_tail", ""))
+
+    def test_wp1_decimal_subchapter_egress_consent_and_compact_history(self) -> None:
+        # 1. NEW-05 + Chinese numeral fix: decimal sub-chapter headings (incl. space before dot) never truncate to integer 98
+        profile = cm.read_json_file(REPO_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json")
+        self.assertEqual(cm.chinese_numeral_to_int("一百十"), 110)
+        self.assertEqual(cm.chinese_numeral_to_int("一百十五"), 115)
+        vi_txt = (
+            "Chương 98: Chính văn\n\nNội dung chín mươi tám.\n\n"
+            "Chương 98.5: Ngoại truyện\n\nNội dung phụ lục.\n\n"
+            "Chương 98 .5: Phụ lục 2\n\nNội dung hai.\n\n"
+            "*** Chương 99. Tiêu đề có dấu chấm\n\nNội dung chín chín.\n"
+        )
+        slices = cm.parse_chapters_from_bytes(vi_txt.encode("utf-8"), profile, mode="reader")
+        self.assertEqual([s.chapter_num for s in slices], [98, 99])
+        self.assertIn("Chương 98.5: Ngoại truyện", slices[0].body_text)
+        self.assertIn("Chương 98 .5: Phụ lục 2", slices[0].body_text)
+        sub_hits = cm.detect_decimal_subchapter_headings(vi_txt + "\n第101.5章 番外\n")
+        self.assertEqual([(h["major_num"], h["sub_part"]) for h in sub_hits], [(98, "5"), (98, "5"), (101, "5")])
+
+        # 2. P13 + R05-04: check-egress-consent missing, scope mismatch, non-empty dir blocked, --clean-stage works
+        ndir = self.create_novel("SYNTH_EG")
+        src_f = ndir / "SOURCE" / "ORIGINAL" / "ch1.txt"
+        src_f.parent.mkdir(parents=True, exist_ok=True)
+        _write_bytes(src_f, "第1章 开端\n正文内容。\n".encode("utf-8"))
+        rc_miss, out_miss, _ = self.run_cli("integrity.py", ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f)])
+        self.assertEqual(rc_miss, cm.EXIT_GATE_BLOCKED)
+        self.assertEqual(out_miss["code"], "EGRESS_CONSENT_REQUIRED")
+
+        consent_p = ndir / "staging" / "egress_consent.json"
+        _write_json(consent_p, {
+            "schema_version": 1, "novel_id": "SYNTH_EG", "approved": True, "service": "nlm",
+            "approved_at": "2026-12-09T00:00:00Z", "purpose": "lore check",
+            "allowed_files": [{"relpath": "SOURCE/ORIGINAL/ch1.txt", "sha256": "0" * 64}],
+        })
+        rc_bad, out_bad, _ = self.run_cli("integrity.py", ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f)])
+        self.assertEqual(rc_bad, cm.EXIT_GATE_BLOCKED)
+        self.assertEqual(out_bad["code"], "EGRESS_SCOPE_MISMATCH")
+
+        _write_json(consent_p, {
+            "schema_version": 1, "novel_id": "SYNTH_EG", "approved": True, "service": "nlm",
+            "approved_at": "2026-12-09T00:00:00Z", "purpose": "lore check",
+            "allowed_files": [{"relpath": "SOURCE/ORIGINAL/ch1.txt", "sha256": cm.sha256_file(src_f)}],
+        })
+        # Staging root itself rejected
+        rc_root, out_root, _ = self.run_cli("integrity.py", ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f), "--stage-chunks-dir", str(ndir / "staging")])
+        self.assertEqual(rc_root, cm.EXIT_USAGE)
+        self.assertEqual(out_root["code"], "EGRESS_STAGE_DIR_INVALID")
+
+        # Non-empty leftover file blocked without --clean-stage
+        sdir = ndir / "staging" / "nlm_out"
+        sdir.mkdir(parents=True, exist_ok=True)
+        leftover = sdir / "unapproved_secret.txt"
+        leftover.write_text("stale leak\n", encoding="utf-8")
+        rc_ne, out_ne, _ = self.run_cli("integrity.py", ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f), "--stage-chunks-dir", str(sdir)])
+        self.assertEqual(rc_ne, cm.EXIT_CONFLICT)
+        self.assertEqual(out_ne["code"], "EGRESS_STAGE_DIR_NOT_EMPTY")
+
+        # Reserved binding & binding-inside-stage-dir blocked BEFORE mutating stage dir!
+        rc_res, out_res, _ = self.run_cli(
+            "integrity.py",
+            ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f), "--write-binding", str(ndir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl")],
+        )
+        self.assertEqual(rc_res, cm.EXIT_CONFLICT)
+        self.assertEqual(out_res["code"], "EGRESS_BINDING_OVERWRITES_PROTECTED")
+        rc_ins, out_ins, _ = self.run_cli(
+            "integrity.py",
+            ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f), "--stage-chunks-dir", str(sdir), "--clean-stage", "--write-binding", str(sdir / "ch1.txt")],
+        )
+        self.assertEqual(rc_ins, cm.EXIT_CONFLICT)
+        self.assertEqual(out_ins["code"], "EGRESS_BINDING_INSIDE_STAGE_DIR")
+        self.assertTrue(leftover.is_file())
+
+        # Explicit --clean-stage removes leftover and writes verified chunk + binding
+        bind_p = ndir / "staging" / "nlm_bind.json"
+        rc_ok, out_ok, err_ok = self.run_cli(
+            "integrity.py",
+            ["check-egress-consent", "--novel", "SYNTH_EG", "--service", "nlm", "--files", str(src_f), "--stage-chunks-dir", str(sdir), "--clean-stage", "--write-binding", str(bind_p)],
+        )
+        self.assertEqual(rc_ok, 0, (out_ok, err_ok))
+        self.assertFalse(leftover.exists())
+        self.assertTrue((sdir / "ch1.txt").is_file())
+        self.assertTrue(bind_p.is_file())
+        self.assertEqual(len(out_ok["staged_manifest"]), 1)
+
+        # 3. NEW-08 + --prune-w3-chunks: manifest-pinned outputs/packs only (keeps sources/* & notes.md),
+        #    fb_pending keyed by (target_stage, feedback_id) protects W4 PENDING ref even when W6 DONE shares ID!
+        ndir_c, bdir_c, bid_c, raw0_sha_c = self.setup_w2_and_raw0("SYNTH_CMP", session="SES_1")
+        self.assertEqual(self.run_cli("batch.py", ["close", "--novel", "SYNTH_CMP", "--batch", bid_c, "--session", "SES_1", "--force-abandon"])[0], 0)
+        bs_c = cm.read_json_file(bdir_c / "BATCH_STATE.json")
+        bs_c["stage"] = "CLOSED"
+        bs_c["current_gate"] = "CLOSED"
+        bs_c["w3_lane"] = "agent_direct"
+        bs_c["w3_merged_raw0_sha"] = raw0_sha_c
+        _write_json(bdir_c / "BATCH_STATE.json", bs_c)
+        w3d = bdir_c / "staging" / "w3_chunks"
+        (w3d / "sources").mkdir(parents=True, exist_ok=True)
+        c_txt = w3d / "chunk_001_1.txt"
+        c_md = w3d / "pack_chunk_001.md"
+        c_src = w3d / "sources" / "chunk_001_g1.src.txt"
+        c_note = w3d / "notes.md"
+        c_man = w3d / "W3_MANIFEST.json"
+        c_rcpt = w3d / "chunk_001_validation_receipt.json"
+        c_nt = w3d / "newterms_chunk_001_1.tsv"
+        c_ev = w3d / "chunk_002_evidence.txt"
+        for fp, content in [(c_txt, "chunk text"), (c_md, "pack"), (c_src, "source slice"), (c_note, "manual note"), (c_rcpt, "{}"), (c_nt, "a\tb\tc\n"), (c_ev, "keep me")]:
+            fp.write_text(content, encoding="utf-8")
+        _write_json(c_man, {
+            "schema_version": 1,
+            "chunks": [
+                {
+                    "chunk_id": "chunk_001", "status": "validated",
+                    "output_relpath": "staging/w3_chunks/chunk_001_1.txt", "output_sha256": cm.sha256_file(c_txt),
+                    "input_pack_relpath": "staging/w3_chunks/pack_chunk_001.md", "input_pack_sha256": cm.sha256_file(c_md),
+                },
+                {"chunk_id": "chunk_002", "status": "validated", "output_relpath": "staging/w3_chunks/chunk_002_evidence.txt", "output_sha256": cm.sha256_file(c_ev)},
+            ],
+        })
+        # Same feedback_id across W4 PENDING (with evidence_ref -> staging/patch.json) + W6 DONE MUST protect patch.json!
+        patch_ev = bdir_c / "staging" / "patch.json"
+        patch_ev.write_text('{"ops": []}\n', encoding="utf-8")
+        q_c = bdir_c / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"
+        _write_bytes(q_c, ("\n".join([
+            json.dumps({"feedback_id": "FB1", "target_stage": "W4", "status": "PENDING", "evidence_ref": "staging/patch.json"}),
+            json.dumps({"feedback_id": "FB1", "target_stage": "W6", "status": "DONE"}),
+        ]) + "\n").encode("utf-8"))
+        rc_p1, out_p1, _ = self.run_cli("guarded_patch.py", ["compact-history", "--novel", "SYNTH_CMP", "--prune-closed-staging", "--prune-w3-chunks", "--apply"])
+        self.assertEqual(rc_p1, 0)
+        self.assertIn(bid_c, out_p1["staging_skipped_pending_feedback"])
+        self.assertTrue(patch_ev.is_file())
+        self.assertTrue(c_txt.is_file())
+        # Resolve FB1 to DEFERRED referencing chunk_002_evidence.txt -> prunes chunk_001_1.txt & pack_chunk_001.md ONLY;
+        # strictly preserves sources/*, notes.md, manifest, receipt, newterms, and evidence!
+        _write_bytes(q_c, (json.dumps({"feedback_id": "FB1", "target_stage": "W4", "status": "DEFERRED", "evidence_ref": "staging/w3_chunks/chunk_002_evidence.txt"}) + "\n").encode("utf-8"))
+        rc_p2, out_p2, err_p2 = self.run_cli("guarded_patch.py", ["compact-history", "--novel", "SYNTH_CMP", "--prune-closed-staging", "--prune-w3-chunks", "--apply"])
+        self.assertEqual(rc_p2, 0, (out_p2, err_p2))
+        self.assertFalse(c_txt.exists())
+        self.assertFalse(c_md.exists())
+        self.assertTrue(c_src.is_file() and c_note.is_file() and c_man.is_file() and c_rcpt.is_file() and c_nt.is_file() and c_ev.is_file())
+
+    def test_wp2_mark_posted_blocks_unverified_and_staging_allows_closed_semantic_verified(self) -> None:
+        # 1. W1 / unverified W4 blocked
+        ndir, bdir, bid, _ = self.setup_w2_and_raw0("SYNTH_MP_GATE")
+        rdr = bdir / "Reader_CURRENT.txt"
+        rc_u, out_u, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "1-1", "--reader", str(rdr)])
+        self.assertEqual(rc_u, cm.EXIT_GATE_BLOCKED)
+        self.assertEqual(out_u["code"], "BATCH_NOT_VERIFIED_FOR_POSTING")
+
+        # 2. Verified CLOSED batch (release_ready=False, semantic_verified=True — mirroring legacy closed batches!)
+        bs = cm.read_json_file(bdir / "BATCH_STATE.json")
+        bs["stage"] = "CLOSED"
+        bs["current_gate"] = "CLOSED"
+        bs["lifecycle_flags"]["semantic_verified"] = True
+        bs["lifecycle_flags"]["release_ready"] = False
+        bs["reader_current_sha"] = cm.sha256_file(rdr)
+        _write_json(bdir / "BATCH_STATE.json", bs)
+
+        # Stray file in staging/ MUST still be rejected!
+        stray = bdir / "staging" / "stray_reader.txt"
+        _write_bytes(stray, rdr.read_bytes())
+        rc_st, out_st, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "1-1", "--reader", str(stray)])
+        self.assertEqual(rc_st, cm.EXIT_CONFLICT)
+        self.assertEqual(out_st["code"], "UNTRUSTED_POST_READER")
+
+        # Canonical Reader_CURRENT.txt on CLOSED semantic_verified batch succeeds!
+        rc_ok, out_ok, err_ok = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "1-1", "--reader", str(rdr)])
+        self.assertEqual(rc_ok, 0, (out_ok, err_ok))
+
+        # Forged draft.txt + fake receipt (missing reader_current_sha OR altered chapter bytes) MUST be rejected!
+        exp_bad = bdir / "exports" / "EXP_FORGED"
+        exp_bad.mkdir(parents=True, exist_ok=True)
+        forged_draft = exp_bad / "draft.txt"
+        forged_sha = _write_bytes(forged_draft, rdr.read_bytes().replace(b"Ch", b"X_Ch", 1))
+        _write_json(exp_bad / "SYNTH_MP_GATE_export_receipt.json", {
+            "novel_id": "SYNTH_MP_GATE", "batch_id": bid, "edition_id": bs["edition_id"],
+            "reader_current_sha": bs["reader_current_sha"], "hako_member": "draft.txt", "hako_sha256": forged_sha,
+        })
+        rc_fg, out_fg, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "1-1", "--reader", str(forged_draft)])
+        self.assertEqual(rc_fg, cm.EXIT_CONFLICT)
+        self.assertEqual(out_fg["code"], "UNTRUSTED_POST_READER")
+
+        # Receipt-verified file inside exports/ matching exact (member, sha) & canonical chapter bytes succeeds!
+        exp_sub = bdir / "exports" / "EXP_CLOSED_01"
+        exp_sub.mkdir(parents=True, exist_ok=True)
+        exp_full = exp_sub / "FULL_Reader.txt"
+        exp_sha = _write_bytes(exp_full, rdr.read_bytes())
+        _write_json(exp_sub / "SYNTH_MP_GATE_export_receipt.json", {
+            "novel_id": "SYNTH_MP_GATE", "batch_id": bid, "edition_id": bs["edition_id"],
+            "reader_current_sha": bs["reader_current_sha"], "full_reader_member": "FULL_Reader.txt", "full_reader_sha256": exp_sha,
+        })
+        rc_ex, out_ex, err_ex = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "2-2", "--reader", str(exp_full)])
+        self.assertEqual(rc_ex, 0, (out_ex, err_ex))
+
+        # ABANDONED batch blocked even if semantic_verified was True!
+        bs["current_gate"] = "ABANDONED"
+        _write_json(bdir / "BATCH_STATE.json", bs)
+        rc_ab, out_ab, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "3-3", "--reader", str(rdr)])
+        self.assertEqual(rc_ab, cm.EXIT_GATE_BLOCKED)
+        self.assertEqual(out_ab["code"], "BATCH_NOT_VERIFIED_FOR_POSTING")
 
 
 if __name__ == "__main__":

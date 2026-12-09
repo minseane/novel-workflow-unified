@@ -644,6 +644,8 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         # Scan STRICTLY the Core allowlist + novels/_template/ (never user novels/<id>/).
         core_targets = [
             NWU_ROOT / "AGENTS.md",
+            NWU_ROOT / "CLAUDE.md",
+            NWU_ROOT / "nwu.py",
             NWU_ROOT / "START_HERE.md",
             NWU_ROOT / "UPGRADE.md",
             NWU_ROOT / "CHANGELOG.md",

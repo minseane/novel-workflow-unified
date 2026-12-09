@@ -23,9 +23,10 @@
 
 ## 2. Entry Criteria
 
-1. Target batch has cleared W4 Gate `A51` (`SEMANTIC_VERIFIED`) with `Reader_CURRENT.txt` SHA-256 pinned in `BATCH_STATE.json`.
-2. On Session 3 entry, rotate batch ownership from Session 2 via `python workflow/helpers/batch.py resume --novel <novel_id> --batch <batch_id> --session <session3_id> --from-session <session2_id> --json` so Session 3 owns the slot for W5 and W6 `batch.py close`.
-3. Requested export range (`--hako-range`) and/or CEO feedback notes are provided in natural language (zero intake form required).
+1. Target batch has cleared W4 Gate `A51` (`SEMANTIC_VERIFIED` or opt-in `SPOT_CHECKED`) with `Reader_CURRENT.txt` SHA-256 pinned in `BATCH_STATE.json`.
+2. **Unsynced Manual Edit Check (`/save-edits`):** On W5 start, if `batch.py resume` emits `unsynced_manual_edit_warning` (or `Reader_CURRENT.txt` SHA differs from `BATCH_STATE.json#reader_current_sha`), ask 1 concise question and run `guarded_patch.py sync-manual-edit` (`/save-edits`) before patching or exporting.
+3. On Session 3 entry, rotate batch ownership from Session 2 via `python workflow/helpers/batch.py resume --novel <novel_id> --batch <batch_id> --session <session3_id> --from-session <session2_id> --json` so Session 3 owns the slot for W5 and W6 `batch.py close`.
+4. Requested export range (`--hako-range` or discrete `--chapters 102,107,144`) and/or CEO feedback notes are provided in natural language (zero intake form required).
 
 ---
 
@@ -96,15 +97,29 @@ python workflow/helpers/export.py w5-export \
   2. `Hako` / publish output (`Hako_<range>.txt` default, or `Plain_<range>.txt` / `Publish_<range>.{md,epub}`)
   plus an export receipt JSON recording `reader_current_sha`, exported file SHAs (and optional ZIP SHA-256), `releasable_chapters`, and excluded/`HOLD` representation.
 
+### 2-Scope Surgical `POSTED` Errata (`P21` — Zero Manual Receipt Ceremony)
+- **Auto-Backup & Direct Override:** Whenever `guarded_patch.py apply-reader --ceo-override-posted` modifies a `POSTED` chapter, NWU automatically saves the untouched pre-errata snapshot into `novels/<novel_id>/history/posted_readers/` inside the same WAL transaction. When the CEO/user requests an errata fix directly in chat, pass `--ceo-override-posted --reason "<concise reason>"` (NO manual JSON receipt required; `--ceo-republish-receipt <file>` remains supported for script/audit flows).
+- **Scope 1 (Within Active / Authorized Range):** Apply surgical line edits atomically via `guarded_patch.py apply-reader --ceo-override-posted --reason "..."` (updates `Reader_CURRENT.txt` + `BATCH_STATE.json` + `CHAPTER_MAP.csv` + pre-errata backup in 1 WAL transaction), refresh patched chapters (`batch.py mark-reviewed`), and export only the affected discrete chapters via `export.py w5-export --chapters 102,107,144 --publish-only --ceo-override-posted --reason "..."` (skips copying a redundant `FULL_Reader.txt` while preserving canonical `reader_current_sha` in `export_receipt.json`).
+- **Scope 2 (Older Out-of-Range `POSTED` Chapters):** Run read-only `radar.py sweep-posted --novel <id> --pattern-file <file> [--edition <ed>] [--chapters <sel>]` (or `radar.py sweep-family --posted-history ...`) FIRST (`0` file mutations). Show the hit list and ask explicit CEO confirmation BEFORE expanding any edits into historical batches so subagents never burn tokens scanning history blindly.
+
+### Opt-In Browser-Assisted Publishing (`P22` — Docs-Only, 0 Runtime Browser Deps)
+- **Single Non-Blocking Offer:** Right after `export.py w5-export` succeeds, you may append **at most 1 short question** asking whether the user wants to use their IDE/agent's own browser tool to help publish the exported chapters.
+- **If No:** User copies/pastes manually as usual (`0` extra friction).
+- **If Yes (Mandatory Safeguards):**
+  1. **Zero Auto-Login / Zero Credentials / Zero CAPTCHA Bypass:** User MUST log into their publishing site manually in the browser pane. NEVER ask for passwords, save credentials, or attempt to bypass CAPTCHAs/anti-bot checks.
+  2. **1-Chapter Pilot First:** Upload & verify **1 chapter** first before batching remaining chapters.
+  3. **Anti-Duplicate Check:** Verify the target chapter number and title do not already exist on the site before submitting (unless explicitly performing an errata edit on that chapter).
+  4. **Live Verification Before `mark-posted`:** Only run `batch.py mark-posted` after verifying the published chapter is live (or confirmed by user). On any UI error, timeout, or HTTP 429 rate-limit, stop cleanly and fall back to manual copy-paste.
+
 ### Marking Chapters `POSTED` (Explicit Post-Publication Only)
 After the operator/CEO confirms publication of exported chapters (never auto-inferred at export time):
 ```bash
 python workflow/helpers/batch.py mark-posted \
   --novel <novel_id> --batch <batch_id> \
-  --range "<posted_range>" \
-  --reader <exported_reader_file> [--ceo-republish-receipt <file>] --json
+  [--range "<posted_range>" | --chapters "102,107,144"] \
+  --reader <exported_reader_file> [--ceo-override-posted --reason "<reason>" | --ceo-republish-receipt <file>] --json
 ```
-Under the shared novel commit lock with multi-target write-ahead intent covering `CHAPTER_MAP.csv` + `BATCH_STATE.json`: records `posted=true`, `edition_id`, `posted_reader_relpath`, and per-chapter `chapter_byte_sha256` keyed by composite **`(edition_id, canonical_chapter)`**. Re-marking an already-`POSTED` chapter with identical SHA is `NOOP` (exit `0`); differing SHA exits `5` (`CONFLICT`) unless `--ceo-republish-receipt` is verified (archiving prior SHA evidence in `history/`).
+Under the shared novel commit lock with multi-target write-ahead intent covering `CHAPTER_MAP.csv` + `BATCH_STATE.json`: records `posted=true`, `edition_id`, `posted_reader_relpath`, and per-chapter `chapter_byte_sha256` keyed by composite **`(edition_id, canonical_chapter)`**. Re-marking an already-`POSTED` chapter with identical SHA is `NOOP` (exit `0`); differing SHA exits `5` (`CONFLICT`) unless `--ceo-override-posted --reason "..."` or `--ceo-republish-receipt` is verified (archiving prior SHA evidence in `history/`).
 
 ---
 
@@ -115,7 +130,7 @@ Under the shared novel commit lock with multi-target write-ahead intent covering
 3. **`POSTED` Protection (`batch.py mark-posted` — Keyed by `(edition_id, canonical_chapter)`):**
    - `FULL Reader` exports MUST verify exact `chapter_byte_sha256` preservation for every `POSTED` chapter; exporting modified `POSTED` bytes in `FULL Reader` requires **BOTH** `--ceo-override-posted` AND a matching `--ceo-republish-receipt <file>` (never bypassed by `--ceo-override-posted` alone), while every non-overridden `POSTED` chapter remains byte-locked.
    - Editing (`guarded_patch.py apply-reader`), rolling back (`guarded_patch.py rollback`), mutating `POSTED` map rows (`guarded_patch.py commit-deltas`), or re-exporting a `POSTED` chapter inside `Hako` (`export.py w5-export` / `w5-zip`) is **hard-blocked (exit `5`)** unless `--ceo-override-posted` is explicitly authorized by the CEO.
-   - If a defect is discovered in an already-`POSTED` chapter and the CEO declines override, log an errata entry in `ISSUES_AND_LESSONS.csv` and apply the correction strictly to unposted and future chapters.
+   - If a defect is discovered in an already-`POSTED` chapter and the CEO declines override, log an errata entry in `ISSUES_AND_LESSONS.csv` and apply the correction strictly to unposted and future chapters. When the CEO authorizes fixing or exporting old `POSTED` errata, **patch/export surgically ONLY the confirmed lines and chapters** — NEVER open wide multi-chapter batches or fan out subagents to broadly re-scan old published chapters.
 4. **Multi-Batch Blast Radius:** Authority improvements triggered by W5 findings (glossary, style, lore, profile) produce **successor projections for future batches only**. NWU NEVER auto-retranslates a batch that already has a bound `RAW0.txt` and NEVER mutates its frozen `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, or `STYLE.yaml`.
 
 ---
@@ -126,4 +141,4 @@ Under the shared novel commit lock with multi-target write-ahead intent covering
 1. All requested CEO corrections (if any) are applied via `guarded_patch.py apply-reader` with verified `readback_sha` and reported in a `BEFORE/AFTER` Edit Traceability table.
 2. `export.py w5-export` exits `0`, delivering canonical `FULL_Reader.txt` + publish output (`hako_txt` default, or `plain_txt`/`markdown`/`epub`) plus optional companion `FULL_Reader.md`/`.epub` directly into `exports/<export_id>/` via BOTH clickable `file://` IDE links AND the plain folder path (`exports/<export_id>/`), plus export receipt (`RELEASE_READY`; `POSTED` only after explicit `batch.py mark-posted`). *(Add `--out-zip` to `w5-export` if a ZIP archive is also wanted; legacy `w5-zip` writes a 2-TXT ZIP-only archive with zero loose files.)*
 3. W6 lesson candidates & any queued `target_stage: "W6"` feedback items (or explicit note of zero candidates) are staged and handed off in the same **Session 3** to `workflow/stages/W6_LEARNING.md`.
-4. **Max-Once `/level` Transition Nudge (Zero Schema Impact):** On the first completed batch's `W5` closeout, if `user_config/USER_PREFERENCES.json` has `adaptive_level_enabled: true`, `guidance_level: "beginner"`, and `level_nudge_shown != true`, append at most 1 non-blocking line offering to switch to `standard` (or `/level off`), and mark `level_nudge_shown: true` in `user_config/USER_PREFERENCES.json` whether accepted or ignored so it never repeats (never mutate `NOVEL_PROFILE.json`).
+4. **Max-Once `/level` Transition Nudge & Offline Update Reminder:** On the first completed batch's `W5` closeout, if `user_config/USER_PREFERENCES.json` has `adaptive_level_enabled: true`, `guidance_level: "beginner"`, and `level_nudge_shown != true`, append at most 1 non-blocking line offering to switch to `standard` (or `/level off`), and mark `level_nudge_shown: true` in `user_config/USER_PREFERENCES.json` whether accepted or ignored so it never repeats (never mutate `NOVEL_PROFILE.json`). Similarly, when closing a batch (`batch.py close`, e.g., under `fast_publish_after_w4` or at end of W6) returns `update_reminder.should_remind == true`, append that single offline reminder line at the end of your reply (`0` network calls; never shown during `/new` or `/w2`–`/w4`).

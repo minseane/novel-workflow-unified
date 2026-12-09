@@ -37,12 +37,15 @@ WINDOWS_RESERVED_NAMES = {
 
 CORE_ALLOWED_PREFIXES = (
     "AGENTS.md",
+    "CLAUDE.md",
+    "nwu.py",
     "START_HERE.md",
     "UPGRADE.md",
     "CHANGELOG.md",
     "pyproject.toml",
     "WORKSPACE.json",
     "assets/",
+    "docs/",
     "presets/",
     ".agents/",
     "capabilities/",

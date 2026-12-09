@@ -11,6 +11,7 @@ import argparse
 from collections import Counter
 import difflib
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -397,10 +398,10 @@ def _is_stray_ascii_token(tok: str) -> str | None:
 
 
 def _extract_source_cn_numeric_values(src_text: str) -> set[str]:
-    """Convert Chinese numerals in SOURCE text to canonical Arabic digit strings to avoid false number_mismatch."""
+    """Convert Chinese numerals in SOURCE prose text (colloquial_shorthand=True: 三百五->350, 两千五->2500, 一万五->15000)."""
     vals: set[str] = set()
     for m in _CN_NUM_SEQ_RE.finditer(src_text):
-        val = cm.chinese_numeral_to_int(m.group(0))
+        val = cm.chinese_numeral_to_int(m.group(0), colloquial_shorthand=True)
         if val is not None:
             vals.add(str(val))
     return vals
@@ -965,6 +966,71 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             "missing_from_reader": missing_nums,
                             "unexpected_in_reader": unexpected_nums,
                         },
+                    )
+
+                # Check 5b (CAP-02 U->N advisory): 亿/億 (100M) -> tỷ magnitude false-friend guard (when <10亿 mapped to tỷ)
+                yi_small = len(re.findall(r"(?<![0-9.])(?:[1-9](?:\.[0-9]+)?|[一二三四五六七八九两兩])[亿億]", src_body))
+                yi_big = len(re.findall(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[十百千万萬])[亿億]", src_body))
+                vi_ty = len(re.findall(r"(?<!\w)t[ỷỉ](?!\w)", rdr_body_lower))
+                if yi_small > 0 and vi_ty > yi_big:
+                    emit(
+                        "cjk_magnitude_yi_ty",
+                        ch,
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full, needle="tỷ"),
+                        {"advisory": True, "yi_small_count": yi_small, "yi_big_count": yi_big, "vi_ty_count": vi_ty, "note": "1 亿/億 = 100 triệu (NOT 1 tỷ)"},
+                    )
+
+                # Check 5c (CAP-02 U->N & BOTH advisory-only prose/punctuation checks)
+                src_dashes = src_body.count("——") + src_body.count("--")
+                dst_em = rdr_body.count("—")
+                if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", rdr_body) or re.search(r"[^\s\n]—[^\s\n]", rdr_body):
+                    emit(
+                        "em_dash_overuse",
+                        ch,
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full, needle="—"),
+                        {"advisory": True, "em_dash_count": dst_em, "source_double_dash_count": src_dashes},
+                    )
+                if "……" in rdr_body:
+                    emit(
+                        "fullwidth_ellipsis",
+                        ch,
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full, needle="……"),
+                        {"advisory": True, "count": rdr_body.count("……")},
+                    )
+                m_brsp = re.search(r"(?:[\[({「『【（]\s+|\s+[\])}」』】）!?])", rdr_body)
+                if m_brsp:
+                    emit(
+                        "fullwidth_bracket_spacing",
+                        ch,
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full, needle=m_brsp.group(0)),
+                        {"advisory": True, "sample": m_brsp.group(0)},
+                    )
+                seen_rdr_paras: set[str] = set()
+                for p_ln in rdr_body.splitlines():
+                    np_str = re.sub(r"\s+", " ", p_ln).strip()
+                    if len(np_str) >= 60:
+                        if np_str in seen_rdr_paras:
+                            emit(
+                                "duplicate_paragraph",
+                                ch,
+                                _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                                [np_str[:180]],
+                                {"advisory": True, "length": len(np_str)},
+                            )
+                            break
+                        seen_rdr_paras.add(np_str)
+                m_ocr = re.search(r"(?:^|\s)_(?:\s|$)|\.\.\.\?|(?<![0-9])°", rdr_body)
+                if m_ocr:
+                    emit(
+                        "zh_ocr_artifact",
+                        ch,
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full, needle=m_ocr.group(0).strip()),
+                        {"advisory": True, "sample": m_ocr.group(0).strip()},
                     )
 
                 # Check 6: glossary_longest_match (descending length, suppress covered substrings)
@@ -1597,6 +1663,170 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     }
 
 
+def cmd_sweep_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Read-only Scope-2 sweep across latest POSTED reader files from CHAPTER_MAP.csv (0 overwrites)."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    edition_id = str(getattr(args, "edition", None) or profile["primary_edition_id"]).strip()
+    cm.validate_identifier(edition_id, "--edition")
+
+    pattern_path = cm.check_input_path(args.pattern_file, workspace, novel_id=novel_id)
+    patterns = _parse_pattern_file(pattern_path)
+
+    wanted_chs: set[int] | None = None
+    if getattr(args, "chapters", None):
+        wanted_chs = set(cm.parse_chapter_selection(args.chapters))
+
+    cm_rows = cm.read_chapter_map(novel_dir)
+    posted_rows: dict[int, dict[str, str]] = {
+        int(r["canonical_chapter"]): r
+        for r in cm_rows
+        if r["edition_id"].casefold() == edition_id.casefold() and r["posted"] == "true"
+    }
+
+    file_to_chapters: dict[str, list[int]] = {}
+    unreadable_chapters: list[dict[str, Any]] = []
+    for ch in sorted(posted_rows):
+        if wanted_chs is not None and ch not in wanted_chs:
+            continue
+        rel = str(posted_rows[ch].get("posted_reader_relpath") or "").strip()
+        if not rel:
+            unreadable_chapters.append({"chapter_id": ch, "reason": "no_posted_reader_relpath"})
+            continue
+        file_to_chapters.setdefault(rel, []).append(ch)
+
+    hits: list[dict[str, Any]] = []
+    scanned_chapters: list[int] = []
+    scanned_files: list[str] = []
+    protected_posted_paths: list[Path] = []
+    for rel, ch_list in sorted(file_to_chapters.items()):
+        try:
+            fp = cm.assert_no_junction_escape(novel_dir / rel, novel_dir)
+        except cm.NWUError:
+            for ch in ch_list:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "path_containment_violation"})
+            continue
+        protected_posted_paths.append(fp)
+        if not fp.is_file():
+            for ch in ch_list:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "file_missing"})
+            continue
+        scanned_files.append(rel)
+        rdr_bytes, rdr_full_text = _read_utf8_allow_fffd(fp, rel)
+        rdr_slices = {sl.chapter_num: sl for sl in _parse_chapters_for_radar(rdr_bytes, profile, mode="reader")}
+        rdr_ne_map = _build_global_nonempty_map(rdr_full_text)
+        for ch in ch_list:
+            sl = rdr_slices.get(ch)
+            if sl is None:
+                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "chapter_missing_in_file"})
+                continue
+            expected_sha = str(posted_rows[ch].get("chapter_byte_sha256") or "").strip().lower()
+            if expected_sha and sl.sha256.lower() != expected_sha:
+                unreadable_chapters.append(
+                    {
+                        "chapter_id": ch,
+                        "file": rel,
+                        "reason": "sha_drift",
+                        "expected_sha256": expected_sha,
+                        "actual_sha256": sl.sha256,
+                    }
+                )
+                continue
+            scanned_chapters.append(ch)
+            ch_full = sl.raw_bytes.decode("utf-8", errors="replace")
+            for spec in patterns:
+                if spec["chapters"] is not None and ch not in spec["chapters"]:
+                    continue
+                for entry in _chapter_lines_with_coords(sl, rdr_ne_map):
+                    ltxt = entry["text"]
+                    if not ltxt:
+                        continue
+                    for m in spec["regex"].finditer(ltxt):
+                        if m.start() == m.end():
+                            raise cm.NWUError(
+                                cm.EXIT_USAGE,
+                                "INVALID_PATTERN_REGEX",
+                                f"Zero-width regex match forbidden in pattern {spec['pattern_id']!r}: {spec['pattern']!r}",
+                            )
+                        matched_text = m.group(0)
+                        ctx_sents = _extract_context_sentences(ch_full, needle=matched_text, target_line_idx=entry["rel_idx"])
+                        hits.append(
+                            {
+                                "hit_id": f"POSTED_HIT_{len(hits) + 1:04d}",
+                                "advisory": True,
+                                "read_only": True,
+                                "edition_id": edition_id,
+                                "family_id": spec["family_id"],
+                                "pattern_id": spec["pattern_id"],
+                                "chapter_id": ch,
+                                "file": rel,
+                                "line": entry["rel_idx"] + 1,
+                                "abs_line": entry["abs_line"],
+                                "matched_text": matched_text,
+                                "match_pattern": spec["pattern"],
+                                "before": ltxt,
+                                "context_sentences": ctx_sents[:3],
+                            }
+                        )
+
+    out_str: str | None = None
+    out_sha: str | None = None
+    if getattr(args, "out", None):
+        st_root = novel_dir / "staging"
+        st_root.mkdir(parents=True, exist_ok=True)
+        out_path = cm.check_output_path(
+            args.out,
+            st_root,
+            workspace,
+            novel_id=novel_id,
+            input_paths=[pattern_path, *protected_posted_paths],
+        )
+        for pfp in protected_posted_paths:
+            if cm.paths_equal(out_path, pfp):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "FORBIDDEN_OUTPUT_PATH",
+                    f"sweep-posted --out cannot overwrite POSTED reader artifact: {pfp}",
+                )
+        report_bytes = cm.dump_jsonl_bytes(hits)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_rep = out_path.parent / f".{out_path.name}.stage.{os.getpid()}.{cm.sha256_bytes(report_bytes)[:8]}"
+        try:
+            out_sha = cm.atomic_write_bytes(tmp_rep, report_bytes, verify_readback=True)
+            try:
+                os.link(tmp_rep, out_path)
+            except FileExistsError as exc:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "OUTPUT_ALREADY_EXISTS",
+                    f"Refusing to overwrite existing file at sweep-posted --out: {out_path}",
+                ) from exc
+        finally:
+            try:
+                if tmp_rep.exists():
+                    tmp_rep.unlink()
+            except OSError:
+                pass
+        out_str = str(out_path)
+
+    return {
+        "status": "OK",
+        "operation": "radar.sweep-posted",
+        "read_only": True,
+        "advisory_only": True,
+        "novel_id": novel_id,
+        "edition_id": edition_id,
+        "scanned_files": scanned_files,
+        "scanned_chapters": sorted(scanned_chapters),
+        "unreadable_or_unlinked_chapters": unreadable_chapters,
+        "total_hits": len(hits),
+        "out": out_str,
+        "out_sha256": out_sha,
+        "hits": hits if out_str is None else hits[:50],
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
@@ -1615,9 +1845,20 @@ def build_parser() -> cm.NWUArgumentParser:
     sp = sub.add_parser("sweep-family")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
-    sp.add_argument("--batch", required=True)
+    sp.add_argument("--batch", default=None)
     sp.add_argument("--pattern-file", required=True)
-    sp.add_argument("--out", required=True)
+    sp.add_argument("--out", default=None)
+    sp.add_argument("--posted-history", action="store_true", help="Read-only scan across POSTED chapters from CHAPTER_MAP.csv")
+    sp.add_argument("--edition", default=None)
+    sp.add_argument("--chapters", default=None)
+
+    sp = sub.add_parser("sweep-posted")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--pattern-file", required=True)
+    sp.add_argument("--edition", default=None)
+    sp.add_argument("--chapters", default=None)
+    sp.add_argument("--out", default=None)
 
     return p
 
@@ -1625,9 +1866,26 @@ def build_parser() -> cm.NWUArgumentParser:
 def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace = cm.resolve_real(args.workspace)
+    workspace = cm.resolve_workspace_root(args.workspace)
     as_json = bool(getattr(args, "json", False))
 
+    if args.subcommand == "sweep-posted":
+        with cm.helper_system_lease(workspace, "radar.sweep-posted"):
+            return cmd_sweep_posted(workspace, args), as_json
+    if args.subcommand == "sweep-family" and bool(getattr(args, "posted_history", False)):
+        if not args.batch:
+            with cm.helper_system_lease(workspace, "radar.sweep-posted"):
+                return cmd_sweep_posted(workspace, args), as_json
+        if not args.out:
+            raise cm.NWUError(cm.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family with --batch requires --out.")
+        with cm.helper_system_lease(workspace, "radar.sweep-family"):
+            fam_res = cmd_sweep_family(workspace, args)
+            posted_args = argparse.Namespace(**vars(args))
+            posted_args.out = None
+            fam_res["posted_history"] = cmd_sweep_posted(workspace, posted_args)
+            return fam_res, as_json
+    if args.subcommand == "sweep-family" and (not args.batch or not args.out):
+        raise cm.NWUError(cm.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")
     handlers = {
         "scan": cmd_scan,
         "sweep-family": cmd_sweep_family,

@@ -14,6 +14,7 @@ import argparse
 import collections
 import contextlib
 import copy
+import html
 from html.parser import HTMLParser
 import io
 import json
@@ -376,7 +377,25 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
         chapters_list = rng["chapters"]
         req_w3_lane = getattr(args, "w3_lane", None)
+        req_w3_adapter = getattr(args, "w3_adapter", None)
         eff_w3_lane = req_w3_lane or profile.get("default_w3_lane") or "external_tbl"
+        if req_w3_adapter is not None:
+            eff_w3_adapter = str(req_w3_adapter)
+            if eff_w3_lane == "agent_direct" and eff_w3_adapter != "agent_direct":
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", "agent_direct lane requires w3_adapter='agent_direct'")
+            if eff_w3_lane != "agent_direct" and eff_w3_adapter == "agent_direct":
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", f"{eff_w3_lane!r} lane cannot use w3_adapter='agent_direct'")
+            if req_w3_lane is None and eff_w3_adapter != "tbl" and eff_w3_lane == "external_tbl":
+                eff_w3_lane = "external_adapter"
+        elif eff_w3_lane == "agent_direct":
+            eff_w3_adapter = "agent_direct"
+        else:
+            prof_ad = profile.get("default_w3_adapter")
+            eff_w3_adapter = str(prof_ad) if isinstance(prof_ad, str) and prof_ad != "agent_direct" else "tbl"
+        qa_mode = str(getattr(args, "qa_mode", None) or "full_mode")
+        review_scope = str(getattr(args, "review_scope", None) or "all")
+        if review_scope == "flagged_only" and qa_mode != "light_mode":
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_REVIEW_SCOPE", "review_scope='flagged_only' requires qa_mode='light_mode'")
         batch_state = {
             "schema_version": 1,
             "novel_id": novel_id,
@@ -386,6 +405,10 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             "active_chapters": chapters_list,
             "releasable_chapters": list(chapters_list),
             "coord_mode": profile["coord_mode"],
+            "qa_mode": qa_mode,
+            "review_scope": review_scope,
+            "spot_checked": False,
+            "audited_chapters": [],
             "stage": "W1",
             "current_gate": "W1_START",
             "authority_version": live_auth_ver,
@@ -421,6 +444,7 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             "chapters_hold": [],
             "chapters_posted": [],
             "w3_lane": eff_w3_lane,
+            "w3_adapter": eff_w3_adapter,
             "w3_lane_generation": 1,
             "raw0_origin": None,
             "w3_merged_raw0_sha": None,
@@ -434,6 +458,10 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         bs_errs.extend(vs.validate_batch_state_invariants(batch_state))
         if bs_errs:
             raise cm.NWUError(cm.EXIT_USAGE, "BATCH_STATE_INVALID", bs_errs[0], {"errors": bs_errs})
+
+        upd_rem: dict[str, Any] = {"should_remind": False, "reason": "skipped"}
+        with contextlib.suppress(Exception):
+            upd_rem = cm.check_offline_update_reminder(workspace)
 
         # Write-ahead intent stored in novels/<id>/history/ so crash cleans up aborted batches/<id>/!
         tx = cm.execute_write_ahead_transaction(
@@ -461,9 +489,12 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             "reserved_range": batch_state["reserved_range"],
             "slot_generation": 1,
             "session_id": args.session,
+            "qa_mode": qa_mode,
+            "review_scope": review_scope,
             "authority_version": live_auth_ver,
             "seen_system_rules_version": sys_ver["rules_version"],
             "recovered_intents": recovered,
+            "update_reminder": upd_rem,
             "transaction": tx,
         }
 
@@ -798,6 +829,17 @@ def cmd_resume(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         }
         if w3_contam_warning:
             res_payload["w3_contamination_warning"] = w3_contam_warning
+        rdr_p = batch_dir / "Reader_CURRENT.txt"
+        pinned_rsha = bs_doc.get("reader_current_sha")
+        if rdr_p.is_file() and isinstance(pinned_rsha, str) and cm.HEX64_RE.match(pinned_rsha):
+            live_rsha = cm.sha256_file(rdr_p)
+            if live_rsha != pinned_rsha:
+                res_payload["unsynced_manual_edit_warning"] = {
+                    "code": "UNSYNCED_MANUAL_EDIT",
+                    "pinned_reader_current_sha": pinned_rsha,
+                    "live_reader_sha": live_rsha,
+                    "hint": "Reader_CURRENT.txt differs from committed BATCH_STATE SHA. Run /save-edits (guarded_patch.py sync-manual-edit) before W4 patching or W5 export.",
+                }
         return res_payload
 
 
@@ -852,13 +894,20 @@ def cmd_close(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         new_ab["updated_at"] = now
         new_ab["active_batches"].pop(slot_idx)
 
+        prev_stage = str(bs_doc.get("stage") or "")
         new_bs = copy.deepcopy(bs_doc)
         new_bs["stage"] = "CLOSED"
         new_bs["current_gate"] = "ABANDONED" if args.force_abandon else "CLOSED"
         new_bs["last_session_id"] = args.session
         new_bs["updated_at"] = now
         if not args.force_abandon:
-            new_bs["lifecycle_flags"]["semantic_verified"] = True
+            is_spot = bool(a51_result and a51_result.get("verification_level") == "SPOT_CHECKED")
+            new_bs["spot_checked"] = is_spot
+            if is_spot:
+                new_bs["audited_chapters"] = list(a51_result.get("audited_chapters") or [])
+                new_bs["lifecycle_flags"]["semantic_verified"] = False
+            else:
+                new_bs["lifecycle_flags"]["semantic_verified"] = True
 
         tx = cm.execute_write_ahead_transaction(
             novel_dir,
@@ -871,17 +920,23 @@ def cmd_close(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             ],
         )
 
-        return {
-            "status": "OK",
-            "operation": "batch.close",
-            "novel_id": novel_id,
-            "batch_id": batch_id,
-            "force_abandon": bool(args.force_abandon),
-            "released_slot_generation": slot["slot_generation"],
-            "a51_verified": a51_result is not None,
-            "recovered_intents": recovered,
-            "transaction": tx,
-        }
+    upd_rem: dict[str, Any] = {"should_remind": False, "reason": "skipped"}
+    if not args.force_abandon and prev_stage in {"W4", "W5", "W6", "CLOSED"}:
+        with contextlib.suppress(Exception):
+            upd_rem = cm.check_offline_update_reminder(workspace)
+    return {
+        "status": "OK",
+        "operation": "batch.close",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "force_abandon": bool(args.force_abandon),
+        "released_slot_generation": slot["slot_generation"],
+        "a51_verified": a51_result is not None,
+        "verification_level": a51_result.get("verification_level") if a51_result else None,
+        "recovered_intents": recovered,
+        "update_reminder": upd_rem,
+        "transaction": tx,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2458,16 +2513,34 @@ def cmd_mark_reviewed(workspace: Path, args: argparse.Namespace) -> dict[str, An
         if invalid:
             raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTERS_NOT_ACTIVE", f"Chapters not in active_chapters: {invalid}")
 
+        as_spot = bool(getattr(args, "spot_checked", False))
+        as_audited = bool(getattr(args, "audited", False))
+        if as_spot:
+            if not (bs_doc.get("qa_mode") == "light_mode" and bs_doc.get("review_scope") == "flagged_only"):
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "SPOT_CHECKED_DISALLOWED",
+                    "--spot-checked is only permitted when batch qa_mode='light_mode' and review_scope='flagged_only'",
+                )
         new_bs = copy.deepcopy(bs_doc)
         new_bs["authority_version"] = max(new_bs["authority_version"], live_auth_ver)
+        audited_set = {int(x) for x in (new_bs.get("audited_chapters") or []) if cm.is_strict_int(x)}
         for ch in chapters:
             ch_key = str(ch)
             entry = new_bs["chapters"][ch_key]
             if entry["state"] == "hold":
                 raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTER_ON_HOLD", f"Cannot mark held chapter {ch} as reviewed")
-            entry["state"] = "verified"
+            entry["state"] = "spot_checked" if as_spot else "verified"
             entry["input_sha256"] = args.input_sha
             entry["reviewed_authority_version"] = pinned_auth_ver
+            if as_spot:
+                audited_set.discard(ch)
+            elif as_audited or bs_doc.get("qa_mode") == "light_mode":
+                audited_set.add(ch)
+        if as_spot:
+            new_bs["spot_checked"] = True
+        if as_spot or as_audited or bs_doc.get("qa_mode") == "light_mode":
+            new_bs["audited_chapters"] = sorted(audited_set)
         new_bs["updated_at"] = cm.utc_now_iso()
 
         bs_errs = vs.validate_batch_state_invariants(new_bs)
@@ -2626,7 +2699,22 @@ def cmd_mark_hold(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 def cmd_mark_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
     batch_id = cm.validate_identifier(args.batch, "--batch")
-    rng = cm.parse_chapter_range(args.range)
+    raw_rng = getattr(args, "range", None)
+    raw_chs = getattr(args, "chapters", None)
+    if bool(raw_rng) == bool(raw_chs):
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MARK_POSTED_SCOPE", "Specify exactly one of --range or --chapters.")
+    if raw_chs:
+        sel_chs = cm.parse_chapter_selection(raw_chs)
+        rng = {
+            "start": sel_chs[0],
+            "end": sel_chs[-1],
+            "chapters": sel_chs,
+            "canonical": f"C{sel_chs[0]}_{sel_chs[-1]}_n{len(sel_chs)}",
+        }
+    else:
+        rng = cm.parse_chapter_range(raw_rng)
+    override_posted = bool(getattr(args, "ceo_override_posted", False))
+    override_reason = str(getattr(args, "reason", None) or "").strip()
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
     reader_path = cm.check_input_path(args.reader, workspace, novel_id=novel_id)
@@ -2644,6 +2732,148 @@ def cmd_mark_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
         bs_doc = cm.load_batch_state(workspace, batch_dir)
         cm_rows = cm.read_chapter_map(novel_dir)
         edition_id = bs_doc["edition_id"]
+
+        # R04-01 + LIVE-03: Block mark-posted on unverified W1/W2/W3/W4 or ABANDONED batches,
+        # while explicitly allowing already-CLOSED batches that passed A51 (semantic_verified=True / spot_checked=True).
+        flags = bs_doc.get("lifecycle_flags") or {}
+        stage_cur = str(bs_doc.get("stage", ""))
+        gate_cur = str(bs_doc.get("current_gate", ""))
+        ch_map_bs = bs_doc.get("chapters") or {}
+        is_spot_closed = bool(stage_cur == "CLOSED" and bs_doc.get("spot_checked") is True)
+        is_verified_for_post = bool(
+            flags.get("release_ready") is True
+            or flags.get("semantic_verified") is True
+            or is_spot_closed
+        )
+        if stage_cur in {"W1", "W2", "W3", "W3_DIRECT", "W3_EXTERNAL"} or gate_cur == "ABANDONED":
+            is_verified_for_post = False
+        elif is_verified_for_post:
+            if any(ch_map_bs.get(str(ch), {}).get("state") == "stale" for ch in rng["chapters"]):
+                is_verified_for_post = False
+            elif is_spot_closed and not (flags.get("release_ready") is True or flags.get("semantic_verified") is True):
+                if not all(ch_map_bs.get(str(ch), {}).get("state") in {"verified", "spot_checked"} for ch in rng["chapters"]):
+                    is_verified_for_post = False
+                else:
+                    try:
+                        cm.check_a51_gate(workspace, novel_dir, batch_dir)
+                    except cm.NWUError:
+                        is_verified_for_post = False
+        elif not is_verified_for_post and stage_cur in {"W4", "W5", "W6", "CLOSED"}:
+            # Support W5/post-close flow (apply-reader / save-edits -> mark-reviewed -> check-a51 -> mark-posted)
+            allowed_live_states = (
+                {"verified", "spot_checked"}
+                if (bs_doc.get("qa_mode") == "light_mode" and bs_doc.get("review_scope") == "flagged_only")
+                else {"verified"}
+            )
+            if all(ch_map_bs.get(str(ch), {}).get("state") in allowed_live_states for ch in rng["chapters"]):
+                try:
+                    cm.check_a51_gate(workspace, novel_dir, batch_dir)
+                    is_verified_for_post = True
+                except cm.NWUError:
+                    is_verified_for_post = False
+        if not is_verified_for_post:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "BATCH_NOT_VERIFIED_FOR_POSTING",
+                f"Cannot mark-posted on unverified/abandoned batch {batch_id!r} (stage={stage_cur!r}, gate={gate_cur!r}, semantic_verified={flags.get('semantic_verified')!r}, release_ready={flags.get('release_ready')!r}). Run integrity.py check-a51 first.",
+            )
+
+        # Verify --reader lineage: must be canonical Reader_CURRENT.txt matching reader_current_sha,
+        # OR a receipt-verified file strictly inside batch exports/ whose receipt binds reader_current_sha,
+        # exact (member, sha256) pair, AND matches canonical Reader_CURRENT.txt chapter bytes (blocks stray/forged drafts!).
+        reader_sha = cm.sha256_bytes(reader_bytes)
+        rdr_real = cm.resolve_real(reader_path)
+        canonical_rc_path = batch_dir / "Reader_CURRENT.txt"
+        canonical_rc = cm.resolve_real(canonical_rc_path)
+        exports_root = cm.resolve_real(batch_dir / "exports")
+        expected_rc_sha = bs_doc.get("reader_current_sha")
+        canon_rc_bytes: bytes | None = None
+        if (
+            isinstance(expected_rc_sha, str)
+            and bool(cm.HEX64_RE.match(expected_rc_sha))
+            and canonical_rc_path.is_file()
+            and not canonical_rc_path.is_symlink()
+        ):
+            _rc_b = cm.read_bytes_strict(canonical_rc_path)
+            if cm.sha256_bytes(_rc_b) == expected_rc_sha:
+                canon_rc_bytes = _rc_b
+        has_pinned_rc = canon_rc_bytes is not None
+        trusted_reader = False
+        if has_pinned_rc and rdr_real == canonical_rc:
+            if expected_rc_sha == reader_sha:
+                trusted_reader = True
+        elif has_pinned_rc and (batch_dir / "exports").is_dir() and cm.is_within(rdr_real, exports_root):
+            candidate_receipts: list[Path] = []
+            for rdir in (rdr_real.parent, exports_root):
+                if rdir.is_dir() and cm.is_within(rdir, exports_root):
+                    for rp in sorted(rdir.glob("*export_receipt.json")):
+                        if rp.is_file() and not rp.is_symlink() and rp not in candidate_receipts:
+                            candidate_receipts.append(rp)
+            rdr_name_cf = rdr_real.name.casefold()
+            for rp in candidate_receipts:
+                try:
+                    rdoc = cm.read_json_file(rp)
+                except cm.NWUError:
+                    continue
+                if not isinstance(rdoc, dict):
+                    continue
+                if (
+                    str(rdoc.get("novel_id", "")).casefold() != novel_id.casefold()
+                    or rdoc.get("batch_id") != batch_id
+                    or str(rdoc.get("edition_id", "")).casefold() != edition_id.casefold()
+                ):
+                    continue
+                # Fail-closed: receipt MUST explicitly bind the batch's verified reader_current_sha!
+                if rdoc.get("reader_current_sha") != expected_rc_sha:
+                    continue
+                matched_pair = False
+                pair_candidates: list[tuple[str, str]] = []
+                for mk, sk in (
+                    ("full_reader_member", "full_reader_sha256"),
+                    ("full_reader_path", "full_reader_sha256"),
+                    ("hako_member", "hako_sha256"),
+                    ("hako_path", "hako_sha256"),
+                ):
+                    mv, sv = rdoc.get(mk), rdoc.get(sk)
+                    if isinstance(mv, str) and mv.strip() and isinstance(sv, str) and cm.HEX64_RE.match(sv):
+                        pair_candidates.append((Path(mv.replace("\\", "/")).name.casefold(), sv))
+                if isinstance(rdoc.get("full_reader_txt_sha256"), str) and cm.HEX64_RE.match(rdoc["full_reader_txt_sha256"]):
+                    fr_name = Path(str(rdoc.get("full_reader_path") or rdoc.get("full_reader_member") or f"{novel_id}_{batch_id}_FULL_Reader.txt").replace("\\", "/")).name.casefold()
+                    pair_candidates.append((fr_name, rdoc["full_reader_txt_sha256"]))
+                for list_k in ("hako_parts", "exported_files"):
+                    lv = rdoc.get(list_k)
+                    if isinstance(lv, list):
+                        for item in lv:
+                            if isinstance(item, dict) and isinstance(item.get("sha256"), str) and cm.HEX64_RE.match(item["sha256"]):
+                                nm = item.get("filename") or item.get("member") or item.get("path") or item.get("name") or ""
+                                if isinstance(nm, str) and nm.strip():
+                                    pair_candidates.append((Path(nm.replace("\\", "/")).name.casefold(), item["sha256"]))
+                    elif isinstance(lv, dict):
+                        for k_nm, item in lv.items():
+                            nm_cf = Path(str(k_nm).replace("\\", "/")).name.casefold()
+                            if isinstance(item, str) and cm.HEX64_RE.match(item):
+                                pair_candidates.append((nm_cf, item))
+                            elif isinstance(item, dict) and isinstance(item.get("sha256"), str) and cm.HEX64_RE.match(item["sha256"]):
+                                nm2 = item.get("filename") or item.get("member") or item.get("path") or k_nm
+                                pair_candidates.append((Path(str(nm2).replace("\\", "/")).name.casefold(), item["sha256"]))
+                for cand_name, cand_sha in pair_candidates:
+                    if cand_name == rdr_name_cf and cand_sha == reader_sha:
+                        matched_pair = True
+                        break
+                if matched_pair:
+                    # Anchor requested chapters directly against the already-SHA-verified canonical Reader_CURRENT.txt bytes (single read under lock)
+                    assert canon_rc_bytes is not None
+                    canon_slices = {s.chapter_num: s for s in cm.parse_chapters_from_bytes(canon_rc_bytes, profile, mode="reader")}
+                    rdr_slices_chk = {s.chapter_num: s for s in cm.parse_chapters_from_bytes(reader_bytes, profile, mode="reader")}
+                    if all(ch in canon_slices and ch in rdr_slices_chk and rdr_slices_chk[ch].sha256 == canon_slices[ch].sha256 for ch in rng["chapters"]):
+                        trusted_reader = True
+                        break
+        if not trusted_reader:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "UNTRUSTED_POST_READER",
+                f"--reader {args.reader!r} must be Reader_CURRENT.txt matching verified reader_current_sha or a receipt-verified file inside batches/{batch_id}/exports/ whose chapters match canonical Reader_CURRENT.txt.",
+            )
 
         # Reject marking HOLD, excluded, or non-releasable chapters as POSTED
         releasable_set = set(bs_doc["releasable_chapters"])
@@ -2699,23 +2929,36 @@ def cmd_mark_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
                 row = new_rows[row_idx_by_key[key]]
                 if row["posted"] == "true":
                     if row["chapter_byte_sha256"] == new_sha:
-                        noop_chapters.append(ch)
+                        if str(row.get("posted_reader_relpath") or "").strip() != posted_rel:
+                            row["posted_reader_relpath"] = posted_rel
+                            updated_chapters.append(
+                                {
+                                    "chapter": ch,
+                                    "action": "relpath_refreshed",
+                                    "chapter_byte_sha256": new_sha,
+                                    "posted_reader_relpath": posted_rel,
+                                }
+                            )
+                        else:
+                            noop_chapters.append(ch)
                         posted_set.add(ch)
                         continue
-                    # Differing SHA on already-POSTED chapter -> conflict unless verified republish receipt
-                    if republish_chapter_map is None:
+                    # Differing SHA on already-POSTED chapter -> conflict unless verified republish receipt or direct --ceo-override-posted --reason
+                    direct_ok = bool(override_posted and override_reason)
+                    if republish_chapter_map is None and not direct_ok:
                         raise cm.NWUError(
                             cm.EXIT_CONFLICT,
                             "POSTED_SHA_CONFLICT",
                             f"Chapter ({edition_id}, {ch}) is already POSTED with SHA {row['chapter_byte_sha256']}, differs from {new_sha}",
                         )
-                    exp_sha = republish_chapter_map.get(ch)
-                    if exp_sha != new_sha:
-                        raise cm.NWUError(
-                            cm.EXIT_CONFLICT,
-                            "REPUBLISH_RECEIPT_SHA_MISMATCH",
-                            f"Republish receipt expected_new_sha for ({edition_id}, {ch}) is {exp_sha!r}, got {new_sha}",
-                        )
+                    if republish_chapter_map is not None:
+                        exp_sha = republish_chapter_map.get(ch)
+                        if exp_sha != new_sha:
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "REPUBLISH_RECEIPT_SHA_MISMATCH",
+                                f"Republish receipt expected_new_sha for ({edition_id}, {ch}) is {exp_sha!r}, got {new_sha}",
+                            )
                     archived_priors.append(
                         {
                             "edition_id": edition_id,
@@ -2724,6 +2967,7 @@ def cmd_mark_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]
                             "prior_relpath": row["posted_reader_relpath"],
                             "new_sha256": new_sha,
                             "new_relpath": posted_rel,
+                            **({"ceo_override_reason": override_reason} if direct_ok else {}),
                             "archived_at": cm.utc_now_iso(),
                         }
                     )
@@ -3023,8 +3267,21 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     if raw_mixins:
         prof["secondary_mixins"] = [cm.validate_genre_slug(str(m).strip(), "--secondary-mixin") for m in raw_mixins]
     default_w3_lane = getattr(args, "default_w3_lane", None)
+    default_w3_adapter = getattr(args, "default_w3_adapter", None)
+    if default_w3_adapter is not None:
+        ad_str = str(default_w3_adapter).strip()
+        if default_w3_lane == "agent_direct" and ad_str != "agent_direct":
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", "default_w3_lane='agent_direct' requires default_w3_adapter='agent_direct'")
+        if default_w3_lane in {"external_tbl", "external_adapter"} and ad_str == "agent_direct":
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", f"default_w3_lane={default_w3_lane!r} cannot use default_w3_adapter='agent_direct'")
+        prof["default_w3_adapter"] = ad_str
+        if default_w3_lane is None:
+            default_w3_lane = "agent_direct" if ad_str == "agent_direct" else ("external_tbl" if ad_str == "tbl" else "external_adapter")
     if default_w3_lane is not None:
-        prof["default_w3_lane"] = str(default_w3_lane).strip()
+        lane_str = str(default_w3_lane).strip()
+        prof["default_w3_lane"] = lane_str
+        if "default_w3_adapter" not in prof:
+            prof["default_w3_adapter"] = "agent_direct" if lane_str == "agent_direct" else "tbl"
 
     seeded_from, snapshot_files, snapshot_sha = cm.build_preset_snapshot_payload(
         workspace,
@@ -3171,6 +3428,9 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         shutil.rmtree(stage_dir, ignore_errors=True)
         raise
 
+    with contextlib.suppress(Exception):
+        cm.check_offline_update_reminder(workspace, seed_only=True)
+
     return {
         "status": "OK",
         "operation": "batch.init-novel",
@@ -3308,8 +3568,26 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
             )
 
         prev_lane = bs_doc.get("w3_lane")
+        prev_adapter = bs_doc.get("w3_adapter") or ("agent_direct" if prev_lane == "agent_direct" else "tbl")
+        req_adapter = getattr(args, "adapter", None)
+        if target_lane == "agent_direct":
+            if req_adapter is not None and str(req_adapter) != "agent_direct":
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", "agent_direct lane requires --adapter agent_direct (or omit --adapter)")
+            target_adapter = "agent_direct"
+        else:
+            if req_adapter is not None:
+                target_adapter = str(req_adapter)
+                if target_adapter == "agent_direct":
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_W3_ADAPTER", f"{target_lane!r} lane cannot use --adapter agent_direct")
+            elif target_lane == "external_tbl":
+                target_adapter = "tbl"
+            else:
+                prof_doc = cm.load_novel_profile(workspace, novel_dir)
+                prof_ad = prof_doc.get("default_w3_adapter")
+                target_adapter = str(prof_ad) if isinstance(prof_ad, str) and prof_ad != "agent_direct" else "tbl"
+
         prev_gen = int(bs_doc.get("w3_lane_generation") or 0)
-        if prev_lane == target_lane:
+        if prev_lane == target_lane and prev_adapter == target_adapter:
             return {
                 "status": "NOOP",
                 "operation": "batch.switch-w3-lane",
@@ -3317,10 +3595,12 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 "batch_id": batch_id,
                 "previous_lane": prev_lane,
                 "w3_lane": target_lane,
+                "previous_adapter": prev_adapter,
+                "w3_adapter": target_adapter,
                 "previous_generation": prev_gen,
                 "w3_lane_generation": prev_gen,
                 "stage": bs_doc.get("stage"),
-                "message": f"Batch {batch_id} is already on w3_lane={target_lane!r}; preserving live W3 state",
+                "message": f"Batch {batch_id} is already on w3_lane={target_lane!r} (w3_adapter={target_adapter!r}); preserving live W3 state",
                 "recovered_intents": recovered,
             }
         new_gen = prev_gen + 1
@@ -3328,6 +3608,7 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
 
         new_bs = copy.deepcopy(bs_doc)
         new_bs["w3_lane"] = target_lane
+        new_bs["w3_adapter"] = target_adapter
         new_bs["w3_lane_generation"] = new_gen
         new_bs["w3_chunks"] = []
         new_bs["w3_merged_raw0_sha"] = None
@@ -3336,7 +3617,32 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
         new_bs.setdefault("w3_translator_sessions", [])
         new_bs.setdefault("w3_contamination_flag", "CLEAN")
 
-        w2_ready = bool(
+        legacy_tbl_pair = {prev_adapter, target_adapter}.issubset({"tbl", "agent_direct"}) and (
+            (batch_dir / "BATCH_GLOSSARY.json").is_file() and (batch_dir / "STYLE.yaml").is_file()
+        )
+        delivery_invalidated = False
+        if prev_adapter != target_adapter and not legacy_tbl_pair:
+            if (
+                new_bs.get("delivery_id") is not None
+                or new_bs.get("batch_glossary_sha") is not None
+                or new_bs.get("style_projection_sha") is not None
+                or new_bs.get("lifecycle_flags", {}).get("batch_effective")
+            ):
+                new_bs["delivery_id"] = None
+                new_bs["batch_glossary_sha"] = None
+                new_bs["style_yaml_sha"] = None
+                new_bs["style_projection_filename"] = None
+                new_bs["style_projection_sha"] = None
+                new_bs["lineage_proven"] = False
+                lflags = dict(new_bs["lifecycle_flags"])
+                lflags["batch_effective"] = False
+                lflags["file_ready"] = False
+                new_bs["lifecycle_flags"] = lflags
+                new_bs["stage"] = "W2"
+                new_bs["current_gate"] = "W2_PENDING"
+                delivery_invalidated = True
+
+        w2_ready = (not delivery_invalidated) and bool(
             new_bs.get("source_clean_sha")
             and new_bs.get("batch_glossary_sha")
             and new_bs.get("style_yaml_sha")
@@ -3345,7 +3651,7 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
         if target_lane == "agent_direct" and w2_ready:
             new_bs["stage"] = "W3_DIRECT"
             new_bs["current_gate"] = "W3_DIRECT_READY"
-        elif target_lane == "external_tbl" and new_bs.get("stage") == "W3_DIRECT":
+        elif target_lane in {"external_tbl", "external_adapter"} and new_bs.get("stage") == "W3_DIRECT":
             new_bs["stage"] = "W2"
             new_bs["current_gate"] = "W2_DELIVERY_VERIFIED" if w2_ready else "W2_READY"
 
@@ -3394,6 +3700,9 @@ def cmd_switch_w3_lane(workspace: Path, args: argparse.Namespace) -> dict[str, A
             "batch_id": batch_id,
             "previous_lane": prev_lane,
             "w3_lane": target_lane,
+            "previous_adapter": prev_adapter,
+            "w3_adapter": target_adapter,
+            "delivery_invalidated": delivery_invalidated,
             "previous_generation": prev_gen,
             "w3_lane_generation": new_gen,
             "stage": new_bs["stage"],
@@ -3529,26 +3838,19 @@ def _build_w3_static_prefix_text(
     novel_dir: Path,
     batch_dir: Path,
     style_yaml_bytes: bytes | None = None,
+    source_text: str | None = None,
 ) -> tuple[str, int]:
     """Build static KV-cache prefix sections (STYLE.yaml, pair-wise pronouns, cast gender) once per batch/Work Order."""
+    from workflow.adapters._base import always_inject_cast_gender_block
+
     raw_style = style_yaml_bytes if style_yaml_bytes is not None else cm.read_bytes_strict(batch_dir / "STYLE.yaml")
     style_clean = cm.extract_clean_style_yaml_body(raw_style.decode("utf-8", errors="strict"))
     canon_path = novel_dir / "CANON_STYLE.md"
     pronoun_block = cm.extract_pronoun_matrix_from_canon(cm.read_utf8_strict(canon_path)) if canon_path.is_file() else ""
 
     mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
-    cast_gender_lines: list[str] = []
-    for term in mg_doc.get("terms", []):
-        if not isinstance(term, dict) or term.get("decision_status") != "approved":
-            continue
-        g = str(term.get("gender") or "").strip().lower()
-        if g not in {"male", "female", "neutral"}:
-            continue
-        src_t = str(term.get("source") or "").strip()
-        tgt_t = str(term.get("target") or "").strip()
-        if src_t and tgt_t:
-            cast_gender_lines.append(f"- {src_t} -> {tgt_t} ({g})")
-    cast_gender_lines.sort()
+    cast_raw = always_inject_cast_gender_block(mg_doc.get("terms", []), source_text=source_text)
+    cast_gender_lines = [ln for ln in cast_raw.splitlines() if ln.startswith("- ")]
 
     parts = [
         "# NWU W3_DIRECT TRANSLATION PACK (STATIC KV-CACHE PREFIX)",
@@ -3586,6 +3888,7 @@ def _build_w3_chunk_input_pack(
     read_src_slice_fn: Any = None,
     shared_static_prefix_ref: tuple[str, str, int] | None = None,
     work_order_id: str | None = None,
+    batch_source_text: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Build KV-Cache Static-Top (inline or Work-Order shared ref) + Dynamic Per-Chunk zh->vi pack."""
     if shared_static_prefix_ref is not None:
@@ -3603,6 +3906,7 @@ def _build_w3_chunk_input_pack(
             novel_dir=novel_dir,
             batch_dir=batch_dir,
             style_yaml_bytes=style_yaml_bytes,
+            source_text=batch_source_text,
         )
         static_rel = None
         static_sha = None
@@ -3901,28 +4205,9 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             )
 
         # Single-read verified W2 delivery artifacts on disk matching BATCH_STATE SHAs (zero TOCTOU between verify & plan/pack)
-        verified_w2_bytes: dict[str, bytes] = {}
-        for bs_key, fname in (
-            ("source_clean_sha", "SOURCE_CLEAN.txt"),
-            ("batch_glossary_sha", "BATCH_GLOSSARY.json"),
-            ("style_yaml_sha", "STYLE.yaml"),
-        ):
-            pinned = bs_doc.get(bs_key)
-            fpath = batch_dir / fname
-            if not isinstance(pinned, str) or not cm.HEX64_RE.match(pinned) or not fpath.is_file():
-                raise cm.NWUError(
-                    cm.EXIT_GATE_BLOCKED,
-                    "W3_REQUIRES_VERIFIED_W2",
-                    f"W3_DIRECT requires verified W2 {fname} pinned in BATCH_STATE ({bs_key})",
-                )
-            fbytes = cm.read_bytes_strict(fpath)
-            if cm.sha256_bytes(fbytes) != pinned:
-                raise cm.NWUError(
-                    cm.EXIT_CONFLICT,
-                    "W3_W2_ARTIFACT_DRIFT",
-                    f"{fname} on disk drifted from BATCH_STATE.{bs_key}",
-                )
-            verified_w2_bytes[fname] = fbytes
+        # Supports BOTH classic NWU 3-file batch_dir artifacts (SOURCE_CLEAN.txt, BATCH_GLOSSARY.json, STYLE.yaml)
+        # AND verified WP3 agent_direct adapter deliveries (SOURCE_CLEAN.txt, lane_b_contract.json, W3_DIRECT_BRIEF.md).
+        pinned_del_id = str(bs_doc.get("delivery_id") or "").strip()
         flags = bs_doc.get("lifecycle_flags") or {}
         if bs_doc.get("lineage_proven") is not True or flags.get("file_ready") is not True or flags.get("batch_effective") is not True:
             raise cm.NWUError(
@@ -3930,9 +4215,18 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 "W3_REQUIRES_VERIFIED_W2",
                 "W3_DIRECT requires verified W2 delivery (lineage_proven=true, file_ready=true, batch_effective=true)",
             )
+        verified_w2_bytes: dict[str, bytes] = {}
+        eff_adapter_w3 = str(bs_doc.get("w3_adapter") or "").strip()
+        classic_bg_p = batch_dir / "BATCH_GLOSSARY.json"
+        classic_st_p = batch_dir / "STYLE.yaml"
+        use_agent_direct_delivery = bool(
+            eff_adapter_w3 == "agent_direct"
+            and (not classic_bg_p.is_file() or not classic_st_p.is_file() or cm.sha256_file(classic_bg_p) != bs_doc.get("batch_glossary_sha"))
+        )
+
         # Always re-verify an actual PASS W2 delivery receipt on disk matching pinned SHAs & delivery_id
-        pinned_del_id = str(bs_doc.get("delivery_id") or "").strip()
         has_verified_w2_rcpt = False
+        matched_rcpt_doc: dict[str, Any] | None = None
         del_dir = batch_dir / "deliveries"
         if del_dir.is_dir():
             for rc_p in sorted(del_dir.glob("*.json")):
@@ -3953,9 +4247,95 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     continue
                 if pinned_del_id and str(rc_doc.get("delivery_id") or "").strip() != pinned_del_id:
                     continue
-                dfiles = rc_doc.get("delivered_files")
-                if not isinstance(dfiles, dict):
+                if not isinstance(rc_doc.get("delivered_files"), dict):
                     continue
+                matched_rcpt_doc = rc_doc
+                break
+
+        if use_agent_direct_delivery:
+            if matched_rcpt_doc is None or matched_rcpt_doc.get("adapter_id") != "agent_direct":
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "W3_REQUIRES_VERIFIED_W2",
+                    "W3_DIRECT with agent_direct adapter requires a verified PASS agent_direct delivery receipt",
+                )
+            rel_dd = str(matched_rcpt_doc.get("delivery_dir_relpath") or "").strip()
+            if not rel_dd:
+                raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "W3_REQUIRES_VERIFIED_W2", "agent_direct receipt missing delivery_dir_relpath")
+            dd_path = cm.assert_no_junction_escape(batch_dir / rel_dd, batch_dir)
+            ad_files_bytes: dict[str, bytes] = {}
+            for bs_key, fname in (
+                ("source_clean_sha", "SOURCE_CLEAN.txt"),
+                ("batch_glossary_sha", "lane_b_contract.json"),
+                ("style_yaml_sha", "W3_DIRECT_BRIEF.md"),
+            ):
+                pinned = bs_doc.get(bs_key)
+                fpath = cm.assert_no_junction_escape(dd_path / fname, dd_path)
+                if not isinstance(pinned, str) or not cm.HEX64_RE.match(pinned) or not fpath.is_file():
+                    raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "W3_REQUIRES_VERIFIED_W2", f"agent_direct delivery missing {fname}")
+                fbytes = cm.read_bytes_strict(fpath)
+                if cm.sha256_bytes(fbytes) != pinned:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "W3_W2_ARTIFACT_DRIFT", f"{fname} in {rel_dd} drifted from BATCH_STATE.{bs_key}")
+                ad_files_bytes[fname] = fbytes
+            dfiles = matched_rcpt_doc["delivered_files"]
+            for fn_key, raw_w2_b in ad_files_bytes.items():
+                actual_sha = cm.sha256_bytes(raw_w2_b)
+                matched_entry = next(
+                    (meta for k, meta in dfiles.items() if Path(str(k)).name == fn_key and isinstance(meta, dict)),
+                    None,
+                )
+                if matched_entry is None or matched_entry.get("sha256") != actual_sha:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "W3_W2_ARTIFACT_DRIFT", f"agent_direct receipt mismatch on {fn_key}")
+            has_verified_w2_rcpt = True
+            verified_w2_bytes["SOURCE_CLEAN.txt"] = ad_files_bytes["SOURCE_CLEAN.txt"]
+            verified_w2_bytes["STYLE.yaml"] = ad_files_bytes["W3_DIRECT_BRIEF.md"]
+            from workflow.adapters._base import active_projected_terms
+            mg_raw_bytes = cm.read_bytes_strict(novel_dir / "MASTER_GLOSSARY.json")
+            live_mg_sha = cm.sha256_bytes(mg_raw_bytes)
+            pinned_mg_sha = str(bs_doc.get("master_sha256") or "")
+            rcpt_mg_sha = str(matched_rcpt_doc.get("master_sha256") or "")
+            if not pinned_mg_sha or live_mg_sha != pinned_mg_sha or (rcpt_mg_sha and live_mg_sha != rcpt_mg_sha):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "W3_W2_ARTIFACT_DRIFT",
+                    "MASTER_GLOSSARY.json drifted from pinned W2 master_sha256; re-run W2 delivery verification before w3-next",
+                )
+            mg_live = cm.strict_json_loads(mg_raw_bytes.decode("utf-8", errors="strict"))
+            src_txt_live = ad_files_bytes["SOURCE_CLEAN.txt"].decode("utf-8", errors="strict")
+            proj_terms = [
+                {
+                    "source": "|".join(dict.fromkeys(str(v) for v in [t["source"], *(t.get("source_variants") or [])] if v)),
+                    "target": str(t["target"]),
+                    "category": str(t.get("category", "")),
+                    **({"gender": t["gender"]} if t.get("gender") in {"male", "female", "neutral"} else {}),
+                }
+                for t in active_projected_terms(mg_live.get("terms", []), source_text=src_txt_live)
+            ]
+            verified_w2_bytes["BATCH_GLOSSARY.json"] = cm.dump_json_bytes({"terms": proj_terms})
+        else:
+            for bs_key, fname in (
+                ("source_clean_sha", "SOURCE_CLEAN.txt"),
+                ("batch_glossary_sha", "BATCH_GLOSSARY.json"),
+                ("style_yaml_sha", "STYLE.yaml"),
+            ):
+                pinned = bs_doc.get(bs_key)
+                fpath = batch_dir / fname
+                if not isinstance(pinned, str) or not cm.HEX64_RE.match(pinned) or not fpath.is_file():
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "W3_REQUIRES_VERIFIED_W2",
+                        f"W3_DIRECT requires verified W2 {fname} pinned in BATCH_STATE ({bs_key})",
+                    )
+                fbytes = cm.read_bytes_strict(fpath)
+                if cm.sha256_bytes(fbytes) != pinned:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "W3_W2_ARTIFACT_DRIFT",
+                        f"{fname} on disk drifted from BATCH_STATE.{bs_key}",
+                    )
+                verified_w2_bytes[fname] = fbytes
+            if matched_rcpt_doc is not None:
+                dfiles = matched_rcpt_doc["delivered_files"]
                 member_ok = True
                 for fn_key, raw_w2_b in verified_w2_bytes.items():
                     actual_sha = cm.sha256_bytes(raw_w2_b)
@@ -3966,10 +4346,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     if matched_entry is None or matched_entry.get("sha256") != actual_sha:
                         member_ok = False
                         break
-                if not member_ok:
-                    continue
-                has_verified_w2_rcpt = True
-                break
+                has_verified_w2_rcpt = member_ok
         if not has_verified_w2_rcpt:
             raise cm.NWUError(
                 cm.EXIT_GATE_BLOCKED,
@@ -4334,11 +4711,13 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         static_rel: str | None = None
         static_sha: str | None = None
         shared_static_prefix_ref: tuple[str, str, int] | None = None
+        src_full_text = src_bytes.decode("utf-8", errors="strict")
         if mode == "continuous_work_order":
             static_txt, static_cast_cnt = _build_w3_static_prefix_text(
                 novel_dir=novel_dir,
                 batch_dir=batch_dir,
                 style_yaml_bytes=verified_w2_bytes["STYLE.yaml"],
+                source_text=src_full_text,
             )
             static_bytes = static_txt.encode("utf-8")
             static_sha = cm.sha256_bytes(static_bytes)
@@ -4441,6 +4820,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 read_src_slice_fn=_get_src_slice_text,
                 shared_static_prefix_ref=shared_static_prefix_ref,
                 work_order_id=wo_id,
+                batch_source_text=src_full_text,
             )
             pack_bytes = pack_txt.encode("utf-8")
             pack_sha = cm.sha256_bytes(pack_bytes)
@@ -4688,16 +5068,19 @@ def cmd_w3_record(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 parsed_nt = _parse_newterms_tsv_bytes_readonly(nt_bytes)
                 if parsed_nt and not cobj.get("feedback_emitted"):
                     fb_id = f"W3NT_{batch_id}_g{live_gen}_{cid}"
+                    samples = [x["source"] for x in parsed_nt[:5]]
+                    suffix = "..." if len(parsed_nt) > 5 else ""
                     fb_item = {
                         "feedback_id": fb_id,
                         "source_stage": "W3_DIRECT",
                         "target_stage": "W4",
                         "status": "PENDING",
+                        "summary": f"W3_DIRECT discovered {len(parsed_nt)} candidate term(s): {', '.join(samples)}{suffix}",
                         "batch_id": batch_id,
                         "chunk_id": cid,
                         "w3_lane_generation": live_gen,
                         "newterms_count": len(parsed_nt),
-                        "sample_terms": [x["source"] for x in parsed_nt[:5]],
+                        "sample_terms": samples,
                         "created_at": now,
                     }
                     qpath = batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"
@@ -4802,11 +5185,16 @@ def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
     cjk_cnt = cm.count_cjk_chars(text) if text else 0
     vi_cnt = len(cm.VI_DIACRITIC_RE.findall(text)) if text else 0
     vi_ch_headings = sum(1 for ln in lines if cm.VI_CHAPTER_HEADING_RE.match(ln.strip()))
+    cjk_ch_headings = sum(1 for ln in lines if re.match(r"^第\s*[0-9一二三四五六七八九十百千万萬两兩零〇]+\s*[章回话話节節卷]", ln.strip()))
 
     if any(k in name_low for k in ("glossary", "tu_dien", "tudien", "term", "dict", "name")):
         atype = "glossary"
         bucket = "ADOPT" if ext in {".json", ".csv", ".tsv", ".txt"} else "QUARANTINE_REFERENCE"
         reason = "Detected legacy glossary/terminology asset (requires schema normalization & Stop 1 conflict review)"
+    elif any(k in name_low for k in ("skill", "prompt", "agent")) and ext in {".md", ".txt", ".yaml", ".yml", ".json"}:
+        atype = "skill_or_prompt"
+        bucket = "QUARANTINE_REFERENCE"
+        reason = "Detected existing skill/prompt instruction asset; review conflicts before merging into novel rules"
     elif any(k in name_low for k in ("style", "pronoun", "xung_ho", "canon", "voice", "rule")):
         atype = "style_rules"
         bucket = "ADOPT" if encoding != "binary" else "QUARANTINE_REFERENCE"
@@ -4819,22 +5207,63 @@ def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
         atype = "lore_doc"
         bucket = "QUARANTINE_REFERENCE"
         reason = "Reference world/character dossier"
-    elif vi_ch_headings >= 2 or (any(k in name_low for k in ("posted", "published", "hako", "reader", "ban_dich")) and vi_cnt > 50):
-        atype = "posted_chapters"
-        bucket = "ADOPT"
-        reason = f"Detected Vietnamese translated/posted chapters ({vi_ch_headings} chapter headings)"
-    elif vi_cnt > 50 and cjk_cnt < vi_cnt:
-        atype = "sample_translation"
-        bucket = "ADOPT"
-        reason = "Detected Vietnamese sample translation for voice calibration"
-    elif encoding == "binary":
-        atype = "unknown"
-        bucket = "QUARANTINE_REFERENCE"
-        reason = "Binary or non-UTF8/GB18030 file; quarantine for manual inspection"
     else:
-        atype = "unknown"
-        bucket = "CONFLICT_REVIEW"
-        reason = "Unclassified text file; inspect during Stop 1 Grilling"
+        neg_posted_re = re.compile(
+            r"(?:^|[^a-z0-9])(not[_ -]?posted|non[_ -]?posted|not[_ -]?published|non[_ -]?published|unposted|unpublished|chua[_ -]?dang|chưa\s+đăng|draft|wip|ban[_ -]?nhap|bản\s+nháp)(?:$|[^a-z0-9])",
+            re.IGNORECASE,
+        )
+        pos_posted_re = re.compile(
+            r"(?:^|[^a-z0-9])(posted|published|da[_ -]?dang|đã\s+đăng)(?:$|[^a-z0-9])",
+            re.IGNORECASE,
+        )
+        has_neg_posted = bool(neg_posted_re.search(name_low))
+        name_wo_neg = neg_posted_re.sub(" ", name_low)
+        has_pos_posted = bool(pos_posted_re.search(name_wo_neg))
+
+        if (cjk_ch_headings >= 2 or (cjk_cnt > 100 and vi_cnt < 20)) and not has_pos_posted:
+            atype = "raw_source"
+            bucket = "ADOPT"
+            reason = f"Detected Chinese raw source text ({cjk_ch_headings} CJK chapter headings, {cjk_cnt} CJK chars)"
+        elif has_neg_posted and has_pos_posted and (vi_ch_headings >= 1 or vi_cnt > 50):
+            atype = "ambiguous_posted_status"
+            bucket = "CONFLICT_REVIEW"
+            reason = (
+                f"Filename mixes both draft/unposted and posted markers ({vi_ch_headings} headings); "
+                "confirm exact published status during Stop 1 Grilling"
+            )
+        elif has_neg_posted and (vi_ch_headings >= 1 or vi_cnt > 50):
+            atype = "translated_draft_unposted"
+            bucket = "ADOPT"
+            reason = (
+                f"Detected existing Vietnamese draft/unposted chapters ({vi_ch_headings} headings); "
+                "adopt as editable draft/reference — do NOT auto-lock as ADOPTED_EXTERNAL_POSTED without user confirmation"
+            )
+        elif has_pos_posted and (vi_ch_headings >= 1 or vi_cnt > 50):
+            atype = "posted_chapters_candidate"
+            bucket = "ADOPT"
+            reason = (
+                f"Candidate POSTED Vietnamese chapters ({vi_ch_headings} headings) — confirm exact published range "
+                "before locking ADOPTED_EXTERNAL_POSTED"
+            )
+        elif vi_ch_headings >= 2 or (any(k in name_low for k in ("ban_dich", "reader", "hako")) and vi_cnt > 50):
+            atype = "translated_draft_unposted"
+            bucket = "ADOPT"
+            reason = (
+                f"Detected existing Vietnamese translation chapters ({vi_ch_headings} headings) without explicit POSTED marker; "
+                "adopt as editable draft/reference — do NOT auto-lock as ADOPTED_EXTERNAL_POSTED without user confirmation"
+            )
+        elif vi_cnt > 50 and cjk_cnt < vi_cnt:
+            atype = "sample_translation"
+            bucket = "ADOPT"
+            reason = "Detected Vietnamese sample translation for voice calibration"
+        elif encoding == "binary":
+            atype = "unknown"
+            bucket = "QUARANTINE_REFERENCE"
+            reason = "Binary or non-UTF8/GB18030 file; quarantine for manual inspection"
+        else:
+            atype = "unknown"
+            bucket = "CONFLICT_REVIEW"
+            reason = "Unclassified text file; inspect during Stop 1 Grilling"
 
     return {
         "path": str(path),
@@ -4907,6 +5336,11 @@ def cmd_scan_adoption_inputs(workspace: Path, args: argparse.Namespace) -> dict[
         "file_count": len(inventory),
         "bucket_counts": bucket_counts,
         "input_manifest_sha256": manifest_sha,
+        "adoption_policy_note": (
+            "Ingest raw source + existing translations + glossary/style/rules/skills together, "
+            "and explicitly distinguish translated-unposted drafts from chapters actually POSTED online "
+            "(NEVER default all old external translations to ADOPTED_EXTERNAL_POSTED)."
+        ),
         "files": inventory,
     }
 
@@ -4916,7 +5350,22 @@ def cmd_scan_adoption_inputs(workspace: Path, args: argparse.Namespace) -> dict[
 # ---------------------------------------------------------------------------
 
 def cmd_preset_list(workspace: Path, _args: argparse.Namespace) -> dict[str, Any]:
-    """List tracked and personal user_config/presets/genres/ presets (precedence: user > tracked)."""
+    """List tracked and personal user_config/presets/genres/ presets (precedence: user > tracked; fail-closed if tracked dir missing/empty)."""
+    ws_real = cm.resolve_real(workspace)
+    tracked_dir = ws_real / "presets" / "genres"
+    if not tracked_dir.is_dir():
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "MISSING_PRESETS_DIR",
+            f"Tracked genre presets directory missing: {tracked_dir}. Point --workspace / NWU_ROOT to a full NWU workspace.",
+        )
+    tracked_files = [fp for fp in sorted(tracked_dir.glob("*.md")) if cm.SAFE_GENRE_SLUG_RE.match(fp.stem)]
+    if not tracked_files:
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "EMPTY_PRESETS_DIR",
+            f"Tracked genre presets directory contains 0 valid *.md presets: {tracked_dir}.",
+        )
     presets = cm.list_available_genre_presets(workspace)
     return {
         "status": "OK",
@@ -5067,6 +5516,8 @@ def cmd_glossary_query(workspace: Path, args: argparse.Namespace) -> dict[str, A
 
     query_str = getattr(args, "query", None)
     query_norm = str(query_str).strip() if isinstance(query_str, str) else ""
+    cat_raw = getattr(args, "category", None)
+    cat_filter = str(cat_raw).strip().lower() if isinstance(cat_raw, str) else ""
 
     text_blob: str | None = None
     text_sha = ""
@@ -5110,6 +5561,10 @@ def cmd_glossary_query(workspace: Path, args: argparse.Namespace) -> dict[str, A
     for term in terms:
         if scope_filter != "all" and str(term.get("scope") or "") != scope_filter:
             continue
+        if cat_filter:
+            t_cat = str(term.get("category") or "").strip().lower()
+            if not (t_cat == cat_filter or t_cat.startswith(cat_filter + ".")):
+                continue
         src = str(term.get("source") or "").strip()
         variants = [str(v).strip() for v in (term.get("source_variants") or []) if str(v).strip()]
         all_vars = ([src] if src else []) + [v for v in variants if v != src]
@@ -5131,6 +5586,7 @@ def cmd_glossary_query(workspace: Path, args: argparse.Namespace) -> dict[str, A
     sig_payload = {
         "novel_id": novel_id,
         "query": query_norm,
+        "category": cat_filter,
         "text_sha": text_sha,
         "scope": scope_filter,
         "authority_sha256": auth_sha,
@@ -5792,6 +6248,424 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
+# Subcommands (WP4 Parity): clean-source, diff-view, estimate, prefs, check-update-reminder
+# ---------------------------------------------------------------------------
+
+def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Deterministic zh source cleaner with --dry-run preview, --plan-sha approval, 3% retention, & POSTED guard."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    edition_id = getattr(args, "edition", None) or profile["primary_edition_id"]
+    cm.validate_identifier(edition_id, "--edition")
+
+    src_path = cm.check_input_path(args.source, workspace, novel_id=novel_id)
+    raw = cm.read_bytes_strict(src_path)
+    if not raw:
+        raise cm.NWUError(cm.EXIT_IO, "EMPTY_SOURCE_FILE", f"Source file is empty: {src_path}")
+
+    req_enc = getattr(args, "source_encoding", None)
+    enc_candidates = [req_enc] if req_enc else [profile.get("source_encoding", "utf-8"), "utf-8-sig", "utf-8", "gb18030"]
+    det_enc = "utf-8"
+    decoded_ok = False
+    for enc in enc_candidates:
+        if not enc:
+            continue
+        try:
+            cand = raw.decode(enc, errors="strict")
+            if "\ufffd" not in cand:
+                det_enc = enc
+                decoded_ok = True
+                break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    if not decoded_ok:
+        raise cm.NWUError(cm.EXIT_IO, "DECODE_ERROR", f"Unable to decode source {src_path} cleanly.")
+
+    # Normalize to UTF-8 bytes for chapter parser
+    utf8_raw = raw.decode(det_enc, errors="strict").lstrip("\ufeff").encode("utf-8")
+    spans = cm.parse_chapters_from_bytes(utf8_raw, profile, mode="source")
+    if not spans:
+        raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "NO_CHAPTERS_DETECTED", "No chapters matched chapter heading regex.")
+
+    cm_rows = cm.read_chapter_map(novel_dir)
+    posted_set = {
+        int(r["canonical_chapter"])
+        for r in cm_rows
+        if r["edition_id"].casefold() == edition_id.casefold() and r["posted"] == "true"
+    }
+    skipped_posted_chapters: list[int] = []
+    if posted_set:
+        overlapping = [s.chapter_num for s in spans if s.chapter_num in posted_set]
+        if overlapping:
+            if bool(getattr(args, "allow_above_posted_only", False)):
+                skipped_posted_chapters = overlapping
+                spans = [s for s in spans if s.chapter_num not in posted_set]
+                if not spans:
+                    raise cm.NWUError(
+                        cm.EXIT_GATE_BLOCKED,
+                        "NO_CHAPTERS_ABOVE_POSTED",
+                        f"All input chapters are already POSTED for edition {edition_id!r}; nothing eligible to clean.",
+                    )
+            elif bool(args.apply):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "POSTED_CLEAN_GUARD",
+                    f"Cannot re-clean POSTED chapters {overlapping} in edition {edition_id!r}; pass --allow-above-posted-only.",
+                )
+
+    source_sha256 = cm.sha256_bytes(raw)
+    max_chars, dialogue_openers, extra_noise_res = cm.extract_zh_hygiene_config(profile)
+
+    line_chapter_freq: collections.Counter[str] = collections.Counter()
+    if len(spans) >= 4:
+        for sp in spans:
+            sp_body = sp.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n").splitlines()[1:]
+            sp_nonempty = [idx for idx, ln in enumerate(sp_body) if ln.strip()]
+            sp_boundary = set(sp_nonempty[:3]) | set(sp_nonempty[-5:])
+            unique_lines = {
+                sp_body[idx].strip()
+                for idx in sp_boundary
+                if 4 <= len(sp_body[idx].strip()) <= 80
+            }
+            for ln in unique_lines:
+                line_chapter_freq[ln] += 1
+    watermark_lines = {ln for ln, cnt in line_chapter_freq.items() if len(spans) >= 4 and (cnt / len(spans)) >= 0.6}
+
+    cleaned_chapters: list[str] = []
+    removed_items: list[dict[str, Any]] = []
+    preserved_2in1: list[int] = []
+    retention_violations: list[dict[str, Any]] = []
+    seen_chapter_shas: dict[str, int] = {}
+    seen_bigrams: list[tuple[int, int, set[str]]] = []
+    duplicate_chapters: list[tuple[int, int]] = []
+    near_duplicate_chapters: list[tuple[int, int, float]] = []
+
+    for sp in spans:
+        lines = sp.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n").splitlines()
+        heading = lines[0]
+        if any(mk in heading for mk in cm.ZH_TWO_IN_ONE_MARKERS):
+            preserved_2in1.append(sp.chapter_num)
+        body_lines = lines[1:]
+        nonempty_indices = [idx for idx, ln in enumerate(body_lines) if ln.strip()]
+        boundary_set = set(nonempty_indices[:3]) | set(nonempty_indices[-5:])
+        orig_body_chars = sum(len(ln.strip()) for ln in body_lines)
+        kept_body: list[str] = []
+        non_whitelist_removed_chars = 0
+        for b_idx, ln in enumerate(body_lines):
+            s = ln.strip()
+            if not s:
+                kept_body.append("")
+                continue
+            zone = "boundary" if b_idx in boundary_set else "interior"
+            if cm.is_zh_hygiene_noise_line(s, max_chars=max_chars, dialogue_openers=dialogue_openers, extra_patterns=extra_noise_res):
+                removed_items.append({"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "noise_pattern", "zone": zone, "text": s})
+                continue
+            if (
+                zone == "boundary"
+                and s in watermark_lines
+                and len(s) <= max_chars
+                and not any(s.startswith(op) for op in dialogue_openers)
+            ):
+                removed_items.append({"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "watermark", "zone": zone, "text": s})
+                non_whitelist_removed_chars += len(s)
+                continue
+            kept_body.append(ln.rstrip())
+
+        drop_ratio = (non_whitelist_removed_chars / orig_body_chars) if orig_body_chars > 0 else 0.0
+        if drop_ratio > 0.03:
+            retention_violations.append({"chapter": sp.chapter_num, "drop_ratio": round(drop_ratio, 4)})
+
+        body_str = "\n".join(kept_body).strip()
+        body_sha = cm.sha256_bytes(body_str.encode("utf-8"))
+        if body_sha in seen_chapter_shas:
+            duplicate_chapters.append((seen_chapter_shas[body_sha], sp.chapter_num))
+        else:
+            seen_chapter_shas[body_sha] = sp.chapter_num
+            compact_body = re.sub(r"\s+", "", body_str)
+            if len(compact_body) >= 50:
+                bg = {compact_body[i : i + 2] for i in range(len(compact_body) - 1)}
+                bg_len = len(bg)
+                for prev_ch, prev_len, prev_bg in seen_bigrams:
+                    if prev_len * 100 < bg_len * 95 or bg_len * 100 < prev_len * 95:
+                        continue
+                    if min(prev_len, bg_len) * 101 < max(prev_len, bg_len) * 99:
+                        continue
+                    dice = (2.0 * len(bg.intersection(prev_bg))) / (bg_len + prev_len)
+                    if dice >= 0.99:
+                        near_duplicate_chapters.append((prev_ch, sp.chapter_num, round(dice, 4)))
+                seen_bigrams.append((sp.chapter_num, bg_len, bg))
+        cleaned_chapters.append(f"{heading}\n\n{body_str}\n")
+
+    if retention_violations:
+        raise cm.NWUError(
+            cm.EXIT_GATE_BLOCKED,
+            "RETENTION_DROP_EXCEEDED",
+            f"per_chapter_retention_check > 3% triggered on {len(retention_violations)} chapter(s); refusing blind clean.",
+            {"violations": retention_violations},
+        )
+
+    out_text = "\n".join(cleaned_chapters)
+    out_bytes = out_text.encode("utf-8")
+    out_sha = cm.sha256_bytes(out_bytes)
+    plan_payload = {
+        "novel_id": novel_id,
+        "edition_id": edition_id,
+        "source_sha256": source_sha256,
+        "allow_above_posted_only": bool(getattr(args, "allow_above_posted_only", False)),
+        "removed_items": removed_items,
+        "output_sha256": out_sha,
+    }
+    plan_sha256 = cm.sha256_bytes(json.dumps(plan_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+    preview_cap = 200
+    result: dict[str, Any] = {
+        "status": "OK",
+        "operation": "batch.clean-source",
+        "mode": "apply" if args.apply else "dry_run",
+        "novel_id": novel_id,
+        "edition_id": edition_id,
+        "detected_encoding": det_enc,
+        "source_sha256": source_sha256,
+        "plan_sha256": plan_sha256,
+        "chapters": len(spans),
+        "skipped_posted_chapters": skipped_posted_chapters,
+        "removed_lines": len(removed_items),
+        "removed_preview": removed_items[:preview_cap],
+        "removed_preview_truncated": len(removed_items) > preview_cap,
+        "preserved_two_in_one_chapters": preserved_2in1,
+        "duplicate_chapters": duplicate_chapters,
+        "near_duplicate_chapters": near_duplicate_chapters,
+    }
+    if args.apply:
+        expected_plan_sha = str(getattr(args, "plan_sha", None) or "").strip().lower()
+        if not expected_plan_sha:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "CLEAN_APPROVAL_REQUIRED",
+                "clean-source --apply requires --plan-sha <64-hex> returned by --dry-run preview approval.",
+                {"plan_sha256": plan_sha256, "source_sha256": source_sha256, "removed_lines": len(removed_items)},
+            )
+        if not cm.HEX64_RE.match(expected_plan_sha) or expected_plan_sha != plan_sha256:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "CLEAN_PLAN_SHA_MISMATCH",
+                f"--plan-sha {expected_plan_sha!r} does not match current clean plan {plan_sha256!r}; re-run --dry-run.",
+                {"expected_plan_sha256": plan_sha256, "got_plan_sha256": expected_plan_sha},
+            )
+        if not args.out:
+            raise cm.NWUError(cm.EXIT_USAGE, "OUT_REQUIRED", "--out is required with --apply")
+        corr_root = novel_dir / "SOURCE" / "CORRECTED"
+        corr_root.mkdir(parents=True, exist_ok=True)
+        out_path = cm.assert_no_junction_escape(cm.check_input_path(args.out, workspace, novel_id=novel_id), corr_root)
+        if os.path.normcase(os.path.realpath(out_path)) == os.path.normcase(os.path.realpath(src_path)):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "CLEAN_OUT_EQUALS_SOURCE",
+                "--out cannot overwrite --source in place; choose a distinct file under SOURCE/CORRECTED/.",
+            )
+        sha = cm.atomic_write_bytes(out_path, out_bytes)
+        result["out_path"] = str(out_path)
+        result["sha256"] = sha
+    return result
+
+
+def cmd_diff_view(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Zero-model-call /compare renderer for SOURCE_CLEAN vs RAW0 vs Reader_CURRENT."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    wanted = sorted(set(cm.parse_chapter_selection(args.chapters)))
+
+    def _load_span_map(fpath: Path, mode: str) -> dict[int, str]:
+        if not fpath.is_file():
+            return {}
+        return {
+            sl.chapter_num: sl.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n")
+            for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(fpath), profile, mode=mode)
+        }
+
+    src_spans = _load_span_map(batch_dir / "SOURCE_CLEAN.txt", "source")
+    raw0_spans = _load_span_map(batch_dir / "RAW0.txt", "reader")
+    rdr_spans = _load_span_map(batch_dir / "Reader_CURRENT.txt", "reader")
+
+    layout = str(args.layout or "stacked")
+    missing_source = [ch for ch in wanted if ch not in src_spans]
+    missing_raw0 = [ch for ch in wanted if ch not in raw0_spans]
+    missing_reader = [ch for ch in wanted if ch not in rdr_spans]
+    preview_limit = 120
+
+    if layout == "html":
+        rows_html: list[str] = []
+        for ch in wanted:
+            src_raw = src_spans.get(ch)
+            raw_raw = raw0_spans.get(ch)
+            rdr_raw = rdr_spans.get(ch)
+            src_col = "<em>[MISSING]</em>" if src_raw is None else f"<pre>{html.escape(src_raw)}</pre>"
+            if raw_raw is None:
+                raw_col = "<em>[RAW0 MISSING]</em>"
+            elif rdr_raw is not None and raw_raw == rdr_raw:
+                raw_col = "<em>(identical to Reader)</em>"
+            else:
+                raw_col = f"<pre>{html.escape(raw_raw)}</pre>"
+            rdr_col = "<em>[MISSING]</em>" if rdr_raw is None else f"<pre>{html.escape(rdr_raw)}</pre>"
+            rows_html.append(
+                f"<tr><td><strong>Chương {ch}</strong>{src_col}</td>"
+                f"<td>{raw_col}<hr/>{rdr_col}</td></tr>"
+            )
+        rendered = (
+            "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'/>"
+            "<title>NWU Diff View</title>"
+            "<style>body{font-family:system-ui,sans-serif;margin:16px}table{width:100%;border-collapse:collapse}"
+            "td{width:50%;vertical-align:top;border:1px solid #cbd5e1;padding:10px}pre{white-space:pre-wrap;margin:0}</style>"
+            f"</head><body><h1>NWU Diff View ({html.escape(novel_id)} / {html.escape(batch_id)})</h1>"
+            f"<table>{''.join(rows_html)}</table></body></html>\n"
+        )
+    elif layout == "table":
+        lines = [
+            f"| Chapter | Source (preview <= {preview_limit} chars) | Reader (preview <= {preview_limit} chars) |",
+            "|---|---|---|",
+        ]
+        for ch in wanted:
+            def _tbl_preview(val: str | None) -> str:
+                if val is None:
+                    return "[MISSING]"
+                flat = val.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
+                if len(flat) > preview_limit:
+                    return flat[:preview_limit] + "… [truncated]"
+                return flat
+            lines.append(f"| {ch} | {_tbl_preview(src_spans.get(ch))} | {_tbl_preview(rdr_spans.get(ch))} |")
+        rendered = "\n".join(lines) + "\n"
+    else:
+        chunks_out: list[str] = []
+        for ch in wanted:
+            s_raw = src_spans.get(ch)
+            r0_raw = raw0_spans.get(ch)
+            rd_raw = rdr_spans.get(ch)
+            s_txt = "[MISSING]" if s_raw is None else s_raw.strip()
+            raw_txt = "[MISSING]" if r0_raw is None else r0_raw.strip()
+            rdr_txt = "[MISSING]" if rd_raw is None else rd_raw.strip()
+            block = [f"=== Chapter {ch} ===", "[SOURCE]", s_txt]
+            if raw_txt != rdr_txt:
+                block.extend(["[RAW0]", raw_txt])
+            block.extend(["[READER]", rdr_txt])
+            chunks_out.append("\n".join(block))
+        rendered = "\n\n".join(chunks_out) + "\n"
+
+    out_path_str: str | None = None
+    if getattr(args, "out", None):
+        staging_root = batch_dir / "staging"
+        staging_root.mkdir(parents=True, exist_ok=True)
+        out_p = cm.assert_no_junction_escape(cm.check_input_path(args.out, workspace, novel_id=novel_id), staging_root)
+        cm.atomic_write_bytes(out_p, rendered.encode("utf-8"))
+        out_path_str = str(out_p)
+
+    return {
+        "status": "OK",
+        "operation": "batch.diff-view",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "layout": layout,
+        "table_preview_truncated_label": layout == "table",
+        "chapters": wanted,
+        "missing_source_chapters": missing_source,
+        "missing_raw0_chapters": missing_raw0,
+        "missing_reader_chapters": missing_reader,
+        "out_path": out_path_str,
+        "preview": rendered[:2000],
+    }
+
+
+def cmd_estimate(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Heuristic zh->vi token estimator (NOT a billing or provider quota guarantee)."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    src_path = cm.check_input_path(args.source, workspace, novel_id=novel_id)
+    raw = cm.read_bytes_strict(src_path)
+    enc = profile.get("source_encoding", "utf-8")
+    try:
+        text = raw.decode(enc, errors="strict")
+    except UnicodeDecodeError:
+        text = raw.decode("gb18030", errors="replace")
+    norm_chars = len(re.sub(r"\s+", "", text))
+    cjk_chars = cm.count_cjk_chars(text)
+    est_src_tokens = max(1, int(norm_chars * 1.25))
+    est_dst_tokens = max(1, int(est_src_tokens * 1.45))
+    return {
+        "status": "OK",
+        "operation": "batch.estimate",
+        "is_heuristic": True,
+        "disclaimer": "Heuristic zh->vi token estimate only — NOT a billing or provider quota guarantee.",
+        "novel_id": novel_id,
+        "normalized_unicode_chars": norm_chars,
+        "cjk_chars": cjk_chars,
+        "estimated_source_tokens": est_src_tokens,
+        "estimated_target_tokens": est_dst_tokens,
+        "modes": {
+            "full_mode": {"est_total_tokens": est_src_tokens * 4 + est_dst_tokens * 3},
+            "light_mode_all": {"est_total_tokens": est_src_tokens * 2 + est_dst_tokens * 2},
+            "light_mode_flagged_only": {"est_total_tokens": int((est_src_tokens + est_dst_tokens) * 0.4)},
+            "lane_b_agent_direct": {"est_total_tokens": est_src_tokens * 2 + est_dst_tokens * 2},
+        },
+        "recommendation": "Use 20-30 chapter batches for metered API keys." if est_src_tokens > 40000 else "Single batch fits cleanly.",
+    }
+
+
+def cmd_prefs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Read or update workspace-wide user_config/USER_PREFERENCES.json under .user_prefs.lock."""
+    if args.subcommand == "prefs-get":
+        prefs = cm.load_user_preferences(workspace)
+        return {"status": "OK", "operation": "batch.prefs-get", "preferences": prefs}
+
+    uc_dir = workspace / "user_config"
+    uc_dir.mkdir(parents=True, exist_ok=True)
+    lock_p = cm.assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    pfile = cm.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
+    with cm.NonBlockingFileLock(lock_p):
+        prefs = cm.load_user_preferences(workspace)
+        if getattr(args, "language", None):
+            prefs["language"] = args.language
+        if getattr(args, "default_w3_lane", None):
+            prefs["default_w3_lane"] = args.default_w3_lane
+        if getattr(args, "default_w3_adapter", None):
+            prefs["default_w3_adapter"] = args.default_w3_adapter
+        if getattr(args, "adaptive_level", None):
+            prefs["adaptive_level"] = args.adaptive_level
+        if getattr(args, "guidance_level", None):
+            prefs["guidance_level"] = args.guidance_level
+        if getattr(args, "session_habit", None):
+            prefs["session_habit"] = args.session_habit
+        if getattr(args, "lang_prof", None):
+            prefs["lang_proficiency"] = args.lang_prof
+        if getattr(args, "update_reminder", None):
+            prefs["update_reminder_enabled"] = args.update_reminder == "on"
+        if getattr(args, "update_reminder_days", None) is not None:
+            prefs["update_reminder_interval_days"] = int(args.update_reminder_days)
+        if getattr(args, "mark_update_checked", False):
+            today_arg = getattr(args, "today", None)
+            if today_arg:
+                prefs["last_update_reminder_at"] = today_arg
+            else:
+                prefs["last_update_reminder_at"] = cm.utc_now_iso()[:10]
+        validated = cm.validate_user_preferences(prefs)
+        cm.atomic_write_json(pfile, validated)
+    return {"status": "OK", "operation": "batch.prefs-set", "preferences": validated}
+
+
+def cmd_check_update_reminder(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Evaluate offline workspace-wide update reminder (0 network calls)."""
+    info = cm.check_offline_update_reminder(
+        workspace,
+        seed_only=bool(getattr(args, "seed_only", False)),
+        today_iso=getattr(args, "today", None),
+        mark_checked=bool(getattr(args, "mark_checked", False)),
+    )
+    return {"status": "OK", "operation": "batch.check-update-reminder", **info}
+
+
+# ---------------------------------------------------------------------------
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
 
@@ -5806,7 +6680,8 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--title", default=None)
     sp.add_argument("--primary-genre", default=None)
     sp.add_argument("--secondary-mixin", action="append", default=None, dest="secondary_mixins")
-    sp.add_argument("--default-w3-lane", default=None, choices=["external_tbl", "agent_direct"])
+    sp.add_argument("--default-w3-lane", default=None, choices=["external_tbl", "external_adapter", "agent_direct"])
+    sp.add_argument("--default-w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
     sp.add_argument("--post-w4-mode", default="full_w5_w6", choices=["full_w5_w6", "fast_publish_after_w4"])
     sp.add_argument("--publish-format", default="hako_txt", choices=["hako_txt", "plain_txt", "markdown", "epub", "custom"])
     sp.add_argument("--reader-format", default="txt", choices=["txt", "markdown", "epub"])
@@ -5843,7 +6718,10 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--edition", default=None)
     sp.add_argument("--session", required=True)
     sp.add_argument("--bridge-receipt", default=None)
-    sp.add_argument("--w3-lane", default=None, choices=["external_tbl", "agent_direct"])
+    sp.add_argument("--w3-lane", default=None, choices=["external_tbl", "external_adapter", "agent_direct"])
+    sp.add_argument("--w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
+    sp.add_argument("--qa-mode", default=None, choices=["full_mode", "light_mode"])
+    sp.add_argument("--review-scope", default=None, choices=["all", "flagged_only"])
 
     sp = sub.add_parser("resume")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -5899,6 +6777,8 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--chapters", required=True)
     sp.add_argument("--input-sha", required=True)
     sp.add_argument("--authority-version", type=int, default=None, help="Authority version pinned at slice-window time (defaults to live authority_version)")
+    sp.add_argument("--spot-checked", action="store_true", help="Mark clean chapters spot_checked (light_mode + flagged_only only)")
+    sp.add_argument("--audited", action="store_true", help="Record verified chapters in BATCH_STATE audited_chapters[]")
 
     sp = sub.add_parser("mark-hold")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -5917,15 +6797,19 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--range", required=True)
+    sp.add_argument("--range", default=None)
+    sp.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
     sp.add_argument("--reader", required=True)
+    sp.add_argument("--ceo-override-posted", action="store_true")
+    sp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
     sp.add_argument("--ceo-republish-receipt", default=None)
 
     sp = sub.add_parser("switch-w3-lane")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--lane", required=True, choices=["external_tbl", "agent_direct"])
+    sp.add_argument("--lane", required=True, choices=["external_tbl", "external_adapter", "agent_direct"])
+    sp.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
     sp.add_argument("--session", default=None)
 
     sp = sub.add_parser("w3-next")
@@ -5974,11 +6858,60 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--query", default=None)
+    sp.add_argument("--category", default=None)
     sp.add_argument("--text-file", default=None)
     sp.add_argument("--expected-authority-sha", default=None)
     sp.add_argument("--scope", default="all", choices=["all", "global", "contextual"])
     sp.add_argument("--limit", type=int, default=50)
     sp.add_argument("--cursor", default=None)
+
+    sp = sub.add_parser("clean-source")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--source", required=True)
+    sp.add_argument("--edition", default=None)
+    sp.add_argument("--source-encoding", default=None)
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--apply", action="store_true")
+    sp.add_argument("--plan-sha", default=None)
+    sp.add_argument("--out", default=None)
+    sp.add_argument("--allow-above-posted-only", action="store_true")
+
+    sp = sub.add_parser("diff-view")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--chapters", required=True)
+    sp.add_argument("--layout", default="stacked", choices=["stacked", "html", "table"])
+    sp.add_argument("--out", default=None)
+
+    sp = sub.add_parser("estimate")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--source", required=True)
+
+    sp = sub.add_parser("prefs-get")
+    cm.add_global_flags(sp, suppress_defaults=True)
+
+    sp = sub.add_parser("prefs-set")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--language", default=None)
+    sp.add_argument("--default-w3-lane", default=None, choices=["external_tbl", "external_adapter", "agent_direct"])
+    sp.add_argument("--default-w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
+    sp.add_argument("--adaptive-level", default=None)
+    sp.add_argument("--guidance-level", default=None)
+    sp.add_argument("--session-habit", default=None)
+    sp.add_argument("--lang-prof", default=None)
+    sp.add_argument("--update-reminder", default=None, choices=["on", "off"])
+    sp.add_argument("--update-reminder-days", type=int, default=None)
+    sp.add_argument("--mark-update-checked", action="store_true")
+    sp.add_argument("--today", default=None)
+
+    sp = sub.add_parser("check-update-reminder")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--today", default=None)
+    sp.add_argument("--seed-only", action="store_true")
+    sp.add_argument("--mark-checked", action="store_true")
 
     sp = sub.add_parser("render-gate-report")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -6006,7 +6939,7 @@ def build_parser() -> cm.NWUArgumentParser:
 def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace = cm.resolve_real(args.workspace)
+    workspace = cm.resolve_workspace_root(args.workspace)
     as_json = bool(getattr(args, "json", False))
 
     handlers = {
@@ -6030,14 +6963,24 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "w3-next": lambda: cmd_w3_next(workspace, args),
         "w3-record": lambda: cmd_w3_record(workspace, args),
         "glossary-query": lambda: cmd_glossary_query(workspace, args),
+        "clean-source": lambda: cmd_clean_source(workspace, args),
+        "diff-view": lambda: cmd_diff_view(workspace, args),
+        "estimate": lambda: cmd_estimate(workspace, args),
+        "prefs-get": lambda: cmd_prefs(workspace, args),
+        "prefs-set": lambda: cmd_prefs(workspace, args),
+        "check-update-reminder": lambda: cmd_check_update_reminder(workspace, args),
         "render-gate-report": lambda: cmd_render_gate_report(workspace, args),
         "build-review-pkg": lambda: cmd_build_review_pkg(workspace, args),
         "scan-adoption-inputs": lambda: cmd_scan_adoption_inputs(workspace, args),
         "preset-list": lambda: cmd_preset_list(workspace, args),
         "preset-scaffold": lambda: cmd_preset_scaffold(workspace, args),
     }
-    is_readonly_probe = args.subcommand in {"probe-source", "scan-adoption-inputs", "preset-list"} or (
+    is_readonly_probe = args.subcommand in {"probe-source", "scan-adoption-inputs", "preset-list", "estimate", "prefs-get"} or (
         args.subcommand == "init-novel" and bool(getattr(args, "check_only", False))
+    ) or (
+        args.subcommand == "clean-source" and not bool(getattr(args, "apply", False))
+    ) or (
+        args.subcommand == "diff-view" and not bool(getattr(args, "out", None))
     )
     if is_readonly_probe:
         if cm.tier3_swap_journal_path(workspace).exists():

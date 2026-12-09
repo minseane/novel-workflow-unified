@@ -1,10 +1,24 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.2.0`**.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.3.0`**.
 
 > **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
 
 ---
+
+## Upgrading from `v1.2.0` to `v1.3.0`
+- **Zero forced migration:** All existing `v1.2.0`, `v1.1.x`, and pre-`v1.1.0` novels, batches, and 3,500+ legacy `MASTER_GLOSSARY.json` entries continue working out of the box.
+- **What's new in `v1.3.0`:**
+  - Thin root CLI launcher `python -B nwu.py` (blocks false `site-packages` workspaces; all `workflow/helpers/*.py` paths remain intact) + thin `CLAUDE.md` bridge + visual Quick Start guide `docs/QUICK_START_VI.pdf`.
+  - 6 external W3 adapters (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, declarative JSON `custom`) + `agent_direct` with shared semantic projection verification (`workflow/adapters/`).
+  - On-demand utilities: `/clean-source`, `/compare` (`diff-view`), `/save-edits` (`sync-manual-edit`), `/wiki` (`glossary-export` with hybrid zero-migration `first_use`), `estimate`, `prefs-get`/`prefs-set`, opt-in Light QA (`SPOT_CHECKED`), declarative custom export (`every_n_chapters`), and `w4-blind-reader.md`.
+  - 2-scope surgical `POSTED` errata (`radar.py sweep-posted`, auto-backup under `history/posted_readers/`, `--ceo-override-posted --reason "..."`, `--publish-only`, discrete `--chapters`) + docs-only opt-in browser publishing guidance (`W5`).
+  - Zero-network 21-day offline update reminder stored in `user_config/USER_PREFERENCES.json` (toggle anytime via `python -B nwu.py batch prefs-set --update-reminder off|on --update-reminder-days 21`).
+- **Managed upstream additions:** `nwu.py`, `CLAUDE.md`, `docs/`, `workflow/adapters/`.
+- **After completing `/upgrade`:** Reset the offline update reminder cycle once:
+  ```powershell
+  python -B nwu.py batch prefs-set --mark-update-checked --json
+  ```
 
 ## Upgrading from `v1.1.1` to `v1.2.0`
 - **Zero forced migration:** All existing `v1.1.1`, `v1.1.0`, and pre-`v1.1.0` batches and novels remain 100% backward compatible.
@@ -53,10 +67,12 @@ All existing pre-`v1.1.0` novels and batches continue working **out of the box w
    if ($LASTEXITCODE -eq 0) { git pull --ff-only }
    ```
    *(Untracked `novels/<novel_id>/` and `user_config/` files stay protected by `.gitignore` while Git updates tracked Core files.)*
-2. Run the verification test suite:
+2. Run the verification test suite and reset the offline reminder timestamp:
    ```powershell
    $env:PYTHONDONTWRITEBYTECODE='1'
+   python -B nwu.py --version
    python -B -m unittest discover -s workflow/tests -v
+   python -B nwu.py batch prefs-set --mark-update-checked --json
    ```
 3. Confirm all tests exit `0` (`OK`) before resuming work.
 

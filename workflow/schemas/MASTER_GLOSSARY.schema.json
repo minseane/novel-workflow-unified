@@ -150,7 +150,8 @@
             ]
           },
           "first_use": {
-            "type": ["string", "null"]
+            "type": ["integer", "string", "null"],
+            "minimum": 1
           },
           "occurrences_by_batch": {
             "type": "object",
@@ -176,6 +177,19 @@
             "items": {
               "type": "string",
               "minLength": 1
+            }
+          },
+          "deprecated_targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["stale_target", "replacement"],
+              "properties": {
+                "stale_target": { "type": "string", "minLength": 1 },
+                "replacement": { "type": "string", "minLength": 1 },
+                "rationale": { "type": "string" }
+              }
             }
           },
           "source_version": {

@@ -110,7 +110,7 @@
         "properties": {
           "state": {
             "type": "string",
-            "enum": ["pending", "radar_done", "semantic_reviewed", "patched", "verified", "hold", "stale", "excluded"]
+            "enum": ["pending", "radar_done", "semantic_reviewed", "spot_checked", "patched", "verified", "hold", "stale", "excluded"]
           },
           "input_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
           "reviewed_authority_version": { "type": "integer", "minimum": 0 },
@@ -120,9 +120,19 @@
     },
     "chapters_hold": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "chapters_posted": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
-    "w3_lane": { "type": ["string", "null"], "enum": ["external_tbl", "agent_direct", null] },
+    "qa_mode": { "type": "string", "enum": ["full_mode", "light_mode"] },
+    "review_scope": { "type": "string", "enum": ["all", "flagged_only"] },
+    "spot_checked": { "type": "boolean" },
+    "audited_chapters": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
+    "w3_lane": { "type": ["string", "null"], "enum": ["external_tbl", "external_adapter", "agent_direct", null] },
+    "w3_adapter": {
+      "type": ["string", "null"],
+      "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct", null]
+    },
+    "style_projection_filename": { "type": ["string", "null"] },
+    "style_projection_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "w3_lane_generation": { "type": "integer", "minimum": 0 },
-    "raw0_origin": { "type": ["string", "null"], "enum": ["external_tbl", "w3_direct", null] },
+    "raw0_origin": { "type": ["string", "null"], "enum": ["external_tbl", "external_adapter", "w3_direct", null] },
     "w3_merged_raw0_sha": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "w3_merged_chunks_fingerprint": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
     "w3_chunks": {

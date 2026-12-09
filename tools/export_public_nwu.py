@@ -35,6 +35,7 @@ ALLOWLIST_ROOT_FILES: tuple[str, ...] = (
     ".gitignore",
     "AGENTS.md",
     "CHANGELOG.md",
+    "CLAUDE.md",
     "CONTRIBUTING.md",
     "LICENSE",
     "NOTICE",
@@ -44,6 +45,7 @@ ALLOWLIST_ROOT_FILES: tuple[str, ...] = (
     "THIRD_PARTY_NOTICES.json",
     "UPGRADE.md",
     "WORKSPACE.json",
+    "nwu.py",
     "pyproject.toml",
 )
 
@@ -52,6 +54,7 @@ ALLOWLIST_DIRS: tuple[str, ...] = (
     ".github",
     "assets",
     "capabilities",
+    "docs",
     "novels/_template",
     "presets",
     "tools",

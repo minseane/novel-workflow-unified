@@ -114,7 +114,11 @@
     },
     "default_w3_lane": {
       "type": "string",
-      "enum": ["external_tbl", "agent_direct"]
+      "enum": ["external_tbl", "external_adapter", "agent_direct"]
+    },
+    "default_w3_adapter": {
+      "type": "string",
+      "enum": ["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"]
     },
     "w3_chunk_config": {
       "type": "object",
@@ -185,6 +189,9 @@
         "source_input_format": {
           "type": "string",
           "enum": ["txt", "epub", "docx", "md", "pdf", "other"]
+        },
+        "custom_template_path": {
+          "type": ["string", "null"]
         }
       }
     },

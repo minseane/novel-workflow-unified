@@ -16,7 +16,9 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
+[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn nhanh (PDF)](docs/QUICK_START_VI.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
+
+> 📘 **Hướng dẫn nhanh (PDF):** [Tải hoặc xem trực tiếp `docs/QUICK_START_VI.pdf`](docs/QUICK_START_VI.pdf) — bạn có thể đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat AI IDE để AI hướng dẫn từng bước.
 
 </div>
 
@@ -49,13 +51,14 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 
 ## ✨ Điểm khiến người dịch dùng là mê
 
-- **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (như **TBL**), hãy xuất bộ thuật ngữ chuẩn ra ngoài; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, bật thẳng chế độ dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
+- **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (**TBL**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown** hoặc định dạng JSON tự cấu hình), hãy xuất bộ thuật ngữ chuẩn ra ngoài; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, bật thẳng chế độ dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
 - **Sạch văn dịch cứng mà không đánh mất chất Hán–Việt:** Không ép tỷ lệ Hán–Việt máy móc; NWU vừa loại bỏ lối nói sượng mặt chữ, lặp nghĩa, vừa bảo toàn những từ Hán–Việt đắt giá đúng sắc thái của từng dòng truyện.
-- **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU đọc thẳng bản cũ, đồng bộ từ điển hiện có, khóa an toàn phần đã đăng rồi chạy tiếp mượt mà từ chương kế tiếp.
+- **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU tiếp nhận nguyên tác, bản dịch cũ và từ điển hiện có, phân biệt rõ bản đã dịch (chưa đăng) với các chương thực sự đã đăng để khóa an toàn rồi chạy tiếp mượt mà.
+- **Bảo vệ bản tự sửa tay & vá chọn lọc chương đã đăng:** Tự trau chuốt câu chữ rồi chốt bằng `/save-edits` để AI không bao giờ ghi đè lại; khi độc giả góp ý lỗi trên chương đã đăng, NWU tự sao lưu bản gốc trước khi vá đúng chương cần sửa và xuất riêng phần cập nhật mà không làm xáo trộn phần còn lại.
 - **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi quay lại phiên mới, trợ lý tự đối chiếu phần nào đã nghiệm thu xong để làm tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã hoàn tất.
 - **Chốt nhẹ nhàng bằng phỏng vấn ngắn có sẵn gợi ý khuyên dùng:** Thay vì làm bạn mệt với hàng tá lựa chọn vụn, NWU gom đúng những điểm thật sự cần quyết định kèm một phương án ưu tiên có lý do rõ ràng — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
 - **Mỗi bộ truyện nằm gọn một ngăn — Không bao giờ nhiễm chéo:** Làm song song truyện tu tiên, trinh thám lẫn đô thị, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
-- **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (ví dụ mỗi 20 chương một tệp), bản `Markdown` và `EPUB 3` tối ưu đọc ban đêm.
+- **Xuất thẳng thành phẩm chuẩn đăng web, wiki không spoiler & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown`, `EPUB 3` nền tối và sổ từ điển độc giả `/wiki` tự ẩn spoiler sau mốc chương bạn chọn.
 
 ---
 
@@ -82,12 +85,12 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 - **Giá trị thực tế:** Tự điều tiết nhịp đọc vừa vặn kể cả với chương rất dài, bám sát bộ xưng hô và văn phong vừa chốt để ưu tiên câu chữ tự nhiên, trung thành với nguyên tác và cho phép nối tiếp mượt mà qua nhiều phiên.
 
 ### 4. Soát lỗi 4 tầng & Kiểm định độc lập (`/w4`)
-- **Mục đích:** Đảm bảo chất lượng bản dịch trước khi phát hành bằng quy trình rà lỗi 4 tầng: quét máy tự động → đọc đối chiếu 100% giữa nguyên tác và bản Việt → truy quét theo từng họ lỗi liên quan → kiểm định lại bằng một lượt đánh giá độc lập.
-- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô và văn dịch cứng; đọc rõ 2–3 câu quanh từng vị trí trước khi sửa (tuyệt đối không thay mù hàng loạt) và luôn báo cáo rõ ràng từng chỗ trước/sau để bạn duyệt.
+- **Mục đích:** Đảm bảo chất lượng bản dịch trước khi phát hành bằng quy trình rà lỗi 4 tầng (hoặc chọn **chế độ soát gọn** cho lô lớn muốn đẩy nhanh tiến độ): quét máy tự động → đọc đối chiếu 100% giữa nguyên tác và bản Việt (kèm góc nhìn độc giả tự nhiên) → truy quét theo từng họ lỗi liên quan → kiểm định lại bằng một lượt đánh giá độc lập.
+- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ 2–3 câu quanh từng vị trí trước khi sửa (tuyệt đối không thay mù hàng loạt) và luôn báo cáo rõ ràng từng chỗ trước/sau để bạn duyệt.
 
 ### 5. Hiệu đính theo góp ý & Xuất bản đa dạng (`/w5`)
-- **Mục đích:** Chỉnh gọn các chương hoặc họ thuật ngữ phát sinh sau góp ý của bạn hoặc độc giả, đồng thời đóng gói bản sạch ra các định dạng phát hành.
-- **Giá trị thực tế:** Khoanh đúng phạm vi cần sửa và xác minh gọn quanh phần bị ảnh hưởng thay vì chạy lại cả bộ; tự động bảo vệ các chương đã đánh dấu xuất bản; xuất ra bản đầy đủ, tệp `TXT` chia cụm chuẩn đăng **Hako**, `Markdown` và `EPUB 3` nền tối.
+- **Mục đích:** Chỉnh gọn các chương hoặc họ thuật ngữ phát sinh sau góp ý của bạn hoặc độc giả (kể cả vá chọn lọc chương đã đăng có sao lưu tự động), đồng thời đóng gói bản sạch ra các định dạng phát hành.
+- **Giá trị thực tế:** Khoanh đúng phạm vi cần sửa (hỗ trợ danh sách chương rời rạc và xuất chỉ phần đăng) thay vì chạy lại cả bộ; tự động bảo vệ các chương đã đánh dấu xuất bản; xuất ra bản đầy đủ, tệp `TXT` chia cụm chuẩn đăng **Hako**, mẫu xuất tùy chỉnh, `Markdown` và `EPUB 3` nền tối.
 
 ### 6. Đúc kết bài học cho lô sau (`/w6`)
 - **Mục đích:** Tổng hợp nguyên nhân gốc từ những lỗi thực tế đã gặp ở các bước trước để nâng cấp chính bộ quy tắc riêng của truyện (hoặc bộ văn phong mẫu khi bạn đồng ý).
@@ -118,18 +121,21 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 ## ⚡ Bắt đầu trong 60 giây
 
+> 📘 **Tài liệu Hướng dẫn nhanh (PDF):** [docs/QUICK_START_VI.pdf](docs/QUICK_START_VI.pdf) — đọc trực tiếp ngay trên GitHub hoặc tải về thả vào khung chat AI IDE bất cứ lúc nào.
+
 **Yêu cầu duy nhất:** Python `3.11–3.15` (không cần cài thêm bất kỳ gói thư viện `pip` nào).
 
 1. **Tải NWU về máy:** bấm **Code → Download ZIP** rồi giải nén, hoặc dùng Git:
    ```bash
    git clone https://github.com/minseane/novel-workflow-unified.git
    cd novel-workflow-unified
+   python -B nwu.py --help
    ```
 2. **Mở thư mục vừa tải bằng AI IDE bạn đang dùng** (Antigravity, Cursor, Claude Code, Codex…).
 3. **Bắt đầu ngay bằng tiếng Việt tự nhiên** — gõ `/new` hoặc thả thẳng tệp truyện gốc vào khung chat kèm một câu đơn giản:
    > *"Mở bộ truyện mới từ file nguồn này, ưu tiên dịch sát nghĩa và mượt văn tự nhiên để đăng Hako."*
 
-Trợ lý sẽ tự hỏi ngắn gọn những thông tin cần thiết (thể loại, phạm vi chương lô đầu, định dạng xuất bản) kèm phương án khuyên dùng ở mỗi bước.
+Trợ lý sẽ tự hỏi ngắn gọn những thông tin cần thiết (thể loại, phạm vi chương lô đầu, định dạng xuất bản) kèm phương án khuyên dùng ở mỗi bước. Xem chi tiết đầy đủ tại [START_HERE.md](START_HERE.md).
 
 ---
 
@@ -140,13 +146,18 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | Lệnh | Công dụng chính |
 |---|---|
 | `/new` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
+| `/clean-source` | Xem trước và làm sạch rác webnovel (quảng cáo, thẻ thừa) an toàn trước khi dịch |
 | `/w1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
 | `/w2` | Quét từ mới, khóa tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
 | `/w3` | Dịch trực tiếp từ nguyên tác sang tiếng Việt ngay trong AI IDE *(tùy chọn)* |
 | `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
 | `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
 | `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
+| `/compare` | So sánh *Nguyên tác / Bản nháp đầu / Bản đã soát* song song ở terminal hoặc HTML nội bộ |
+| `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
+| `/wiki` | Xuất sổ nhân vật & thuật ngữ cho độc giả theo mốc chương, tự động ẩn spoiler chương sau |
 | `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
+| `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
 
 ---
 
@@ -163,7 +174,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 - **Khi nào chọn NWU và khi nào dùng UNTW?**  
   **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
 - **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
-  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md).
+  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md). NWU cũng có lời nhắc ngoại tuyến nhẹ sau 21 ngày (100% không gọi mạng ngầm) giữa các lô để gợi ý chạy `/upgrade`, và bạn có thể tắt bất cứ lúc nào.
 
 ---
 
@@ -176,7 +187,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 - **6 Dedicated Workflows:**
   1. **`W1` (`/w1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, and flag empty/stub chapters early.
   2. **`W2` (`/w2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns with context-aware disambiguation and compound-term protection before drafting.
-  3. **`W3` (`/w3`) — Flexible Translation (Direct AI or External App):** Translate chapter chunks cleanly right inside your AI IDE — or export `W2` packs to external bulk translators such as `TBL`.
+  3. **`W3` (`/w3`) — Flexible Translation (Direct AI or External App):** Translate chapter chunks cleanly right inside your AI IDE — or export `W2` packs to external bulk translators (`TBL`, `AiNiee`, `LinguaGacha`, `GalTransl`, `CSV/MD`, or declarative JSON `custom`).
   4. **`W4` (`/w4`) — 4-Layer Review & Independent Sign-Off:** Combine automated scans, 100% source-to-target reading, context-verified family sweeps, and fresh independent review before release.
   5. **`W5` (`/w5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes while locking published chapters, and export `FULL` text, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`.
   6. **`W6` (`/w6`) — Cross-Batch Learning:** Promote recurring real root-cause defects into scoped novel rules without cross-contaminating other projects.
@@ -193,6 +204,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, `0` thư viện ngoài, `0` cảnh báo):
 
 ```bash
+python -B nwu.py --version
 python -B tools/export_public_nwu.py --verify-only --dest .
 python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 ```

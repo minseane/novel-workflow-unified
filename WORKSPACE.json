@@ -109,9 +109,9 @@
     "runtime_activation_authorized": true
   },
   "release": {
-    "active_version": "v1.2.0",
-    "candidate_release": "v1.2.0",
+    "active_version": "v1.3.0",
+    "candidate_release": "v1.3.0",
     "releases_dir": "releases"
   },
-  "updated_date": "2026-12-08"
+  "updated_date": "2026-12-09"
 }

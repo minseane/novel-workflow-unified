@@ -227,11 +227,12 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             for ref_m in re.finditer(r"references/[A-Za-z0-9_.-]+\.md", txt):
                 self.assertTrue((sk_dir / ref_m.group(0)).is_file(), f"Missing ref {ref_m.group(0)} in {sk_name}")
 
-        # 6 Role Briefs & 6 Stage Docs
+        # 7 Role Briefs & 6 Stage Docs
         expected_briefs = {
             "w1-source-auditor.md",
             "w2-glossary-miner.md",
             "w3-chunk-translator.md",
+            "w4-blind-reader.md",
             "w4-chunk-semantic-reviewer.md",
             "w4-failure-family-hunter.md",
             "independent-qa-reviewer.md",
@@ -550,6 +551,8 @@ class _SandboxE2EBase(unittest.TestCase):
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
         for fname in (
             "AGENTS.md",
+            "CLAUDE.md",
+            "nwu.py",
             "README.md",
             "START_HERE.md",
             "UPGRADE.md",
@@ -571,6 +574,8 @@ class _SandboxE2EBase(unittest.TestCase):
             shutil.copytree(REPO_ROOT / "releases", self.ws / "releases", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "schemas", self.ws / "workflow" / "schemas", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "helpers", self.ws / "workflow" / "helpers", ignore=ignore)
+        if (REPO_ROOT / "workflow" / "adapters").is_dir():
+            shutil.copytree(REPO_ROOT / "workflow" / "adapters", self.ws / "workflow" / "adapters", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "stages", self.ws / "workflow" / "stages", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "subagents", self.ws / "workflow" / "subagents", ignore=ignore)
         shutil.copy2(REPO_ROOT / "workflow" / "WORK_ORDER_TEMPLATE.md", self.ws / "workflow" / "WORK_ORDER_TEMPLATE.md")
@@ -1286,6 +1291,11 @@ class TestE2ECrashRecoveryRollbackAndTier3Lifecycle(_SandboxE2EBase):
             "edits": [{"chapter_id": 1, "anchor": "Nội dung cũ", "expected_before": "Nội dung cũ", "replacement": "Nội dung mới"}],
         })
         self.assertEqual(self.run_cli("guarded_patch.py", ["apply-reader", "--novel", novel_id, "--batch", "C1_2", "--patch-file", str(p_r1)])[0], 0)
+        bs_rb = cm.read_json_file(bdir / "BATCH_STATE.json")
+        bs_rb["stage"] = "W5"
+        bs_rb["lifecycle_flags"]["semantic_verified"] = True
+        bs_rb["reader_current_sha"] = cm.sha256_file(reader_path)
+        _write_json(bdir / "BATCH_STATE.json", bs_rb)
         self.assertEqual(self.run_cli("batch.py", ["mark-posted", "--novel", novel_id, "--batch", "C1_2", "--range", "1-1", "--reader", str(reader_path)])[0], 0)
         rc_rbp, out_rbp, _ = self.run_cli("guarded_patch.py", ["rollback", "--novel", novel_id, "--batch", "C1_2", "--delta-id", "DLT_R1"])
         self.assertEqual(rc_rbp, 5, out_rbp)
@@ -1332,12 +1342,12 @@ class TestE2ECrashRecoveryRollbackAndTier3Lifecycle(_SandboxE2EBase):
 
         # Crash before first swap (-1) -> journal left active -> normal helpers blocked (exit 4)
         pre_sha = cm.compute_core_manifest_sha(cm.collect_tracked_core_files(self.ws))
-        rc_t3c, _, _ = self.run_cli(
+        rc_t3c, out_t3c, err_t3c = self.run_cli(
             "integrity.py",
             ["system-apply", "--patch-id", "PATCH_E2E_01", "--qa-receipt", str(qa_rcpt)],
             env_extra={"NWU_TEST_MODE": "1", "NWU_TEST_T3_CRASH_AFTER_INDEX": "-1"},
         )
-        self.assertEqual(rc_t3c, 99)
+        self.assertEqual(rc_t3c, 99, (out_t3c, err_t3c))
         rc_blk, out_blk, _ = self.run_cli("batch.py", ["parse-range", "--expr", "1-2"])
         self.assertEqual(rc_blk, 4, out_blk)
 

@@ -71,6 +71,8 @@ TIER2_FILES = (
 
 CORE_TRACKED_ROOTS = (
     "AGENTS.md",
+    "CLAUDE.md",
+    "nwu.py",
     ".agents",
     "capabilities",
     "presets",
@@ -102,9 +104,29 @@ VI_DIACRITIC_RE = re.compile(
     r"ÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸĐ]"
 )
 VI_CHAPTER_HEADING_RE = re.compile(
-    r"^\s*(?:\*{2,3}\s*)?(?:chương|chuong|chapter|ch\.|hồi|hoi)\s+([0-9]+)(?:\s*$|\s*[:：.\-—–|].*$)",
+    r"^\s*(?:\*{2,3}\s*)?(?:chương|chuong|chapter|ch\.|hồi|hoi)\s+([0-9]+)(?!\s*\.[0-9])(?:\s*$|\s*[:：.\-—–|].*$)",
     re.IGNORECASE,
 )
+
+DECIMAL_SUBCHAPTER_HEADING_RE = re.compile(
+    r"^\s*(?:\*{2,3}\s*)?(?:(?:chương|chuong|chapter|ch\.|hồi|hoi|interlude|side\s+story|part|act)\s+([0-9]+)\s*\.([0-9]+)|第\s*([0-9]+)\s*\.([0-9]+)\s*[章话話回节節])(?:\s*$|\s*[:：.\-—–|\u3000\s].*$)",
+    re.IGNORECASE,
+)
+
+
+def detect_decimal_subchapter_headings(text: str) -> list[dict[str, Any]]:
+    """Detect decimal sub-chapter headings (e.g. 'Chương 98.5', '第98.5章') without truncating to integer chapter."""
+    hits: list[dict[str, Any]] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if not s:
+            continue
+        m = DECIMAL_SUBCHAPTER_HEADING_RE.match(s)
+        if m:
+            maj = m.group(1) or m.group(3)
+            sub = m.group(2) or m.group(4)
+            hits.append({"line": idx, "heading": s, "major_num": int(maj), "sub_part": sub})
+    return hits
 
 CN_DIGITS = {
     "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3,
@@ -1505,8 +1527,12 @@ def parse_chapter_selection(expr: str) -> list[int]:
 # Shared Canonical Chapter-Slice Byte Boundary Parser
 # ---------------------------------------------------------------------------
 
-def chinese_numeral_to_int(text: str) -> int | None:
+def chinese_numeral_to_int(text: str, *, colloquial_shorthand: bool = False) -> int | None:
     """Convert Arabic digits or Chinese numerals (一..九万九千九百九十九) to positive int.
+
+    Keep ``colloquial_shorthand=False`` (default) for chapter headings (三百五 -> 305).
+    Pass ``colloquial_shorthand=True`` for story prose counts (三百五 -> 350, 两千五 -> 2500,
+    一万五 -> 15000, 一万二千五 -> 12500; explicit zero 三百零五 -> 305 in both modes).
 
     Also tolerates two real-world webnovel heading forms:
     - Omitted 百 before tens (e.g. 第一九十九章 -> 199, 第二三十五章 -> 235)
@@ -1532,10 +1558,13 @@ def chinese_numeral_to_int(text: str) -> int | None:
     total = 0
     section = 0
     num = 0
+    last_unit: int | None = None
     has_any = False
     for ch in s:
         if ch in CN_DIGITS:
             num = CN_DIGITS[ch]
+            if num == 0:
+                last_unit = None
             has_any = True
         elif ch in CN_UNITS:
             has_any = True
@@ -1546,14 +1575,25 @@ def chinese_numeral_to_int(text: str) -> int | None:
                 section = 0
                 num = 0
             else:
-                if num == 0 and unit == 10 and section == 0:
+                if num == 0 and unit == 10:
                     num = 1
                 section += num * unit
                 num = 0
+            last_unit = unit
         else:
             return None
     if not has_any:
         return None
+    if (
+        colloquial_shorthand
+        and num > 0
+        and last_unit is not None
+        and last_unit >= 100
+        and len(s) >= 2
+        and s[-1] in CN_DIGITS
+        and s[-2] in CN_UNITS
+    ):
+        num *= last_unit // 10
     res = total + section + num
     return res if res >= 1 else None
 
@@ -1569,6 +1609,9 @@ def _strip_hako_prefix(line: str, hako_prefix: str) -> str:
 def _extract_chapter_number(heading: str, profile: dict[str, Any], mode: str) -> int | None:
     hako_prefix = profile.get("reader_prefix_rule", {}).get("hako_prefix", "*** ")
     stripped = _strip_hako_prefix(heading, hako_prefix)
+    # Never truncate decimal sub-chapter headings (e.g. Chương 98.5 / 第98.5章) down to integer 98.
+    if DECIMAL_SUBCHAPTER_HEADING_RE.match(stripped):
+        return None
     if mode in ("reader", "auto"):
         m_vi = VI_CHAPTER_HEADING_RE.match(stripped)
         if m_vi:
@@ -2093,16 +2136,58 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         if not raw0_path.is_file() or sha256_file(raw0_path) != pinned_raw0_sha:
             violations.append(f"A51_RAW0_SHA_DRIFT:state={pinned_raw0_sha}")
 
-    for bs_key, fname, vcode in (
-        ("source_clean_sha", "SOURCE_CLEAN.txt", "A51_SOURCE_CLEAN_SHA_DRIFT"),
-        ("batch_glossary_sha", "BATCH_GLOSSARY.json", "A51_BATCH_GLOSSARY_SHA_DRIFT"),
-        ("style_yaml_sha", "STYLE.yaml", "A51_STYLE_YAML_SHA_DRIFT"),
-    ):
-        exp_sha = bs.get(bs_key)
-        if isinstance(exp_sha, str) and HEX64_RE.match(exp_sha):
-            fpath = batch_dir / fname
-            if not fpath.is_file() or sha256_file(fpath) != exp_sha:
-                violations.append(f"{vcode}:state={exp_sha}")
+    w3_adapter_val = str(bs.get("w3_adapter") or "").strip()
+    is_non_tbl_adapter = bool(w3_adapter_val and w3_adapter_val not in {"tbl", "agent_direct"})
+    src_exp_sha = bs.get("source_clean_sha")
+    if isinstance(src_exp_sha, str) and HEX64_RE.match(src_exp_sha):
+        src_fp = batch_dir / "SOURCE_CLEAN.txt"
+        if not src_fp.is_file() or sha256_file(src_fp) != src_exp_sha:
+            violations.append(f"A51_SOURCE_CLEAN_SHA_DRIFT:state={src_exp_sha}")
+    if is_non_tbl_adapter:
+        del_id_a51 = str(bs.get("delivery_id") or "").strip()
+        del_root = batch_dir / "deliveries"
+        matched_rcpt: dict[str, Any] | None = None
+        if del_id_a51 and del_root.is_dir():
+            for rp in sorted(del_root.glob("delivery_receipt*.json")):
+                if not rp.is_file() or rp.is_symlink():
+                    continue
+                try:
+                    rd = read_json_file(rp)
+                except NWUError:
+                    continue
+                if isinstance(rd, dict) and str(rd.get("delivery_id") or "") == del_id_a51:
+                    matched_rcpt = rd
+                    break
+        if matched_rcpt is None or not isinstance(matched_rcpt.get("file_shas"), dict):
+            violations.append(f"A51_ADAPTER_DELIVERY_RECEIPT_MISSING:{w3_adapter_val}:{del_id_a51}")
+        else:
+            rel_d = matched_rcpt.get("delivery_dir_relpath")
+            ddir_cand = (batch_dir / rel_d) if (isinstance(rel_d, str) and vs.is_safe_relative_path(rel_d)) else Path(str(matched_rcpt.get("delivery_dir") or ""))
+            try:
+                ddir_p = assert_no_junction_escape(ddir_cand, del_root)
+            except NWUError:
+                ddir_p = None
+            if ddir_p is None or not ddir_p.is_dir():
+                violations.append(f"A51_ADAPTER_DELIVERY_DIR_MISSING:{w3_adapter_val}:{del_id_a51}")
+            else:
+                for df_name, df_sha in matched_rcpt["file_shas"].items():
+                    try:
+                        df_p = assert_no_junction_escape(ddir_p / str(df_name), ddir_p)
+                    except NWUError:
+                        violations.append(f"A51_ADAPTER_DELIVERY_SHA_DRIFT:{df_name}")
+                        continue
+                    if not df_p.is_file() or df_p.is_symlink() or sha256_file(df_p) != df_sha:
+                        violations.append(f"A51_ADAPTER_DELIVERY_SHA_DRIFT:{df_name}")
+    else:
+        for bs_key, fname, vcode in (
+            ("batch_glossary_sha", "BATCH_GLOSSARY.json", "A51_BATCH_GLOSSARY_SHA_DRIFT"),
+            ("style_yaml_sha", "STYLE.yaml", "A51_STYLE_YAML_SHA_DRIFT"),
+        ):
+            exp_sha = bs.get(bs_key)
+            if isinstance(exp_sha, str) and HEX64_RE.match(exp_sha):
+                fpath = batch_dir / fname
+                if not fpath.is_file() or sha256_file(fpath) != exp_sha:
+                    violations.append(f"{vcode}:state={exp_sha}")
 
     schema = vs.load_schema(schemas_dir(workspace), "QA_LEDGER.schema.json")
     raw_lines = read_utf8_strict(ledger_path).splitlines()
@@ -2267,6 +2352,26 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             f"A51_DIFF_MASTER_OUTDATED:last_diffed={bs.get('last_diffed_authority_version')}:live={live_auth_ver}"
         )
 
+    qa_mode = str(bs.get("qa_mode") or "full_mode")
+    review_scope = str(bs.get("review_scope") or "all")
+    spot_mode = qa_mode == "light_mode" and review_scope == "flagged_only"
+    if review_scope == "flagged_only" and qa_mode != "light_mode":
+        violations.append("A51_INVALID_REVIEW_SCOPE:flagged_only_requires_light_mode")
+    any_spot_ch = False
+    flagged_chs: set[int] = set()
+    for (fch, _fid) in blocking_findings:
+        flagged_chs.add(fch)
+    for (wch, _wk), wrec in warning_status.items():
+        if wrec.get("action_status") in {"open", "escalated"} or wrec.get("blocking_level") in {"A", "B"}:
+            flagged_chs.add(wch)
+    for rrec in records:
+        rch = rrec.get("chapter_id")
+        if is_strict_int(rch) and (
+            rrec.get("blocking_level") in {"A", "B"}
+            or (rrec.get("state") == "radar_done" and rrec.get("verdict") in {"FAIL", "BLOCKED", "HOLD"})
+        ):
+            flagged_chs.add(rch)
+
     for ch in active_chapters:
         ch_entry = chapters_map.get(str(ch))
         if not ch_entry:
@@ -2327,6 +2432,10 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 violations.append(f"A51_STALE_CHAPTER_IN_RELEASABLE:{ch}")
             elif ch_state == "patched":
                 violations.append(f"A51_UNVERIFIED_PATCHED_CHAPTER:{ch}")
+            elif ch_state == "spot_checked":
+                if not spot_mode:
+                    violations.append(f"A51_SPOT_CHECKED_DISALLOWED:{ch}")
+                any_spot_ch = True
             elif ch_state != "verified":
                 violations.append(f"A51_CHAPTER_NOT_VERIFIED:{ch}:{ch_state}")
             if ch_entry.get("reviewed_authority_version") != live_auth_ver:
@@ -2334,15 +2443,70 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                     f"A51_CHAPTER_UNDIFFED_AUTHORITY:{ch}:rev={ch_entry.get('reviewed_authority_version')}:live={live_auth_ver}"
                 )
 
-        # (1) Must have both radar_done and semantic_reviewed for current input_sha256
+        # (1) Must have radar_done for every chapter; semantic_reviewed required unless clean spot_checked in light_mode+flagged_only
         if not ch_in_sha or ch_in_sha not in radar_done_by_ch.get(ch, set()):
             violations.append(f"A51_MISSING_RADAR_DONE:{ch}")
-        if not ch_in_sha or ch_in_sha not in semantic_done_by_ch.get(ch, set()):
-            violations.append(f"A51_MISSING_SEMANTIC_REVIEWED:{ch}")
+        if not (spot_mode and ch in releasable_set and ch_state == "spot_checked"):
+            if not ch_in_sha or ch_in_sha not in semantic_done_by_ch.get(ch, set()):
+                violations.append(f"A51_MISSING_SEMANTIC_REVIEWED:{ch}")
         # If W3_DIRECT batch was flagged CONTAMINATED, require fresh non-translator INDEPENDENT PASS per releasable chapter
         if is_w3_direct_batch and w3_contaminated and ch in releasable_set:
             if not ch_in_sha or ch_in_sha not in clean_independent_by_ch.get(ch, set()):
                 violations.append(f"A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA:{ch}")
+
+    # Opt-in Light QA (SPOT_CHECKED) floor + 100% flagged/watchlist enforcement
+    is_spot_checked_batch = bool(any_spot_ch or bs.get("spot_checked"))
+    audited_verified: list[int] = []
+    if is_spot_checked_batch:
+        if not spot_mode:
+            violations.append("A51_SPOT_CHECKED_DISALLOWED:batch")
+        else:
+            verified_sem_chs: set[int] = set()
+            for rch in releasable_set:
+                ce = chapters_map.get(str(rch)) or {}
+                c_sha = pinned_raw0_sha if (isinstance(pinned_raw0_sha, str) and HEX64_RE.match(pinned_raw0_sha)) else ce.get("input_sha256")
+                if ce.get("state") == "verified" and c_sha and c_sha in semantic_done_by_ch.get(rch, set()):
+                    verified_sem_chs.add(rch)
+            raw_audited = bs.get("audited_chapters")
+            if isinstance(raw_audited, list) and raw_audited:
+                audited_set = {int(x) for x in raw_audited if is_strict_int(x)} & verified_sem_chs
+            else:
+                audited_set = set(verified_sem_chs)
+            audited_verified = sorted(audited_set)
+            min_sample = max(1, math.ceil(len(releasable_set) * 0.10)) if releasable_set else 0
+            if len(audited_set) < min_sample:
+                violations.append(f"A51_LIGHT_QA_SPOT_CHECK_FLOOR_UNMET:required={min_sample}:actual={len(audited_set)}")
+            for fch in sorted(flagged_chs & releasable_set):
+                if fch not in audited_set:
+                    violations.append(f"A51_LIGHT_QA_FLAGGED_CHAPTER_UNAUDITED:{fch}")
+            wl_items = bs.get("w4_watchlist") or []
+            wl_terms: list[str] = []
+            for wi in wl_items:
+                if isinstance(wi, str) and wi.strip():
+                    wl_terms.append(wi.strip())
+                elif isinstance(wi, dict):
+                    t_s = str(wi.get("term_cn") or wi.get("term_source") or wi.get("source") or wi.get("term") or "").strip()
+                    if t_s:
+                        wl_terms.append(t_s)
+            if wl_terms:
+                src_p = batch_dir / "SOURCE_CLEAN.txt"
+                if not src_p.is_file():
+                    violations.append("A51_LIGHT_QA_WATCHLIST_SOURCE_MISSING")
+                else:
+                    prof_a51 = load_novel_profile(workspace, novel_dir)
+                    src_sl = {
+                        sl.chapter_num: sl.raw_bytes.decode("utf-8", errors="strict")
+                        for sl in parse_chapters_from_bytes(read_bytes_strict(src_p), prof_a51, mode="source")
+                    }
+                    for rch in sorted(releasable_set):
+                        stxt = src_sl.get(rch)
+                        if stxt is None:
+                            violations.append(f"A51_LIGHT_QA_WATCHLIST_CHAPTER_MISSING:{rch}")
+                            continue
+                        for wt in wl_terms:
+                            if wt in stxt and rch not in audited_set:
+                                violations.append(f"A51_LIGHT_QA_WATCHLIST_CHAPTER_UNAUDITED:{rch}:{wt}")
+    verification_level = "SPOT_CHECKED" if is_spot_checked_batch else "FULL_SEMANTIC"
 
     # (3) Zero open warnings in releasable_chapters lacking terminal status
     for (ch, wkey), latest in warning_status.items():
@@ -2600,6 +2764,11 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         "batch_id": bs["batch_id"],
         "active_chapters": active_chapters,
         "releasable_chapters": sorted(releasable_set),
+        "qa_mode": qa_mode,
+        "review_scope": review_scope,
+        "spot_checked": is_spot_checked_batch,
+        "audited_chapters": audited_verified if is_spot_checked_batch else sorted(releasable_set),
+        "verification_level": verification_level,
         "live_authority_version": live_auth_ver,
         "live_reader_sha": live_reader_sha,
         "ledger_records_checked": len(records),
@@ -3680,8 +3849,268 @@ def check_w3_continuity_stale(
     return False, None
 
 
+# ---------------------------------------------------------------------------
+# Workspace User Preferences & Offline Update Reminder (0 network calls)
+# ---------------------------------------------------------------------------
+
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+DEFAULT_USER_PREFERENCES: dict[str, Any] = {
+    "schema_version": 1,
+    "language": "vi",
+    "default_w3_lane": "external_tbl",
+    "default_w3_adapter": "tbl",
+    "adaptive_level": "beginner",
+    "guidance_level": "standard",
+    "session_habit": "auto",
+    "lang_proficiency": "auto",
+    "update_reminder_enabled": True,
+    "update_reminder_interval_days": 21,
+    "last_update_reminder_at": None,
+}
+
+_VALID_PREF_LANES = {"external_tbl", "external_adapter", "agent_direct"}
+_VALID_PREF_ADAPTERS = {"tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"}
+
+
+def validate_user_preferences(raw: Any) -> dict[str, Any]:
+    """Merge defaults & strictly validate user_config/USER_PREFERENCES.json without extra schema files."""
+    if not isinstance(raw, dict):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "USER_PREFERENCES.json must be a JSON object")
+    doc = dict(DEFAULT_USER_PREFERENCES)
+    doc.update(raw)
+    if doc.get("schema_version") != 1:
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Unsupported schema_version: {doc.get('schema_version')!r}")
+    if not isinstance(doc.get("language"), str) or not doc["language"].strip():
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "language must be a non-empty string")
+    if doc.get("default_w3_lane") not in _VALID_PREF_LANES:
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid default_w3_lane: {doc.get('default_w3_lane')!r}")
+    if doc.get("default_w3_adapter") not in _VALID_PREF_ADAPTERS:
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid default_w3_adapter: {doc.get('default_w3_adapter')!r}")
+    if not isinstance(doc.get("update_reminder_enabled"), bool):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "update_reminder_enabled must be boolean")
+    iv = doc.get("update_reminder_interval_days")
+    if not is_strict_int(iv) or iv < 1 or iv > 365:
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "update_reminder_interval_days must be int in 1..365")
+    last_at = doc.get("last_update_reminder_at")
+    if last_at is not None:
+        if not isinstance(last_at, str) or not _ISO_DATE_RE.fullmatch(last_at):
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"last_update_reminder_at must be YYYY-MM-DD or null: {last_at!r}")
+        try:
+            dt.date.fromisoformat(last_at)
+        except ValueError as exc:
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid calendar date in last_update_reminder_at: {last_at!r}") from exc
+    return doc
+
+
+def load_user_preferences(workspace: Path) -> dict[str, Any]:
+    pfile = assert_no_junction_escape(workspace / "user_config" / "USER_PREFERENCES.json", workspace)
+    if not pfile.is_file():
+        return dict(DEFAULT_USER_PREFERENCES)
+    return validate_user_preferences(read_json_file(pfile, exit_on_bad_json=EXIT_USAGE))
+
+
+def save_user_preferences(workspace: Path, prefs: dict[str, Any]) -> dict[str, Any]:
+    validated = validate_user_preferences(prefs)
+    uc_dir = workspace / "user_config"
+    uc_dir.mkdir(parents=True, exist_ok=True)
+    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
+    with NonBlockingFileLock(lock_p):
+        atomic_write_json(pfile, validated)
+    return validated
+
+
+def has_any_active_batches_workspace(workspace: Path) -> bool:
+    """Return True if ANY novel in workspace/novels/ currently has an in-progress batch."""
+    novels_root = workspace / "novels"
+    if not novels_root.is_dir() or novels_root.is_symlink():
+        return False
+    for child in sorted(novels_root.iterdir()):
+        if child.name in {"_template"} or child.name.startswith(".") or child.is_symlink() or not child.is_dir():
+            continue
+        ab_p = child / "ACTIVE_BATCHES.json"
+        if not ab_p.is_file() or ab_p.is_symlink():
+            continue
+        try:
+            ab = strict_json_loads(read_utf8_strict(ab_p))
+            if isinstance(ab, dict) and any(
+                isinstance(x, dict) and x.get("status", "in_progress") == "in_progress"
+                for x in (ab.get("active_batches") or [])
+            ):
+                return True
+        except Exception:
+            # Conservative: unreadable ACTIVE_BATCHES.json treated as busy so reminder never interrupts recovery.
+            return True
+    return False
+
+
+def check_offline_update_reminder(
+    workspace: Path,
+    *,
+    seed_only: bool = False,
+    today_iso: str | None = None,
+    mark_checked: bool = False,
+) -> dict[str, Any]:
+    """Zero-network, workspace-locked offline update reminder stored in user_config/USER_PREFERENCES.json.
+
+    Under `user_config/.user_prefs.lock`, exactly one concurrent session across all novels can win
+    and receive `should_remind=True` per interval because `last_update_reminder_at` is atomically
+    stamped BEFORE returning.
+    """
+    if today_iso is not None:
+        if not isinstance(today_iso, str) or not _ISO_DATE_RE.fullmatch(today_iso):
+            raise NWUError(EXIT_USAGE, "INVALID_DATE", f"--today must be YYYY-MM-DD, got {today_iso!r}")
+        try:
+            today_d = dt.date.fromisoformat(today_iso)
+        except ValueError as exc:
+            raise NWUError(EXIT_USAGE, "INVALID_DATE", f"Invalid --today date: {today_iso!r}") from exc
+    else:
+        today_d = dt.datetime.now(dt.timezone.utc).date()
+    today_s = today_d.isoformat()
+
+    uc_dir = workspace / "user_config"
+    uc_dir.mkdir(parents=True, exist_ok=True)
+    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
+
+    try:
+        with NonBlockingFileLock(lock_p):
+            if pfile.is_file():
+                try:
+                    raw_p = read_json_file(pfile, exit_on_bad_json=EXIT_USAGE)
+                    prefs = validate_user_preferences(raw_p)
+                except NWUError:
+                    if isinstance(raw_p if "raw_p" in locals() else None, dict):
+                        prefs = dict(DEFAULT_USER_PREFERENCES)
+                        for k, v in raw_p.items():
+                            if k != "last_update_reminder_at":
+                                prefs[k] = v
+                    else:
+                        prefs = dict(DEFAULT_USER_PREFERENCES)
+            else:
+                prefs = dict(DEFAULT_USER_PREFERENCES)
+
+            enabled = bool(prefs.get("update_reminder_enabled", True))
+            interval_days = int(prefs.get("update_reminder_interval_days", 21))
+            last_raw = prefs.get("last_update_reminder_at")
+
+            if mark_checked:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs)
+                return {
+                    "should_remind": False,
+                    "reason": "marked_checked",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if not last_raw:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs)
+                return {
+                    "should_remind": False,
+                    "reason": "seeded_first_run",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if seed_only:
+                return {
+                    "should_remind": False,
+                    "reason": "seed_only",
+                    "last_update_reminder_at": last_raw,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            if not enabled:
+                return {
+                    "should_remind": False,
+                    "reason": "disabled",
+                    "last_update_reminder_at": last_raw,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            try:
+                last_d = dt.date.fromisoformat(str(last_raw))
+            except ValueError:
+                prefs["last_update_reminder_at"] = today_s
+                atomic_write_json(pfile, prefs)
+                return {
+                    "should_remind": False,
+                    "reason": "reset_invalid_date",
+                    "last_update_reminder_at": today_s,
+                    "interval_days": interval_days,
+                    "network_calls": 0,
+                }
+
+            elapsed = (today_d - last_d).days
+            if elapsed < interval_days:
+                return {
+                    "should_remind": False,
+                    "reason": "interval_not_elapsed",
+                    "elapsed_days": elapsed,
+                    "interval_days": interval_days,
+                    "last_update_reminder_at": last_raw,
+                    "network_calls": 0,
+                }
+
+            if has_any_active_batches_workspace(workspace):
+                return {
+                    "should_remind": False,
+                    "reason": "active_batch_in_progress",
+                    "elapsed_days": elapsed,
+                    "interval_days": interval_days,
+                    "last_update_reminder_at": last_raw,
+                    "network_calls": 0,
+                }
+
+            prefs["last_update_reminder_at"] = today_s
+            atomic_write_json(pfile, prefs)
+            msg = (
+                f"Gợi ý nhỏ: Đã {elapsed} ngày kể từ lần kiểm tra bản mới gần nhất. "
+                "Khi rảnh (không có đợt dịch đang dở), bạn có thể gõ `/upgrade` ở một khung chat mới để AI tự kiểm tra và cập nhật toàn bộ "
+                "(hoặc nhắn nếu muốn tắt lời nhắc này)."
+            )
+            return {
+                "should_remind": True,
+                "reason": "due",
+                "elapsed_days": elapsed,
+                "interval_days": interval_days,
+                "last_update_reminder_at": today_s,
+                "message": msg,
+                "network_calls": 0,
+            }
+    except NWUError as exc:
+        if exc.code == "LOCK_BUSY":
+            return {"should_remind": False, "reason": "lock_busy", "network_calls": 0}
+        raise
+
+
+_SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
+
+
+def resolve_workspace_root(raw_workspace: str | Path) -> Path:
+    """Resolve NWU workspace root and fail closed if pointing into Python site-packages."""
+    ws = resolve_real(raw_workspace)
+    if any(part.lower() in _SITE_PACKAGES_PARTS for part in ws.parts):
+        raise NWUError(
+            EXIT_USAGE,
+            "SITE_PACKAGES_WORKSPACE_FORBIDDEN",
+            f"Workspace {ws} resolves inside Python site-packages/dist-packages. "
+            "Pass --workspace <path> or set NWU_ROOT=<path> pointing to a full NWU workspace.",
+        )
+    return ws
+
+
 def add_global_flags(parser: argparse.ArgumentParser, suppress_defaults: bool = False) -> None:
-    default_ws = argparse.SUPPRESS if suppress_defaults else str(_DEFAULT_WORKSPACE)
+    env_root = os.environ.get("NWU_ROOT")
+    fallback_ws = env_root if env_root and env_root.strip() else str(_DEFAULT_WORKSPACE)
+    default_ws = argparse.SUPPRESS if suppress_defaults else fallback_ws
     default_json = argparse.SUPPRESS if suppress_defaults else False
-    parser.add_argument("--workspace", default=default_ws, help="NWU workspace root (default: repo root)")
+    parser.add_argument("--workspace", default=default_ws, help="NWU workspace root (default: NWU_ROOT or repo root)")
     parser.add_argument("--json", action="store_true", default=default_json, help="Emit JSON output to stdout")

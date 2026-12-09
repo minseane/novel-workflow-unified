@@ -14,6 +14,7 @@ import io
 import os
 import re
 import shutil
+import string
 import sys
 import uuid
 import xml.etree.ElementTree as ET
@@ -31,6 +32,89 @@ from workflow.helpers import _common as cm  # noqa: E402
 # ---------------------------------------------------------------------------
 # Hako Chapter Formatting (Author-Note Stripping & Prefix Rule)
 # ---------------------------------------------------------------------------
+
+ALLOWED_CUSTOM_SPLIT_MODES = frozenset({"single_file", "per_chapter", "every_n_chapters"})
+_SAFE_EXPORT_FORMAT_SPEC_RE = re.compile(r"^[0-9]*[dxX]?$")
+_HYBRID_RANGE_TAG_RE = re.compile(r"^C0*([1-9][0-9]*)[_-]0*([1-9][0-9]*)(?:$|[_-])", re.IGNORECASE)
+_HYBRID_SINGLE_TAG_RE = re.compile(r"^C0*([1-9][0-9]*)(?:$|[_-])", re.IGNORECASE)
+_VI_HEADING_SUBTITLE_RE = re.compile(
+    r"^(?:\*{0,3}\s*)?(?:Chương|Chuong|Chapter|Ch\.|Hồi|Hoi)\s*[0-9]+(?:\.[0-9]+)?\s*(?:[:：.\-—–|]|\s+)\s*(.+)$",
+    re.IGNORECASE,
+)
+_SCENE_BREAK_EXPORT_RE = re.compile(r"^\s*(?:\*{3,}|-{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
+
+
+def _safe_format_export_template(tpl: str, values: dict[str, Any], allowed_fields: frozenset[str], *, label: str) -> str:
+    """Safely render declarative custom export templates via string.Formatter (blocks ./[/!/unknown fields)."""
+    out: list[str] = []
+    try:
+        parsed = list(string.Formatter().parse(tpl))
+    except ValueError as exc:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_SYNTAX", f"Invalid {label} template {tpl!r}: {exc}") from exc
+    for literal_text, field_name, format_spec, conversion in parsed:
+        out.append(literal_text)
+        if field_name is None:
+            continue
+        if conversion is not None:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_FIELD", f"{label} template forbids conversion '!{conversion}'")
+        if not field_name or "." in field_name or "[" in field_name or "]" in field_name:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_FIELD", f"{label} template forbids placeholder {{{field_name}}}")
+        if field_name not in allowed_fields:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_FIELD", f"{label} placeholder {{{field_name}}} not in {sorted(allowed_fields)}")
+        spec = format_spec or ""
+        if spec:
+            if not _SAFE_EXPORT_FORMAT_SPEC_RE.fullmatch(spec):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} disallowed format spec {spec!r}")
+            width_digits = spec.rstrip("dxX")
+            if width_digits and (len(width_digits) > 2 or int(width_digits) > 12):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} format width > 12 forbidden: {spec!r}")
+            if spec[-1] in {"d", "x", "X"} and (not isinstance(values[field_name], int) or isinstance(values[field_name], bool)):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_SPEC", f"{label} numeric format spec {spec!r} requires integer placeholder {{{field_name}}}")
+        rendered_piece = format(values[field_name], spec)
+        if len(rendered_piece) > 512:
+            raise cm.NWUError(cm.EXIT_USAGE, "TEMPLATE_FIELD_TOO_LONG", f"{label} placeholder {{{field_name}}} exceeds 512 chars")
+        out.append(rendered_piece)
+    return "".join(out)
+
+
+def _md_escape_wiki(val: Any) -> str:
+    s = str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
+    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    s = s.replace("|", "\\|").replace("`", "\\`")
+    return s
+
+
+def _parse_hybrid_first_use(raw_val: Any) -> tuple[str, int | None, int | None]:
+    """Q3 hybrid zero-migration parser for NWU first_use (int | legacy batch tag | null)."""
+    if cm.is_strict_int(raw_val) and raw_val >= 1:
+        return ("exact", int(raw_val), int(raw_val))
+    if isinstance(raw_val, str):
+        s = raw_val.strip()
+        if s.isdigit() and int(s) >= 1:
+            n = int(s)
+            return ("exact", n, n)
+        m_rng = _HYBRID_RANGE_TAG_RE.match(s)
+        if m_rng:
+            a, b = int(m_rng.group(1)), int(m_rng.group(2))
+            if a <= b:
+                return ("range", a, b)
+        m_one = _HYBRID_SINGLE_TAG_RE.match(s)
+        if m_one:
+            n = int(m_one.group(1))
+            return ("exact", n, n)
+    return ("unnumbered", None, None)
+
+
+def _extract_vi_subtitle(heading: str) -> str:
+    s = heading.strip()
+    m = _VI_HEADING_SUBTITLE_RE.match(s)
+    if m:
+        return m.group(1).strip()
+    for sep in (":", "：", "—", "–"):
+        if sep in s:
+            return s.split(sep, 1)[1].strip()
+    return ""
+
 
 def _format_hako_chapter(
     sl: cm.ChapterSlice,
@@ -545,9 +629,25 @@ def cmd_freeze_exports(workspace: Path, args: argparse.Namespace) -> dict[str, A
 def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip: bool) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
     batch_id = cm.validate_identifier(args.batch, "--batch")
-    hako_rng = cm.parse_chapter_range(args.hako_range)
-    requested_hako_chapters: list[int] = hako_rng["chapters"]
-    hako_canonical: str = hako_rng["canonical"]
+    raw_hako_range = getattr(args, "hako_range", None)
+    raw_chapters = getattr(args, "chapters", None)
+    if bool(raw_hako_range) == bool(raw_chapters):
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_EXPORT_SCOPE", "Specify exactly one of --hako-range or --chapters.")
+    if raw_chapters:
+        requested_hako_chapters = cm.parse_chapter_selection(raw_chapters)
+        is_contiguous = requested_hako_chapters == list(range(requested_hako_chapters[0], requested_hako_chapters[-1] + 1))
+        if is_contiguous:
+            hako_canonical = f"C{requested_hako_chapters[0]}_{requested_hako_chapters[-1]}" if len(requested_hako_chapters) > 1 else f"C{requested_hako_chapters[0]}"
+        elif len(requested_hako_chapters) <= 5:
+            hako_canonical = "C" + "_".join(str(c) for c in requested_hako_chapters)
+        else:
+            hako_canonical = f"C{requested_hako_chapters[0]}_{requested_hako_chapters[-1]}_sel{len(requested_hako_chapters)}"
+    else:
+        hako_rng = cm.parse_chapter_range(raw_hako_range)
+        requested_hako_chapters = hako_rng["chapters"]
+        hako_canonical = hako_rng["canonical"]
+    publish_only = bool(getattr(args, "publish_only", False))
+    override_reason = str(getattr(args, "reason", None) or "").strip()
 
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
@@ -785,10 +885,15 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             )
 
         # Verify W5 entry criteria: ALL releasable non-HOLD/non-excluded chapters (FULL Reader + Hako) must be 'verified' and Gate A51 must PASS
+        allowed_w5_states = (
+            {"verified", "spot_checked"}
+            if (bs_doc.get("qa_mode") == "light_mode" and bs_doc.get("review_scope") == "flagged_only")
+            else {"verified"}
+        )
         unverified_reqs = {
             ch: (chapters_meta.get(str(ch)) or {}).get("state")
             for ch in sorted(set(requested_hako_chapters) | set(required_full_chs))
-            if (chapters_meta.get(str(ch)) or {}).get("state") != "verified"
+            if (chapters_meta.get(str(ch)) or {}).get("state") not in allowed_w5_states
         }
         if unverified_reqs:
             raise cm.NWUError(
@@ -825,6 +930,16 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                             "chapter_byte_sha256": sl.sha256,
                         }
                     )
+                elif bool(args.ceo_override_posted) and override_reason:
+                    posted_chapters_verified.append(
+                        {
+                            "chapter": ch,
+                            "status": "CEO_DIRECT_OVERRIDE",
+                            "reason": override_reason,
+                            "prior_sha256": expected_posted_sha,
+                            "chapter_byte_sha256": sl.sha256,
+                        }
+                    )
                 else:
                     drifted_posted.append(
                         {
@@ -844,16 +959,19 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 (
                     f"FULL Reader POSTED byte preservation failed for chapter(s) "
                     f"{[d['chapter'] for d in drifted_posted]} in edition {edition_id!r}; "
-                    "modified POSTED bytes in FULL Reader require BOTH --ceo-override-posted AND a matching --ceo-republish-receipt"
+                    "modified POSTED bytes require --ceo-override-posted with either --reason \"...\" or matching --ceo-republish-receipt"
                 ),
                 {"drifted_chapters": drifted_posted},
             )
 
-        # Gate 2: Hako POSTED re-export gate (exit 5 unless explicit --ceo-override-posted)
+        # Gate 2: Hako POSTED re-export gate (exit 5 unless explicit --ceo-override-posted + --reason or matching republish receipt)
         posted_in_hako = [ch for ch in requested_hako_chapters if ch in posted_rows]
         blocked_hako_posted: list[int] = []
         for ch in posted_in_hako:
-            if args.ceo_override_posted:
+            if bool(args.ceo_override_posted) and (
+                bool(override_reason)
+                or (ch in republish_chapter_map and ch in by_ch and republish_chapter_map[ch] == by_ch[ch].sha256)
+            ):
                 continue
             blocked_hako_posted.append(ch)
 
@@ -863,7 +981,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 "HAKO_POSTED_REEXPORT_BLOCKED",
                 (
                     f"Cannot re-export POSTED chapter(s) {blocked_hako_posted} in Hako "
-                    "without explicit --ceo-override-posted"
+                    "without explicit --ceo-override-posted paired with --reason \"...\" or matching --ceo-republish-receipt"
                 ),
                 {"edition_id": edition_id, "blocked_chapters": blocked_hako_posted},
             )
@@ -939,8 +1057,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         else:
             req_pub_fmt = getattr(args, "publish_format", None)
             if req_pub_fmt is None:
-                prof_pub = export_prof.get("publish_format", "hako_txt")
-                publish_format = "hako_txt" if prof_pub == "custom" else str(prof_pub)
+                publish_format = str(export_prof.get("publish_format", "hako_txt"))
             else:
                 publish_format = str(req_pub_fmt)
             req_rdr_fmt = getattr(args, "reader_format", None)
@@ -1004,7 +1121,82 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             return f"{novel_id}_{batch_id}_Hako_{part_canon}.txt", b"".join(part_chunks)
 
         hako_parts_data: list[tuple[str, bytes, str, list[int], str]] = []
-        if split_n is None:
+        if publish_format == "custom":
+            tpl_rel = getattr(args, "custom_template", None) or export_prof.get("custom_template_path")
+            if not tpl_rel:
+                raise cm.NWUError(
+                    cm.EXIT_USAGE,
+                    "CUSTOM_TEMPLATE_REQUIRED",
+                    "publish_format='custom' requires --custom-template or export_profile.custom_template_path (silent fallback removed).",
+                )
+            tpl_p = cm.check_input_path(tpl_rel, workspace, novel_id=novel_id)
+            if tpl_p.suffix.lower() != ".json":
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CUSTOM_TEMPLATE_JSON_ONLY", "Declarative custom export template must be .json")
+            tpl = cm.read_json_file(tpl_p, exit_on_bad_json=cm.EXIT_USAGE)
+            if not isinstance(tpl, dict):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CUSTOM_TEMPLATE", "Custom export template must be a JSON object")
+            c_split = tpl.get("split_mode", "single_file")
+            if not isinstance(c_split, str) or c_split not in ALLOWED_CUSTOM_SPLIT_MODES:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_SPLIT_MODE", f"Unsupported split_mode {c_split!r}; allowed: {sorted(ALLOWED_CUSTOM_SPLIT_MODES)}")
+            hdr_tpl = str(tpl.get("chapter_header_template", "Chương {chapter}: {title}"))
+            hdr_no_t = str(tpl.get("chapter_header_no_title_template", "Chương {chapter}"))
+            sb_repl = str(tpl.get("scene_break_replacement", "* * *"))
+            p_sep = str(tpl.get("paragraph_separator", "\n\n"))
+            ext = str(tpl.get("file_extension", ".txt"))
+            if not ext.startswith(".") or len(ext) < 2 or "/" in ext or "\\" in ext or ".." in ext or ext.lower() == ".py":
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_EXT", f"Invalid extension {ext!r}")
+            _safe_format_export_template(hdr_tpl, {"chapter": 1, "title": "t"}, frozenset({"chapter", "title"}), label="chapter_header_template")
+            _safe_format_export_template(hdr_no_t, {"chapter": 1, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
+            rendered_custom: list[tuple[int, str]] = []
+            for ch in requested_hako_chapters:
+                ch_txt = plain_item_map[ch].decode("utf-8", errors="strict")
+                ch_lines = ch_txt.splitlines()
+                heading_l = ch_lines[0] if ch_lines else f"Chương {ch}"
+                sub_t = _extract_vi_subtitle(heading_l)
+                h_line = (
+                    _safe_format_export_template(hdr_tpl, {"chapter": ch, "title": sub_t}, frozenset({"chapter", "title"}), label="chapter_header_template")
+                    if sub_t
+                    else _safe_format_export_template(hdr_no_t, {"chapter": ch, "title": ""}, frozenset({"chapter", "title"}), label="chapter_header_no_title_template")
+                )
+                body_ls = [sb_repl if _SCENE_BREAK_EXPORT_RE.match(ln) else ln.strip() for ln in ch_lines[1:] if ln.strip()]
+                rendered_custom.append((ch, h_line + p_sep + p_sep.join(body_ls) + "\n"))
+            seen_names: set[str] = {full_member_name.casefold(), "export_receipt.json", receipt_path.name.casefold()}
+            if companion_member_name:
+                seen_names.add(companion_member_name.casefold())
+            if c_split == "per_chapter":
+                fn_tpl = str(tpl.get("chapter_filename_template", f"Chapter_{{chapter:04d}}{ext}"))
+                if "{chapter" not in fn_tpl:
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TEMPLATE_FILENAME", "per_chapter chapter_filename_template must include {chapter}")
+                for ch, content in rendered_custom:
+                    raw_fn = _safe_format_export_template(fn_tpl, {"chapter": ch}, frozenset({"chapter"}), label="chapter_filename_template")
+                    fn = Path(raw_fn).name
+                    if not fn or fn != raw_fn or ".." in fn or fn.casefold() in seen_names:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Unsafe or colliding filename {raw_fn!r}")
+                    seen_names.add(fn.casefold())
+                    pb = content.encode("utf-8")
+                    hako_parts_data.append((fn, pb, cm.sha256_bytes(pb), [ch], f"C{ch}"))
+                split_n = 1
+            elif c_split == "every_n_chapters":
+                raw_cn = tpl.get("split_chapters")
+                if not cm.is_strict_int(raw_cn) or raw_cn < 1:
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_SPLIT_CHAPTERS", f"every_n_chapters requires split_chapters >= 1, got {raw_cn!r}")
+                fn_tpl = str(tpl.get("batch_filename_template", f"Chapters_{{start:04d}}_{{end:04d}}{ext}"))
+                for pidx, off in enumerate(range(0, len(rendered_custom), raw_cn), start=1):
+                    grp = rendered_custom[off : off + raw_cn]
+                    gs, ge = grp[0][0], grp[-1][0]
+                    raw_fn = _safe_format_export_template(fn_tpl, {"start": gs, "end": ge, "index": pidx}, frozenset({"start", "end", "index"}), label="batch_filename_template")
+                    fn = Path(raw_fn).name
+                    if not fn or fn != raw_fn or ".." in fn or fn.casefold() in seen_names:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Unsafe or colliding filename {raw_fn!r}")
+                    seen_names.add(fn.casefold())
+                    pb = "\n\n".join(x[1] for x in grp).encode("utf-8")
+                    hako_parts_data.append((fn, pb, cm.sha256_bytes(pb), [x[0] for x in grp], f"C{gs}_{ge}"))
+                split_n = raw_cn
+            else:
+                fn = f"{novel_id}_{batch_id}_Custom_{hako_canonical}{ext}"
+                pb = "\n\n".join(x[1] for x in rendered_custom).encode("utf-8")
+                hako_parts_data.append((fn, pb, cm.sha256_bytes(pb), list(requested_hako_chapters), hako_canonical))
+        elif split_n is None:
             pm_name, pm_bytes = _render_publish_part(requested_hako_chapters, hako_canonical)
             hako_parts_data.append((pm_name, pm_bytes, cm.sha256_bytes(pm_bytes), list(requested_hako_chapters), hako_canonical))
         else:
@@ -1034,7 +1226,11 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             if split_n is not None
             else None
         )
-        expected_members = [full_member_name, *[pm for pm, _, _, _, _ in hako_parts_data]]
+        expected_members = (
+            [pm for pm, _, _, _, _ in hako_parts_data]
+            if publish_only
+            else [full_member_name, *[pm for pm, _, _, _, _ in hako_parts_data]]
+        )
 
         # Pre-validate out_dir_path inside lock before building or staging any artifacts
         if out_dir_path is not None:
@@ -1066,12 +1262,17 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             cm.assert_no_junction_escape(out_zip_path.parent, exports_dir)
             zip_buf = io.BytesIO()
             with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr(full_member_name, full_out_bytes)
+                if not publish_only:
+                    zf.writestr(full_member_name, full_out_bytes)
                 for pm, pb, _, _, _ in hako_parts_data:
                     zf.writestr(pm, pb)
             zip_bytes = zip_buf.getvalue()
             out_zip_sha = cm.sha256_bytes(zip_bytes)
 
+        qa_mode_eff = str(bs_doc.get("qa_mode") or "full_mode")
+        review_scope_eff = str(bs_doc.get("review_scope") or "all")
+        is_spot_checked_exp = bool(bs_doc.get("spot_checked")) or (qa_mode_eff == "light_mode" and review_scope_eff == "flagged_only")
+        verification_level_exp = "SPOT_CHECKED" if is_spot_checked_exp else "FULL_SEMANTIC"
         op_name = "export.w5-zip" if require_zip else "export.w5-export"
         receipt_doc: dict[str, Any] = {
             "schema_version": 1,
@@ -1080,11 +1281,19 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "novel_id": novel_id,
             "batch_id": batch_id,
             "edition_id": edition_id,
+            "qa_mode": qa_mode_eff,
+            "review_scope": review_scope_eff,
+            "verification_level": verification_level_exp,
+            "spot_checked": is_spot_checked_exp,
+            "audited_chapters": list(bs_doc.get("audited_chapters") or []),
             "reader_current_sha": reader_current_sha,
+            "source_reader_relpath": f"batches/{batch_id}/Reader_CURRENT.txt",
+            "publish_only": publish_only,
+            "full_reader_omitted": publish_only,
             "reader_format": reader_format,
             "publish_format": publish_format,
-            "full_reader_member": full_member_name,
-            "full_reader_sha256": full_out_sha,
+            "full_reader_member": None if publish_only else full_member_name,
+            "full_reader_sha256": None if publish_only else full_out_sha,
             "full_reader_txt_sha256": full_reader_sha,
             "full_reader_chapters": full_reader_chapters,
             "omitted_hold_chapters": sorted(omitted_hold_set),
@@ -1099,6 +1308,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "posted_chapters_verified": posted_chapters_verified,
             "posted_chapters_in_hako": posted_in_hako,
             "ceo_override_posted": bool(args.ceo_override_posted),
+            "ceo_override_reason": override_reason or None,
             "ceo_republish_receipt_sha256": republish_receipt_sha,
         }
         if maintenance_tier:
@@ -1114,23 +1324,27 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             receipt_doc["hako_split_chapters"] = split_n
             receipt_doc["hako_parts"] = hako_parts_receipt
 
-        staged_pay_items: list[tuple[str, bytes, str]] = [
-            (full_member_name, full_out_bytes, full_out_sha),
-            *[(pm, pb, psha) for pm, pb, psha, _, _ in hako_parts_data],
-        ]
-        if companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
+        staged_pay_items: list[tuple[str, bytes, str]] = (
+            [(pm, pb, psha) for pm, pb, psha, _, _ in hako_parts_data]
+            if publish_only
+            else [
+                (full_member_name, full_out_bytes, full_out_sha),
+                *[(pm, pb, psha) for pm, pb, psha, _, _ in hako_parts_data],
+            ]
+        )
+        if not publish_only and companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
             staged_pay_items.append((companion_member_name, companion_bytes, companion_sha))
 
         exported_files: dict[str, dict[str, Any]] = {}
         if out_dir_path is not None:
-            exported_files = {
-                full_member_name: {
+            exported_files = {}
+            if not publish_only:
+                exported_files[full_member_name] = {
                     "role": "FULL_Reader",
                     "path": str(out_dir_path / full_member_name),
                     "sha256": full_out_sha,
                     "bytes": len(full_out_bytes),
-                },
-            }
+                }
             for pm, pb, psha, pchs, pcan in hako_parts_data:
                 exported_files[pm] = {
                     "role": "Hako",
@@ -1142,7 +1356,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             if hako_parts_receipt is not None:
                 for p_rec in hako_parts_receipt:
                     p_rec["path"] = exported_files[p_rec["member"]]["path"]
-            if companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
+            if not publish_only and companion_member_name is not None and companion_bytes is not None and companion_sha is not None:
                 comp_path = str(out_dir_path / companion_member_name)
                 exported_files[companion_member_name] = {
                     "role": "FULL_Reader_companion",
@@ -1156,7 +1370,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
 
             receipt_doc["out_dir"] = str(out_dir_path)
             receipt_doc["exported_files"] = exported_files
-            receipt_doc["full_reader_path"] = exported_files[full_member_name]["path"]
+            receipt_doc["full_reader_path"] = None if publish_only else exported_files[full_member_name]["path"]
             receipt_doc["hako_path"] = exported_files[hako_member_name]["path"]
             if split_n is not None:
                 receipt_doc["hako_paths"] = [exported_files[pm]["path"] for pm, _, _, _, _ in hako_parts_data]
@@ -1166,22 +1380,25 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             receipt_doc["out_zip_path"] = str(out_zip_path)
             receipt_doc["out_zip_sha256"] = out_zip_sha
             receipt_doc["zip_crc_verified"] = True
-            receipt_doc["zip_members"] = [
-                {
-                    "name": full_member_name,
-                    "role": "FULL_Reader",
-                    "sha256": full_out_sha,
-                    "bytes": len(full_out_bytes),
-                },
-                *[
+            receipt_doc["zip_members"] = (
+                []
+                if publish_only
+                else [
                     {
-                        "name": pm,
-                        "role": "Hako",
-                        "sha256": psha,
-                        "bytes": len(pb),
+                        "name": full_member_name,
+                        "role": "FULL_Reader",
+                        "sha256": full_out_sha,
+                        "bytes": len(full_out_bytes),
                     }
-                    for pm, pb, psha, _, _ in hako_parts_data
-                ],
+                ]
+            ) + [
+                {
+                    "name": pm,
+                    "role": "Hako",
+                    "sha256": psha,
+                    "bytes": len(pb),
+                }
+                for pm, pb, psha, _, _ in hako_parts_data
             ]
 
         def _stage_and_verify_zip(zip_bytes_in: bytes, staged_zip_target: Path) -> str:
@@ -1225,7 +1442,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                                 "ZIP_CRC_ERROR",
                                 f"ZIP CRC verification failed on member: {info.filename}",
                             ) from exc
-                    if cm.sha256_bytes(z_data_map[full_member_name]) != full_out_sha:
+                    if not publish_only and cm.sha256_bytes(z_data_map[full_member_name]) != full_out_sha:
                         raise cm.NWUError(cm.EXIT_IO, "ZIP_FULL_READER_SHA_MISMATCH", "FULL Reader member SHA mismatch")
                     for pm, _pb, psha, _, _ in hako_parts_data:
                         if cm.sha256_bytes(z_data_map[pm]) != psha:
@@ -1334,7 +1551,12 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "novel_id": novel_id,
             "batch_id": batch_id,
             "edition_id": edition_id,
+            "verification_level": verification_level_exp,
+            "qa_mode": qa_mode_eff,
+            "review_scope": review_scope_eff,
             "reader_current_sha": reader_current_sha,
+            "publish_only": publish_only,
+            "full_reader_omitted": publish_only,
             "reader_format": reader_format,
             "publish_format": publish_format,
             "receipt_path": str(receipt_path),
@@ -1355,13 +1577,13 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         if out_dir_path is not None:
             result["out_dir"] = str(out_dir_path)
             result["exported_files"] = exported_files
-            result["full_reader_path"] = exported_files[full_member_name]["path"]
+            result["full_reader_path"] = None if publish_only else exported_files[full_member_name]["path"]
             result["hako_path"] = exported_files[hako_member_name]["path"]
             if split_n is not None and hako_parts_receipt is not None:
                 result["hako_split_chapters"] = split_n
                 result["hako_parts"] = hako_parts_receipt
                 result["hako_paths"] = [exported_files[pm]["path"] for pm, _, _, _, _ in hako_parts_data]
-            if companion_member_name is not None:
+            if not publish_only and companion_member_name is not None:
                 result["companion_reader_path"] = exported_files[companion_member_name]["path"]
                 result["companion_reader_sha256"] = companion_sha
         if out_zip_path is not None and out_zip_sha is not None:
@@ -1379,6 +1601,155 @@ def cmd_w5_export(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     return _execute_w5_export(workspace, args, require_zip=False)
 
 
+def cmd_glossary_export(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Spoiler-free /wiki export with Q3 hybrid zero-migration first_use (int | C001_100_* batch tag | null)."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    profile = cm.load_novel_profile(workspace, novel_dir)
+    mg = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json", exit_on_bad_json=cm.EXIT_USAGE)
+    cmap_rows = cm.read_chapter_map(novel_dir)
+    eff_edition = getattr(args, "edition", None) or profile["primary_edition_id"]
+    omit_summaries = bool(getattr(args, "omit_summaries", False))
+
+    posted_chapter_set: set[int] | None = None
+    if args.up_to_chapter is not None:
+        cutoff = int(args.up_to_chapter)
+        if cutoff < 0:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CUTOFF", "--up-to-chapter must be >= 0")
+    else:
+        posted_chapter_set = {
+            int(r["canonical_chapter"])
+            for r in cmap_rows
+            if r.get("posted", "").lower() == "true" and r.get("edition_id", "").casefold() == eff_edition.casefold()
+        }
+        cutoff = max(posted_chapter_set, default=0)
+
+    public_entries: list[dict[str, Any]] = []
+    legacy_missing_first_use: list[dict[str, Any]] = []
+    excluded_future_count = 0
+    for t in (mg.get("terms") or []) if isinstance(mg, dict) else []:
+        if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
+            continue
+        raw_fu = t.get("first_use")
+        kind, s_ch, e_ch = _parse_hybrid_first_use(raw_fu)
+        if kind == "exact" and e_ch is not None:
+            if e_ch > cutoff or (posted_chapter_set is not None and e_ch not in posted_chapter_set):
+                excluded_future_count += 1
+                continue
+            disp_fu = f"Ch. {e_ch}"
+            sort_fu = e_ch
+        elif kind == "range" and s_ch is not None and e_ch is not None:
+            if s_ch > cutoff or e_ch > cutoff or (
+                posted_chapter_set is not None and any(c not in posted_chapter_set for c in range(s_ch, e_ch + 1))
+            ):
+                excluded_future_count += 1
+                continue
+            disp_fu = f"Ch. {s_ch}–{e_ch}"
+            sort_fu = e_ch
+        else:
+            legacy_missing_first_use.append(
+                {"source": str(t["source"]), "target": str(t["target"]), "category": str(t.get("category", "")), "canonical_id": str(t.get("canonical_id", "")), "raw_first_use": raw_fu}
+            )
+            continue
+
+        summary = ""
+        if not omit_summaries:
+            for s in t.get("senses") or []:
+                if not isinstance(s, dict):
+                    continue
+                meaning = str(s.get("meaning", ""))
+                if re.search(r"(?i)\[\s*spoiler", meaning):
+                    meaning = re.sub(r"(?is)\[\s*spoiler[^\]]*\].*$", "", meaning).strip()
+                if meaning:
+                    summary = meaning
+                    break
+        public_entries.append(
+            {
+                "source": str(t["source"]),
+                "target": str(t["target"]),
+                "category": str(t.get("category", "")),
+                "summary": summary,
+                "first_use_display": disp_fu,
+                "first_use_sort": sort_fu,
+            }
+        )
+
+    public_entries.sort(key=lambda x: (x["first_use_sort"], x["category"], x["target"]))
+    if args.format == "md":
+        if omit_summaries:
+            lines = [f"# Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", "", "| Tên dịch | Nguyên tác | Nhóm | Xuất hiện |", "|---|---|---|---|"]
+            for e in public_entries:
+                lines.append(f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` | {_md_escape_wiki(e['first_use_display'])} |")
+        else:
+            lines = [f"# Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", "", "| Tên dịch | Nguyên tác | Nhóm | Xuất hiện | Tóm tắt |", "|---|---|---|---|---|"]
+            for e in public_entries:
+                lines.append(
+                    f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` | {_md_escape_wiki(e['first_use_display'])} | {_md_escape_wiki(e['summary'])} |"
+                )
+        rendered = "\n".join(lines) + "\n"
+    else:
+        lines = [f"Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", ""]
+        for e in public_entries:
+            if omit_summaries:
+                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, {e['first_use_display']}]")
+            else:
+                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, {e['first_use_display']}]: {e['summary']}")
+        rendered = "\n".join(lines) + "\n"
+
+    if legacy_missing_first_use and getattr(args, "include_legacy_unnumbered", False):
+        if args.format == "md":
+            rendered += "\n## Thuật ngữ cũ chưa chốt mốc chương chính xác\n\n| Tên dịch | Nguyên tác | Nhóm |\n|---|---|---|\n"
+            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
+                rendered += f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` |\n"
+        else:
+            rendered += "\nThuật ngữ cũ chưa chốt mốc chương chính xác\n"
+            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
+                rendered += f"- {e['target']} ({e['source']}) [{e['category']}]\n"
+
+    out_str: str | None = None
+    if getattr(args, "out", None):
+        out_p = cm.check_output_path(args.out, novel_dir, workspace, novel_id=novel_id)
+        rel_out = out_p.relative_to(cm.resolve_real(novel_dir)).as_posix()
+        rel_cf = rel_out.casefold()
+        protected_top_cf = {
+            x.casefold()
+            for x in (
+                "MASTER_GLOSSARY.json",
+                "NOVEL_PROFILE.json",
+                "ACTIVE_BATCHES.json",
+                "CHAPTER_MAP.csv",
+                "CANON_STYLE.md",
+                "NEGATIVE_KEEP.jsonl",
+                "ISSUES_AND_LESSONS.csv",
+                "DOMAIN_ERRORS_AND_LORE.md",
+            )
+        }
+        if rel_cf in protected_top_cf or rel_cf.startswith(("batches/", "source/", "history/")):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "FORBIDDEN_OUTPUT_PATH", f"glossary-export cannot overwrite protected path: {rel_out}")
+        for r in cmap_rows:
+            if str(r.get("posted", "")).strip().lower() == "true":
+                prel = str(r.get("posted_reader_relpath") or "").strip()
+                if prel and cm.paths_equal(out_p, novel_dir / prel):
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "FORBIDDEN_OUTPUT_PATH", f"glossary-export cannot overwrite POSTED snapshot: {prel}")
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        cm.atomic_write_bytes(out_p, rendered.encode("utf-8"), verify_readback=True)
+        out_str = str(out_p)
+    return {
+        "status": "OK",
+        "operation": "export.glossary-export",
+        "novel_id": novel_id,
+        "edition_id": eff_edition,
+        "up_to_chapter": cutoff,
+        "omit_summaries": omit_summaries,
+        "exported_terms": len(public_entries),
+        "legacy_missing_first_use": len(legacy_missing_first_use),
+        "excluded_future_terms": excluded_future_count,
+        "include_legacy_unnumbered": bool(getattr(args, "include_legacy_unnumbered", False)),
+        "out_path": out_str,
+        "content": rendered,
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
@@ -1392,25 +1763,32 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp_dir, suppress_defaults=True)
     sp_dir.add_argument("--novel", required=True)
     sp_dir.add_argument("--batch", required=True)
-    sp_dir.add_argument("--hako-range", required=True)
+    sp_dir.add_argument("--hako-range", default=None)
+    sp_dir.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
+    sp_dir.add_argument("--publish-only", action="store_true", help="Omit FULL_Reader copy (records canonical Reader_CURRENT.txt SHA in receipt)")
     sp_dir.add_argument("--hako-split-chapters", type=int, default=None)
     sp_dir.add_argument("--out-dir", required=True)
     sp_dir.add_argument("--out-zip", default=None)
-    sp_dir.add_argument("--publish-format", choices=["hako_txt", "plain_txt", "markdown", "epub"], default=None)
+    sp_dir.add_argument("--publish-format", choices=["hako_txt", "plain_txt", "markdown", "epub", "custom"], default=None)
+    sp_dir.add_argument("--custom-template", default=None)
     sp_dir.add_argument("--reader-format", choices=["txt", "markdown", "epub"], default=None)
     sp_dir.add_argument("--maintenance-tier", choices=["micro_fix", "batch_patch", "canon_revision"], default=None)
     sp_dir.add_argument("--ceo-override-posted", action="store_true")
+    sp_dir.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
     sp_dir.add_argument("--ceo-republish-receipt", default=None)
 
     sp = sub.add_parser("w5-zip")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--hako-range", required=True)
+    sp.add_argument("--hako-range", default=None)
+    sp.add_argument("--chapters", default=None, help="Discrete/mixed chapter selection e.g. 102,107,144")
+    sp.add_argument("--publish-only", action="store_true", help="Omit FULL_Reader copy inside ZIP")
     sp.add_argument("--hako-split-chapters", type=int, default=None)
     sp.add_argument("--out-zip", required=True)
     sp.add_argument("--maintenance-tier", choices=["micro_fix", "batch_patch", "canon_revision"], default=None)
     sp.add_argument("--ceo-override-posted", action="store_true")
+    sp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
     sp.add_argument("--ceo-republish-receipt", default=None)
 
     sp_frz = sub.add_parser("freeze-exports")
@@ -1419,16 +1797,31 @@ def build_parser() -> cm.NWUArgumentParser:
     sp_frz.add_argument("--batch", required=True)
     sp_frz.add_argument("--reason", default="level3_canon_arc_revision")
 
+    sp_wiki = sub.add_parser("glossary-export")
+    cm.add_global_flags(sp_wiki, suppress_defaults=True)
+    sp_wiki.add_argument("--novel", required=True)
+    sp_wiki.add_argument("--edition", default=None)
+    sp_wiki.add_argument("--up-to-chapter", type=int, default=None)
+    sp_wiki.add_argument("--format", choices=["md", "txt"], default="md")
+    sp_wiki.add_argument("--out", default=None)
+    sp_wiki.add_argument("--omit-summaries", action="store_true")
+    sp_wiki.add_argument("--include-legacy-unnumbered", action="store_true")
+
     return p
 
 
 def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace = cm.resolve_real(args.workspace)
+    workspace = cm.resolve_workspace_root(args.workspace)
     as_json = bool(getattr(args, "json", False))
 
-    handlers = {"w5-export": cmd_w5_export, "w5-zip": cmd_w5_zip, "freeze-exports": cmd_freeze_exports}
+    handlers = {
+        "w5-export": cmd_w5_export,
+        "w5-zip": cmd_w5_zip,
+        "freeze-exports": cmd_freeze_exports,
+        "glossary-export": cmd_glossary_export,
+    }
     with cm.helper_system_lease(workspace, f"export.{args.subcommand}"):
         return handlers[args.subcommand](workspace, args), as_json
 

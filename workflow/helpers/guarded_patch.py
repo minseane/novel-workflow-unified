@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import copy
 import csv
+import difflib
 import io
 import json
 import os
@@ -29,6 +30,31 @@ from workflow.tests import validate_schemas as vs  # noqa: E402
 
 _SECTION_HEADING_RE = re.compile(r"^##\s+Section\s+`([^`]+)`")
 _RULE_ID_RE = re.compile(r"\[rule_id:\s*([^\]]+)\]")
+PROTECTED_PROVENANCE_ACTORS = frozenset({"user_manual_edit", "ceo_approved"})
+
+
+def _load_reader_provenance(batch_dir: Path) -> list[dict[str, Any]]:
+    pfile = batch_dir / "history" / "provenance.jsonl"
+    if not pfile.exists() and not pfile.is_symlink():
+        return []
+    cm.assert_no_junction_escape(pfile, batch_dir / "history")
+    out: list[dict[str, Any]] = []
+    for idx, ln in enumerate(cm.read_utf8_strict(pfile).splitlines(), 1):
+        s = ln.strip()
+        if not s:
+            continue
+        try:
+            obj = cm.strict_json_loads(s)
+        except Exception as exc:
+            raise cm.NWUError(cm.EXIT_USAGE, "PROVENANCE_CORRUPT", f"Corrupt provenance.jsonl line {idx}: {exc}") from exc
+        if isinstance(obj, dict):
+            out.append(obj)
+    return out
+
+
+def _slice_normalized_text(sl: cm.ChapterSlice) -> str:
+    txt = sl.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n")
+    return "\n".join(ln.rstrip(" \t") for ln in txt.splitlines())
 
 
 def _gen_delta_id() -> str:
@@ -191,6 +217,9 @@ def _check_reader_guards(
     slices: list[cm.ChapterSlice],
     resolved_edits: list[dict[str, Any]],
     ceo_override_posted: bool,
+    *,
+    provenance_items: list[dict[str, Any]] | None = None,
+    override_protected_provenance: bool = False,
 ) -> None:
     """Enforce NEGATIVE_KEEP, ceo_lock, and live POSTED guards (exit 5 on violation)."""
     nk_records = cm.read_negative_keep(workspace, novel_dir)
@@ -275,6 +304,39 @@ def _check_reader_guards(
                         {"chapter_id": ch, "source": src_term, "locked_target": locked_target},
                     )
 
+        # 4. E_REVERTS_FIX guard against protected user_manual_edit / ceo_approved provenance
+        if not override_protected_provenance and provenance_items and before_line != after_line:
+            for p in provenance_items:
+                if p.get("chapter_id") != ch or p.get("actor") not in PROTECTED_PROVENANCE_ACTORS:
+                    continue
+                if p.get("action") == "delete":
+                    del_before = str(p.get("before", "")).strip()
+                    if del_before and del_before not in before_line and del_before in after_line:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "E_REVERTS_FIX",
+                            f"Edit on chapter {ch} reintroduces line deleted by {p.get('actor')!r} ({del_before[:80]!r}). Pass --override-protected-provenance only with explicit CEO approval.",
+                            {"chapter_id": ch, "actor": p.get("actor")},
+                        )
+                    continue
+                prot_after = str(p.get("after", ""))
+                if not prot_after:
+                    continue
+                if (
+                    (before_line == prot_after and after_line != prot_after)
+                    or (
+                        (prot_after in before_line or (before_line.strip() and before_line.strip() in prot_after))
+                        and after_line != prot_after
+                        and prot_after not in after_line
+                    )
+                ):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "E_REVERTS_FIX",
+                        f"Edit on chapter {ch} modifies text protected by {p.get('actor')!r} provenance. Pass --override-protected-provenance only with explicit CEO approval.",
+                        {"chapter_id": ch, "actor": p.get("actor")},
+                    )
+
 
 def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
@@ -322,6 +384,16 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 "BEFORE_SHA_MISMATCH",
                 f"Reader_CURRENT.txt SHA mismatch: expected {expected_before_sha}, live {live_sha}",
                 {"expected_before_sha": expected_before_sha, "live_sha": live_sha},
+            )
+
+        pinned_rdr_sha = bs_doc.get("reader_current_sha")
+        if isinstance(pinned_rdr_sha, str) and cm.HEX64_RE.match(pinned_rdr_sha) and pinned_rdr_sha != live_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "UNSYNCED_MANUAL_EDIT",
+                f"Reader_CURRENT.txt SHA ({live_sha}) drifted from BATCH_STATE reader_current_sha ({pinned_rdr_sha}). "
+                "Run guarded_patch.py sync-manual-edit (/save-edits) before apply-reader so manual edits are tracked.",
+                {"pinned_reader_current_sha": pinned_rdr_sha, "live_reader_sha": live_sha},
             )
 
         before_text = before_bytes.decode("utf-8", errors="strict")
@@ -425,6 +497,7 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             working_lines[line_idx0][0] = new_line
 
         # Enforce all guards BEFORE any write
+        prov_items = _load_reader_provenance(batch_dir)
         _check_reader_guards(
             workspace,
             novel_dir,
@@ -433,6 +506,8 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             slices,
             resolved_edits,
             ceo_override_posted=bool(args.ceo_override_posted),
+            provenance_items=prov_items,
+            override_protected_provenance=bool(getattr(args, "override_protected_provenance", False)),
         )
 
         after_text = "".join(content + eol for content, eol in working_lines)
@@ -506,6 +581,8 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         now = cm.utc_now_iso()
         new_bs = copy.deepcopy(bs_doc)
         new_bs["reader_current_sha"] = after_sha
+        if new_bs.get("spot_checked") is True:
+            new_bs["spot_checked"] = False
         for ch in affected_chapters:
             ch_key = str(ch)
             if ch_key in new_bs["chapters"] and new_bs["chapters"][ch_key]["state"] not in {"hold", "excluded"}:
@@ -514,7 +591,37 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                     new_bs["chapters"][ch_key]["input_sha256"] = new_bs.get("raw0_sha") or after_sha
         new_bs["updated_at"] = now
 
-        delta_record = {
+        touched_posted_chs = sorted(edited_chs_set & (set(posted_by_ch_post.keys()) | set(bs_doc.get("chapters_posted", []))))
+        override_reason = str(getattr(args, "reason", None) or "").strip()
+        posted_backup_rel: str | None = None
+        updated_posted_chs: list[int] = []
+        extra_wal_targets: list[tuple[Path, bytes]] = []
+        if touched_posted_chs and bool(args.ceo_override_posted):
+            ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+            bak_name = f"{batch_id}_PRE_ERRATA_{ts_compact}_{live_sha[:8]}.txt"
+            bak_dir = novel_dir / "history" / "posted_readers"
+            bak_dir.mkdir(parents=True, exist_ok=True)
+            bak_p = cm.assert_no_junction_escape(bak_dir / bak_name, novel_dir)
+            posted_backup_rel = bak_p.relative_to(cm.resolve_real(novel_dir)).as_posix()
+            extra_wal_targets.append((bak_p, before_bytes))
+            if override_reason:
+                new_cm_rows = copy.deepcopy(cm_rows_post)
+                ed_cf = bs_doc["edition_id"].casefold()
+                cm_mutated = False
+                for row in new_cm_rows:
+                    if row["edition_id"].casefold() == ed_cf and row["posted"] == "true":
+                        rch = int(row["canonical_chapter"])
+                        if rch in touched_posted_chs and rch in after_by_ch:
+                            row["chapter_byte_sha256"] = after_by_ch[rch].sha256
+                            row["posted_reader_relpath"] = f"batches/{batch_id}/Reader_CURRENT.txt"
+                            if row.get("status") == "ADOPTED_EXTERNAL_POSTED":
+                                row["status"] = "NORMAL"
+                            updated_posted_chs.append(rch)
+                            cm_mutated = True
+                if cm_mutated:
+                    extra_wal_targets.append((novel_dir / "CHAPTER_MAP.csv", cm.serialize_chapter_map(new_cm_rows)))
+
+        delta_record: dict[str, Any] = {
             "schema_version": 1,
             "kind": "reader_patch",
             "delta_id": delta_id,
@@ -539,6 +646,12 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "rolled_back": False,
             "created_at": now,
         }
+        if posted_backup_rel:
+            delta_record["posted_backup_relpath"] = posted_backup_rel
+        if override_reason:
+            delta_record["ceo_override_reason"] = override_reason
+        if updated_posted_chs:
+            delta_record["updated_posted_chapters"] = sorted(updated_posted_chs)
         delta_path = batch_dir / "history" / "deltas" / f"{delta_id}.json"
 
         tx = cm.execute_write_ahead_transaction(
@@ -549,8 +662,10 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             batch_id=batch_id,
             targets=[
                 (reader_path, after_bytes),
+                (batch_dir / "history" / "Reader_LAST_COMMITTED.txt", after_bytes),
                 (batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)),
                 (delta_path, cm.dump_json_bytes(delta_record)),
+                *extra_wal_targets,
             ],
         )
 
@@ -566,7 +681,7 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             for e in resolved_edits
         ]
 
-        return {
+        res_payload: dict[str, Any] = {
             "status": "OK",
             "operation": "guarded_patch.apply-reader",
             "novel_id": novel_id,
@@ -577,6 +692,249 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "readback_sha": after_sha,
             "affected_chapters": affected_chapters,
             "before_after": before_after_report,
+            "recovered_intents": recovered,
+            "transaction": tx,
+        }
+        if posted_backup_rel:
+            res_payload["posted_backup_relpath"] = posted_backup_rel
+        if override_reason:
+            res_payload["ceo_override_reason"] = override_reason
+        if updated_posted_chs:
+            res_payload["updated_posted_chapters"] = sorted(updated_posted_chs)
+        return res_payload
+
+
+def cmd_sync_manual_edit(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Sync user manual edits on Reader_CURRENT.txt (/save-edits) without mutating NEGATIVE_KEEP.jsonl."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
+
+    with cm.novel_commit_lock(novel_dir) as recovered:
+        if not batch_dir.is_dir():
+            raise cm.NWUError(cm.EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
+        profile = cm.load_novel_profile(workspace, novel_dir)
+        bs_doc = cm.load_batch_state(workspace, batch_dir)
+        cm_rows = cm.read_chapter_map(novel_dir)
+
+        rdr_path = cm.assert_no_junction_escape(batch_dir / "Reader_CURRENT.txt", batch_dir)
+        live_bytes = cm.read_bytes_strict(rdr_path)
+        live_sha = cm.sha256_bytes(live_bytes)
+        rdr_real = os.path.normcase(os.path.realpath(rdr_path))
+        expected_committed_sha = bs_doc.get("reader_current_sha")
+
+        if getattr(args, "baseline", None):
+            base_path = cm.check_input_path(args.baseline, workspace, novel_id=novel_id)
+            if os.path.normcase(os.path.realpath(base_path)) == rdr_real:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "SELF_BASELINE_FORBIDDEN",
+                    "--baseline cannot reference Reader_CURRENT.txt itself.",
+                )
+            if not base_path.is_file():
+                raise cm.NWUError(cm.EXIT_IO, "BASELINE_NOT_FOUND", f"Specified --baseline file not found: {base_path}")
+        else:
+            base_path = batch_dir / "history" / "Reader_LAST_COMMITTED.txt"
+            if not base_path.is_file():
+                base_path = batch_dir / "RAW0.txt"
+            if not base_path.is_file():
+                raise cm.NWUError(
+                    cm.EXIT_IO,
+                    "BASELINE_NOT_FOUND",
+                    "No trusted baseline snapshot (Reader_LAST_COMMITTED.txt or RAW0.txt) found.",
+                )
+
+        base_bytes = cm.read_bytes_strict(base_path)
+        base_sha = cm.sha256_bytes(base_bytes)
+        if isinstance(expected_committed_sha, str) and cm.HEX64_RE.match(expected_committed_sha):
+            if base_sha != expected_committed_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "UNTRUSTED_BASELINE",
+                    f"Baseline SHA {base_sha} does not match committed BATCH_STATE reader_current_sha {expected_committed_sha}.",
+                    {"baseline_sha": base_sha, "expected_committed_sha": expected_committed_sha},
+                )
+        else:
+            pinned_raw0 = bs_doc.get("raw0_sha")
+            if not (isinstance(pinned_raw0, str) and cm.HEX64_RE.match(pinned_raw0) and base_sha == pinned_raw0):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "UNTRUSTED_BASELINE",
+                    "Baseline does not match independently pinned raw0_sha.",
+                )
+
+        if live_bytes == base_bytes and expected_committed_sha == live_sha:
+            return {
+                "status": "NOOP",
+                "operation": "guarded_patch.sync-manual-edit",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "reader_current_sha": live_sha,
+                "changed_chapters": [],
+                "whitespace_or_eol_only_chapters": [],
+                "byte_only_change": False,
+                "negative_keep_untouched": True,
+                "recovered_intents": recovered,
+            }
+
+        base_list = cm.parse_chapters_from_bytes(base_bytes, profile, mode="reader")
+        live_list = cm.parse_chapters_from_bytes(live_bytes, profile, mode="reader")
+        base_spans = {s.chapter_num: s for s in base_list}
+        live_spans = {s.chapter_num: s for s in live_list}
+
+        if [(s.chapter_num, s.heading_line) for s in base_list] != [(s.chapter_num, s.heading_line) for s in live_list]:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "HEADING_STRUCTURE_CHANGED",
+                f"Manual edit altered chapter headings or order: baseline {[s.chapter_num for s in base_list]} vs live {[s.chapter_num for s in live_list]}.",
+            )
+
+        ed_id = bs_doc["edition_id"]
+        posted_rows = {
+            int(r["canonical_chapter"]): r
+            for r in cm_rows
+            if r["edition_id"].casefold() == ed_id.casefold() and r["posted"] == "true"
+        }
+
+        prov_items = _load_reader_provenance(batch_dir)
+        changed_chs: list[int] = []
+        byte_only_chs: list[int] = []
+        now = cm.utc_now_iso()
+
+        for ch in sorted(live_spans):
+            l_sl = live_spans[ch]
+            b_sl = base_spans[ch]
+            l_norm = _slice_normalized_text(l_sl)
+            b_norm = _slice_normalized_text(b_sl)
+            if ch in posted_rows:
+                prow = posted_rows[ch]
+                if prow.get("status") == "ADOPTED_EXTERNAL_POSTED" and not prow.get("chapter_byte_sha256"):
+                    if l_norm != b_norm:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "POSTED_CHAPTER_MODIFIED",
+                            f"Manual edit modified ADOPTED_EXTERNAL_POSTED chapter {ch}; refusing to sync without override.",
+                        )
+                elif l_sl.sha256 != prow.get("chapter_byte_sha256"):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "POSTED_CHAPTER_MODIFIED",
+                        f"Manual edit modified POSTED chapter {ch}; refusing to sync without override.",
+                    )
+            if l_norm == b_norm and l_sl.sha256 != b_sl.sha256:
+                byte_only_chs.append(ch)
+            if l_norm != b_norm:
+                changed_chs.append(ch)
+                b_lines = b_norm.splitlines()
+                l_lines = l_norm.splitlines()
+                sm = difflib.SequenceMatcher(None, b_lines, l_lines)
+                for tag, i1, i2, j1, j2 in sm.get_opcodes():
+                    if tag == "equal":
+                        continue
+                    if tag == "delete":
+                        for bl in b_lines[i1:i2]:
+                            if bl.strip():
+                                prov_items.append({
+                                    "chapter_id": ch,
+                                    "actor": "user_manual_edit",
+                                    "action": "delete",
+                                    "before": bl,
+                                    "after": "",
+                                    "reason": "Synced manual user edit via /save-edits",
+                                    "timestamp": now,
+                                })
+                    elif tag == "insert":
+                        for ll in l_lines[j1:j2]:
+                            if ll.strip():
+                                prov_items.append({
+                                    "chapter_id": ch,
+                                    "actor": "user_manual_edit",
+                                    "action": "edit",
+                                    "before": "",
+                                    "after": ll,
+                                    "reason": "Synced manual user edit via /save-edits",
+                                    "timestamp": now,
+                                })
+                    elif tag == "replace":
+                        b_seg = b_lines[i1:i2]
+                        l_seg = l_lines[j1:j2]
+                        paired = min(len(b_seg), len(l_seg))
+                        for k in range(paired):
+                            bl, ll = b_seg[k], l_seg[k]
+                            if bl != ll and (ll.strip() or bl.strip()):
+                                prov_items.append({
+                                    "chapter_id": ch,
+                                    "actor": "user_manual_edit",
+                                    "action": "delete" if not ll.strip() else "edit",
+                                    "before": bl,
+                                    "after": ll,
+                                    "reason": "Synced manual user edit via /save-edits",
+                                    "timestamp": now,
+                                })
+                        for bl in b_seg[paired:]:
+                            if bl.strip():
+                                prov_items.append({
+                                    "chapter_id": ch,
+                                    "actor": "user_manual_edit",
+                                    "action": "delete",
+                                    "before": bl,
+                                    "after": "",
+                                    "reason": "Synced manual user edit via /save-edits",
+                                    "timestamp": now,
+                                })
+                        for ll in l_seg[paired:]:
+                            if ll.strip():
+                                prov_items.append({
+                                    "chapter_id": ch,
+                                    "actor": "user_manual_edit",
+                                    "action": "edit",
+                                    "before": "",
+                                    "after": ll,
+                                    "reason": "Synced manual user edit via /save-edits",
+                                    "timestamp": now,
+                                })
+
+        byte_only_change = bool(live_bytes != base_bytes and not changed_chs)
+        stale_targets = sorted(set(changed_chs) | set(byte_only_chs))
+        if byte_only_change and not stale_targets:
+            stale_targets = sorted(live_spans.keys())
+
+        new_bs = copy.deepcopy(bs_doc)
+        if stale_targets or live_sha != expected_committed_sha:
+            for ch in stale_targets:
+                ckey = str(ch)
+                if ckey in new_bs.get("chapters", {}) and new_bs["chapters"][ckey].get("state") not in {"hold", "excluded"}:
+                    new_bs["chapters"][ckey]["state"] = "stale"
+            new_bs["lifecycle_flags"]["release_ready"] = False
+            new_bs["lifecycle_flags"]["semantic_verified"] = False
+            if new_bs.get("spot_checked") is True:
+                new_bs["spot_checked"] = False
+
+        new_bs["reader_current_sha"] = live_sha
+        new_bs["updated_at"] = now
+        tx = cm.execute_write_ahead_transaction(
+            novel_dir,
+            batch_dir / "history",
+            operation="guarded_patch.sync-manual-edit",
+            batch_id=batch_id,
+            targets=[
+                (batch_dir / "history" / "Reader_LAST_COMMITTED.txt", live_bytes),
+                (batch_dir / "history" / "provenance.jsonl", cm.dump_jsonl_bytes(prov_items)),
+                (batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)),
+            ],
+        )
+        return {
+            "status": "OK",
+            "operation": "guarded_patch.sync-manual-edit",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "reader_current_sha": live_sha,
+            "changed_chapters": changed_chs,
+            "whitespace_or_eol_only_chapters": byte_only_chs,
+            "byte_only_change": byte_only_change,
+            "provenance_actor": "user_manual_edit",
+            "negative_keep_untouched": True,
             "recovered_intents": recovered,
             "transaction": tx,
         }
@@ -1869,6 +2227,7 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
         file_shas_after: dict[str, str] = {}
         file_before_bytes_b64_or_text: dict[str, str] = {}
 
+        related_compound_candidates: list[dict[str, Any]] = []
         if "MASTER_GLOSSARY.json" in ops_by_file:
             p = novel_dir / "MASTER_GLOSSARY.json"
             before_b = cm.read_bytes_strict(p)
@@ -1890,6 +2249,7 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
                 file_shas_after["MASTER_GLOSSARY.json"] = cm.sha256_bytes(after_b)
                 file_before_bytes_b64_or_text["MASTER_GLOSSARY.json"] = before_b.decode("utf-8")
                 all_changes.extend(chs)
+                related_compound_candidates = _find_related_compound_review_candidates(new_mg, chs)
 
         if "NEGATIVE_KEEP.jsonl" in ops_by_file:
             p = novel_dir / "NEGATIVE_KEEP.jsonl"
@@ -2121,7 +2481,65 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
         if stage_context == "preset-refresh":
             res_dict["preset_snapshot_sha256"] = refreshed_snap_sha
             res_dict["preset_refresh_provenance"] = preset_provenance
+        if related_compound_candidates:
+            res_dict["related_compound_review_candidates"] = related_compound_candidates
         return res_dict
+
+
+def _find_related_compound_review_candidates(
+    mg_doc: dict[str, Any],
+    changes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Advisory-only E04 helper: surface longer active compound terms whose target may be stale after a root term upsert."""
+    updated_roots: list[tuple[str, str, str]] = []
+    for chg in changes:
+        if chg.get("op") not in {"add", "update"}:
+            continue
+        after_t = chg.get("after")
+        if not isinstance(after_t, dict) or after_t.get("decision_status") == "deprecated":
+            continue
+        r_src = str(after_t.get("source") or "").strip()
+        r_tgt = str(after_t.get("target") or "").strip()
+        r_cid = str(after_t.get("canonical_id") or "").strip()
+        if len(r_src) >= 2 and r_tgt:
+            updated_roots.append((r_src, r_tgt, r_cid))
+    if not updated_roots:
+        return []
+    candidates: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for term in mg_doc.get("terms") or []:
+        if not isinstance(term, dict) or term.get("decision_status") == "deprecated":
+            continue
+        c_src = str(term.get("source") or "").strip()
+        c_tgt = str(term.get("target") or "").strip()
+        c_cid = str(term.get("canonical_id") or "").strip()
+        if not (c_src and c_tgt):
+            continue
+        for r_src, r_tgt, r_cid in updated_roots:
+            if c_src == r_src or len(c_src) <= len(r_src):
+                continue
+            if r_src not in c_src:
+                continue
+            if r_tgt.casefold() in c_tgt.casefold():
+                continue
+            key = (r_src, c_src)
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            candidates.append(
+                {
+                    "advisory": True,
+                    "root_source": r_src,
+                    "root_target": r_tgt,
+                    "root_canonical_id": r_cid,
+                    "compound_source": c_src,
+                    "compound_target": c_tgt,
+                    "compound_canonical_id": c_cid,
+                    "target_lock": str(term.get("target_lock") or ""),
+                    "hint": "Longest-match protects this compound; review whether its target should align with the updated root term.",
+                }
+            )
+    return candidates[:30]
 
 
 # ---------------------------------------------------------------------------
@@ -2136,6 +2554,7 @@ def _rollback_reader_delta(
     delta: dict[str, Any],
     ceo_override_posted: bool,
     recovered: list[dict[str, Any]],
+    override_reason: str = "",
 ) -> dict[str, Any]:
     edition_id = delta["edition_id"]
     reader_path = cm.assert_no_junction_escape(batch_dir / "Reader_CURRENT.txt", batch_dir)
@@ -2235,14 +2654,22 @@ def _rollback_reader_delta(
         | set(bs_doc.get("active_chapters", []))
         | set(bs_doc.get("chapters_posted", []))
     )
+    posted_rb_chs: list[int] = []
     for row in cm_rows:
         if row["edition_id"].casefold() == edition_id.casefold() and row["posted"] == "true":
             pch = int(row["canonical_chapter"])
             if pch not in rb_scope:
                 continue
-            if ceo_override_posted and pch in affected_set:
-                continue
             if pch not in restored_by_ch or restored_by_ch[pch].sha256 != row["chapter_byte_sha256"]:
+                if ceo_override_posted and pch in affected_set:
+                    if not override_reason.strip():
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "POSTED_OVERRIDE_REASON_REQUIRED",
+                            f"Rolling back POSTED chapter ({edition_id}, {pch}) with --ceo-override-posted requires non-empty --reason",
+                        )
+                    posted_rb_chs.append(pch)
+                    continue
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
                     "POSTED_BOUNDARY_DRIFT",
@@ -2252,9 +2679,14 @@ def _rollback_reader_delta(
     now = cm.utc_now_iso()
     new_bs = copy.deepcopy(bs_doc)
     new_bs["reader_current_sha"] = restored_sha
+    if new_bs.get("spot_checked") is True:
+        new_bs["spot_checked"] = False
+    if isinstance(new_bs.get("lifecycle_flags"), dict):
+        new_bs["lifecycle_flags"]["semantic_verified"] = False
+        new_bs["lifecycle_flags"]["release_ready"] = False
     for ch_aff in affected_set:
         ch_k = str(ch_aff)
-        if ch_k in new_bs.get("chapters", {}) and new_bs["chapters"][ch_k].get("state") == "verified":
+        if ch_k in new_bs.get("chapters", {}) and new_bs["chapters"][ch_k].get("state") in {"verified", "spot_checked"}:
             new_bs["chapters"][ch_k]["state"] = "patched"
     new_bs["updated_at"] = now
 
@@ -2262,19 +2694,47 @@ def _rollback_reader_delta(
     new_delta["rolled_back"] = True
     new_delta["rolled_back_at"] = now
 
+    rb_targets: list[tuple[Path, bytes | None]] = [
+        (reader_path, restored_bytes),
+        (batch_dir / "history" / "Reader_LAST_COMMITTED.txt", restored_bytes),
+        (batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)),
+        (delta_path, cm.dump_json_bytes(new_delta)),
+    ]
+    posted_backup_rel: str | None = None
+    if posted_rb_chs:
+        live_reader_bytes = cm.read_bytes_strict(reader_path)
+        live_reader_sha = cm.sha256_bytes(live_reader_bytes)
+        ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+        bak_dir = novel_dir / "history" / "posted_readers"
+        bak_dir.mkdir(parents=True, exist_ok=True)
+        bak_p = cm.assert_no_junction_escape(
+            bak_dir / f"{delta['batch_id']}_PRE_ROLLBACK_{ts_compact}_{live_reader_sha[:8]}.txt",
+            novel_dir,
+        )
+        posted_backup_rel = bak_p.relative_to(cm.resolve_real(novel_dir)).as_posix()
+        rb_targets.append((bak_p, live_reader_bytes))
+        new_cm_rows = copy.deepcopy(cm_rows)
+        for row in new_cm_rows:
+            if row["edition_id"].casefold() == edition_id.casefold() and row["posted"] == "true":
+                pch = int(row["canonical_chapter"])
+                if pch in posted_rb_chs and pch in restored_by_ch:
+                    row["chapter_byte_sha256"] = restored_by_ch[pch].sha256
+                    row["posted_reader_relpath"] = f"batches/{delta['batch_id']}/Reader_CURRENT.txt"
+        rb_targets.append((novel_dir / "CHAPTER_MAP.csv", cm.serialize_chapter_map(new_cm_rows)))
+        new_delta["rollback_posted_backup_relpath"] = posted_backup_rel
+        new_delta["rollback_ceo_override_reason"] = override_reason.strip()
+        new_delta["rollback_updated_posted_chapters"] = sorted(posted_rb_chs)
+        rb_targets[3] = (delta_path, cm.dump_json_bytes(new_delta))
+
     tx = cm.execute_write_ahead_transaction(
         novel_dir,
         batch_dir / "history",
         operation="guarded_patch.rollback",
         delta_id=delta["delta_id"],
         batch_id=delta["batch_id"],
-        targets=[
-            (reader_path, restored_bytes),
-            (batch_dir / "BATCH_STATE.json", cm.dump_json_bytes(new_bs)),
-            (delta_path, cm.dump_json_bytes(new_delta)),
-        ],
+        targets=rb_targets,
     )
-    return {
+    res_rb: dict[str, Any] = {
         "status": "OK",
         "operation": "guarded_patch.rollback",
         "kind": "reader_patch",
@@ -2285,6 +2745,10 @@ def _rollback_reader_delta(
         "recovered_intents": recovered,
         "transaction": tx,
     }
+    if posted_backup_rel:
+        res_rb["posted_backup_relpath"] = posted_backup_rel
+        res_rb["updated_posted_chapters"] = sorted(posted_rb_chs)
+    return res_rb
 
 
 def _rollback_tier2_delta(
@@ -2668,6 +3132,7 @@ def cmd_rollback(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 delta,
                 ceo_override_posted=bool(args.ceo_override_posted),
                 recovered=recovered,
+                override_reason=str(getattr(args, "reason", None) or ""),
             )
         return _rollback_tier2_delta(
             workspace,
@@ -2960,11 +3425,11 @@ def _has_pending_feedback(queue_path: Path) -> bool:
             statuses_by_key[(stage, item_key)] = status
         else:
             matched_keys = [k for k in statuses_by_key if k[1] == item_key]
-            if matched_keys:
-                for mk in matched_keys:
-                    statuses_by_key[mk] = status
-            else:
+            if len(matched_keys) == 1:
+                statuses_by_key[matched_keys[0]] = status
+            elif not matched_keys:
                 statuses_by_key[("", item_key)] = status
+            # Ambiguous stageless status update across multiple stages: keep existing stage states intact (fail-closed).
     return any(st not in {"DONE", "DEFERRED", "NO_PROMOTION"} for st in statuses_by_key.values())
 
 
@@ -2976,6 +3441,7 @@ def _execute_compact_history(workspace: Path, args: argparse.Namespace, *, recov
 
     do_apply = bool(args.apply)
     prune_staging = bool(args.prune_closed_staging)
+    prune_w3_chunks = bool(getattr(args, "prune_w3_chunks", False))
     prune_exports = bool(args.prune_old_exports)
     novel_dir = cm.get_novel_dir(workspace, novel_id)
 
@@ -3092,9 +3558,95 @@ def _execute_compact_history(workspace: Path, args: argparse.Namespace, *, recov
 
     # 1c. Closed batch staging (manifest SHA-verified) & leaf receipt-exact export bundle planning
     closed_staging_pruned: list[str] = []
+    w3_chunks_pruned: list[str] = []
+    staging_skipped_pending_feedback: list[str] = []
+    protected_staging_skipped: list[str] = []
     old_exports_pruned: list[str] = []
 
-    if batches_dir.is_dir() and (prune_staging or prune_exports):
+    def _collect_nwu_evidence_norms(qpath: Path, base_roots: tuple[Path, ...], *, pending_only: bool) -> tuple[set[str], bool]:
+        out: set[str] = set()
+        if not (qpath.exists() or qpath.is_symlink()):
+            return out, False
+        if qpath.is_symlink():
+            return out, True
+        try:
+            raw_txt = cm.read_utf8_strict(qpath)
+        except cm.NWUError:
+            return out, True
+        unreadable = False
+        recs: list[dict[str, Any]] = []
+        for ln in raw_txt.splitlines():
+            if not ln.strip():
+                continue
+            try:
+                obj = cm.strict_json_loads(ln)
+            except (json.JSONDecodeError, ValueError):
+                unreadable = True
+                continue
+            if isinstance(obj, dict):
+                recs.append(obj)
+            else:
+                unreadable = True
+        active_keys: set[tuple[str, str]] = set()
+        if pending_only:
+            latest_st: dict[tuple[str, str], str] = {}
+            for r_idx, rec in enumerate(recs, 1):
+                stage = str(rec.get("target_stage") or "").strip().upper()
+                iid = ""
+                for kf in ("feedback_id", "id", "item_id"):
+                    kv = rec.get(kf)
+                    if isinstance(kv, str) and kv.strip():
+                        iid = kv.strip()
+                        break
+                if not iid:
+                    iid = f"L{r_idx}"
+                st = str(rec.get("status") or "PENDING").strip().upper()
+                if stage:
+                    latest_st[(stage, iid)] = st
+                else:
+                    matched = [k for k in latest_st if k[1] == iid]
+                    if len(matched) == 1:
+                        latest_st[matched[0]] = st
+                    elif not matched:
+                        latest_st[("", iid)] = st
+            active_keys = {k for k, v in latest_st.items() if v not in {"DONE", "NO_PROMOTION"}}
+        for r_idx, rec in enumerate(recs, 1):
+            if pending_only:
+                stage = str(rec.get("target_stage") or "").strip().upper()
+                iid = ""
+                for kf in ("feedback_id", "id", "item_id"):
+                    kv = rec.get(kf)
+                    if isinstance(kv, str) and kv.strip():
+                        iid = kv.strip()
+                        break
+                if not iid:
+                    iid = f"L{r_idx}"
+                st = str(rec.get("status") or "PENDING").strip().upper()
+                if stage:
+                    if (stage, iid) not in active_keys:
+                        continue
+                else:
+                    if not any(k[1] == iid for k in active_keys) and st in {"DONE", "NO_PROMOTION"}:
+                        continue
+            ev_raw = rec.get("evidence_ref")
+            ev_list = [ev_raw] if isinstance(ev_raw, str) else (ev_raw if isinstance(ev_raw, list) else [])
+            for ev in ev_list:
+                if isinstance(ev, str) and ev.strip():
+                    ev_norm = ev.strip().replace("\\", "/")
+                    for br in base_roots:
+                        try:
+                            out.add(os.path.normcase(os.fspath(cm.resolve_real(br / ev_norm))))
+                        except OSError:
+                            continue
+        return out, unreadable
+
+    novel_evidence_norms, novel_fb_unreadable = _collect_nwu_evidence_norms(
+        novel_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl",
+        (novel_dir, novel_dir / "staging"),
+        pending_only=True,
+    )
+
+    if batches_dir.is_dir() and (prune_staging or prune_w3_chunks or prune_exports):
         for bdir in sorted(batches_dir.iterdir()):
             if not bdir.is_dir() or bdir.is_symlink() or bdir.name in active_batch_ids:
                 continue
@@ -3107,7 +3659,7 @@ def _execute_compact_history(workspace: Path, args: argparse.Namespace, *, recov
             if not (bs.get("stage") == "CLOSED" or bs.get("current_gate") in {"CLOSED", "ABANDONED"}):
                 continue
 
-            if prune_staging:
+            if prune_staging or prune_w3_chunks:
                 st_dir = bdir / "staging"
                 if st_dir.exists() or st_dir.is_symlink():
                     cm.assert_no_junction_escape(st_dir, bdir)
@@ -3119,66 +3671,176 @@ def _execute_compact_history(workspace: Path, args: argparse.Namespace, *, recov
                         if q_path.exists():
                             cm.assert_no_junction_escape(q_path, st_dir)
                         fb_pending = _has_pending_feedback(q_path)
-                    for item in sorted(st_dir.iterdir()):
-                        if item.is_symlink():
-                            continue
-                        cm.assert_no_junction_escape(item, st_dir)
-                        if item.name == "WORKFLOW_FEEDBACK_QUEUE.jsonl":
-                            continue
-                        if item.is_dir():
-                            m_path = item / "slice_manifest.json"
-                            if not m_path.is_file() or m_path.is_symlink():
+                    fb_ev_b, fb_bad_b = _collect_nwu_evidence_norms(q_path, (bdir, st_dir, novel_dir), pending_only=True)
+                    qa_ev_1, qa_bad_1 = _collect_nwu_evidence_norms(bdir / "QA_LEDGER.jsonl", (bdir, st_dir, novel_dir), pending_only=False)
+                    qa_ev_2, qa_bad_2 = _collect_nwu_evidence_norms(st_dir / "QA_LEDGER.jsonl", (bdir, st_dir, novel_dir), pending_only=False)
+                    evidence_unreadable = novel_fb_unreadable or fb_bad_b or qa_bad_1 or qa_bad_2
+                    fb_evidence_norms = set(novel_evidence_norms) | fb_ev_b
+                    qa_evidence_norms = qa_ev_1 | qa_ev_2
+                    batch_evidence_norms = fb_evidence_norms | qa_evidence_norms
+                    if fb_pending or evidence_unreadable:
+                        staging_skipped_pending_feedback.append(bdir.name)
+                    if prune_staging and not evidence_unreadable:
+                        for item in sorted(st_dir.iterdir()):
+                            if item.is_symlink():
                                 continue
-                            cm.assert_no_junction_escape(m_path, item)
+                            cm.assert_no_junction_escape(item, st_dir)
+                            if item.name == "WORKFLOW_FEEDBACK_QUEUE.jsonl":
+                                continue
+                            if item.is_dir():
+                                m_path = item / "slice_manifest.json"
+                                if not m_path.is_file() or m_path.is_symlink():
+                                    continue
+                                cm.assert_no_junction_escape(m_path, item)
+                                try:
+                                    manifest = cm.read_json_file(m_path)
+                                except cm.NWUError:
+                                    continue
+                                if not (
+                                    isinstance(manifest, dict)
+                                    and manifest.get("novel_id") == novel_id
+                                    and manifest.get("batch_id") == bdir.name
+                                    and isinstance(manifest.get("files"), dict)
+                                    and len(manifest["files"]) > 0
+                                ):
+                                    continue
+                                manifest_targets: list[Path] = [m_path]
+                                manifest_ok = True
+                                for rel_fn, meta in manifest["files"].items():
+                                    if not isinstance(rel_fn, str) or Path(rel_fn).name != rel_fn or rel_fn in {"", ".", ".."}:
+                                        manifest_ok = False
+                                        break
+                                    if not (isinstance(meta, dict) and isinstance(meta.get("sha256"), str) and cm.is_strict_int(meta.get("bytes"))):
+                                        manifest_ok = False
+                                        break
+                                    fpath = item / rel_fn
+                                    if fpath.is_symlink() or not fpath.is_file():
+                                        manifest_ok = False
+                                        break
+                                    cm.assert_no_junction_escape(fpath, item)
+                                    if fpath.stat().st_size != meta["bytes"] or cm.sha256_file(fpath) != meta["sha256"]:
+                                        manifest_ok = False
+                                        break
+                                    manifest_targets.append(fpath)
+                                if not manifest_ok:
+                                    continue
+                                has_protected_sub = any(
+                                    os.path.normcase(os.fspath(cm.resolve_real(f))) in protected_posted_paths
+                                    or os.path.normcase(os.fspath(cm.resolve_real(f))) in batch_evidence_norms
+                                    or "receipt" in f.name.lower()
+                                    or f.name == "WORKFLOW_FEEDBACK_QUEUE.jsonl"
+                                    for f in manifest_targets
+                                )
+                                if has_protected_sub:
+                                    protected_staging_skipped.append(str(item.relative_to(novel_dir)).replace("\\", "/"))
+                                    continue
+                                for f in manifest_targets:
+                                    bytes_freed += f.stat().st_size
+                                    planned_file_deletes.append(f)
+                                    closed_staging_pruned.append(str(f.relative_to(novel_dir)).replace("\\", "/"))
+                                planned_rmdir_candidates.append(item)
+                            elif item.is_file() and item.name in _EPHEMERAL_STAGING_FILES:
+                                item_norm = os.path.normcase(os.fspath(cm.resolve_real(item)))
+                                # Allow pruning regenerable radar.jsonl on CLOSED batch unless referenced by open feedback queue (or posted path).
+                                ephem_prot = fb_evidence_norms if item.name == "radar.jsonl" else batch_evidence_norms
+                                if item_norm in protected_posted_paths or item_norm in ephem_prot:
+                                    protected_staging_skipped.append(str(item.relative_to(novel_dir)).replace("\\", "/"))
+                                    continue
+                                bytes_freed += item.stat().st_size
+                                planned_file_deletes.append(item)
+                                closed_staging_pruned.append(str(item.relative_to(novel_dir)).replace("\\", "/"))
+
+                    # Opt-in safe pruning of merged regenerable W3_DIRECT chunk outputs/packs on CLOSED batches
+                    if (
+                        prune_w3_chunks
+                        and not fb_pending
+                        and not evidence_unreadable
+                        and bs.get("stage") == "CLOSED"
+                        and bs.get("w3_lane") == "agent_direct"
+                        and isinstance(bs.get("w3_merged_raw0_sha"), str)
+                        and cm.HEX64_RE.match(bs["w3_merged_raw0_sha"])
+                        and (bdir / "RAW0.txt").is_file()
+                        and not (bdir / "RAW0.txt").is_symlink()
+                        and cm.sha256_file(bdir / "RAW0.txt") == bs["w3_merged_raw0_sha"]
+                    ):
+                        w3_dir = st_dir / "w3_chunks"
+                        w3_man_p = w3_dir / "W3_MANIFEST.json"
+                        if w3_dir.is_dir() and not w3_dir.is_symlink() and w3_man_p.is_file() and not w3_man_p.is_symlink():
+                            cm.assert_no_junction_escape(w3_dir, st_dir)
+                            cm.assert_no_junction_escape(w3_man_p, w3_dir)
                             try:
-                                manifest = cm.read_json_file(m_path)
+                                w3_man = cm.read_json_file(w3_man_p)
                             except cm.NWUError:
-                                continue
-                            if not (
-                                isinstance(manifest, dict)
-                                and manifest.get("novel_id") == novel_id
-                                and manifest.get("batch_id") == bdir.name
-                                and isinstance(manifest.get("files"), dict)
-                                and len(manifest["files"]) > 0
-                            ):
-                                continue
-                            manifest_targets: list[Path] = [m_path]
-                            manifest_ok = True
-                            for rel_fn, meta in manifest["files"].items():
-                                if not isinstance(rel_fn, str) or Path(rel_fn).name != rel_fn or rel_fn in {"", ".", ".."}:
-                                    manifest_ok = False
-                                    break
-                                if not (isinstance(meta, dict) and isinstance(meta.get("sha256"), str) and cm.is_strict_int(meta.get("bytes"))):
-                                    manifest_ok = False
-                                    break
-                                fpath = item / rel_fn
-                                if fpath.is_symlink() or not fpath.is_file():
-                                    manifest_ok = False
-                                    break
-                                cm.assert_no_junction_escape(fpath, item)
-                                if fpath.stat().st_size != meta["bytes"] or cm.sha256_file(fpath) != meta["sha256"]:
-                                    manifest_ok = False
-                                    break
-                                manifest_targets.append(fpath)
-                            if not manifest_ok:
-                                continue
-                            has_protected_sub = any(
-                                os.path.normcase(os.fspath(cm.resolve_real(f))) in protected_posted_paths
-                                or "receipt" in f.name.lower()
-                                or f.name == "WORKFLOW_FEEDBACK_QUEUE.jsonl"
-                                for f in manifest_targets
-                            )
-                            if has_protected_sub:
-                                continue
-                            for f in manifest_targets:
-                                bytes_freed += f.stat().st_size
-                                planned_file_deletes.append(f)
-                                closed_staging_pruned.append(str(f.relative_to(novel_dir)).replace("\\", "/"))
-                            planned_rmdir_candidates.append(item)
-                        elif item.is_file() and item.name in _EPHEMERAL_STAGING_FILES:
-                            bytes_freed += item.stat().st_size
-                            planned_file_deletes.append(item)
-                            closed_staging_pruned.append(str(item.relative_to(novel_dir)).replace("\\", "/"))
+                                w3_man = None
+                            if isinstance(w3_man, dict) and isinstance(w3_man.get("chunks"), list):
+                                # Only prune manifest-verified merged chunk outputs & exact regenerable chunk packs
+                                # (NEVER sources/*, arbitrary user notes.md, receipts, task_results, or newterms_*).
+                                prunable_candidates: list[Path] = []
+                                seen_w3_norms: set[str] = set()
+                                valid_cids: set[str] = set()
+                                for ch_ent in w3_man["chunks"]:
+                                    if not isinstance(ch_ent, dict):
+                                        continue
+                                    cid_s = str(ch_ent.get("chunk_id") or "").strip()
+                                    if cid_s:
+                                        valid_cids.add(cid_s)
+                                    out_rel = ch_ent.get("output_relpath")
+                                    out_sha = ch_ent.get("output_sha256")
+                                    if (
+                                        ch_ent.get("status") == "validated"
+                                        and isinstance(out_rel, str)
+                                        and out_rel.strip()
+                                        and isinstance(out_sha, str)
+                                        and cm.HEX64_RE.match(out_sha)
+                                    ):
+                                        op_norm = out_rel.strip().replace("\\", "/")
+                                        op_parts = [p.lower() for p in Path(op_norm).parts]
+                                        if not op_norm.startswith("/") and ".." not in op_parts and "sources" not in op_parts:
+                                            cand = bdir / op_norm if op_norm.startswith("staging/") else (w3_dir / op_norm)
+                                            if cand.is_file() and not cand.is_symlink():
+                                                cm.assert_no_junction_escape(cand, w3_dir)
+                                                if cm.sha256_file(cand) == out_sha:
+                                                    cn = os.path.normcase(os.fspath(cm.resolve_real(cand)))
+                                                    if cn not in seen_w3_norms:
+                                                        seen_w3_norms.add(cn)
+                                                        prunable_candidates.append(cand)
+                                    pack_rel = ch_ent.get("input_pack_relpath") or ch_ent.get("pack_relpath")
+                                    pk_sha = ch_ent.get("input_pack_sha256")
+                                    if (
+                                        ch_ent.get("status") == "validated"
+                                        and isinstance(pack_rel, str)
+                                        and pack_rel.strip()
+                                        and isinstance(pk_sha, str)
+                                        and cm.HEX64_RE.match(pk_sha)
+                                    ):
+                                        pk_norm = pack_rel.strip().replace("\\", "/")
+                                        pk_parts = [p.lower() for p in Path(pk_norm).parts]
+                                        if not pk_norm.startswith("/") and ".." not in pk_parts and "sources" not in pk_parts:
+                                            pk_cand = bdir / pk_norm if pk_norm.startswith("staging/") else (w3_dir / pk_norm)
+                                            if pk_cand.is_file() and not pk_cand.is_symlink():
+                                                cm.assert_no_junction_escape(pk_cand, w3_dir)
+                                                if cm.sha256_file(pk_cand) == pk_sha:
+                                                    cn = os.path.normcase(os.fspath(cm.resolve_real(pk_cand)))
+                                                    if cn not in seen_w3_norms:
+                                                        seen_w3_norms.add(cn)
+                                                        prunable_candidates.append(pk_cand)
+                                for wf in prunable_candidates:
+                                    wname = wf.name
+                                    wlower = wname.lower()
+                                    if (
+                                        wname in {"W3_MANIFEST.json", "WORKFLOW_FEEDBACK_QUEUE.jsonl", "QA_LEDGER.jsonl", "w3_newterms_merged.json"}
+                                        or "receipt" in wlower
+                                        or "task_result" in wlower
+                                        or wlower.startswith("newterms_")
+                                    ):
+                                        continue
+                                    wnorm = os.path.normcase(os.fspath(cm.resolve_real(wf)))
+                                    if wnorm in protected_posted_paths or wnorm in batch_evidence_norms:
+                                        protected_staging_skipped.append(str(wf.relative_to(novel_dir)).replace("\\", "/"))
+                                        continue
+                                    bytes_freed += wf.stat().st_size
+                                    planned_file_deletes.append(wf)
+                                    w3_chunks_pruned.append(str(wf.relative_to(novel_dir)).replace("\\", "/"))
 
             if prune_exports:
                 exp_dir = bdir / "exports"
@@ -3596,6 +4258,9 @@ def _execute_compact_history(workspace: Path, args: argparse.Namespace, *, recov
         "deltas_compacted": deltas_compacted,
         "deltas_kept": deltas_kept,
         "closed_staging_pruned": closed_staging_pruned,
+        "w3_chunks_pruned": w3_chunks_pruned,
+        "staging_skipped_pending_feedback": staging_skipped_pending_feedback,
+        "protected_staging_skipped": protected_staging_skipped,
         "old_exports_pruned": old_exports_pruned,
         "issues_rolled_over": issues_rolled_over,
         "feedback_items_rolled_over": feedback_items_rolled_over,
@@ -3629,6 +4294,14 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--batch", required=True)
     sp.add_argument("--patch-file", required=True)
     sp.add_argument("--ceo-override-posted", action="store_true")
+    sp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (enables atomic CHAPTER_MAP.csv sync without manual JSON receipt)")
+    sp.add_argument("--override-protected-provenance", action="store_true")
+
+    sp = sub.add_parser("sync-manual-edit")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--baseline", default=None)
 
     sp = sub.add_parser("commit-deltas")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -3645,12 +4318,14 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--batch", default=None)
     sp.add_argument("--delta-id", required=True)
     sp.add_argument("--ceo-override-posted", action="store_true")
+    sp.add_argument("--reason", default=None, help="Explicit CEO/user reason required when rolling back a POSTED chapter")
 
     sp = sub.add_parser("compact-history")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--keep-recent", type=int, default=20)
     sp.add_argument("--prune-closed-staging", action="store_true")
+    sp.add_argument("--prune-w3-chunks", action="store_true")
     sp.add_argument("--prune-old-exports", action="store_true")
     sp.add_argument("--apply", action="store_true")
 
@@ -3660,11 +4335,12 @@ def build_parser() -> cm.NWUArgumentParser:
 def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace = cm.resolve_real(args.workspace)
+    workspace = cm.resolve_workspace_root(args.workspace)
     as_json = bool(getattr(args, "json", False))
 
     handlers = {
         "apply-reader": cmd_apply_reader,
+        "sync-manual-edit": cmd_sync_manual_edit,
         "commit-deltas": cmd_commit_deltas,
         "rollback": cmd_rollback,
         "compact-history": cmd_compact_history,
