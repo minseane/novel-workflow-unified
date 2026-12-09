@@ -5,18 +5,23 @@
 - **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
 - **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, do NOT downgrade dense lore, wordplay/slang, or multi-speaker pronoun chapters to a lightweight executor tier — keep semantic QA on `Model: "inherit"` (or the Orchestrator tier).
 - **Blind Context Policy:**
-  - *Standard Semantic Mode (`blind_context: false`):* Reads aligned `SOURCE_CLEAN.txt` + `RAW0.txt` + `Reader_CURRENT.txt` window plus window-sliced `BATCH_GLOSSARY` and `NEGATIVE_KEEP` emitted by `batch.py slice-window --mode w4-semantic` (verified against `slice_manifest.json` SHA-256 and pinned `authority_version`).
-  - *Optional `Blind Vietnamese Reader` Mode (`blind_context: true`, Vietnamese-only):* Reads ONLY the Vietnamese `Reader_CURRENT.txt` slice emitted by `batch.py slice-window --mode w4-blind-vi` (`SOURCE` and `RAW0` physically withheld). **HARD RULE:** `BLIND_VI_READER` findings MUST be tagged `review_mode: "BLIND_VI_READER"` and **DO NOT COUNT** as `INDEPENDENT` for Gate `A51`.
-- **Context Ordering (KV-Cache Prefix):** Load this Role Brief + `W4_READER_QA.md` + `CANON_STYLE.md` + `DOMAIN_ERRORS_AND_LORE.md` at the **top** (static prefix), followed by the dynamic `slice-window` glossary/keep files, radar hits for the window, and the adaptive chapter slice at the **bottom**.
+  - *Standard Semantic Mode (`blind_context: false`):* Reads aligned `SOURCE_CLEAN_slice.txt` + `Reader_CURRENT_slice.txt` (+ `RAW0_slice.txt` ONLY when `slice_manifest.json#raw0_identical_to_reader` is `false`; when `true`, `RAW0` is byte-identical to `Reader_CURRENT` and intentionally omitted) plus window-sliced `BATCH_GLOSSARY`, `NEGATIVE_KEEP`, and optional read-only `WAVE_DIAGNOSIS_HINTS.json` (`PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT`, verified against `slice_manifest.json` SHA-256 and pinned `authority_version`).
+  - *Optional `Blind Vietnamese Reader` Mode (`blind_context: true`, Vietnamese-only):* Reads ONLY the Vietnamese `Reader_CURRENT_slice.txt` emitted by `batch.py slice-window --mode w4-blind-vi` (`SOURCE`, `RAW0`, and all wave hints physically withheld). **HARD RULE:** `BLIND_VI_READER` findings MUST be tagged `review_mode: "BLIND_VI_READER"` and **DO NOT COUNT** as `INDEPENDENT` for Gate `A51`.
+- **Context Ordering (KV-Cache Prefix):**
+  - *Standard Semantic Mode (`w4-semantic`, `blind_context: false`):* Load this Role Brief + `W4_READER_QA.md` + `CANON_STYLE.md` + `DOMAIN_ERRORS_AND_LORE.md` at the **top** (static prefix), followed by the dynamic `slice-window` glossary/keep files, optional non-blind `WAVE_DIAGNOSIS_HINTS.json`, radar hits for the window, and the adaptive chapter slice at the **bottom**.
+  - *Blind Vietnamese Reader Mode (`w4-blind-vi`, `blind_context: true`):* Load ONLY this Blind policy + `Reader_CURRENT_slice.txt` (+ `slice_manifest.json`) — NEVER load `SOURCE`, `RAW0`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `BATCH_GLOSSARY`, `NEGATIVE_KEEP`, `radar.jsonl`, or `WAVE_DIAGNOSIS_HINTS.json`.
 
 ---
 
 ## 2. Scope: `read_set` & Staging-Only `write_set`
 
 ### Allowed `read_set`
-- `novels/<novel_id>/CANON_STYLE.md` and `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
-- Window-sliced files produced by `batch.py slice-window` inside `batches/<batch_id>/staging/<window_id>/` (sliced `BATCH_GLOSSARY`, sliced `NEGATIVE_KEEP`, chapter window slices of `SOURCE_CLEAN.txt`, `RAW0.txt`, `Reader_CURRENT.txt`)
-- Window-filtered radar candidates from `batches/<batch_id>/staging/radar.jsonl` and `W4_WATCHLIST`
+- **Standard Semantic Mode (`w4-semantic`, `blind_context: false` ONLY):**
+  - `novels/<novel_id>/CANON_STYLE.md` and `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
+  - Window-sliced files produced by `batch.py slice-window --mode w4-semantic` inside `batches/<batch_id>/staging/<window_id>/`: sliced `BATCH_GLOSSARY`, sliced `NEGATIVE_KEEP`, `SOURCE_CLEAN_slice.txt`, `Reader_CURRENT_slice.txt`, optional `RAW0_slice.txt` (emitted only when `raw0_identical_to_reader == false`), and optional non-blind `WAVE_DIAGNOSIS_HINTS.json`.
+  - Window-filtered radar candidates from `batches/<batch_id>/staging/radar.jsonl` and `W4_WATCHLIST`.
+- **Blind Vietnamese Reader Mode (`w4-blind-vi`, `blind_context: true` ONLY):**
+  - STRICTLY ONLY `Reader_CURRENT_slice.txt` and `slice_manifest.json` inside the fresh `w4-blind-vi` directory produced by `batch.py slice-window --mode w4-blind-vi`. All semantic artifacts (`SOURCE`, `RAW0`, glossary, keep, radar, lore, style, wave hints) are physically and contractually forbidden.
 
 ### Allowed `write_set` (Staging-Only)
 - **Single disjoint staging output file** assigned in the Work Order, e.g.:
@@ -33,7 +38,7 @@
 2. **Adjudicate Layer-1 Radar & `W4_WATCHLIST` Hits:** Resolve every `radar.py scan` candidate in the window (`inconsistent`, `terms`, `strays`, leftover CJK, `W4_WATCHLIST` Branches B & C, and `MANUAL_ALIGN_REQUIRED` alignment breaks) using 2–3 sentences of context — **NO blind `Replace All`**.
 3. **Conditional Evidence Research:** When official lore/IP names, slang, memes, or Latin borrowings are uncertain, run web search (`search_web` or browser tool) using minimal disambiguating query terms + short generic context keywords (never paste raw private manuscript paragraphs into public search engines) before proposing a fix.
 - **Guard Respect & Family Flagging (`Zero Blind Replace All`):** Respect `NEGATIVE_KEEP.jsonl` (`scope in {"line","chapter"}` anchored via `L<n>`/`P<n>:<prefix>`/`anchor_quote`) and `ceo_lock`; apply longest-match before substrings; avoid calques (`zh-vi-shift-left.md` §7.1: *"gắt gao nhìn chằm chằm"*, *"sinh mệnh thể"*, *"câu thông với"*, *"lối tuyến đường"*) without stripping good Hán–Việt; tag recurring error patterns with a `family_id` hint for Layer-3 sweeps.
-5. **Traceable Patch Proposals:** For every recommended edit, emit exact `chapter_id`, `coord_mode`, `anchor`, full-sentence `BEFORE`, full-sentence `AFTER`, evidence, and `blocking_level`.
+5. **Traceable Patch Proposals & Confirmed-Family Diagnosis Reuse (`E05`):** For every recommended edit, emit exact `chapter_id`, `coord_mode`, `anchor`, full-sentence `BEFORE`, full-sentence `AFTER`, evidence, and `blocking_level`. When `WAVE_DIAGNOSIS_HINTS.json` already confirms a systemic `family_id` and active policy, reuse the canonical `family_id` and write a concise local-context rationale instead of repeating long policy essays — while NEVER suppressing a new locus, never collapsing reverse speaker-listener pairs (`A->B` vs `B->A`), and always flagging scene/arc exceptions or conflicting evidence (`PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT`).
 
 ---
 

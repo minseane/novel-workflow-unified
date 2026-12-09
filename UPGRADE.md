@@ -1,10 +1,17 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.3.0`**.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.3.1`**.
 
 > **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
 
 ---
+
+## Upgrading from `v1.3.0` to `v1.3.1`
+- **Zero forced migration (safe for paused batches at clean stage boundaries):** All existing `v1.3.0` novels, verified `W2` deliveries (`agent_direct` or `external_*`), and active batches continue cleanly with zero W2 re-runs.
+- **What's new in `v1.3.1` (`E05` Selective System Evolution & `W3_DIRECT` P0 Fix):**
+  - **Fixed P0 `agent_direct` `W3_DIRECT` blocker:** `batch.py w3-next` (`sequential` and `continuous_work_order`) now reads verified `W3_DIRECT_BRIEF.md` deliveries directly without crashing on YAML validation or duplicating `# CAST - CHARACTER GENDERS`; `agent_direct.py` normalizes LF EOL cleanly on future briefs.
+  - **Pre-dispatch `W2`/`W3`/`W4` anti-duplication & payload optimization:** Added deterministic `batch.py reduce-staging --stage w2|w4`, source-filtered `--provisional` (`w2-source`) and non-blind `--wave-hints` (`w4-semantic`, hard-blocked `BLIND_CONTEXT_CONTAMINATED` on `w4-blind-vi`), compact `MASTER_GLOSSARY_slice.json` (`~80–85%` smaller), Poka-Yoke `raw0_identical_to_reader` dedup omitting duplicate `RAW0_slice.txt` when identical to `Reader_CURRENT_slice.txt`, known-term longest-match masking + Traditional Chinese stopwords in `pending-terms`, relevant-filtered `provisional_newterms` in `W3_DIRECT` packs (keeping 100% SHA pins), and documented `--mode continuous_work_order` in `W3_DIRECT.md`.
+- **Runtime `/w6` `system-apply` vs Owner/Upstream Git Upgrades:** Runtime `/w6` `integrity.py system-apply` always requires `ACTIVE_BATCHES == []` so agents cannot hot-swap `.py` files mid-batch. For backward-compatible upstream/owner Git upgrades (zero schema breaks, isolated worktree tests + compatibility drill passed), pulling at a clean stage boundary (e.g., `W2 DONE -> W3_DIRECT_READY`) is safe strictly when `0` helper leases and `0` pending WAL intents exist; `batch.py resume` surfaces `"system_rules_changed": true` cleanly without resetting the batch.
 
 ## Upgrading from `v1.2.0` to `v1.3.0`
 - **Zero forced migration:** All existing `v1.2.0`, `v1.1.x`, and pre-`v1.1.0` novels, batches, and 3,500+ legacy `MASTER_GLOSSARY.json` entries continue working out of the box.
@@ -53,7 +60,7 @@ All existing pre-`v1.1.0` novels and batches continue working **out of the box w
 - **Optional — Personal cross-novel presets:** Run `python workflow/helpers/batch.py preset-scaffold --slug <my_slug> --scope user --json` to create a git-ignored preset under `user_config/presets/genres/` (`user > tracked`, zero `git pull` conflicts).
 
 ## Before You Upgrade
-1. Confirm no batch helper command is mid-execution, check `novels/<novel_id>/ACTIVE_BATCHES.json` has no active `in_progress` batch if the release updates `workflow/helpers/*.py` or `workflow/schemas/*.json`, and verify `shared/system_patches/pending/` has no unapplied Tier-3 patches.
+1. Confirm no batch helper command is mid-execution (`0` live helper leases and `0` pending WAL intents), check `shared/system_patches/pending/` has no unapplied Tier-3 patches, and ensure `novels/<novel_id>/ACTIVE_BATCHES.json` is empty (or, for backward-compatible PATCH Git upgrades with zero schema breaks, paused cleanly at a stage boundary such as `W2 DONE -> W3_DIRECT_READY` after verifying compatibility).
 2. Ensure Python **`3.11–3.15`** is available on `PATH` (standard library only, `0` external packages required).
 
 ---

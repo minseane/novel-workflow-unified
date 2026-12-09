@@ -729,11 +729,11 @@ class TestPathContainmentAndTier1Batch(HelperTestBase):
         self.assertEqual(rc, 0, out2)
         self.assertEqual(out2["active_chapters"], [1, 3])
 
-        # Test slice-window modes on standard W4 batch
+        # Test slice-window modes on standard W4 batch (E05: RAW0 == Reader omits RAW0_slice.txt; emitted when differing)
         ndir2, bdir2, bid2, _ = self.setup_w2_and_raw0("SYNTH_SLICE")
         for mode, expected_files in (
             ("w2-source", {"SOURCE_CLEAN_slice.txt", "MASTER_GLOSSARY_slice.json", "PREVIOUS_READER_excerpt.txt", "slice_manifest.json"}),
-            ("w4-semantic", {"SOURCE_CLEAN_slice.txt", "RAW0_slice.txt", "Reader_CURRENT_slice.txt", "BATCH_GLOSSARY_slice.json", "NEGATIVE_KEEP_slice.jsonl", "slice_manifest.json"}),
+            ("w4-semantic", {"SOURCE_CLEAN_slice.txt", "Reader_CURRENT_slice.txt", "BATCH_GLOSSARY_slice.json", "NEGATIVE_KEEP_slice.jsonl", "slice_manifest.json"}),
             ("w4-blind-vi", {"Reader_CURRENT_slice.txt", "slice_manifest.json"}),
         ):
             sdir = bdir2 / "staging" / f"win_{mode}"
@@ -744,6 +744,9 @@ class TestPathContainmentAndTier1Batch(HelperTestBase):
             self.assertEqual(rc, 0, (out_s, err_s))
             actual_files = {p.name for p in sdir.iterdir()}
             self.assertEqual(actual_files, expected_files, mode)
+            if mode == "w4-semantic":
+                self.assertTrue(out_s["raw0_identical_to_reader"])
+                self.assertTrue(cm.HEX64_RE.match(out_s["raw0_slice_sha256"]))
 
 
 class TestIntegrityW2W4AndA51Gates(HelperTestBase):
@@ -6020,6 +6023,10 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
             is_cont = bool(ci["is_subchunk"] and ci["subchunk_index"] > 0)
 
             if is_cont:
+                # Continuation subchunk b immediately follows chunk_001a -> seam provisional term MUST be forwarded!
+                if ci["subchunk_index"] == 1:
+                    p1b_txt = (bdir / ci["input_pack_relpath"]).read_text(encoding="utf-8")
+                    self.assertIn("玄微秘库", p1b_txt)
                 # Continuation subchunk b/c MUST hard-fail if it duplicates chapter heading!
                 _write_bytes(op, ("Chương 1: Trùng tiêu đề\n\n" + "\n\n".join(f"Tiếp {i}: {good_para} {good_para}" for i in range(1, 35)) + "\n").encode("utf-8"))
                 rc_dup, out_dup, _ = self.run_cli(
@@ -6038,9 +6045,10 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
                 _write_bytes(ntp, "source\ttarget\tcategory\n玄微秘库\tHuyền Vi Bí Khố\tlocation\n".encode("utf-8"))
                 nt_args = ["--newterms", str(ntp)]
             else:
-                # Ch2: verify provisional_newterms forwarded from Ch1!
+                # Ch2: E05 filters non-matching older provisional_newterms from rendered text while keeping 100% SHA pins!
                 p2_txt = (bdir / ci["input_pack_relpath"]).read_text(encoding="utf-8")
-                self.assertIn("玄微秘库", p2_txt)
+                self.assertIn("(Read-Only Advisory, Subordinate to Glossary: 0/1)", p2_txt)
+                self.assertIn('"chunk_id":"chunk_001a"', p2_txt)
                 rep_vi = "Phàm kẻ bước vào bí cảnh đều phải giữ vững bản tâm chớ quên sơ tâm, kẻ trái lời tất chịu phản phệ vĩnh viễn đọa lạc chốn u minh sâu thẳm."
                 ch2_vi = (
                     "Chương 2: Bí cảnh hồi âm\n\n"

@@ -904,13 +904,15 @@ class TestFullSyntheticE2EW1ToW6AndDiskResume(_SandboxE2EBase):
         self.assertTrue(any(r["kind"] == "leftover_cjk" and r["chapter_id"] == 1 for r in radar_recs))
 
         w4_sem_dir = bdir / "staging" / "w4_sem"
-        rc, _, err_s4 = self.run_cli(
+        rc, out_s4, err_s4 = self.run_cli(
             "batch.py",
             ["slice-window", "--novel", novel_id, "--batch", bid, "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(w4_sem_dir)],
         )
         self.assertEqual(rc, 0, err_s4)
         self.assertTrue((w4_sem_dir / "SOURCE_CLEAN_slice.txt").is_file())
-        self.assertTrue((w4_sem_dir / "RAW0_slice.txt").is_file())
+        # E05 Poka-Yoke RAW0 == Reader dedup: omit duplicate RAW0_slice.txt when identical
+        self.assertTrue(out_s4["raw0_identical_to_reader"])
+        self.assertFalse((w4_sem_dir / "RAW0_slice.txt").exists())
         self.assertTrue((w4_sem_dir / "Reader_CURRENT_slice.txt").is_file())
 
         w4_blind_dir = bdir / "staging" / "w4_blind"

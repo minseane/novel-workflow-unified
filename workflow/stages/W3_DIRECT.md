@@ -23,16 +23,20 @@
 ## 3. Chunk Planning, Mega-Chapter Split & KV-Cache Input Pack
 Dispatch chunks strictly through `batch.py w3-next` (never slice `SOURCE_CLEAN.txt` manually):
 ```powershell
+# Recommended for multi-chunk batches (1 shared static prefix per Work Order + warm continuity):
+python workflow/helpers/batch.py w3-next --novel <id> --batch <batch_id> --session <session_id> --mode continuous_work_order --max-chunks 5 --work-order-id WO_W3_01 --json
+# Single-chunk sequential fallback:
 python workflow/helpers/batch.py w3-next --novel <id> --batch <batch_id> --session <session_id> --mode sequential --json
 ```
 1. **CJK Soft Budget (`3,800–4,500` CJK):** Packs contiguous `active_chapters` under `--soft-max-cjk` (default `4500`, soft floor `3800`) to maximize literary cohesion and keep context sharp.
 2. **Mega-Chapter Multi-Piece Split (`> 7,500` CJK):** Any single chapter exceeding `--hard-split-cjk` (default `7500`) is split deterministically into `chunk_001a`, `chunk_001b`, `chunk_001c`, ... along scene breaks (`***`) or paragraph boundaries even when no `***` divider exists. Only subchunk `a` carries the chapter heading; subchunks `b/c...` omit duplicate headings and are stitched seamlessly by `merge-w3-direct`.
 3. **KV-Cache Static-Top Pack (`staging/w3_chunks/packs/<chunk_id>_g<gen>_a<att>.pack.md`):**
-   - **Static Top Prefix:** Clean `STYLE.yaml` translation instructions + Pair-Wise Pronoun Matrix + Cast Gender table (strictly excluding Branch C ordinary words).
-   - **Dynamic Bottom Payload:** Longest-match window `BATCH_GLOSSARY`, `w4_watchlist` (Branches B & C), window `NEGATIVE_KEEP`, rolling `provisional_newterms` (from prior validated chunks in sequential mode), `prev_scene_v2` continuity tail (preferring prior Vietnamese output, including cross-batch `Reader_CURRENT` or adopted external `POSTED` tail on chunk 1), `next_head` lookahead from the next chapter in `active_chapters`, and the exact Chinese source slice.
-4. **Sequential vs Parallel Frozen Mode:**
-   - `--mode sequential` (default): feeds real translated Vietnamese `prev_scene_v2` and rolling `provisional_newterms` from chunk `N-1` into chunk `N`.
-   - `--mode parallel_frozen --max-chunks N`: dispatches up to `N` independent chunks concurrently with Chinese-tail frozen continuity (`prev_scene_mode: "frozen_source_tail"`), flagging inter-chunk seams for `W4` transition check.
+   - **Static Top Prefix (supports BOTH `W3_DIRECT_BRIEF.md` adapter delivery and classic `STYLE.yaml` without duplicating `# CAST - CHARACTER GENDERS`):** Clean style rules + Pair-Wise Pronoun Matrix + Cast Gender table (strictly excluding Branch C ordinary words). In `--mode continuous_work_order`, written ONCE to `packs/<work_order_id>_static_prefix.md` and referenced by SHA across all chunks in the Work Order!
+   - **Dynamic Bottom Payload:** Longest-match window `BATCH_GLOSSARY`, `w4_watchlist` (Branches B & C), window `NEGATIVE_KEEP`, relevant-filtered rolling `provisional_newterms` (retaining 100% SHA-bound `provisional_newterms_pins` while rendering terms matching current `source + next_head` plus the immediately preceding validated chunk for seam continuity), `prev_scene_v2` continuity tail (preferring prior Vietnamese output, including cross-batch `Reader_CURRENT` or adopted external `POSTED` tail on chunk 1), `next_head` lookahead from the next chapter in `active_chapters`, and the exact Chinese source slice.
+4. **Execution Modes (`continuous_work_order` | `sequential` | `parallel_frozen`):**
+   - `--mode continuous_work_order --max-chunks <N> --work-order-id <id>` *(recommended for multi-chunk batches)*: claims a bounded contiguous frontier slice sharing 1 immutable static prefix file (`packs/<wo_id>_static_prefix.md`), preserving warm session continuity and fail-closed `continuity_pin` / `W3_CONTINUITY_STALE` protection (see [BENCHMARK_PROTOCOL_G08.md](../BENCHMARK_PROTOCOL_G08.md)). Workers run `integrity.py validate-w3-chunk --check-only` read-only; Main validates & records chunks in order.
+   - `--mode sequential`: claims 1 chunk at a time with inline static prefix and real translated Vietnamese `prev_scene_v2` from chunk `N-1`.
+   - `--mode parallel_frozen --max-chunks N` (`<= 3`): dispatches up to `N` independent chunks concurrently with Chinese-tail frozen continuity (`prev_scene_mode: "frozen_source_tail"`), flagging inter-chunk seams (`W3SEAM_*`) for `W4` transition check.
 
 ---
 

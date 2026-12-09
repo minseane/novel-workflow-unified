@@ -800,16 +800,18 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
     def test_nwu_launcher_version_help_and_site_packages_guard(self) -> None:
         import subprocess
         import sys
+        import tomllib
 
         nwu_py = NWU_ROOT / "nwu.py"
         self.assertTrue(nwu_py.is_file())
+        expected_ver = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
         p_ver = subprocess.run([sys.executable, "-B", str(nwu_py), "--version"], capture_output=True, text=True)
         self.assertEqual(p_ver.returncode, 0, p_ver.stderr)
-        self.assertEqual(p_ver.stdout.strip(), "nwu 1.3.0")
+        self.assertEqual(p_ver.stdout.strip(), f"nwu {expected_ver}")
 
         p_help = subprocess.run([sys.executable, "-B", str(nwu_py), "--help"], capture_output=True, text=True)
         self.assertEqual(p_help.returncode, 0, p_help.stderr)
-        self.assertIn("NWU v1.3.0", p_help.stdout)
+        self.assertIn(f"NWU v{expected_ver}", p_help.stdout)
 
         p_pl = subprocess.run(
             [sys.executable, "-B", str(nwu_py), "batch", "preset-list", "--json"],
@@ -878,7 +880,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("docs/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.3.0")
+        self.assertEqual(pyp["project"]["version"], "1.3.1")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())

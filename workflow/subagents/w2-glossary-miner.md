@@ -16,9 +16,10 @@
 - `novels/<novel_id>/CANON_STYLE.md`
 - `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
 - `novels/<novel_id>/NEGATIVE_KEEP.jsonl`
-- Assigned slice of `batches/<batch_id>/SOURCE_CLEAN.txt`
+- Assigned slice of `batches/<batch_id>/SOURCE_CLEAN.txt` (plus compact `MASTER_GLOSSARY_slice.json`, optional `W2_SHARED_GLOBAL_TERMS_*.json`, and optional read-only `PROVISIONAL_WAVE_TERMS_slice.json` from prior waves)
 - Assigned slice of latest approved previous-batch `Reader` (when available)
 - `batches/<batch_id>/staging/pending_terms.json` (from `batch.py pending-terms`)
+- Read-only `batch.py glossary-query` on demand whenever full provenance/notes are needed beyond the compact slice
 
 ### Allowed `write_set` (Staging-Only)
 - **Single disjoint staging output file** assigned in the Work Order, e.g.:
@@ -38,7 +39,9 @@
    - **Branch C:** High-collision short form -> omit short form from `BATCH_GLOSSARY.json`, propose unambiguous longer compound forms for `BATCH_GLOSSARY.json`, store full `senses[]` in `MASTER_GLOSSARY.json`, + 4-field `W4_WATCHLIST` (`branch: "C"`).
 3. **`W4_WATCHLIST` 4-Field Proposals:** Emit exact fields (`term_cn`, `branch: "B"|"C"`, `expected_target`, `ordinary_senses_note`) for every Branch B/C candidate.
 4. **Zero-Hit & Lock Guarding:** Flag 0-occurrence `MASTER_GLOSSARY` terms for omission from `BATCH_GLOSSARY` (retained in `MASTER`). Flag any collision with `ceo_lock` or existing global aliases.
-5. **Conditional Web Evidence:** When official IP/lore names, idioms, slang, or Latin borrowings are uncertain, verify via web search using minimal disambiguating query terms + short generic context keywords (never paste raw private manuscript paragraphs into public search engines) and cite the evidence + rationale.
+5. **Pre-Dispatch Anti-Duplication & Deferred Costly Research (`E05`):**
+   - **Provisional Wave Handoff Reuse:** When `PROVISIONAL_WAVE_TERMS_slice.json` (`PROVISIONAL_READ_ONLY_NOT_CEO_LOCK`) is provided from an earlier wave, do NOT repeat full research or verbose prose for already-resolved terms that match the same sense/era in your window. Still read 100% of your assigned `SOURCE_CLEAN.txt` slice and emit a concise local dissent/witness row whenever your window reveals a **different sense, era, alias variant, or conflict** (never treat provisional entries as `ceo_lock`).
+   - **Defer Expensive Shared Lookups in Parallel Windows:** For unambiguous/cheap local terms, emit concise proposals directly. For uncertain official IP/lore names, historical allusions, slang, or Latin borrowings that would require expensive web lookup or cross-window disambiguation, set `"needs_research": true` with exact `term_cn`, `chapters`, and `anchor_quote` instead of duplicating web searches across parallel windows — Main/group owner resolves each compatible entity/IP group ONCE after `batch.py reduce-staging --stage w2`. When single-worker or explicitly assigned a research group, verify via web search using minimal disambiguating query terms + short generic context keywords (never paste raw private manuscript paragraphs into public search engines) and cite evidence + rationale.
 
 ---
 

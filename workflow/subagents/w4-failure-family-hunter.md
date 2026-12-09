@@ -27,7 +27,7 @@
 ---
 
 ## 3. Core Responsibilities
-1. **Single-, Multi-, and Cross-Family Hunting:** Trace every sibling occurrence of a discovered failure family across the batch (including `VI -> CN` reverse lookups, pair-wise pronoun-drift variants across scenes for an affected `speaker <-> listener` pair, and variant Vietnamese spellings of the same source term/pattern) from `radar.py sweep-family`.
+1. **Single-, Multi-, and Cross-Family Hunting (Early Shift-Left Compatible):** Trace every sibling occurrence of a discovered failure family across the batch (including `VI -> CN` reverse lookups, pair-wise pronoun-drift variants across scenes for an affected `speaker <-> listener` pair, and variant Vietnamese spellings of the same source term/pattern) from `radar.py sweep-family`. When `batch.py reduce-staging --stage w4` surfaces advisory `possible_family_alias_clusters`, verify direction (`A->B` vs `B->A`), scene/arc scope, and contextual exceptions before treating distinct family IDs as the same root cause (NEVER auto-merge by label similarity).
 2. **Contextual Adjudication (NO Blind `Replace All`):** Read **2–3 surrounding sentences** for EVERY hit and classify each hit explicitly as `FIX`, `KEEP` (false positive / valid ordinary sense), or `ESCALATE` (ambiguous / touches `ceo_lock` / `POSTED`).
 3. **Longest-Match & Guard Enforcement:**
    - Adjudicate **longest-match compound forms before shorter substrings** so compound canon names are never partially mangled.

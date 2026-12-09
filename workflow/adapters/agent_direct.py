@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,32 @@ from workflow.adapters._base import (
     verify_projected_glossary_semantics,
 )
 from workflow.tests.validate_schemas import strict_json_loads
+
+_CAST_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _has_real_cast_heading(text: str) -> bool:
+    """Return True only when text contains a real Markdown ATX '# CAST - CHARACTER GENDERS' heading (0..3 leading spaces, outside fenced/indented code)."""
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    for ln in text.splitlines():
+        fm = _FENCE_OPEN_RE.match(ln)
+        if fm:
+            marker = fm.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and ln[fm.end():].strip() == "":
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+        if not in_fence and _CAST_HEADING_RE.match(ln):
+            return True
+    return False
 
 
 class AgentDirectAdapter(BaseAdapter):
@@ -38,13 +65,15 @@ class AgentDirectAdapter(BaseAdapter):
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
         cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
+        clean_style_text = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
         parts = [
             f"# Lane B W3_DIRECT Brief ({novel_profile.get('novel_id', 'novel')} / {batch_id})\n"
             f"- Worker Role: `w3-chunk-translator` (single role, single integrator)\n"
             f"- Active Terms: {len(terms)}",
-            style_text.strip(),
-            cast_block.strip(),
+            clean_style_text,
         ]
+        if cast_block.strip() and not _has_real_cast_heading(clean_style_text):
+            parts.append(cast_block.strip())
         dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
         dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
         dest_meta = out_dir / "lane_b_contract.json"

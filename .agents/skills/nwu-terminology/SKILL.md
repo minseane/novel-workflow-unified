@@ -24,7 +24,7 @@ Never mine from partial excerpts.
 - **Returning Novel (Reconcile All 4):**
 1. `novels/<novel_id>/MASTER_GLOSSARY.json` — canonical terms, `ceo_lock`, aliases, and scopes.
 2. Latest approved `Reader` file — lived Vietnamese pronouns, titles, and renderings already published.
-3. Full batch `batches/<batch_id>/SOURCE_CLEAN.txt` — scan full text or adaptive `batch.py slice-window --mode w2-source` slices (`SOURCE_CLEAN` window + sliced `MASTER_GLOSSARY` + previous `Reader` excerpt + `slice_manifest.json` SHA-256, valid before `BATCH_GLOSSARY.json` exists) to catch single-occurrence proper nouns and compound variants.
+3. Full batch `batches/<batch_id>/SOURCE_CLEAN.txt` — scan full text or adaptive `batch.py slice-window --mode w2-source [--shared-global] [--provisional <reduced.json>]` slices (`SOURCE_CLEAN` window + compact `MASTER_GLOSSARY_slice.json` + optional source-filtered `PROVISIONAL_WAVE_TERMS_slice.json` from Wave 1 `batch.py reduce-staging --stage w2` + previous `Reader` excerpt + `slice_manifest.json` SHA-256) to catch single-occurrence proper nouns and compound variants without duplicating costly web/canon lookups across parallel windows (use `"needs_research": true` for grouped resolution; keep `Coverage` != `Provisional` != `CEO Lock`).
 4. Deterministic recurring CJK pre-scan:
    ```powershell
    python workflow/helpers/batch.py pending-terms --novel <id> --batch <batch_id> --source-clean <path> --out <staging/pending_terms.json> --json

@@ -35,7 +35,7 @@ if str(_REPO_ROOT) not in sys.path:
 from workflow.helpers import _common as cm  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
 
-# Common Chinese grammatical stopwords excluded from W2 pending-terms n-gram mining
+# Common Chinese grammatical stopwords (Simplified + Traditional) excluded from W2 pending-terms n-gram mining
 _CJK_STOPWORDS = {
     "我们", "你们", "他们", "她们", "它们", "自己", "什么", "怎么", "为什么", "因为",
     "所以", "但是", "可是", "不过", "虽然", "如果", "就是", "还是", "或者", "已经",
@@ -44,7 +44,46 @@ _CJK_STOPWORDS = {
     "然后", "接着", "之后", "之前", "一直", "一样", "一些", "一个", "一种", "一下",
     "只是", "只有", "只要", "这么", "那么", "非常", "十分", "完全", "其实", "确实",
     "看着", "说道", "问道", "笑着", "点点头", "摇摇头", "不知道", "看起来",
+    # Traditional equivalents & high-frequency prose glue
+    "我們", "你們", "他們", "她們", "它們", "什麼", "怎麼", "為什麼", "因為", "雖然",
+    "還是", "已經", "沒有", "應該", "開始", "時候", "東西", "這樣", "那樣", "這裡",
+    "那裡", "現在", "剛才", "然後", "接著", "之後", "之前", "一樣", "一個", "一種",
+    "這麼", "那麼", "其實", "確實", "看著", "說道", "問道", "笑著", "點點頭", "搖搖頭",
+    "看起來", "不過", "還好", "來說", "的話", "這種", "那種", "看到", "真的", "大家",
+    "知道", "不會", "到了", "也是", "突然", "立刻", "馬上",
 }
+
+_COMPACT_MASTER_FIELDS: tuple[str, ...] = (
+    "canonical_id",
+    "source",
+    "source_variants",
+    "target",
+    "senses",
+    "category",
+    "gender",
+    "scope",
+    "target_lock",
+    "decision_status",
+    "negative_guards",
+    "first_use",
+)
+
+
+def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
+    """Project high-signal fields for W2 window lookup (~80-85% smaller; full notes via glossary-query)."""
+    out: dict[str, Any] = {}
+    for k in _COMPACT_MASTER_FIELDS:
+        if k not in term:
+            continue
+        v = term[k]
+        if v is None or v == "" or v == []:
+            continue
+        out[k] = v
+    return out
+
+
+def _dump_compact_json_bytes(obj: Any) -> bytes:
+    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 _RULE_ID_LINE_RE = re.compile(r"\[rule_id:\s*([^\]]+)\]")
 _SECTION_HEADING_RE = re.compile(r"^##\s+Section\s+`([^`]+)`")
@@ -1853,19 +1892,27 @@ def cmd_pending_terms(workspace: Path, args: argparse.Namespace) -> dict[str, An
         for v in t.get("source_variants", []):
             known_terms.add(str(v).strip())
 
-    # Mine recurring 2-4 char CJK sequences across chapters
+    # Mine recurring 2-4 char CJK sequences across chapters using longest-match span masking
+    # (suppresses interior sub-grams of known Master terms while preserving longer new compounds like 青龙殿)
     counts: collections.Counter[str] = collections.Counter()
     ch_map: dict[str, set[int]] = collections.defaultdict(set)
     cjk_run_re = re.compile(r"[\u4e00-\u9fff]{2,}")
+    known_cjk_terms = sorted((t for t in known_terms if t and cm.CJK_RE.search(t)), key=len, reverse=True)
+    known_mask_re: re.Pattern[str] | None = (
+        re.compile("|".join(re.escape(t) for t in known_cjk_terms)) if known_cjk_terms else None
+    )
 
     for sl in slices:
         text = sl.heading_line + "\n" + sl.body_text
         for run in cjk_run_re.findall(text):
             run_len = len(run)
+            known_spans = [(m.start(), m.end()) for m in known_mask_re.finditer(run)] if known_mask_re is not None else []
             for n in (4, 3, 2):
                 if run_len < n:
                     continue
                 for i in range(run_len - n + 1):
+                    if any(s <= i and i + n <= e for s, e in known_spans):
+                        continue
                     gram = run[i:i + n]
                     if gram in known_terms or gram in _CJK_STOPWORDS:
                         continue
@@ -1935,20 +1982,34 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         novel_id=novel_id,
         allow_dir_root=True,
     )
-    if args.mode == "w4-blind-vi" and out_dir.exists():
-        existing_entries = list(out_dir.iterdir())
-        if existing_entries:
-            raise cm.NWUError(
-                cm.EXIT_CONFLICT,
-                "BLIND_DIR_NOT_EMPTY",
-                f"w4-blind-vi requires a fresh/empty staging directory to prevent SOURCE/RAW0 contamination: {out_dir}",
-                {"existing_files": sorted(p.name for p in existing_entries)},
-            )
-    out_dir.mkdir(parents=True, exist_ok=True)
+    provisional_arg = getattr(args, "provisional", None)
+    wave_hints_arg = getattr(args, "wave_hints", None)
+    if args.mode == "w4-blind-vi" and (provisional_arg or wave_hints_arg):
+        raise cm.NWUError(
+            cm.EXIT_CONFLICT,
+            "BLIND_CONTEXT_CONTAMINATED",
+            "Passing --provisional or --wave-hints to w4-blind-vi is strictly forbidden (blind context isolation).",
+        )
+    if provisional_arg and args.mode != "w2-source":
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--provisional is only valid with --mode w2-source.")
+    if wave_hints_arg and args.mode != "w4-semantic":
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--wave-hints is only valid with --mode w4-semantic.")
 
     chapters = cm.parse_chapter_selection(args.chapters)
     with cm.novel_commit_lock(novel_dir):
         _require_batch_dir_inside_lock(batch_dir)
+        if args.mode == "w4-blind-vi":
+            if out_dir.exists():
+                existing_entries = list(out_dir.iterdir())
+                if existing_entries:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "BLIND_DIR_NOT_EMPTY",
+                        f"w4-blind-vi requires a fresh/empty staging directory to prevent SOURCE/RAW0 contamination: {out_dir.name}",
+                        {"existing_files": sorted(p.name for p in existing_entries)},
+                    )
+        else:
+            _assert_dir_not_blind_or_corrupt_manifest(out_dir, batch_dir / "staging", args.mode)
         profile = cm.load_novel_profile(workspace, novel_dir)
         bs_doc = cm.load_batch_state(workspace, batch_dir)
         live_auth_ver = cm.get_live_authority_version(novel_dir)
@@ -1957,8 +2018,8 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         if outside:
             raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTERS_OUTSIDE_ACTIVE", f"Requested chapters not in active_chapters: {outside}")
 
-        def _slice_file(src_file: Path, mode_parse: str) -> tuple[bytes, dict[str, dict[str, int]]]:
-            raw = cm.read_bytes_strict(src_file)
+        def _slice_file(src_file: Path, mode_parse: str, *, raw_bytes: bytes | None = None) -> tuple[bytes, dict[str, dict[str, int]]]:
+            raw = raw_bytes if raw_bytes is not None else cm.read_bytes_strict(src_file)
             by_ch: dict[int, cm.ChapterSlice] = {}
             for s in cm.parse_chapters_from_bytes(raw, profile, mode=mode_parse):
                 if s.chapter_num in by_ch:
@@ -1992,6 +2053,13 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             novel_dir / "NEGATIVE_KEEP.jsonl",
         ]
 
+        def _safe_unlink_stale(filename: str) -> None:
+            stale_p = out_dir / filename
+            if stale_p.exists() or stale_p.is_symlink():
+                cm.assert_no_junction_escape(stale_p, batch_dir / "staging")
+                if stale_p.is_file():
+                    stale_p.unlink()
+
         def _emit(name: str, data: bytes) -> None:
             nonlocal total_bytes, total_cjk
             fp = cm.check_output_path(
@@ -2013,16 +2081,95 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         predecessor_state: str | None = None
         glossary_metrics: dict[str, Any] | None = None
         shared_global_meta: dict[str, Any] | None = None
+        provisional_meta: dict[str, Any] | None = None
+        wave_hints_meta: dict[str, Any] | None = None
+        raw0_dedup_meta: dict[str, Any] | None = None
 
         if mode == "w2-source":
-            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
-            src_text = src_bytes.decode("utf-8")
-            _emit("SOURCE_CLEAN_slice.txt", src_bytes)
-
             mg_path_sw = novel_dir / "MASTER_GLOSSARY.json"
             mg_bytes_sw = cm.read_bytes_strict(mg_path_sw)
             mg = cm.strict_json_loads(mg_bytes_sw.decode("utf-8", errors="strict"))
             mg_sha_sw = cm.sha256_bytes(mg_bytes_sw)
+
+            # Fail-closed validation of --provisional BEFORE creating/writing ANY slice outputs
+            validated_prov: tuple[str, list[dict[str, Any]]] | None = None
+            if provisional_arg:
+                prov_p = cm.check_input_path(provisional_arg, workspace, novel_id=novel_id)
+                cm.assert_no_junction_escape(prov_p, batch_dir / "staging")
+                if not prov_p.is_file():
+                    raise cm.NWUError(cm.EXIT_IO, "MISSING_PROVISIONAL_FILE", f"Provisional handoff file not found: {prov_p.name}")
+                slice_inputs.append(prov_p)
+                prov_bytes = cm.read_bytes_strict(prov_p)
+                prov_sha = cm.sha256_bytes(prov_bytes)
+                try:
+                    prov_doc = cm.strict_json_loads(prov_bytes.decode("utf-8", errors="strict"))
+                except Exception as exc:
+                    raise cm.NWUError(cm.EXIT_IO, "INVALID_PROVISIONAL_JSON", f"Invalid provisional JSON {prov_p.name}: {exc}") from exc
+                if not isinstance(prov_doc, dict):
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PROVISIONAL_FORMAT",
+                        "Provisional handoff file must be a JSON object carrying novel_id, batch_id, authority_sha256, and terms[].",
+                    )
+                if (
+                    prov_doc.get("stage") == "w4"
+                    or prov_doc.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT"
+                    or isinstance(prov_doc.get("wave_hints_handoff"), dict)
+                ):
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PROVISIONAL_FORMAT",
+                        "Received W4 wave-hints artifact where W2 --provisional handoff was expected.",
+                    )
+                handoff_obj = prov_doc.get("provisional_handoff") if isinstance(prov_doc.get("provisional_handoff"), dict) else prov_doc
+                if handoff_obj.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT":
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PROVISIONAL_FORMAT",
+                        "Received W4 wave-hints artifact where W2 --provisional handoff was expected.",
+                    )
+                p_novel = handoff_obj.get("novel_id") if handoff_obj.get("novel_id") is not None else prov_doc.get("novel_id")
+                p_batch = handoff_obj.get("batch_id") if handoff_obj.get("batch_id") is not None else prov_doc.get("batch_id")
+                p_asha = handoff_obj.get("authority_sha256") if handoff_obj.get("authority_sha256") is not None else prov_doc.get("authority_sha256")
+                if not isinstance(p_novel, str) or p_novel != novel_id:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", f"Provisional novel_id {p_novel!r} != {novel_id!r}")
+                if not isinstance(p_batch, str) or p_batch != batch_id:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", f"Provisional batch_id {p_batch!r} != {batch_id!r}")
+                if not isinstance(p_asha, str) or p_asha != mg_sha_sw:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "PROVISIONAL_AUTHORITY_STALE",
+                        f"Provisional authority_sha256 {str(p_asha)[:12]!r} != live {mg_sha_sw[:12]!r}",
+                    )
+                if handoff_obj is not prov_doc:
+                    if prov_doc.get("novel_id") is not None and prov_doc.get("novel_id") != novel_id:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", "Provisional outer envelope novel_id mismatch.")
+                    if prov_doc.get("batch_id") is not None and prov_doc.get("batch_id") != batch_id:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "PROVISIONAL_SCOPE_MISMATCH", "Provisional outer envelope batch_id mismatch.")
+                    if prov_doc.get("authority_sha256") is not None and prov_doc.get("authority_sha256") != mg_sha_sw:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "PROVISIONAL_AUTHORITY_STALE", "Provisional outer envelope authority_sha256 mismatch.")
+                raw_prov_terms = handoff_obj.get("terms")
+                clean_prov_terms = _validate_provisional_terms(raw_prov_terms)
+                validated_prov = (prov_sha, clean_prov_terms)
+
+            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
+            src_text = src_bytes.decode("utf-8")
+            sg_path: Path | None = None
+            if bool(getattr(args, "shared_global", False)):
+                sg_path = cm.check_output_path(
+                    (batch_dir / "staging") / f"W2_SHARED_GLOBAL_TERMS_{mg_sha_sw[:12]}.json",
+                    batch_dir / "staging",
+                    workspace,
+                    novel_id=novel_id,
+                    input_paths=slice_inputs,
+                )
+            for planned_name in ("SOURCE_CLEAN_slice.txt", "MASTER_GLOSSARY_slice.json", "PREVIOUS_READER_excerpt.txt", "slice_manifest.json"):
+                cm.check_output_path(out_dir / planned_name, batch_dir / "staging", workspace, novel_id=novel_id, input_paths=slice_inputs)
+            if validated_prov is not None:
+                cm.check_output_path(out_dir / "PROVISIONAL_WAVE_TERMS_slice.json", batch_dir / "staging", workspace, novel_id=novel_id, input_paths=slice_inputs)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            _emit("SOURCE_CLEAN_slice.txt", src_bytes)
+
             all_terms = [t for t in mg.get("terms", []) if isinstance(t, dict)]
             global_terms = [t for t in all_terms if t.get("scope") == "global"]
             matched_terms = [
@@ -2036,32 +2183,27 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 "global_terms": len(global_terms),
                 "matched_terms": len(matched_terms),
                 "global_ratio": round(len(global_terms) / len(all_terms), 4) if all_terms else 0.0,
+                "compact_projection": True,
             }
-            if bool(getattr(args, "shared_global", False)):
-                sg_path = cm.check_output_path(
-                    out_dir.parent / f"W2_SHARED_GLOBAL_TERMS_{mg_sha_sw[:12]}.json",
-                    batch_dir / "staging",
-                    workspace,
-                    novel_id=novel_id,
-                    input_paths=slice_inputs,
-                )
+            if sg_path is not None:
                 sg_doc = {
                     "schema_version": mg.get("schema_version", 1),
                     "novel_id": novel_id,
                     "authority_sha256": mg_sha_sw,
                     "updated_at": mg.get("updated_at"),
-                    "terms": global_terms,
+                    "compact_projection": True,
+                    "terms": [_compact_master_term(t) for t in global_terms],
                 }
-                sg_sha = cm.atomic_write_json(sg_path, sg_doc)
+                sg_sha = cm.atomic_write_bytes(sg_path, _dump_compact_json_bytes(sg_doc))
                 shared_global_meta = {
                     "shared_global_relpath": sg_path.relative_to(cm.resolve_real(batch_dir)).as_posix(),
                     "shared_global_sha256": sg_sha,
                     "global_term_count": len(global_terms),
                 }
-                sliced_terms = matched_terms
+                sliced_terms = [_compact_master_term(t) for t in matched_terms if t.get("scope") != "global"]
             else:
                 sliced_terms = [
-                    t for t in all_terms
+                    _compact_master_term(t) for t in all_terms
                     if t.get("scope") == "global"
                     or (t.get("source") and t["source"] in src_text)
                     or any(v in src_text for v in t.get("source_variants", []))
@@ -2071,9 +2213,44 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 "novel_id": novel_id,
                 "authority_sha256": mg_sha_sw,
                 "updated_at": mg.get("updated_at"),
+                "compact_projection": True,
                 "terms": sliced_terms,
             }
-            _emit("MASTER_GLOSSARY_slice.json", cm.dump_json_bytes(mg_slice))
+            _emit("MASTER_GLOSSARY_slice.json", _dump_compact_json_bytes(mg_slice))
+
+            if validated_prov is not None:
+                prov_sha, raw_prov_terms = validated_prov
+                matched_prov: list[dict[str, Any]] = []
+                for item in raw_prov_terms:
+                    keys_to_check = []
+                    for k in ("term_cn", "source", "term_source"):
+                        sv = item.get(k)
+                        if isinstance(sv, str) and sv.strip():
+                            keys_to_check.append(sv.strip())
+                    for v in item.get("variants", []):
+                        keys_to_check.append(v)
+                    if any(k in src_text for k in keys_to_check):
+                        matched_prov.append(item)
+                prov_slice_doc = {
+                    "schema_version": 1,
+                    "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+                    "novel_id": novel_id,
+                    "batch_id": batch_id,
+                    "authority_sha256": mg_sha_sw,
+                    "source_handoff_sha256": prov_sha,
+                    "matched_count": len(matched_prov),
+                    "total_input_count": len(raw_prov_terms),
+                    "terms": matched_prov,
+                }
+                _emit("PROVISIONAL_WAVE_TERMS_slice.json", _dump_compact_json_bytes(prov_slice_doc))
+                provisional_meta = {
+                    "source_handoff_sha256": prov_sha,
+                    "matched_count": len(matched_prov),
+                    "total_input_count": len(raw_prov_terms),
+                    "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+                }
+            else:
+                _safe_unlink_stale("PROVISIONAL_WAVE_TERMS_slice.json")
 
             # Optional latest approved previous Reader excerpt (fail-closed on corrupt/missing predecessor state!)
             cur_start = int((bs_doc.get("reserved_range") or {}).get("start") or 0) or None
@@ -2125,13 +2302,95 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             _emit("PREVIOUS_READER_excerpt.txt", excerpt)
 
         elif mode == "w4-semantic":
+            # Read full Reader_CURRENT once for single-read SHA pinning + slicing
+            reader_full_bytes = cm.read_bytes_strict(batch_dir / "Reader_CURRENT.txt")
+            live_reader_sha = cm.sha256_bytes(reader_full_bytes)
+            # Fail-closed validation of --wave-hints BEFORE creating/writing ANY slice outputs
+            validated_wh: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] | None = None
+            if wave_hints_arg:
+                wh_p = cm.check_input_path(wave_hints_arg, workspace, novel_id=novel_id)
+                cm.assert_no_junction_escape(wh_p, batch_dir / "staging")
+                if not wh_p.is_file():
+                    raise cm.NWUError(cm.EXIT_IO, "MISSING_WAVE_HINTS_FILE", f"Wave hints file not found: {wh_p.name}")
+                slice_inputs.append(wh_p)
+                wh_bytes = cm.read_bytes_strict(wh_p)
+                wh_sha = cm.sha256_bytes(wh_bytes)
+                try:
+                    wh_doc = cm.strict_json_loads(wh_bytes.decode("utf-8", errors="strict"))
+                except Exception as exc:
+                    raise cm.NWUError(cm.EXIT_IO, "INVALID_WAVE_HINTS_JSON", f"Invalid wave hints JSON {wh_p.name}: {exc}") from exc
+                if not isinstance(wh_doc, dict):
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", "Wave hints file must be a JSON object.")
+                if (
+                    wh_doc.get("stage") == "w2"
+                    or wh_doc.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK"
+                    or isinstance(wh_doc.get("provisional_handoff"), dict)
+                ):
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_WAVE_HINTS_FORMAT",
+                        "Received W2 provisional artifact where W4 --wave-hints handoff was expected.",
+                    )
+                hints_obj = wh_doc.get("wave_hints_handoff") if isinstance(wh_doc.get("wave_hints_handoff"), dict) else wh_doc
+                if hints_obj.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK":
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_WAVE_HINTS_FORMAT",
+                        "Received W2 provisional artifact where W4 --wave-hints handoff was expected.",
+                    )
+                h_novel = hints_obj.get("novel_id") if hints_obj.get("novel_id") is not None else wh_doc.get("novel_id")
+                h_batch = hints_obj.get("batch_id") if hints_obj.get("batch_id") is not None else wh_doc.get("batch_id")
+                h_auth = hints_obj.get("authority_version") if "authority_version" in hints_obj else wh_doc.get("authority_version")
+                h_reader_sha = hints_obj.get("reader_sha256") if "reader_sha256" in hints_obj else wh_doc.get("reader_sha256")
+                if not isinstance(h_novel, str) or h_novel != novel_id:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", f"Wave hints novel_id {h_novel!r} != {novel_id!r}")
+                if not isinstance(h_batch, str) or h_batch != batch_id:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", f"Wave hints batch_id {h_batch!r} != {batch_id!r}")
+                if not cm.is_strict_int(h_auth) or int(h_auth) != int(live_auth_ver):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "WAVE_HINTS_AUTHORITY_STALE",
+                        f"Wave hints authority_version {h_auth!r} != live {live_auth_ver}",
+                    )
+                if not isinstance(h_reader_sha, str) or h_reader_sha != live_reader_sha:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "WAVE_HINTS_READER_STALE",
+                        f"Wave hints reader_sha256 {str(h_reader_sha)[:12]!r} != live {live_reader_sha[:12]!r}",
+                    )
+                if hints_obj is not wh_doc:
+                    if wh_doc.get("novel_id") is not None and wh_doc.get("novel_id") != novel_id:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", "Wave hints outer envelope novel_id mismatch.")
+                    if wh_doc.get("batch_id") is not None and wh_doc.get("batch_id") != batch_id:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_SCOPE_MISMATCH", "Wave hints outer envelope batch_id mismatch.")
+                    if "authority_version" in wh_doc and (not cm.is_strict_int(wh_doc["authority_version"]) or int(wh_doc["authority_version"]) != int(live_auth_ver)):
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_AUTHORITY_STALE", "Wave hints outer envelope authority_version mismatch.")
+                    if "reader_sha256" in wh_doc and wh_doc["reader_sha256"] != live_reader_sha:
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_READER_STALE", "Wave hints outer envelope reader_sha256 mismatch.")
+                clean_fams, clean_clusters = _validate_wave_hints_payload(
+                    hints_obj.get("families", []),
+                    hints_obj.get("possible_family_alias_clusters", []),
+                )
+                validated_wh = (wh_sha, clean_fams, clean_clusters)
+
             src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
             raw0_bytes, _ = _slice_file(batch_dir / "RAW0.txt", "reader")
-            reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
+            reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader", raw_bytes=reader_full_bytes)
             src_text = src_bytes.decode("utf-8")
 
+            raw0_identical = raw0_bytes == reader_bytes
+            raw0_slice_sha = cm.sha256_bytes(raw0_bytes)
+            raw0_dedup_meta = {
+                "raw0_identical_to_reader": raw0_identical,
+                "raw0_slice_sha256": raw0_slice_sha,
+                "reader_sha256": live_reader_sha,
+            }
+            out_dir.mkdir(parents=True, exist_ok=True)
             _emit("SOURCE_CLEAN_slice.txt", src_bytes)
-            _emit("RAW0_slice.txt", raw0_bytes)
+            if not raw0_identical:
+                _emit("RAW0_slice.txt", raw0_bytes)
+            else:
+                _safe_unlink_stale("RAW0_slice.txt")
             _emit("Reader_CURRENT_slice.txt", reader_bytes)
 
             bg_path = batch_dir / "BATCH_GLOSSARY.json"
@@ -2184,9 +2443,34 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             ]
             _emit("NEGATIVE_KEEP_slice.jsonl", cm.dump_jsonl_bytes(nk_slice))
 
+            if validated_wh is not None:
+                wh_sha, h_fams, h_clusters = validated_wh
+                wh_out = {
+                    "schema_version": 1,
+                    "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                    "forbidden_in_blind_review": True,
+                    "novel_id": novel_id,
+                    "batch_id": batch_id,
+                    "authority_version": live_auth_ver,
+                    "reader_sha256": live_reader_sha,
+                    "source_hints_sha256": wh_sha,
+                    "families": h_fams,
+                    "possible_family_alias_clusters": h_clusters,
+                }
+                _emit("WAVE_DIAGNOSIS_HINTS.json", _dump_compact_json_bytes(wh_out))
+                wave_hints_meta = {
+                    "source_hints_sha256": wh_sha,
+                    "family_count": len(h_fams),
+                    "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                    "forbidden_in_blind_review": True,
+                }
+            else:
+                _safe_unlink_stale("WAVE_DIAGNOSIS_HINTS.json")
+
         else:  # w4-blind-vi
             # Strictly ONLY Reader_CURRENT slice (withholds SOURCE, RAW0, glossary, negative_keep!)
             reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
+            out_dir.mkdir(parents=True, exist_ok=True)
             _emit("Reader_CURRENT_slice.txt", reader_bytes)
 
         ch_offsets_manifest: dict[str, dict[str, int]] = {}
@@ -2225,6 +2509,12 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             manifest["glossary_metrics"] = glossary_metrics
         if shared_global_meta is not None:
             manifest.update(shared_global_meta)
+        if provisional_meta is not None:
+            manifest["provisional_handoff"] = provisional_meta
+        if wave_hints_meta is not None:
+            manifest["wave_hints"] = wave_hints_meta
+        if raw0_dedup_meta is not None:
+            manifest.update(raw0_dedup_meta)
         manifest_path = cm.check_output_path(
             out_dir / "slice_manifest.json",
             batch_dir / "staging",
@@ -2253,12 +2543,807 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             **({"predecessor_state": predecessor_state} if predecessor_state is not None else {}),
             **({"glossary_metrics": glossary_metrics} if glossary_metrics is not None else {}),
             **(shared_global_meta if shared_global_meta is not None else {}),
+            **({"provisional_handoff": provisional_meta} if provisional_meta is not None else {}),
+            **({"wave_hints": wave_hints_meta} if wave_hints_meta is not None else {}),
+            **(raw0_dedup_meta if raw0_dedup_meta is not None else {}),
             "out_dir": str(out_dir),
             "manifest_sha256": manifest_sha,
             "files": emitted,
             "total_bytes": total_bytes,
             "cjk_char_count": total_cjk,
         }
+
+
+# ---------------------------------------------------------------------------
+# Subcommand 7b: reduce-staging (E05 deterministic W2/W4 wave & consolidation reducer)
+# ---------------------------------------------------------------------------
+
+_GENERIC_FAMILY_TOKENS: frozenset[str] = frozenset(
+    {
+        "FAM", "PRONOUN", "TERM", "STYLE", "NARR", "NARRATION", "NARRATOR",
+        "DRIFT", "MISC", "CHECK", "FIX", "ERROR", "ISSUE", "SCENE", "CHAPTER",
+        "QUOTE", "DIALOGUE", "VOICE", "TITLE", "NAME", "GLOSSARY", "WATCHLIST",
+    }
+)
+
+
+_VALID_SLICE_MODES: frozenset[str] = frozenset({"w2-source", "w3-direct", "w4-semantic", "w4-blind-vi", "w4-blind-reader"})
+_BLIND_SLICE_MODES: frozenset[str] = frozenset({"w4-blind-vi", "w4-blind-reader"})
+
+
+def _assert_dir_not_blind_or_corrupt_manifest(target_dir: Path, staging_root: Path, caller_label: str) -> None:
+    """Fail-closed check that target_dir (and any ancestor under staging_root) is neither a blind dir nor has a corrupt/invalid slice_manifest.json."""
+    staging_real = cm.resolve_real(staging_root)
+    cur = cm.resolve_real(target_dir) if target_dir.exists() else target_dir.resolve()
+    visited: set[str] = set()
+    while True:
+        key = os.path.normcase(os.fspath(cur))
+        if key in visited:
+            break
+        visited.add(key)
+        mpath = cur / "slice_manifest.json"
+        if mpath.exists() or mpath.is_symlink():
+            cm.assert_no_junction_escape(mpath, staging_root)
+            if not mpath.is_file():
+                raise cm.NWUError(cm.EXIT_CONFLICT, "BLIND_DIR_PROTECTED", f"Invalid non-file slice_manifest.json blocking {caller_label}: {cur.name}")
+            try:
+                mdoc = cm.strict_json_loads(cm.read_utf8_strict(mpath))
+            except Exception as exc:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Corrupt slice_manifest.json in {cur.name}; refusing {caller_label} to protect potential blind dir: {exc}",
+                ) from exc
+            if not isinstance(mdoc, dict) or mdoc.get("mode") not in _VALID_SLICE_MODES:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Invalid or missing mode in slice_manifest.json ({cur.name}); refusing {caller_label}.",
+                )
+            if mdoc.get("mode") in _BLIND_SLICE_MODES:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "BLIND_DIR_PROTECTED",
+                    f"Refusing {caller_label} inside existing blind directory {cur.name} (mode={mdoc.get('mode')!r}).",
+                )
+        if cm.paths_equal(cur, staging_real) or cur.parent == cur:
+            break
+        if not cm.is_within(cur.parent, staging_real):
+            break
+        cur = cur.parent
+
+
+_CAST_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
+_ATX_HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:\s|$)")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _extract_embedded_cast_section(text: str) -> tuple[bool, list[str]]:
+    """Detect a real Markdown ATX '# CAST - CHARACTER GENDERS' heading (0..3 leading spaces, ignoring fenced/indented code) and return its '- ' lines."""
+    in_fence = False
+    fence_char = ""
+    fence_len = 0
+    in_cast = False
+    found_heading = False
+    cast_lines: list[str] = []
+    for ln in text.splitlines():
+        fm = _FENCE_OPEN_RE.match(ln)
+        if fm:
+            marker = fm.group(1)
+            if not in_fence:
+                in_fence = True
+                fence_char = marker[0]
+                fence_len = len(marker)
+            elif marker[0] == fence_char and len(marker) >= fence_len and ln[fm.end():].strip() == "":
+                in_fence = False
+                fence_char = ""
+                fence_len = 0
+            continue
+        if in_fence:
+            continue
+        if in_cast:
+            if _ATX_HEADING_RE.match(ln):
+                break
+            if ln.lstrip().startswith("- ") and not ln.startswith("    ") and not ln.startswith("\t"):
+                cast_lines.append(ln)
+            continue
+        if _CAST_HEADING_RE.match(ln):
+            found_heading = True
+            in_cast = True
+    return found_heading, cast_lines
+
+
+def _validate_provisional_terms(raw_terms: Any) -> list[dict[str, Any]]:
+    """Fail-closed element-level validation and allowlist projection for W2 --provisional terms[]."""
+    if not isinstance(raw_terms, list):
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", "Provisional handoff must contain a terms[] list.")
+    projected: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_terms):
+        if not isinstance(item, dict):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}] must be an object.")
+        primary_key = None
+        for k in ("term_cn", "source", "term_source"):
+            sv = item.get(k)
+            if sv is not None and not isinstance(sv, str):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].{k} must be a string.")
+            if isinstance(sv, str) and sv.strip() and primary_key is None:
+                primary_key = sv.strip()
+        if not primary_key:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}] missing non-empty term_cn/source.")
+        raw_vars = item.get("variants") if "variants" in item else item.get("source_variants")
+        clean_vars: list[str] = []
+        if raw_vars is not None:
+            if not isinstance(raw_vars, list) or not all(isinstance(v, str) for v in raw_vars):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].variants must be a list of strings.")
+            clean_vars = [v.strip() for v in raw_vars if v.strip()]
+        out_item: dict[str, Any] = {"term_cn": primary_key, "variants": clean_vars}
+        if isinstance(item.get("state"), str):
+            out_item["state"] = item["state"]
+        if "signatures" in item:
+            if not isinstance(item["signatures"], list) or not all(isinstance(s, dict) for s in item["signatures"]):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].signatures must be a list of objects.")
+            out_item["signatures"] = [
+                {"target": str(s.get("target") or ""), "branch": str(s.get("branch") or "")}
+                for s in item["signatures"]
+            ]
+        if "chapters" in item:
+            if not isinstance(item["chapters"], list) or not all(cm.is_strict_int(c) for c in item["chapters"]):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].chapters must be a list of ints.")
+            out_item["chapters"] = list(item["chapters"])
+        if "window_count" in item:
+            if not cm.is_strict_int(item["window_count"]):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].window_count must be an int.")
+            out_item["window_count"] = int(item["window_count"])
+        if item.get("has_conflict") is True:
+            out_item["has_conflict"] = True
+        if isinstance(item.get("target"), str) and item["target"].strip():
+            out_item["target"] = item["target"].strip()
+        if isinstance(item.get("branch"), str) and item["branch"].strip():
+            out_item["branch"] = item["branch"].strip()
+        projected.append(out_item)
+    return projected
+
+
+def _validate_wave_hints_payload(raw_fams: Any, raw_clusters: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Fail-closed element-level validation and allowlist projection for W4 --wave-hints."""
+    if not isinstance(raw_fams, list) or not isinstance(raw_clusters, list):
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "INVALID_WAVE_HINTS_FORMAT",
+            "Wave hints families and possible_family_alias_clusters must be lists.",
+        )
+    clean_fams: list[dict[str, Any]] = []
+    for idx, fam in enumerate(raw_fams):
+        if not isinstance(fam, dict):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints families[{idx}] must be an object.")
+        fid = fam.get("family_id")
+        if not isinstance(fid, str) or not fid.strip():
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints families[{idx}].family_id must be a non-empty string.")
+        entry: dict[str, Any] = {"family_id": fid.strip()}
+        for int_k in ("count", "window_count"):
+            if int_k in fam:
+                if not cm.is_strict_int(fam[int_k]):
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints families[{idx}].{int_k} must be an int.")
+                entry[int_k] = int(fam[int_k])
+        if "chapters" in fam:
+            if not isinstance(fam["chapters"], list) or not all(cm.is_strict_int(c) for c in fam["chapters"]):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints families[{idx}].chapters must be a list of ints.")
+            entry["chapters"] = list(fam["chapters"])
+        if "sample_reasons" in fam:
+            if not isinstance(fam["sample_reasons"], list) or not all(isinstance(r, str) for r in fam["sample_reasons"]):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints families[{idx}].sample_reasons must be a list of strings.")
+            entry["sample_reasons"] = list(fam["sample_reasons"])
+        clean_fams.append(entry)
+    clean_clusters: list[dict[str, Any]] = []
+    for idx, cl in enumerate(raw_clusters):
+        if not isinstance(cl, dict):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints possible_family_alias_clusters[{idx}] must be an object.")
+        fids = cl.get("family_ids")
+        if not isinstance(fids, list) or not all(isinstance(x, str) and x.strip() for x in fids):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_WAVE_HINTS_FORMAT", f"Wave hints cluster[{idx}].family_ids must be a list of strings.")
+        clean_clusters.append(
+            {
+                "advisory_only_never_auto_merge": True,
+                "prefix": str(cl.get("prefix") or ""),
+                "shared_token": str(cl.get("shared_token") or ""),
+                "family_ids": [x.strip() for x in fids],
+                "note": str(cl.get("note") or "Advisory only: verify speaker->listener direction and scene scope before unifying."),
+            }
+        )
+    return clean_fams, clean_clusters
+
+
+def _detect_family_alias_clusters(family_ids: list[str]) -> list[dict[str, Any]]:
+    """Return advisory-only clusters of distinct family_ids sharing a prefix + entity token (NEVER auto-merged)."""
+    buckets: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
+    for fid in sorted(set(family_ids)):
+        parts = [p.upper() for p in re.split(r"[^A-Za-z0-9\u4e00-\u9fff]+", fid) if p]
+        if len(parts) < 2:
+            continue
+        if len(parts) >= 3 and parts[0] == "FAM":
+            prefix = parts[1]
+            tokens = parts[2:]
+        else:
+            prefix = parts[0]
+            tokens = parts[1:]
+        for tok in tokens:
+            is_cjk_tok = len(tok) >= 2 and bool(cm.CJK_RE.search(tok))
+            if (len(tok) >= 3 or is_cjk_tok) and tok not in _GENERIC_FAMILY_TOKENS:
+                buckets[(prefix, tok)].add(fid)
+    seen_sets: set[tuple[str, ...]] = set()
+    clusters: list[dict[str, Any]] = []
+    for (prefix, tok), fset in sorted(buckets.items(), key=lambda x: (-len(x[1]), x[0])):
+        if len(fset) < 2:
+            continue
+        ftup = tuple(sorted(fset))
+        if ftup in seen_sets:
+            continue
+        seen_sets.add(ftup)
+        clusters.append(
+            {
+                "advisory_only_never_auto_merge": True,
+                "prefix": prefix,
+                "shared_token": tok,
+                "family_ids": list(ftup),
+                "note": "Advisory only: verify speaker->listener direction, scene/arc scope, and contextual exceptions before unifying.",
+            }
+        )
+    return clusters
+
+
+def _is_terminal_task_result_row(row: dict[str, Any]) -> bool:
+    if row.get("record_type") == "task_result":
+        return True
+    return ("status" in row and "role" in row and "finding_id" not in row and "op" not in row)
+
+
+def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Deterministically group W2/W4 staging JSONL files preserving 100% witnesses, loci, and covered_scope."""
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    stage = str(args.stage)
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
+    staging_root = batch_dir / "staging"
+    staging_real = cm.resolve_real(staging_root)
+
+    resolved_inputs: list[Path] = []
+    seen_input_keys: set[str] = set()
+    seen_file_ids: set[tuple[int, int]] = set()
+    for raw_inp in args.inputs:
+        inp_p = cm.check_input_path(raw_inp, workspace, novel_id=novel_id)
+        cm.assert_no_junction_escape(inp_p, staging_root)
+        if not inp_p.is_file():
+            raise cm.NWUError(cm.EXIT_IO, "MISSING_STAGING_INPUT", f"Staging input file not found: {inp_p.name}")
+        inp_key = os.path.normcase(os.fspath(cm.resolve_real(inp_p)))
+        if inp_key in seen_input_keys:
+            continue
+        st = os.stat(inp_p)
+        fid_pair = (st.st_dev, st.st_ino) if st.st_ino else None
+        if fid_pair is not None and fid_pair in seen_file_ids:
+            continue
+        if any(os.path.samefile(inp_p, prev) for prev in resolved_inputs):
+            continue
+        seen_input_keys.add(inp_key)
+        if fid_pair is not None:
+            seen_file_ids.add(fid_pair)
+        resolved_inputs.append(inp_p)
+
+    out_path = cm.check_output_path(
+        args.out,
+        staging_root,
+        workspace,
+        novel_id=novel_id,
+        input_paths=resolved_inputs,
+    )
+    if out_path.name.lower() == "slice_manifest.json":
+        raise cm.NWUError(cm.EXIT_CONFLICT, "RESERVED_MANIFEST_FILENAME", "reduce-staging --out cannot target reserved 'slice_manifest.json'.")
+    if out_path.exists():
+        for inp_p in resolved_inputs:
+            if inp_p.exists() and os.path.samefile(out_path, inp_p):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"--out aliases an input file (samefile): {out_path.name}")
+
+    covered_chapters: set[int] = set()
+    task_results: list[dict[str, Any]] = []
+    chapter_done_records: list[dict[str, Any]] = []
+    radar_keep_records: list[dict[str, Any]] = []
+    missing_terminal_files: list[str] = []
+    parsed_findings: list[tuple[str, str, int, dict[str, Any]]] = []
+    observed_auth_versions: set[int] = set()
+    observed_auth_shas: set[str] = set()
+    observed_reader_shas: set[str] = set()
+    input_pin_status: list[bool] = []
+    unpinned_inputs: list[str] = []
+
+    def _collect_chapters(val: Any) -> None:
+        if isinstance(val, int) and not isinstance(val, bool):
+            covered_chapters.add(val)
+        elif isinstance(val, str) and val.strip().isdigit():
+            covered_chapters.add(int(val.strip()))
+        elif isinstance(val, list):
+            for x in val:
+                _collect_chapters(x)
+
+    def _record_pin_fields(obj: dict[str, Any], src_label: str, file_pins: dict[str, bool]) -> None:
+        av = obj.get("authority_version")
+        if av is not None:
+            if not cm.is_strict_int(av):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid authority_version in {src_label}: {av!r}")
+            observed_auth_versions.add(int(av))
+            file_pins["auth_ver"] = True
+        asha = obj.get("authority_sha256")
+        if asha is not None:
+            if not isinstance(asha, str) or not cm.HEX64_RE.match(asha):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid authority_sha256 in {src_label}")
+            observed_auth_shas.add(asha)
+            file_pins["auth_sha"] = True
+        gm = obj.get("glossary_metrics")
+        if isinstance(gm, dict) and isinstance(gm.get("authority_sha256"), str) and cm.HEX64_RE.match(gm["authority_sha256"]):
+            observed_auth_shas.add(gm["authority_sha256"])
+            file_pins["auth_sha"] = True
+        rsha = obj.get("reader_sha256")
+        if rsha is not None:
+            if not isinstance(rsha, str) or not cm.HEX64_RE.match(rsha):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "STAGING_PIN_MISMATCH", f"Invalid reader_sha256 in {src_label}")
+            observed_reader_shas.add(rsha)
+            file_pins["reader_sha"] = True
+
+    for inp_p in resolved_inputs:
+        inp_real = cm.resolve_real(inp_p)
+        win_label = inp_real.relative_to(staging_real).as_posix()
+        logical_win = inp_real.parent.relative_to(staging_real).as_posix() if inp_real.parent != staging_real else win_label
+        file_pins = {"auth_ver": False, "auth_sha": False, "reader_sha": False}
+        # Check optional sibling slice_manifest.json when JSONL resides inside a window subdirectory
+        if inp_real.parent != staging_real:
+            sib_manifest = inp_real.parent / "slice_manifest.json"
+            if sib_manifest.is_file():
+                cm.assert_no_junction_escape(sib_manifest, staging_root)
+                try:
+                    sm_doc = cm.strict_json_loads(cm.read_utf8_strict(sib_manifest))
+                except Exception as exc:
+                    raise cm.NWUError(cm.EXIT_IO, "INVALID_SLICE_MANIFEST", f"Corrupt sibling manifest for {win_label}: {exc}") from exc
+                if isinstance(sm_doc, dict):
+                    _record_pin_fields(sm_doc, f"{win_label} (slice_manifest.json)", file_pins)
+        raw_txt = cm.read_utf8_strict(inp_p)
+        saw_terminal = False
+        for ln_no, ln in enumerate(raw_txt.splitlines(), start=1):
+            if not ln.strip():
+                continue
+            try:
+                row = cm.strict_json_loads(ln)
+            except Exception as exc:
+                raise cm.NWUError(
+                    cm.EXIT_IO,
+                    "INVALID_STAGING_JSONL",
+                    f"Corrupt JSONL at {win_label}:{ln_no}: {exc}",
+                ) from exc
+            if not isinstance(row, dict):
+                raise cm.NWUError(
+                    cm.EXIT_IO,
+                    "INVALID_STAGING_JSONL",
+                    f"Non-object JSONL row at {win_label}:{ln_no}",
+                )
+            _record_pin_fields(row, f"{win_label}:{ln_no}", file_pins)
+            rec_type = str(row.get("record_type") or "").strip()
+            if _is_terminal_task_result_row(row):
+                saw_terminal = True
+                _collect_chapters(row.get("covered_scope"))
+                task_results.append(
+                    {
+                        "file": win_label,
+                        "window_id": logical_win,
+                        "source_line": ln_no,
+                        "work_order_id": row.get("work_order_id"),
+                        "role": row.get("role"),
+                        "status": row.get("status"),
+                        "session_handle": row.get("session_handle"),
+                        "covered_scope": row.get("covered_scope"),
+                    }
+                )
+            elif rec_type == "chapter_done":
+                _collect_chapters(row.get("chapter_id"))
+                chapter_done_records.append(
+                    {
+                        "window": logical_win,
+                        "source_file": win_label,
+                        "source_line": ln_no,
+                        "chapter_id": row.get("chapter_id"),
+                        "state": row.get("state"),
+                        "covered_100pct": row.get("covered_100pct"),
+                        "pronoun_audit_pass": row.get("pronoun_audit_pass"),
+                        "boundary_handoff_note": row.get("boundary_handoff_note"),
+                        "blocking_count": row.get("blocking_count"),
+                        "non_blocking_count": row.get("non_blocking_count"),
+                    }
+                )
+            elif rec_type == "radar_keep":
+                _collect_chapters(row.get("chapter_id"))
+                radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
+            else:
+                _collect_chapters(row.get("chapters"))
+                _collect_chapters(row.get("chapter_id"))
+                parsed_findings.append((logical_win, win_label, ln_no, row))
+        if not saw_terminal:
+            missing_terminal_files.append(win_label)
+        req_ok = (file_pins["auth_ver"] and file_pins["auth_sha"]) if stage == "w2" else (file_pins["auth_ver"] and file_pins["reader_sha"])
+        input_pin_status.append(req_ok)
+        if not req_ok:
+            unpinned_inputs.append(win_label)
+
+    all_inputs_pinned = bool(input_pin_status) and all(input_pin_status)
+    pin_provenance = "verified_from_inputs" if all_inputs_pinned else "live_snapshot_unpinned_inputs"
+    input_rel_labels = [cm.resolve_real(p).relative_to(staging_real).as_posix() for p in resolved_inputs]
+    live_auth_ver: int = 0
+    mg_sha: str | None = None
+    rdr_sha: str | None = None
+
+    if stage == "w2":
+        term_buckets: dict[str, dict[str, Any]] = {}
+        non_term_ops: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+        total_new_term_rows = 0
+
+        for logical_win, win_label, ln_no, row in parsed_findings:
+            op = str(row.get("op") or "").strip()
+            if not op and any(k in row for k in ("term_cn", "term_source", "source")):
+                op = "new_term"
+            if op != "new_term":
+                non_term_ops[op or "other"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
+                continue
+            key = str(row.get("term_cn") or row.get("term_source") or row.get("source") or "").strip()
+            if not key:
+                non_term_ops["malformed_empty_term"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
+                continue
+            total_new_term_rows += 1
+            b = term_buckets.setdefault(
+                key,
+                {
+                    "term_cn": key,
+                    "windows": set(),
+                    "chapters": set(),
+                    "variants": set(),
+                    "proposals": [],
+                },
+            )
+            b["windows"].add(logical_win)
+            row_chs: list[int] = []
+            for ch in (row.get("chapters") or []):
+                if isinstance(ch, int) and not isinstance(ch, bool):
+                    b["chapters"].add(ch)
+                    if ch not in row_chs:
+                        row_chs.append(ch)
+            if isinstance(row.get("chapter_id"), int) and not isinstance(row.get("chapter_id"), bool):
+                b["chapters"].add(row["chapter_id"])
+                if row["chapter_id"] not in row_chs:
+                    row_chs.append(row["chapter_id"])
+            row_vars: list[str] = []
+            for v in (row.get("variants") or row.get("source_variants") or []):
+                if isinstance(v, str) and v.strip():
+                    vs = v.strip()
+                    b["variants"].add(vs)
+                    if vs not in row_vars:
+                        row_vars.append(vs)
+            tgt = str(row.get("proposed_target") if row.get("proposed_target") is not None else (row.get("target") or "")).strip()
+            br = str(row.get("branch") or "").strip()
+            prop_item: dict[str, Any] = {
+                "window": logical_win,
+                "source_file": win_label,
+                "source_line": ln_no,
+                "chapters": sorted(row_chs),
+                "variants": row_vars,
+                "target": tgt,
+                "branch": br,
+                "category": row.get("category"),
+                "gender": row.get("gender"),
+                "anchor_quote": row.get("anchor_quote") or row.get("anchor"),
+                "evidence": row.get("evidence"),
+                "needs_research": bool(row.get("needs_research", False)),
+            }
+            for extra_k in ("finding_id", "blocking_level", "ordinary_senses_note", "w4_watchlist_entry"):
+                extra_v = row.get(extra_k)
+                if extra_v not in (None, "", []):
+                    prop_item[extra_k] = extra_v
+            b["proposals"].append(prop_item)
+
+        needs_research: list[dict[str, Any]] = []
+        multi_agreed: list[dict[str, Any]] = []
+        multi_conflicting: list[dict[str, Any]] = []
+        single_window: list[dict[str, Any]] = []
+        handoff_terms: list[dict[str, Any]] = []
+
+        for key in sorted(term_buckets.keys()):
+            b = term_buckets[key]
+            wins_sorted = sorted(b["windows"])
+            chs_sorted = sorted(b["chapters"])
+            vars_sorted = sorted(b["variants"])
+            props = b["proposals"]
+            sigs: list[tuple[str, str]] = []
+            for p in props:
+                sig = (p["target"], p["branch"])
+                if sig not in sigs:
+                    sigs.append(sig)
+            has_research_flag = any(p["needs_research"] or p["branch"].upper() == "HOLD" or not p["target"] for p in props)
+            entry = {
+                "term_cn": key,
+                "windows": wins_sorted,
+                "window_count": len(wins_sorted),
+                "chapters": chs_sorted,
+                "variants": vars_sorted,
+                "signatures": [{"target": t, "branch": br} for t, br in sigs],
+                "proposals": props,
+            }
+            if has_research_flag:
+                state_lbl = "needs_research"
+                needs_research.append(entry)
+            elif len(wins_sorted) >= 2 and len(sigs) == 1:
+                state_lbl = "agreed"
+                multi_agreed.append(entry)
+            elif len(wins_sorted) >= 2:
+                state_lbl = "conflicting"
+                multi_conflicting.append(entry)
+            else:
+                state_lbl = "single"
+                single_window.append(entry)
+            ht_item: dict[str, Any] = {
+                "term_cn": key,
+                "variants": vars_sorted,
+                "state": state_lbl,
+                "signatures": entry["signatures"],
+                "chapters": chs_sorted,
+                "window_count": len(wins_sorted),
+            }
+            if len(sigs) > 1:
+                ht_item["has_conflict"] = True
+            handoff_terms.append(ht_item)
+
+        out_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "stage": "w2",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "authority_version": live_auth_ver,
+            "authority_sha256": mg_sha,
+            "pin_provenance": pin_provenance,
+            "input_files": input_rel_labels,
+            "covered_scope": sorted(covered_chapters),
+            "task_results": task_results,
+            "missing_terminal_files": missing_terminal_files,
+            "summary": {
+                "total_finding_rows": len(parsed_findings),
+                "total_new_term_rows": total_new_term_rows,
+                "distinct_new_terms": len(term_buckets),
+                "needs_research_count": len(needs_research),
+                "multi_window_agreed_count": len(multi_agreed),
+                "multi_window_conflicting_count": len(multi_conflicting),
+                "single_window_count": len(single_window),
+                "non_term_ops_counts": {k: len(v) for k, v in sorted(non_term_ops.items())},
+                "chapter_done_count": len(chapter_done_records),
+                "radar_keep_count": len(radar_keep_records),
+            },
+            "needs_research": needs_research,
+            "multi_window_agreed": multi_agreed,
+            "multi_window_conflicting": multi_conflicting,
+            "single_window": single_window,
+            "non_term_ops": dict(sorted(non_term_ops.items())),
+            "provisional_handoff": {
+                "schema_version": 1,
+                "status": "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK",
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "authority_sha256": mg_sha,
+                "terms": handoff_terms,
+            },
+            "generated_at": cm.utc_now_iso(),
+        }
+        if chapter_done_records:
+            out_doc["chapter_done_records"] = chapter_done_records
+        if radar_keep_records:
+            out_doc["radar_keep_records"] = radar_keep_records
+    else:  # w4
+        loci_seen: set[tuple[Any, str, str, str, str, str]] = set()
+        fam_map: dict[str, dict[str, Any]] = {}
+        ungrouped_ids: list[str] = []
+        ungrouped_findings: list[dict[str, Any]] = []
+
+        for idx, (logical_win, win_label, ln_no, row) in enumerate(parsed_findings, start=1):
+            fid = str(row.get("finding_id") or f"{win_label}#{idx}")
+            ch = row.get("chapter_id")
+            coord_mode = str(row.get("coord_mode") or "")
+            coord_loc = str(
+                row.get("anchor_ref")
+                if row.get("anchor_ref") is not None
+                else (
+                    row.get("line")
+                    if row.get("line") is not None
+                    else (
+                        row.get("line_num")
+                        if row.get("line_num") is not None
+                        else (
+                            row.get("line_start")
+                            if row.get("line_start") is not None
+                            else (
+                                row.get("paragraph")
+                                if row.get("paragraph") is not None
+                                else (row.get("p_index") if row.get("p_index") is not None else "")
+                            )
+                        )
+                    )
+                )
+            )
+            anchor = str(row.get("anchor") or row.get("anchor_quote") or "")
+            before = str(row.get("before") or row.get("before_line") or "")
+            after = str(row.get("after") or row.get("after_line") or "")
+            loci_seen.add((ch, coord_mode, coord_loc, anchor, before, after))
+
+            bl = str(row.get("blocking_level") or "UNKNOWN")
+            rsn = str(row.get("reason") or row.get("evidence") or "").strip()
+            locus_item: dict[str, Any] = {
+                "finding_id": fid,
+                "window": logical_win,
+                "source_file": win_label,
+                "source_line": ln_no,
+                "chapter_id": ch,
+                "coord_mode": row.get("coord_mode"),
+                "anchor": anchor,
+                "before": before,
+                "after": after,
+                "reason": rsn,
+                "blocking_level": bl,
+                "action": row.get("action"),
+            }
+            for opt_k in ("anchor_ref", "line", "line_num", "line_start", "paragraph", "p_index", "review_mode", "source_quote"):
+                if row.get(opt_k) not in (None, ""):
+                    locus_item[opt_k] = row.get(opt_k)
+
+            fam = str(row.get("family_id") or "").strip()
+            if not fam:
+                ungrouped_ids.append(fid)
+                ungrouped_findings.append(locus_item)
+                continue
+            fb = fam_map.setdefault(
+                fam,
+                {
+                    "family_id": fam,
+                    "count": 0,
+                    "windows": set(),
+                    "chapters": set(),
+                    "blocking_levels": collections.Counter(),
+                    "unique_reasons": [],
+                    "_reason_set": set(),
+                    "finding_ids": [],
+                    "loci": [],
+                },
+            )
+            fb["count"] += 1
+            fb["windows"].add(logical_win)
+            if isinstance(ch, int) and not isinstance(ch, bool):
+                fb["chapters"].add(ch)
+            fb["blocking_levels"][bl] += 1
+            if rsn and rsn not in fb["_reason_set"]:
+                fb["_reason_set"].add(rsn)
+                fb["unique_reasons"].append(rsn)
+            fb["finding_ids"].append(fid)
+            fb["loci"].append(locus_item)
+
+        families_out: list[dict[str, Any]] = []
+        hint_families: list[dict[str, Any]] = []
+        for fam_key in sorted(fam_map.keys(), key=lambda k: (-fam_map[k]["count"], k)):
+            fb = fam_map[fam_key]
+            wins_s = sorted(fb["windows"])
+            chs_s = sorted(fb["chapters"])
+            families_out.append(
+                {
+                    "family_id": fam_key,
+                    "count": fb["count"],
+                    "window_count": len(wins_s),
+                    "windows": wins_s,
+                    "chapters": chs_s,
+                    "blocking_levels": dict(sorted(fb["blocking_levels"].items())),
+                    "unique_reasons": fb["unique_reasons"],
+                    "finding_ids": fb["finding_ids"],
+                    "loci": fb["loci"],
+                }
+            )
+            hint_families.append(
+                {
+                    "family_id": fam_key,
+                    "count": fb["count"],
+                    "window_count": len(wins_s),
+                    "chapters": chs_s,
+                    "sample_reasons": fb["unique_reasons"][:3],
+                }
+            )
+        alias_clusters = _detect_family_alias_clusters(list(fam_map.keys()))
+
+        out_doc = {
+            "schema_version": 1,
+            "stage": "w4",
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "authority_version": live_auth_ver,
+            "reader_sha256": rdr_sha,
+            "pin_provenance": pin_provenance,
+            "input_files": input_rel_labels,
+            "covered_scope": sorted(covered_chapters),
+            "task_results": task_results,
+            "missing_terminal_files": missing_terminal_files,
+            "summary": {
+                "total_findings": len(parsed_findings),
+                "distinct_loci_count": len(loci_seen),
+                "family_count": len(families_out),
+                "cross_window_family_count": sum(1 for f in families_out if f["window_count"] >= 2),
+                "possible_family_alias_cluster_count": len(alias_clusters),
+                "ungrouped_findings_count": len(ungrouped_ids),
+                "chapter_done_count": len(chapter_done_records),
+                "radar_keep_count": len(radar_keep_records),
+            },
+            "families": families_out,
+            "possible_family_alias_clusters": alias_clusters,
+            "ungrouped_finding_ids": ungrouped_ids,
+            "ungrouped_findings": ungrouped_findings,
+            "chapter_done_records": chapter_done_records,
+            "radar_keep_records": radar_keep_records,
+            "wave_hints_handoff": {
+                "schema_version": 1,
+                "status": "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT",
+                "forbidden_in_blind_review": True,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "authority_version": live_auth_ver,
+                "reader_sha256": rdr_sha,
+                "families": hint_families,
+                "possible_family_alias_clusters": alias_clusters,
+            },
+            "generated_at": cm.utc_now_iso(),
+        }
+
+    with cm.novel_commit_lock(novel_dir):
+        _assert_dir_not_blind_or_corrupt_manifest(out_path.parent, staging_root, "reduce-staging")
+        live_auth_ver = cm.get_live_authority_version(novel_dir)
+        mg_sha = cm.sha256_file(novel_dir / "MASTER_GLOSSARY.json") if (novel_dir / "MASTER_GLOSSARY.json").is_file() else None
+        rdr_p = batch_dir / "Reader_CURRENT.txt"
+        rdr_sha = cm.sha256_file(rdr_p) if rdr_p.is_file() else None
+        if len(observed_auth_versions) > 1 or (observed_auth_versions and next(iter(observed_auth_versions)) != int(live_auth_ver)):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STAGING_AUTHORITY_STALE",
+                f"Staging input authority_version pin(s) {sorted(observed_auth_versions)} conflict with live {live_auth_ver}.",
+            )
+        if len(observed_auth_shas) > 1 or (observed_auth_shas and next(iter(observed_auth_shas)) != mg_sha):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STAGING_AUTHORITY_STALE",
+                "Staging input authority_sha256 pin(s) conflict with live MASTER_GLOSSARY.json.",
+            )
+        if stage == "w4" and (len(observed_reader_shas) > 1 or (observed_reader_shas and next(iter(observed_reader_shas)) != rdr_sha)):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STAGING_READER_STALE",
+                "Staging input reader_sha256 pin(s) conflict with live Reader_CURRENT.txt.",
+            )
+        out_doc["authority_version"] = live_auth_ver
+        out_doc["unpinned_inputs"] = unpinned_inputs
+        if stage == "w2":
+            out_doc["authority_sha256"] = mg_sha
+            out_doc["provisional_handoff"]["authority_sha256"] = mg_sha
+        else:
+            out_doc["reader_sha256"] = rdr_sha
+            out_doc["wave_hints_handoff"]["authority_version"] = live_auth_ver
+            out_doc["wave_hints_handoff"]["reader_sha256"] = rdr_sha
+        out_sha = cm.atomic_write_bytes(out_path, _dump_compact_json_bytes(out_doc))
+    out_rel = cm.resolve_real(out_path).relative_to(staging_real).as_posix()
+    return {
+        "status": "OK",
+        "operation": "batch.reduce-staging",
+        "stage": stage,
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "out": out_rel,
+        "out_sha256": out_sha,
+        "pin_provenance": pin_provenance,
+        "summary": out_doc["summary"],
+        "covered_scope": out_doc["covered_scope"],
+        "missing_terminal_files": missing_terminal_files,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -3839,15 +4924,47 @@ def _build_w3_static_prefix_text(
     batch_dir: Path,
     style_yaml_bytes: bytes | None = None,
     source_text: str | None = None,
+    is_agent_direct_brief: bool = False,
 ) -> tuple[str, int]:
-    """Build static KV-cache prefix sections (STYLE.yaml, pair-wise pronouns, cast gender) once per batch/Work Order."""
+    """Build static KV-cache prefix sections (STYLE.yaml or W3_DIRECT_BRIEF.md, pronouns, cast gender) once per batch/Work Order."""
     from workflow.adapters._base import always_inject_cast_gender_block
 
     raw_style = style_yaml_bytes if style_yaml_bytes is not None else cm.read_bytes_strict(batch_dir / "STYLE.yaml")
-    style_clean = cm.extract_clean_style_yaml_body(raw_style.decode("utf-8", errors="strict"))
+    decoded_style = raw_style.decode("utf-8", errors="strict")
+    brief_mode = bool(is_agent_direct_brief or decoded_style.lstrip().startswith("# Lane B W3_DIRECT Brief"))
+
     canon_path = novel_dir / "CANON_STYLE.md"
     pronoun_block = cm.extract_pronoun_matrix_from_canon(cm.read_utf8_strict(canon_path)) if canon_path.is_file() else ""
 
+    if brief_mode:
+        # Verified agent_direct delivery brief: normalize EOL in memory only (never mutates verified delivery bytes on disk)
+        style_clean = decoded_style.replace("\r\n", "\n").replace("\r", "\n").strip()
+        has_embedded_cast, cast_gender_lines = _extract_embedded_cast_section(style_clean)
+        if not has_embedded_cast:
+            mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
+            cast_raw = always_inject_cast_gender_block(mg_doc.get("terms", []), source_text=source_text)
+            cast_gender_lines = [ln for ln in cast_raw.splitlines() if ln.startswith("- ")]
+        parts = [
+            "# NWU W3_DIRECT TRANSLATION PACK (STATIC KV-CACHE PREFIX)",
+            "",
+            "## 1. Compiled Translation Style (W3_DIRECT_BRIEF.md)",
+            style_clean,
+            "",
+            "## 2. Pair-Wise Pronoun & Addressing Matrix",
+            pronoun_block or "(No extra pair-wise overrides beyond W3_DIRECT_BRIEF.md)",
+            "",
+        ]
+        if not has_embedded_cast:
+            parts.extend(
+                [
+                    "## 3. Cast Gender Block (Approved Characters Only — Branch C Excluded)",
+                    "\n".join(cast_gender_lines) if cast_gender_lines else "(No explicit character genders locked yet)",
+                    "",
+                ]
+            )
+        return "\n".join(parts), len(cast_gender_lines)
+
+    style_clean = cm.extract_clean_style_yaml_body(decoded_style)
     mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
     cast_raw = always_inject_cast_gender_block(mg_doc.get("terms", []), source_text=source_text)
     cast_gender_lines = [ln for ln in cast_raw.splitlines() if ln.startswith("- ")]
@@ -3889,6 +5006,7 @@ def _build_w3_chunk_input_pack(
     shared_static_prefix_ref: tuple[str, str, int] | None = None,
     work_order_id: str | None = None,
     batch_source_text: str | None = None,
+    is_agent_direct_brief: bool = False,
 ) -> tuple[str, dict[str, Any]]:
     """Build KV-Cache Static-Top (inline or Work-Order shared ref) + Dynamic Per-Chunk zh->vi pack."""
     if shared_static_prefix_ref is not None:
@@ -3907,6 +5025,7 @@ def _build_w3_chunk_input_pack(
             batch_dir=batch_dir,
             style_yaml_bytes=style_yaml_bytes,
             source_text=batch_source_text,
+            is_agent_direct_brief=is_agent_direct_brief,
         )
         static_rel = None
         static_sha = None
@@ -3939,12 +5058,14 @@ def _build_w3_chunk_input_pack(
     nk_hits = [r for r in nk_all if r["chapter_id"] in ch_set or r["scope"] in {"batch", "global"}]
 
     # Rolling provisional_newterms from already-validated earlier chunks in this lane_generation (containment + single-read SHA verified)
-    provisional_terms: list[dict[str, str]] = []
+    all_provisional_terms: list[dict[str, str]] = []
     provisional_newterms_pins: list[dict[str, Any]] = []
     seen_prov: set[str] = set()
+    prev_validated_sources: set[str] = set()
     for prev_c in chunks[:chunk_idx]:
         if prev_c.get("status") != "validated" or prev_c.get("lane_generation") != lane_generation:
             continue
+        prev_validated_sources = set()
         nt_rel = prev_c.get("newterms_relpath")
         expected_nt_sha = prev_c.get("newterms_sha256")
         provisional_newterms_pins.append({"chunk_id": prev_c["chunk_id"], "newterms_sha256": expected_nt_sha})
@@ -3972,9 +5093,10 @@ def _build_w3_chunk_input_pack(
                 f"Post-validation SHA drift on newterms for {prev_c['chunk_id']} while building next pack: {nt_rel}",
             )
         for item in _parse_newterms_tsv_bytes_readonly(nt_bytes):
+            prev_validated_sources.add(item["source"])
             if item["source"] not in seen_prov:
                 seen_prov.add(item["source"])
-                provisional_terms.append(item)
+                all_provisional_terms.append(item)
 
     # prev_scene_v2 resolution (honoring sequential, continuous_work_order, parallel_frozen + single-read SHA verification)
     seam_mode = "batch_start"
@@ -4122,8 +5244,15 @@ def _build_w3_chunk_input_pack(
     else:
         parts.append("(None)")
 
+    # Filter rendered provisional_newterms to active source + next_head OR immediately preceding validated chunk (seam continuity)
+    prov_match_haystack = source_slice_text + "\n" + (next_head if next_head != "(end of batch)" else "")
+    provisional_terms = [
+        pt for pt in all_provisional_terms
+        if (pt["source"] in prov_match_haystack) or (pt["source"] in prev_validated_sources)
+    ]
+
     parts.append("")
-    parts.append(f"## 7. Rolling Provisional New Terms (Read-Only Advisory, Subordinate to Glossary: {len(provisional_terms)})")
+    parts.append(f"## 7. Rolling Provisional New Terms (Read-Only Advisory, Subordinate to Glossary: {len(provisional_terms)}/{len(all_provisional_terms)})")
     if provisional_terms:
         for pt in provisional_terms:
             parts.append(f"- `{pt['source']}` -> {pt['target']} ({pt['category']})")
@@ -4159,6 +5288,7 @@ def _build_w3_chunk_input_pack(
         "watchlist_count": len(watchlist_hits),
         "negative_keep_count": len(nk_hits),
         "provisional_newterms_count": len(provisional_terms),
+        "provisional_newterms_total": len(all_provisional_terms),
         "cast_gender_count": cast_gender_count,
         "prev_scene_origin": prev_scene_origin,
         "next_head_origin": next_head_origin,
@@ -4718,6 +5848,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 batch_dir=batch_dir,
                 style_yaml_bytes=verified_w2_bytes["STYLE.yaml"],
                 source_text=src_full_text,
+                is_agent_direct_brief=use_agent_direct_delivery,
             )
             static_bytes = static_txt.encode("utf-8")
             static_sha = cm.sha256_bytes(static_bytes)
@@ -4821,6 +5952,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 shared_static_prefix_ref=shared_static_prefix_ref,
                 work_order_id=wo_id,
                 batch_source_text=src_full_text,
+                is_agent_direct_brief=use_agent_direct_delivery,
             )
             pack_bytes = pack_txt.encode("utf-8")
             pack_sha = cm.sha256_bytes(pack_bytes)
@@ -6764,6 +7896,16 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--mode", required=True, choices=["w2-source", "w4-semantic", "w4-blind-vi"])
     sp.add_argument("--out-dir", required=True)
     sp.add_argument("--shared-global", action="store_true")
+    sp.add_argument("--provisional", default=None, help="Read-only prior-wave provisional JSON (w2-source only; forbidden in blind modes)")
+    sp.add_argument("--wave-hints", default=None, help="Read-only prior-wave family hints JSON (w4-semantic only; forbidden in blind modes)")
+
+    sp = sub.add_parser("reduce-staging")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--stage", required=True, choices=["w2", "w4"])
+    sp.add_argument("--inputs", nargs="+", required=True)
+    sp.add_argument("--out", required=True)
 
     sp = sub.add_parser("diff-master")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -6954,6 +8096,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "check-source": lambda: cmd_check_source(workspace, args),
         "pending-terms": lambda: cmd_pending_terms(workspace, args),
         "slice-window": lambda: cmd_slice_window(workspace, args),
+        "reduce-staging": lambda: cmd_reduce_staging(workspace, args),
         "diff-master": lambda: cmd_diff_master(workspace, args),
         "mark-reviewed": lambda: cmd_mark_reviewed(workspace, args),
         "mark-hold": lambda: cmd_mark_hold(workspace, args),
