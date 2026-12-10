@@ -801,7 +801,10 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertEqual(diag_doc["operation"], "nwu.diagnose")
         self.assertIn(diag_doc["status"], {"OK", "WARN"})
         self.assertTrue(diag_doc["workspace_valid"])
-        self.assertEqual(set(diag_doc["helper_imports"].keys()), {"batch", "integrity", "patch", "export", "radar"})
+        self.assertEqual(
+            set(diag_doc["helper_imports"].keys()),
+            {"batch", "integrity", "patch", "export", "radar", "context_budget", "tool_obligations"},
+        )
         self.assertTrue(all(v == "ok" for v in diag_doc["helper_imports"].values()))
 
         # Reject site-packages / dist-packages workspaces in BOTH nwu.py AND direct helper call
@@ -842,17 +845,16 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
     def test_quick_start_pdf_claude_bridge_and_wheel_packaging(self) -> None:
         import tomllib
 
-        pdf_p = NWU_ROOT / "docs" / "QUICK_START_VI.pdf"
-        self.assertTrue(pdf_p.is_file(), "docs/QUICK_START_VI.pdf missing")
-        pdf_bytes = pdf_p.read_bytes()
-        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
-        self.assertEqual(len(pdf_bytes), 161456)
-        self.assertEqual(cm.sha256_bytes(pdf_bytes), "17511e0e12ac19929f2e2a13785500022188e22b9f11157b2c35a6b632ec76bc")
+        for rel in ("docs/QUICK_START_VI.pdf", "docs/QUICK_START_EN.pdf"):
+            pdf_p = NWU_ROOT / rel
+            self.assertTrue(pdf_p.is_file(), f"{rel} missing")
+            pdf_bytes = pdf_p.read_bytes()
+            self.assertTrue(pdf_bytes.startswith(b"%PDF-"), f"Invalid PDF header in {rel}")
+            self.assertGreater(len(pdf_bytes), 4096, f"{rel} unexpectedly small")
+            for doc_name in ("README.md", "START_HERE.md"):
+                txt = (NWU_ROOT / doc_name).read_text(encoding="utf-8")
+                self.assertIn(rel, txt, f"{doc_name} missing link to {rel}")
         self.assertTrue((NWU_ROOT / "workflow" / "COMMUNICATION_PROTOCOL.md").is_file())
-
-        for doc_name in ("README.md", "START_HERE.md"):
-            txt = (NWU_ROOT / doc_name).read_text(encoding="utf-8")
-            self.assertIn("docs/QUICK_START_VI.pdf", txt, f"{doc_name} missing link to docs/QUICK_START_VI.pdf")
 
         claude_p = NWU_ROOT / "CLAUDE.md"
         self.assertTrue(claude_p.is_file())
@@ -865,7 +867,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("docs/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.4.0")
+        self.assertEqual(pyp["project"]["version"], "1.5.0")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())

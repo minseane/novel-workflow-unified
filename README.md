@@ -16,9 +16,9 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn nhanh (PDF)](docs/QUICK_START_VI.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
+[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn (PDF VI)](docs/QUICK_START_VI.pdf) · [Guide (PDF EN)](docs/QUICK_START_EN.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
 
-> 📘 **Hướng dẫn nhanh (PDF):** [Tải hoặc xem trực tiếp `docs/QUICK_START_VI.pdf`](docs/QUICK_START_VI.pdf) — bạn có thể đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat AI IDE để AI hướng dẫn từng bước.
+> 📘 **Hướng dẫn sử dụng đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat AI IDE để AI hướng dẫn từng bước.
 
 </div>
 
@@ -121,7 +121,7 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 ## ⚡ Bắt đầu trong 60 giây
 
-> 📘 **Tài liệu Hướng dẫn nhanh (PDF):** [docs/QUICK_START_VI.pdf](docs/QUICK_START_VI.pdf) — đọc trực tiếp ngay trên GitHub hoặc tải về thả vào khung chat AI IDE bất cứ lúc nào.
+> 📘 **Tài liệu Hướng dẫn đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp ngay trên GitHub hoặc tải về thả vào khung chat AI IDE bất cứ lúc nào.
 
 **Yêu cầu duy nhất:** Python `3.11–3.15` (không cần cài thêm bất kỳ gói thư viện `pip` nào).
 

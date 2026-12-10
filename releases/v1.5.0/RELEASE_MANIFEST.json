@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "version": "v1.4.0",
-  "candidate_commit": "abcb1d1457a2c9c321c25da4e44e9d0e9df73d8d",
-  "generated_at": "2026-12-10T07:40:00Z",
+  "version": "v1.5.0",
+  "candidate_commit": "49083cf6b2ab2f77e5d1c9ed612c17433102bd79",
+  "generated_at": "2026-12-10T18:28:14Z",
   "core_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "c06f52aa237e28579d0cdfdc32f28de98924402903cc16c1fa97ea2c1516c40f",
@@ -101,8 +101,8 @@
       "bytes": 1271
     },
     "nwu.py": {
-      "sha256": "eaf3057d11c6c14990e9284e3269ff60770c4d72bc08ed1072110051fff12c09",
-      "bytes": 15433
+      "sha256": "d777a47a02656d655be64e1adab9bbed83cddc051da45772115521fd11e65672",
+      "bytes": 15617
     },
     "presets/RARE_CASE_INDEX.md": {
       "sha256": "e10fbfc9167eecb82df24d42493701d6e3c286a3475e9a57d17ffb557976b33d",
@@ -205,8 +205,8 @@
       "bytes": 7396
     },
     "workflow/helpers/CLI_INTERFACE.md": {
-      "sha256": "76d8fd774a4e058829c00fb9f07b81b8303a83d07c5cb38a522132c8a7bb0f5a",
-      "bytes": 48926
+      "sha256": "ca162f8e82c5ba71db1ce20622f8a977f976d0329456a216b4dbc44187eea4d8",
+      "bytes": 52043
     },
     "workflow/helpers/__init__.py": {
       "sha256": "69427d7207014fbef2bd1b82359fa650ccfccbfc72e5673abed2bf3b31304ab0",
@@ -217,12 +217,12 @@
       "bytes": 225876
     },
     "workflow/helpers/batch.py": {
-      "sha256": "1ef76d168d570bb67cd7f3c36ae4f54805593a0b48e749d10421ba97053264ca",
-      "bytes": 435215
+      "sha256": "5b83dad293130bfeb3685372b79a123ba37c621c26b565b02552dda28e6bce8d",
+      "bytes": 436015
     },
     "workflow/helpers/context_budget.py": {
-      "sha256": "64afefe6269c2d95be6ec31b3a77915c92aa89cda933d3ca14ee9bd96acf08f3",
-      "bytes": 38150
+      "sha256": "d3c55484b0766985de250da283826fc41856f28697fa96263b949b5a5ed4f557",
+      "bytes": 38161
     },
     "workflow/helpers/export.py": {
       "sha256": "e80131c7566667b7ac78a897e07f89deedd10be5fa0631e9a72cb29dc9b430d2",
@@ -233,16 +233,16 @@
       "bytes": 235901
     },
     "workflow/helpers/integrity.py": {
-      "sha256": "acca3a98cb46e1af1d5b55f358e5ac5bbfc72ee8b5fb089956f5b31dc1f091a0",
-      "bytes": 254981
+      "sha256": "c6e05326566babc1d65a3a0dfc51fcad5548e970dbf4c4146e162bf350d1a124",
+      "bytes": 255759
     },
     "workflow/helpers/radar.py": {
       "sha256": "f5cc4b84b6f0963a1b34d4b2991167882264b9013d4d2bffdd67595776656301",
       "bytes": 93558
     },
     "workflow/helpers/tool_obligations.py": {
-      "sha256": "502721ac9dc78844ed629df55a95b2a38cf56a3bb8707d84d038404c94b8c7b7",
-      "bytes": 17561
+      "sha256": "aded848187042b44e4dbb8d78ce5fe32e736e866bfa6eee1a626effb40a18d89",
+      "bytes": 17866
     },
     "workflow/schemas/ACTIVE_BATCHES.schema.json": {
       "sha256": "66db67bfb23ae7ecc33fcf7e42e10abe183caa3dfc2725ef053dfa311d9845d5",
@@ -277,8 +277,8 @@
       "bytes": 2437
     },
     "workflow/schemas/SCHEMA_CONSUMER_MATRIX.md": {
-      "sha256": "9228eb073abd66902baf6a7b74644d5d4367d7bda2b79cc1fac82219f78952f5",
-      "bytes": 36534
+      "sha256": "011111c8c4ce41bd93a508b14a2cc98f66d32b3fe35b5cb6f60f3d2bc5ef6b05",
+      "bytes": 37312
     },
     "workflow/schemas/SYSTEM_VERSIONS.schema.json": {
       "sha256": "c7c248c7c3da0e14fb66f9e6905565593e6557df124127ce806a7a705659c625",
@@ -293,8 +293,8 @@
       "bytes": 7839
     },
     "workflow/stages/W1_SOURCE.md": {
-      "sha256": "bd5f797e4342b8101203218f0eb5c3cbab822256689827d22e85838fe3595156",
-      "bytes": 18265
+      "sha256": "edb19e06318ee4831f6a797dac0f94dd948a56604125a69e97dd0524696ecbb9",
+      "bytes": 18261
     },
     "workflow/stages/W2_TERMINOLOGY.md": {
       "sha256": "7a88480d54ddde1ea060d8b7d8553ba03276fe9ad5284bec3cadd3eeda0d4aad",
@@ -309,8 +309,8 @@
       "bytes": 33017
     },
     "workflow/stages/W5_CORRECTION_EXPORT.md": {
-      "sha256": "cddafea84481ced87a21b493dd332cfc78319aefd602310a8cb817063db06916",
-      "bytes": 19202
+      "sha256": "537219985cbf0ebeb5735591130527a25fc3b5dab5527f0519c0c6ede202f7f6",
+      "bytes": 19050
     },
     "workflow/stages/W6_LEARNING.md": {
       "sha256": "1d4dbd62778b80c4a90e1191b1d44c43003a65d0c91a9533b28cc7f874186440",
@@ -481,24 +481,24 @@
       "bytes": 59139
     },
     "workflow/tests/test_build2_parity.py": {
-      "sha256": "2be6e6d966c12e29133a492c35a22247871a15f766daed85384435c4222a5944",
-      "bytes": 60054
+      "sha256": "14b609961b6841b6c12e3f1a326235d1b1c04f5b4d0f5c9cfc47c89a2068db6e",
+      "bytes": 60090
     },
     "workflow/tests/test_e05_evolution.py": {
-      "sha256": "276b398c1c469ead9415ea141fcb37b6995bfc4e295af84cf44c1fc643cd19a6",
-      "bytes": 139758
+      "sha256": "729adb5690657cb4d990cbe9be71b75c6712ed5a461ff27eecd4c25103f284fc",
+      "bytes": 140184
     },
     "workflow/tests/test_e2e_integration.py": {
       "sha256": "177950d5bcc56c5d6284617942aff71c583aef3b73cd2f1ea872ad200b5adab7",
       "bytes": 70207
     },
     "workflow/tests/test_helpers.py": {
-      "sha256": "ce68d0a95c9991fbc26480839f262d458bc06a2bf7b6f54ba0ef39ace4823d7b",
-      "bytes": 580218
+      "sha256": "3bdfad320e4440bc0ad84c3392f54e26fb0e79fb314a6e4d286d57c32c7bb75e",
+      "bytes": 580370
     },
     "workflow/tests/test_wave1_foundation.py": {
-      "sha256": "15a1395797f9652a0c43c1022f1884d2abde8c9ce3a8d256f076098659e25564",
-      "bytes": 7604
+      "sha256": "4cbc04fcc74cddb82de6a0e98d466fa5ecd67a750bc67d24ff4795ffa67cd6e9",
+      "bytes": 10933
     },
     "workflow/tests/test_wave2_qa_topology_and_dispatch.py": {
       "sha256": "755aa746a1ed9683a43fccd7f62118fbff65287d29ac2783a09881436c85eb96",
@@ -515,10 +515,10 @@
     "g5d_product_root_e2e": "PASS",
     "a55_blind_context_qa": "PASS"
   },
-  "post_build_qa_report_sha256": "df0abdc5b106163fd0052a75cb2f22781c30a8a1c023e4388e826c93b4cb7746",
+  "post_build_qa_report_sha256": "54332f30c81c6a2ce1f1e4f6b6fdbf83e840028a8382078454d8ab37e5006340",
   "acceptance_receipt_required": true,
-  "acceptance_receipt_ref": "releases/v1.4.0/RELEASE_ACCEPTANCE_RECEIPT.md",
-  "acceptance_receipt_sha256": "bc4b0a86d09530bdd6fa6f6d9dfa80c07f7f140a8c009ae4356da5ffe41c07e6",
+  "acceptance_receipt_ref": "releases/v1.5.0/RELEASE_ACCEPTANCE_RECEIPT.md",
+  "acceptance_receipt_sha256": "a5318bf7e35ade985bb706e58a7c1d4bf1c4206d21d199f858690105a7d31184",
   "migration_allowed": true,
   "runtime_release": true,
   "runtime_activation_authorized": true

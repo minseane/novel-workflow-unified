@@ -1103,6 +1103,8 @@ def _run_staging_test_suite(
         "test_e05_evolution.py",
         "test_build2_parity.py",
         "test_e2e_integration.py",
+        "test_wave1_foundation.py",
+        "test_wave2_qa_topology_and_dispatch.py",
     )
     if run_doc_only:
         selected_modules = ["test_authority_schemas.py"]
@@ -4725,6 +4727,14 @@ def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[
                     "INVALID_EXISTING_EGRESS_BINDING",
                     f"Existing egress binding has non-list query_receipts: {bind_path}",
                 )
+            prev_nid = parsed_prev.get("novel_id")
+            prev_svc = parsed_prev.get("service")
+            if (prev_nid is not None and prev_nid != novel_id) or (prev_svc is not None and prev_svc != service):
+                raise NWUError(
+                    EXIT_CONFLICT,
+                    "EGRESS_BINDING_SCOPE_CONFLICT",
+                    f"Existing egress binding {bind_path} belongs to ({prev_nid!r}, {prev_svc!r}), refusing to overwrite with ({novel_id!r}, {service!r}). Use a separate binding file path.",
+                )
             existing_doc = parsed_prev
 
         if chunks_dir is not None:
@@ -4815,17 +4825,20 @@ def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[
                         "remote_sources": dict(prev_remote) if isinstance(prev_remote, dict) else {},
                         "query_receipts": list(prev_queries) if isinstance(prev_queries, list) else [],
                     })
-            binding_doc: dict[str, Any] = {
-                "schema_version": 1,
-                "novel_id": novel_id,
-                "service": service,
-                "notebook_id": effective_nb_id,
-                "consent_sha256": consent_sha,
-                "verified_files": res["verified_files"],
-                "remote_sources": remote_sources,
-                "query_receipts": query_receipts,
-                "bound_at": utc_now_iso(),
-            }
+            binding_doc: dict[str, Any] = dict(existing_doc) if prev_same_scope else {}
+            binding_doc.update(
+                {
+                    "schema_version": 1,
+                    "novel_id": novel_id,
+                    "service": service,
+                    "notebook_id": effective_nb_id,
+                    "consent_sha256": consent_sha,
+                    "verified_files": res["verified_files"],
+                    "remote_sources": remote_sources,
+                    "query_receipts": query_receipts,
+                    "bound_at": utc_now_iso(),
+                }
+            )
             if archived_bindings:
                 binding_doc["archived_bindings"] = archived_bindings
             bind_path.parent.mkdir(parents=True, exist_ok=True)

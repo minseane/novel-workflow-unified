@@ -1504,7 +1504,15 @@ class TestNWUv140WPNWU1(unittest.TestCase):
             (stg / "workflow" / "tests").mkdir(parents=True, exist_ok=True)
             (stg / "workflow" / "__init__.py").write_text("", encoding="utf-8")
             (stg / "workflow" / "tests" / "__init__.py").write_text("", encoding="utf-8")
-            for mod_name in ("test_helpers.py", "test_authority_schemas.py", "test_e05_evolution.py", "test_build2_parity.py", "test_e2e_integration.py"):
+            for mod_name in (
+                "test_helpers.py",
+                "test_authority_schemas.py",
+                "test_e05_evolution.py",
+                "test_build2_parity.py",
+                "test_e2e_integration.py",
+                "test_wave1_foundation.py",
+                "test_wave2_qa_topology_and_dispatch.py",
+            ):
                 (stg / "workflow" / "tests" / mod_name).write_text(
                     f"import unittest\nclass T_{mod_name[:-3]}(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
                     encoding="utf-8",
@@ -1521,7 +1529,15 @@ class TestNWUv140WPNWU1(unittest.TestCase):
             self.assertEqual(r_full["suite_scope"], "full")
             self.assertEqual(
                 r_full["test_modules_run"],
-                ["test_helpers.py", "test_authority_schemas.py", "test_e05_evolution.py", "test_build2_parity.py", "test_e2e_integration.py"],
+                [
+                    "test_helpers.py",
+                    "test_authority_schemas.py",
+                    "test_e05_evolution.py",
+                    "test_build2_parity.py",
+                    "test_e2e_integration.py",
+                    "test_wave1_foundation.py",
+                    "test_wave2_qa_topology_and_dispatch.py",
+                ],
             )
 
 

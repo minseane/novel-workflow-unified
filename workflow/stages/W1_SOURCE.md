@@ -104,7 +104,7 @@ For large batches or noisy source scans, Main Orchestrator may dispatch `workflo
 
 Before advancing from `W1` to `W2`, Main Orchestrator MUST invoke **`grilling`** with the CEO whenever any anomaly, edition/witness question, `TITLE_ONLY` vs `BODY_MISSING` call, false-heading guard, or chapter-index offset exists (and to confirm the final clean batch scope):
 - Present exact chapter IDs, byte/line counts, `SOURCE/WITNESSES/` comparisons, and `check-source` exit status.
-- For every decision item, adapt explanation depth to `user_config/USER_PREFERENCES.json` (`guidance_level` & `language_proficiency`, preserving `Language-Mirroring` and `PROJECT QUALITY OVER PLEASING`) and present **concrete options** plus one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)** grounded in reader experience and source fidelity.
+- For every decision item, adapt explanation depth to `user_config/USER_PREFERENCES.json` (`guidance_level` & `lang_proficiency`, preserving `Language-Mirroring` and `PROJECT QUALITY OVER PLEASING`) and present **concrete options** plus one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)** grounded in reader experience and source fidelity.
 - If a Tier-2 delta commit returns `CONFLICT` (exit `5`) or `LOCK_BUSY` (exit `4`), confirm the `msvcrt` lock is already released before running `grilling`.
 
 ---

@@ -1,10 +1,19 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.4.0`**.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.5.0`**.
 
 > **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
 
 ---
+
+## Upgrading from `v1.4.0` to `v1.5.0`
+- **Zero forced migration (100% backward compatible with live `v1.4.x` / `v1.3.x` batches):** All existing novels, glossaries (`first_use` `int | string | null` preserved 100%), paused `W3_DIRECT` / `W4` batches, and legacy `review_pkg_manifest.json` files continue working out of the box with zero W1–W3 re-runs.
+- **What's new in `v1.5.0` (P0–P5 Pre-W4 Upgrade, Adaptive Dual-QA v2, Context Budget, Tool Obligations & Surgical Utility Cleanup):**
+  - **One-Call `context-budget` & Selection-to-Execution Tool Obligations (`context_budget.py`, `tool_obligations.py`, `nwu.py`, `batch.py`, `integrity.py`):** Added read-only `python -B nwu.py context-budget` (Main + subagent multi-session inspection in 1 call, clamped tail-read window, honest `effective_cap: null` / `OBSERVED_PROXY`), wired `tool_obligations` into `TASK_RESULT` validation, `reduce-staging` preservation, and `prefs-set --tool-decision` (normalized durable refusals + `--host-environment` / `--external-ai-preference` + explicit empty `--external-ai-tools` clear), and hardened `check-egress-consent --write-binding` with non-destructive same-scope merges and fail-closed `EGRESS_BINDING_SCOPE_CONFLICT` protection.
+  - **Adaptive Risk-Ranked `QA2`, Lossless `radar compact-view` & Exact `term-locus-delta` (`batch.py`, `_common.py`, `radar.py`):** Upgraded `build-review-pkg --review-topology redteam` with risk-ranked `qa2_waves` (Band H/A + risk-flagged M/B sentinels + optional negative-space sample) and v2 `dual_review_scope` requiring explicit Phase 2a `INDEPENDENT` receipts (`100%` legacy compat preserved); added lossless `radar.py compact-view` (`97.6%` payload reduction on 300-ch real batch with 100% exact roundtrip), $O(N+M)$ `batch.py term-locus-delta`, and non-destructive `w3-next --attach-session` requiring explicit `--chunk-id` or `--work-order-id`.
+  - **No-Loss Skill Slimming, `zh -> vi` Precision & Full 7-Module Tier-3 Staging (`SKILL.md`, `presets/genres/`, `w4-blind-reader.md`, `integrity.py`):** Slimmed all 6 `.agents/skills/nwu-*/SKILL.md` (`-76.9%`, 100% No-Loss), replaced mechanical Hán–Việt `%` quotas across 5 genre presets with qualitative register guidance, aligned `w4-blind-reader.md` to strict target-only blind (`Reader_CURRENT_slice.txt` only), expanded Tier-3 `integrity.py` staging tests to all **7** test modules (`+ test_wave1_foundation.py`, `test_wave2_qa_topology_and_dispatch.py`), and added `context_budget` + `tool_obligations` import checks to `nwu.py diagnose`.
+  - **Surgical Removal of `/wiki` & `/compare` (`export.py`, `batch.py`, docs):** Removed retired `glossary-export` (`/wiki`) and `diff-view` (`/compare`) while preserving 100% of `first_use`, `MASTER_GLOSSARY.json`, `/save-edits`, and surgical `POSTED` errata.
+  - **Complete Bilingual User Guides (PDF):** Refreshed and expanded complete Vietnamese (`docs/QUICK_START_VI.pdf`) and English (`docs/QUICK_START_EN.pdf`) user guides.
 
 ## Upgrading from `v1.3.1` to `v1.4.0`
 - **Zero forced migration (100% backward compatible with live `v1.3.x` / `v1.2.x` batches):** Legacy `W3_DIRECT` batches storing `provisional_newterms_pins` arrays continue passing `check_w3_continuity_stale`, `check-a51`, and `w5-export` cleanly with zero re-runs.

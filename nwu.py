@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.4.0"
+_FALLBACK_VERSION = "1.5.0"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -168,7 +168,10 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
     if not sys.path or sys.path[0] != default_str:
         sys.path.insert(0, default_str)
     helper_imports: dict[str, str] = {}
-    for h_key, mod_name in HELPER_MAP.items():
+    diag_modules = dict(HELPER_MAP)
+    diag_modules["context_budget"] = "workflow.helpers.context_budget"
+    diag_modules["tool_obligations"] = "workflow.helpers.tool_obligations"
+    for h_key, mod_name in diag_modules.items():
         try:
             importlib.import_module(mod_name)
             helper_imports[h_key] = "ok"

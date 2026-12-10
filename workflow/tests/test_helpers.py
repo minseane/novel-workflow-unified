@@ -270,6 +270,8 @@ class HelperTestBase(unittest.TestCase):
                 ("test_e05_evolution.py", "MiniE05StageCheck"),
                 ("test_build2_parity.py", "MiniParityStageCheck"),
                 ("test_e2e_integration.py", "MiniE2EStageCheck"),
+                ("test_wave1_foundation.py", "MiniWave1StageCheck"),
+                ("test_wave2_qa_topology_and_dispatch.py", "MiniWave2StageCheck"),
             ):
                 stub = (
                     "import unittest\n"
