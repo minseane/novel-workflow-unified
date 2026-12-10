@@ -126,6 +126,7 @@
       "type": "string",
       "enum": [
         "INDEPENDENT",
+        "REDTEAM_CHALLENGE",
         "BLIND_VI_READER",
         "SELF_REVIEW",
         "N/A"
@@ -169,6 +170,10 @@
     },
     "evidence_ref": {
       "type": ["string", "null"]
+    },
+    "adjudication_receipt_ref": {
+      "type": ["string", "null"],
+      "description": "Optional batch-relative path to a CEO-approved Q1 adjudication_receipt JSON resolving a 2-reviewer disagreement (requires simultaneous QA 1 INDEPENDENT PASS on live_reader_sha; never waives A51)."
     },
     "readback_sha": {
       "type": ["string", "null"],

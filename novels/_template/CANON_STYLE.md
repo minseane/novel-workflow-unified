@@ -8,7 +8,10 @@
 - `[rule_id: S01-BASE-03]` `[status: active]` `[scope: global]` **Explicit Shift-Trigger Rule (Zero Silent Drift):** A locked character pair's pronouns may shift ONLY when the source text depicts an explicit relationship change, emotional escalation/sarcasm, disguise/identity reveal, or public-vs-private register switch; never silently drift mid-scene or mid-chapter.
 - `[rule_id: S01-BASE-04]` `[status: active]` `[scope: global]` **Multi-Interlocutor Isolation:** Keep asymmetric pairs distinct — when one character speaks to Interlocutor A vs Interlocutor B with different intimacy or social status, never let Pair A's pronouns bleed into Pair B.
 - `[rule_id: S01-BASE-05]` `[status: active]` `[scope: global]` **Anti-Translationese & Hán–Việt Conservation:** Eliminate stiff CN calques and pleonasms (adverb+verb tautologies, literal compound calques, stacked possessives, rigid `CN` clause order) in favor of natural Vietnamese rhythm while **preserving evocative Hán–Việt** suited to the genre — never impose numeric `%` Hán–Việt quotas or mechanically replace Hán–Việt terms.
-<!-- Pair-Wise Pronoun Matrix (tailor per novel): Pair | Speaker -> Listener | Listener -> Speaker | Context / Allowed Shift Trigger -->
+
+| Speaker | Addressee | Chapter Range | Self-Reference | Address Form | Shift Trigger / Context |
+|---|---|---|---|---|---|
+| *(Narrator)* | *(Reader)* | `C1+` | — | — | Giọng kể nền & ngôi kể (tùy chỉnh theo truyện; ghi rõ mốc chương như `C1–C120` -> `C121+` khi quan hệ đổi) |
 
 ## Section `S02_TERMINOLOGY_AND_NAMING` — Sino-Vietnamese, Native Vietnamese & Latin Naming
 - `[rule_id: S02-BASE-01]` `[status: active]` `[scope: global]` Use natural Sino-Vietnamese for proper names, titles, realms, factions, and formal techniques, while choosing clear native Vietnamese for everyday actions, descriptive prose, and idioms; follow `BATCH_GLOSSARY.json` verbatim whenever a canonical term is provided.

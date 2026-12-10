@@ -199,12 +199,13 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 
 - **Tài liệu vận hành & hướng dẫn:** [START_HERE.md](START_HERE.md) · [UPGRADE.md](UPGRADE.md) · [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 - **6 đặc tả quy trình chuẩn:** [W1 Source](workflow/stages/W1_SOURCE.md) · [W2 Terminology](workflow/stages/W2_TERMINOLOGY.md) · [W3 Direct](workflow/stages/W3_DIRECT.md) · [W4 Reader QA](workflow/stages/W4_READER_QA.md) · [W5 Correction & Export](workflow/stages/W5_CORRECTION_EXPORT.md) · [W6 Learning](workflow/stages/W6_LEARNING.md)
-- **Tham chiếu kỹ thuật:** [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [SKILL_ROUTER.md](capabilities/SKILL_ROUTER.md) · [CHANGELOG.md](CHANGELOG.md)
+- **Tham chiếu kỹ thuật:** [COMMUNICATION_PROTOCOL.md](workflow/COMMUNICATION_PROTOCOL.md) · [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [SKILL_ROUTER.md](capabilities/SKILL_ROUTER.md) · [CHANGELOG.md](CHANGELOG.md)
 
 Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, `0` thư viện ngoài, `0` cảnh báo):
 
 ```bash
 python -B nwu.py --version
+python -B nwu.py diagnose --json
 python -B tools/export_public_nwu.py --verify-only --dest .
 python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 ```

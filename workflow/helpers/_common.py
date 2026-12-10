@@ -2046,7 +2046,7 @@ def _chapter_unchanged_since_reader_sha(
     deltas_dir = batch_dir / "history" / "deltas"
     if not deltas_dir.is_dir():
         return False
-    adj: dict[str, list[tuple[str, set[int]]]] = {}
+    adj: dict[str, list[tuple[str, bool, list[tuple[int, int]] | None, set[int]]]] = {}
     for dp in sorted(deltas_dir.glob("*.json")):
         try:
             ddoc = strict_json_loads(dp.read_bytes().decode("utf-8"))
@@ -2067,7 +2067,32 @@ def _chapter_unchanged_since_reader_sha(
         ):
             aff_set = set(aff)
             if chapter_id not in aff_set:
-                adj.setdefault(bsha, []).append((asha, aff_set))
+                line_shifts: list[tuple[int, int]] | None = []
+                if candidate_line is not None:
+                    edits = ddoc.get("edits")
+                    has_lc_flag = bool(ddoc.get("line_count_changed"))
+                    if ddoc.get("kind") == "reader_patch" and isinstance(edits, list):
+                        for ed in edits:
+                            if not isinstance(ed, dict):
+                                line_shifts = None
+                                break
+                            lno = ed.get("line")
+                            b_ln = ed.get("before_line")
+                            a_ln = ed.get("after_line")
+                            if (
+                                not is_strict_int(lno)
+                                or lno < 1
+                                or not isinstance(b_ln, str)
+                                or not isinstance(a_ln, str)
+                            ):
+                                line_shifts = None
+                                break
+                            delta_cnt = a_ln.count("\n") - b_ln.count("\n")
+                            if delta_cnt != 0:
+                                line_shifts.append((lno, delta_cnt))
+                    elif has_lc_flag:
+                        line_shifts = None
+                adj.setdefault(bsha, []).append((asha, False, line_shifts, set()))
             elif candidate_line is not None and ddoc.get("kind") == "reader_patch":
                 edits = ddoc.get("edits")
                 if isinstance(edits, list) and edits:
@@ -2093,18 +2118,32 @@ def _chapter_unchanged_since_reader_sha(
                             line_safe = False
                             break
                         edited_lines.add(lno)
-                    if line_safe and candidate_line not in edited_lines:
-                        adj.setdefault(bsha, []).append((asha, aff_set))
-    visited: set[str] = {recorded_sha}
-    queue = deque([recorded_sha])
+                    if line_safe:
+                        adj.setdefault(bsha, []).append((asha, True, [], edited_lines))
+    visited: set[tuple[str, int | None]] = {(recorded_sha, candidate_line)}
+    queue: deque[tuple[str, int | None]] = deque([(recorded_sha, candidate_line)])
     while queue:
-        cur = queue.popleft()
-        for nxt, _ in adj.get(cur, ()):
-            if nxt == live_reader_sha:
+        cur_sha, cur_line = queue.popleft()
+        for nxt_sha, ch_touched, shifts, edited_lines in adj.get(cur_sha, ()):
+            if ch_touched:
+                if cur_line is None or cur_line in edited_lines:
+                    continue
+                nxt_line: int | None = cur_line
+            else:
+                if cur_line is None:
+                    nxt_line = None
+                elif shifts is None:
+                    nxt_line = None
+                elif shifts:
+                    nxt_line = cur_line + sum(d for lno, d in shifts if lno < cur_line)
+                else:
+                    nxt_line = cur_line
+            if nxt_sha == live_reader_sha:
                 return True
-            if nxt not in visited:
-                visited.add(nxt)
-                queue.append(nxt)
+            state = (nxt_sha, nxt_line)
+            if state not in visited:
+                visited.add(state)
+                queue.append(state)
     return False
 
 
@@ -2143,21 +2182,64 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         src_fp = batch_dir / "SOURCE_CLEAN.txt"
         if not src_fp.is_file() or sha256_file(src_fp) != src_exp_sha:
             violations.append(f"A51_SOURCE_CLEAN_SHA_DRIFT:state={src_exp_sha}")
-    if is_non_tbl_adapter:
-        del_id_a51 = str(bs.get("delivery_id") or "").strip()
-        del_root = batch_dir / "deliveries"
-        matched_rcpt: dict[str, Any] | None = None
-        if del_id_a51 and del_root.is_dir():
-            for rp in sorted(del_root.glob("delivery_receipt*.json")):
-                if not rp.is_file() or rp.is_symlink():
-                    continue
-                try:
-                    rd = read_json_file(rp)
-                except NWUError:
-                    continue
-                if isinstance(rd, dict) and str(rd.get("delivery_id") or "") == del_id_a51:
-                    matched_rcpt = rd
-                    break
+
+    del_id_a51 = str(bs.get("delivery_id") or "").strip()
+    del_root = batch_dir / "deliveries"
+    matched_rcpt: dict[str, Any] | None = None
+    if del_id_a51 and del_root.is_dir():
+        for rp in sorted(del_root.glob("*.json")):
+            if not rp.is_file() or rp.is_symlink():
+                continue
+            try:
+                rd = read_json_file(rp)
+            except NWUError:
+                continue
+            if not isinstance(rd, dict) or str(rd.get("delivery_id") or "").strip() != del_id_a51:
+                continue
+            if rd.get("novel_id") not in (None, bs.get("novel_id")):
+                continue
+            if rd.get("edition_id") not in (None, bs.get("edition_id")):
+                continue
+            if rd.get("batch_id") not in (None, bs.get("batch_id")):
+                continue
+            if w3_adapter_val and rd.get("adapter_id") not in (None, w3_adapter_val):
+                continue
+            if rd.get("verified_pass") is not True:
+                continue
+            if rp.name.startswith("delivery_receipt"):
+                matched_rcpt = rd
+                break
+            if isinstance(rd.get("file_shas"), dict) or matched_rcpt is None:
+                matched_rcpt = rd
+
+    is_projected_agent_direct = w3_adapter_val == "agent_direct" and bool(
+        bs.get("style_projection_filename")
+        or bs.get("style_projection_sha")
+        or (
+            matched_rcpt is not None
+            and matched_rcpt.get("adapter_id") == "agent_direct"
+            and isinstance(matched_rcpt.get("file_shas"), dict)
+        )
+    )
+
+    if matched_rcpt is not None:
+        enforce_rcpt_shas = bs.get("lineage_proven") is True
+        rc_master_sha = matched_rcpt.get("master_sha256")
+        if isinstance(bs.get("master_sha256"), str) and HEX64_RE.match(bs["master_sha256"]):
+            if rc_master_sha is not None or enforce_rcpt_shas:
+                if not isinstance(rc_master_sha, str) or not HEX64_RE.match(rc_master_sha) or rc_master_sha != bs["master_sha256"]:
+                    violations.append(
+                        f"A51_DELIVERY_RECEIPT_MASTER_SHA_DRIFT:receipt={rc_master_sha}:state={bs.get('master_sha256')}"
+                    )
+        rc_src_sha = matched_rcpt.get("source_clean_sha")
+        if isinstance(src_exp_sha, str) and HEX64_RE.match(src_exp_sha):
+            if rc_src_sha is not None or enforce_rcpt_shas:
+                if not isinstance(rc_src_sha, str) or not HEX64_RE.match(rc_src_sha) or rc_src_sha != src_exp_sha:
+                    violations.append(
+                        f"A51_DELIVERY_RECEIPT_SOURCE_CLEAN_SHA_DRIFT:receipt={rc_src_sha}:state={src_exp_sha}"
+                    )
+
+    if is_non_tbl_adapter or is_projected_agent_direct:
         if matched_rcpt is None or not isinstance(matched_rcpt.get("file_shas"), dict):
             violations.append(f"A51_ADAPTER_DELIVERY_RECEIPT_MISSING:{w3_adapter_val}:{del_id_a51}")
         else:
@@ -2178,6 +2260,27 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         continue
                     if not df_p.is_file() or df_p.is_symlink() or sha256_file(df_p) != df_sha:
                         violations.append(f"A51_ADAPTER_DELIVERY_SHA_DRIFT:{df_name}")
+            if is_projected_agent_direct:
+                fshas = matched_rcpt["file_shas"]
+                bg_exp = bs.get("batch_glossary_sha")
+                if isinstance(bg_exp, str) and HEX64_RE.match(bg_exp) and fshas.get("lane_b_contract.json") != bg_exp:
+                    violations.append(f"A51_BATCH_GLOSSARY_SHA_DRIFT:state={bg_exp}")
+                st_exp = bs.get("style_yaml_sha")
+                st_proj_fn = str(bs.get("style_projection_filename") or "W3_DIRECT_BRIEF.md")
+                if isinstance(st_exp, str) and HEX64_RE.match(st_exp) and fshas.get(st_proj_fn) != st_exp:
+                    violations.append(f"A51_STYLE_YAML_SHA_DRIFT:state={st_exp}")
+                st_proj_sha = bs.get("style_projection_sha")
+                if isinstance(st_proj_sha, str) and HEX64_RE.match(st_proj_sha) and fshas.get(st_proj_fn) != st_proj_sha:
+                    violations.append(f"A51_STYLE_YAML_SHA_DRIFT:projection={st_proj_sha}")
+                for rc_key, fname, vcode in (
+                    ("batch_glossary_sha256", "BATCH_GLOSSARY.json", "A51_BATCH_GLOSSARY_SHA_DRIFT"),
+                    ("style_sha256", "STYLE.yaml", "A51_STYLE_YAML_SHA_DRIFT"),
+                ):
+                    rc_sha = matched_rcpt.get(rc_key)
+                    if isinstance(rc_sha, str) and HEX64_RE.match(rc_sha):
+                        fpath = batch_dir / fname
+                        if not fpath.is_file() or fpath.is_symlink() or sha256_file(fpath) != rc_sha:
+                            violations.append(f"{vcode}:receipt={rc_sha}")
     else:
         for bs_key, fname, vcode in (
             ("batch_glossary_sha", "BATCH_GLOSSARY.json", "A51_BATCH_GLOSSARY_SHA_DRIFT"),
@@ -2235,19 +2338,21 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
     if is_w3_direct_batch and (not w3_translator_sessions or not w3_chunks_list):
         violations.append("A51_W3_MISSING_TRANSLATOR_SESSION_PROVENANCE")
 
-    latest_indep_by_key: dict[tuple[int, str, str], str] = {}
+    latest_indep_by_key: dict[tuple[int, str, str, str], str] = {}
+    reviewer_sessions_by_key: dict[tuple[int, str], dict[tuple[str, str], list[dict[str, Any]]]] = {}
     for idx, rec in enumerate(records, 1):
         if rec.get("verdict") == "BLIND_CONTEXT_CONTAMINATED":
             violations.append(f"A51_BLIND_CONTEXT_CONTAMINATED:L{idx}")
         rec_sess = str(rec.get("session_id") or "").strip()
         if is_w3_direct_batch and rec_sess and rec_sess in w3_translator_sessions:
             if (
-                rec.get("review_mode") == "INDEPENDENT"
+                rec.get("review_mode") in {"INDEPENDENT", "REDTEAM_CHALLENGE"}
                 or rec.get("state") in {"semantic_reviewed", "verified"}
                 or rec.get("action_status") in {"applied_verified", "kept"}
             ):
                 violations.append(f"A51_W3_TRANSLATOR_SESSION_CONTAMINATED_QA:L{idx}:session={rec_sess}")
-        if rec.get("review_mode") == "INDEPENDENT":
+        rmode_v = rec.get("review_mode")
+        if rmode_v == "INDEPENDENT":
             ch_v = rec.get("chapter_id")
             in_sha_v = rec.get("input_sha256")
             verdict_v = str(rec.get("verdict") or "")
@@ -2265,19 +2370,38 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 fid_v = rec.get("finding_id")
                 ckey_v = rec.get("candidate_key")
                 fkey_v = str(fid_v or ckey_v or "__CHAPTER__")
-                latest_indep_by_key[(ch_v, in_sha_v, fkey_v)] = verdict_v
-                if fid_v and ckey_v and (ch_v, in_sha_v, str(ckey_v)) in latest_indep_by_key:
-                    latest_indep_by_key[(ch_v, in_sha_v, str(ckey_v))] = verdict_v
-        if rec.get("review_mode") in {"SELF_REVIEW", "BLIND_VI_READER"}:
+                sess_key = rec_sess or "__ANON__"
+                latest_indep_by_key[(ch_v, in_sha_v, fkey_v, sess_key)] = verdict_v
+                if fid_v and ckey_v and (ch_v, in_sha_v, str(ckey_v), sess_key) in latest_indep_by_key:
+                    latest_indep_by_key[(ch_v, in_sha_v, str(ckey_v), sess_key)] = verdict_v
+        if rmode_v in {"INDEPENDENT", "REDTEAM_CHALLENGE"}:
+            ch_r = rec.get("chapter_id")
+            verdict_r = str(rec.get("verdict") or "")
+            if is_strict_int(ch_r) and verdict_r and verdict_r != "N/A":
+                fid_r = rec.get("finding_id")
+                ckey_r = rec.get("candidate_key")
+                rkey = str(fid_r or ckey_r or "__CHAPTER__")
+                rsess = rec_sess or "__ANON__"
+                rsess_mode = (rsess, str(rmode_v))
+                reviewer_sessions_by_key.setdefault((ch_r, rkey), {}).setdefault(rsess_mode, []).append(rec)
+                if fid_r and ckey_r and (ch_r, str(ckey_r)) in reviewer_sessions_by_key and rsess_mode in reviewer_sessions_by_key[(ch_r, str(ckey_r))]:
+                    reviewer_sessions_by_key[(ch_r, str(ckey_r))][rsess_mode].append(rec)
+        if rmode_v in {"SELF_REVIEW", "BLIND_VI_READER"}:
             is_closing_rec = (
                 rec.get("verdict") == "PASS"
                 or rec.get("state") == "verified"
                 or rec.get("action_status") in {"applied_verified", "kept"}
             )
             if is_closing_rec:
-                violations.append(f"A51_REVIEW_SUBSTITUTION_FORBIDDEN:L{idx}:{rec.get('review_mode')}")
+                violations.append(f"A51_REVIEW_SUBSTITUTION_FORBIDDEN:L{idx}:{rmode_v}")
+        elif rmode_v == "REDTEAM_CHALLENGE":
+            # Phase 2b REDTEAM_CHALLENGE is explicitly non-blind: NEVER closes a finding as verified/applied_verified/kept
+            # (QA 2 may withdraw a false-positive challenge with state='semantic_reviewed', action='SUMMARY'/'NO_PROMOTION', verdict='PASS',
+            # while QA 1's INDEPENDENT PASS remains mandatory).
+            if rec.get("state") == "verified" or rec.get("action_status") in {"applied_verified", "kept"}:
+                violations.append(f"A51_REVIEW_SUBSTITUTION_FORBIDDEN:L{idx}:{rmode_v}")
     verdicts_by_ch_sha: dict[tuple[int, str], list[str]] = {}
-    for (ch_v, in_sha_v, _), verdict_v in latest_indep_by_key.items():
+    for (ch_v, in_sha_v, _, _), verdict_v in latest_indep_by_key.items():
         verdicts_by_ch_sha.setdefault((ch_v, in_sha_v), []).append(verdict_v)
     clean_independent_by_ch: dict[int, set[str]] = {}
     for (ch_v, in_sha_v), vs_list in verdicts_by_ch_sha.items():
@@ -2291,9 +2415,15 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
 
     # Open warnings keyed by (ch, finding_id or candidate_key or operation_id)
     warning_status: dict[tuple[int, str], dict[str, Any]] = {}
-    # Blocking findings keyed by (ch, finding_id)
+    # Blocking findings keyed by (ch, finding_id) — two-pass so blocking_level upgrades (e.g. C -> A/B) capture ALL prior records!
     blocking_findings: dict[tuple[int, str], list[dict[str, Any]]] = {}
-    blocking_keys: set[tuple[int, str]] = set()
+    blocking_keys: set[tuple[int, str]] = {
+        (rec["chapter_id"], rec["finding_id"])
+        for rec in records
+        if is_strict_int(rec.get("chapter_id"))
+        and rec.get("finding_id")
+        and rec.get("blocking_level") in {"A", "B"}
+    }
     # Fix loop tracking keyed by (ch, root_issue_id, candidate_key)
     fix_loops: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
     # Applied patches
@@ -2322,8 +2452,6 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 warning_status[wkey] = rec
                 if ckey and (ch, ckey) in warning_status:
                     warning_status[(ch, ckey)] = rec
-                if rec.get("blocking_level") in {"A", "B"}:
-                    blocking_keys.add((ch, fid))
                 if (ch, fid) in blocking_keys:
                     blocking_findings.setdefault((ch, fid), []).append(rec)
             elif ckey:
@@ -2508,13 +2636,17 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                                 violations.append(f"A51_LIGHT_QA_WATCHLIST_CHAPTER_UNAUDITED:{rch}:{wt}")
     verification_level = "SPOT_CHECKED" if is_spot_checked_batch else "FULL_SEMANTIC"
 
+    # Track adjudicated finding keys so QA 2's preserved FAIL record with action_status='open'
+    # does not falsely trigger A51_OPEN_WARNING_UNRESOLVED once Q1 adjudication_receipt passes.
+    adjudicated_finding_keys: set[tuple[int, str]] = set()
+    open_warning_deferred: list[tuple[int, str]] = []
     # (3) Zero open warnings in releasable_chapters lacking terminal status
     for (ch, wkey), latest in warning_status.items():
         if ch not in releasable_set:
             continue
         act_st = latest.get("action_status")
         if act_st in {"open", "escalated"}:
-            violations.append(f"A51_OPEN_WARNING_UNRESOLVED:{ch}:{wkey}")
+            open_warning_deferred.append((ch, wkey))
         elif act_st == "unresolved_receipted":
             ev = latest.get("evidence_ref")
             if not isinstance(ev, str) or not ev.strip() or not vs.is_safe_relative_path(ev):
@@ -2542,7 +2674,237 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         if not (ch_ok and fid_ok):
                             violations.append(f"A51_UNRESOLVED_RECEIPT_SCOPE_MISMATCH:{ch}:{wkey}")
 
-    # (4) Every Blocking (A/B) finding on releasable_chapters must have INDEPENDENT + PASS bound to current candidate
+    # (4) Every Blocking (A/B) finding on releasable_chapters must have order-independent per-session verification:
+    # - At least 1 valid INDEPENDENT PASS bound to current candidate (review_package_sha256 + input_sha256 + live_reader_sha)
+    # - ZERO unresolved FAIL/BLOCKED verdicts from ANY distinct reviewer session (INDEPENDENT or REDTEAM_CHALLENGE),
+    #   regardless of log order (R1_FAIL->R2_PASS and R2_PASS->R1_FAIL both block), unless resolved by a strict Q1
+    #   CEO-approved adjudication_receipt that simultaneously preserves QA 1 INDEPENDENT PASS on live_reader_sha.
+    # - Optional review_pkg_manifest.json expected_reviewers / dual_review_scope requires distinct session_ids.
+    adjudicated_findings: list[dict[str, Any]] = []
+
+    def _validate_single_indep_pass_rec(
+        ch_n: int,
+        fid_s: str,
+        ch_in_s: Any,
+        cand_rec: dict[str, Any],
+    ) -> tuple[bool, list[str], list[Path], bool]:
+        rec_viols: list[str] = []
+        manifest_candidates: list[Path] = []
+        evidence_session_bound = False
+        c_sess = str(cand_rec.get("session_id") or "").strip()
+        if is_w3_direct_batch and c_sess in w3_translator_sessions:
+            rec_viols.append(f"A51_BLOCKING_CONTAMINATED_TRANSLATOR_SESSION:{ch_n}:{fid_s}:{c_sess}")
+        pkg_sha = cand_rec.get("review_package_sha256")
+        if not isinstance(pkg_sha, str) or not HEX64_RE.match(pkg_sha):
+            rec_viols.append(f"A51_BLOCKING_MISSING_REVIEW_PKG_SHA:{ch_n}:{fid_s}")
+        else:
+            ev_ref = cand_rec.get("evidence_ref")
+            if not isinstance(ev_ref, str) or not ev_ref.strip() or not vs.is_safe_relative_path(ev_ref):
+                rec_viols.append(f"A51_BLOCKING_MISSING_REVIEW_PKG_FILE:{ch_n}:{fid_s}")
+            else:
+                ev_path = resolve_real(batch_dir / ev_ref)
+                if not is_within(ev_path, batch_dir) or not ev_path.is_file():
+                    rec_viols.append(f"A51_BLOCKING_REVIEW_PKG_NOT_FOUND:{ch_n}:{fid_s}:{ev_ref}")
+                elif sha256_file(ev_path) != pkg_sha:
+                    rec_viols.append(f"A51_BLOCKING_REVIEW_PKG_SHA_MISMATCH:{ch_n}:{fid_s}")
+                else:
+                    sibling_mf = ev_path.parent / "review_pkg_manifest.json"
+                    if sibling_mf.exists() or sibling_mf.is_symlink():
+                        if sibling_mf.is_symlink() or not sibling_mf.is_file() or not is_within(resolve_real(sibling_mf), batch_dir):
+                            rec_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                        else:
+                            manifest_candidates.append(resolve_real(sibling_mf))
+                    pkg_recs: list[dict[str, Any]] = []
+                    pkg_ok = True
+                    try:
+                        pkg_txt = read_utf8_strict(ev_path)
+                        stripped_pkg = pkg_txt.strip()
+                        if stripped_pkg.startswith("["):
+                            parsed_pkg = strict_json_loads(stripped_pkg)
+                            if isinstance(parsed_pkg, list) and all(isinstance(x, dict) for x in parsed_pkg):
+                                pkg_recs = parsed_pkg
+                            else:
+                                pkg_ok = False
+                        elif stripped_pkg.startswith("{") and "\n" not in stripped_pkg:
+                            parsed_pkg = strict_json_loads(stripped_pkg)
+                            if isinstance(parsed_pkg, dict):
+                                pkg_recs = [parsed_pkg]
+                            else:
+                                pkg_ok = False
+                        else:
+                            for pln in stripped_pkg.splitlines():
+                                if pln.strip():
+                                    item_p = strict_json_loads(pln)
+                                    if not isinstance(item_p, dict):
+                                        pkg_ok = False
+                                        break
+                                    pkg_recs.append(item_p)
+                    except (NWUError, json.JSONDecodeError, ValueError):
+                        pkg_ok = False
+                    rec_rsha = cand_rec.get("reader_readback_sha")
+                    if not pkg_ok:
+                        rec_viols.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch_n}:{fid_s}")
+                    else:
+                        matched_pkg = [d for d in pkg_recs if d.get("finding_id") == fid_s]
+                        has_contam = any(
+                            d.get("verdict") == "BLIND_CONTEXT_CONTAMINATED"
+                            or (
+                                is_w3_direct_batch
+                                and d.get("review_mode") == "INDEPENDENT"
+                                and str(d.get("session_id") or "").strip() in w3_translator_sessions
+                            )
+                            for d in matched_pkg
+                        )
+                        cand_pkg = [
+                            d for d in matched_pkg
+                            if d.get("input_sha256") == ch_in_s
+                            and d.get("reader_readback_sha") == rec_rsha
+                            and (not c_sess or not str(d.get("session_id") or "").strip() or str(d.get("session_id") or "").strip() == c_sess)
+                        ]
+                        latest_pkg = cand_pkg[-1] if cand_pkg else None
+                        if latest_pkg and "review_pkg_manifest_ref" in latest_pkg and latest_pkg.get("review_pkg_manifest_ref") is not None:
+                            raw_mref = latest_pkg.get("review_pkg_manifest_ref")
+                            mref = raw_mref.strip() if isinstance(raw_mref, str) else ""
+                            if not mref or not vs.is_safe_relative_path(mref):
+                                rec_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                            else:
+                                mp_raw = batch_dir / mref
+                                mp = resolve_real(mp_raw)
+                                if mp_raw.is_symlink() or not is_within(mp, batch_dir) or not mp.is_file():
+                                    rec_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                                else:
+                                    msha = latest_pkg.get("review_pkg_manifest_sha256")
+                                    if msha is not None and (not isinstance(msha, str) or not HEX64_RE.match(msha) or sha256_file(mp) != msha):
+                                        rec_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                                    else:
+                                        manifest_candidates.append(mp)
+                        pkg_sess = str(latest_pkg.get("session_id") or "").strip() if latest_pkg else ""
+                        evidence_session_bound = bool(c_sess and pkg_sess and pkg_sess == c_sess)
+                        session_ok = (
+                            (bool(c_sess) and pkg_sess == c_sess)
+                            if ((is_w3_direct_batch and w3_contaminated) or pkg_sess)
+                            else bool(c_sess)
+                        )
+                        has_effective_pass = (
+                            latest_pkg is not None
+                            and latest_pkg.get("verdict") == "PASS"
+                            and latest_pkg.get("review_mode") == "INDEPENDENT"
+                            and latest_pkg.get("input_sha256") == ch_in_s
+                            and latest_pkg.get("reader_readback_sha") == rec_rsha
+                            and session_ok
+                        )
+                        if not has_effective_pass or has_contam:
+                            rec_viols.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch_n}:{fid_s}")
+        if cand_rec.get("input_sha256") != ch_in_s:
+            rec_viols.append(f"A51_BLOCKING_STALE_INPUT_SHA:{ch_n}:{fid_s}")
+        if not _chapter_unchanged_since_reader_sha(
+            batch_dir,
+            ch_n,
+            cand_rec.get("reader_readback_sha"),
+            live_reader_sha,
+            candidate_line=_extract_candidate_abs_line(cand_rec, ch_n),
+        ):
+            rec_viols.append(f"A51_BLOCKING_STALE_READER_SHA:{ch_n}:{fid_s}")
+        return (len(rec_viols) == 0), rec_viols, manifest_candidates, evidence_session_bound
+
+    def _verify_q1_adjudication_receipt(
+        ch_n: int,
+        fid_s: str,
+        receipt_refs: list[str],
+        failing_sessions: set[str],
+        passing_indep_sessions: set[str],
+    ) -> tuple[bool, str | None, dict[str, Any] | None]:
+        if not passing_indep_sessions:
+            return False, f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch_n}:{fid_s}", None
+        last_err: str | None = None
+        for rref in reversed(receipt_refs):
+            if not isinstance(rref, str) or not rref.strip() or not vs.is_safe_relative_path(rref):
+                last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:bad_path"
+                continue
+            rpath = resolve_real(batch_dir / rref)
+            if not is_within(rpath, batch_dir) or not rpath.is_file() or rpath.is_symlink():
+                last_err = f"A51_ADJUDICATION_RECEIPT_NOT_FOUND:{ch_n}:{fid_s}:{rref}"
+                continue
+            try:
+                rdoc = read_json_file(rpath)
+            except NWUError:
+                last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:parse_error"
+                continue
+            if not isinstance(rdoc, dict):
+                last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:not_object"
+                continue
+            disp_raw = rdoc.get("disputing_sessions")
+            disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
+            ev_sum = rdoc.get("primary_evidence_summary")
+            dec_basis = rdoc.get("decision_basis")
+            valid_fields = (
+                rdoc.get("ceo_approved") is True
+                and str(rdoc.get("novel_id", "")).casefold() == bs["novel_id"].casefold()
+                and str(rdoc.get("batch_id", "")).casefold() == bs["batch_id"].casefold()
+                and is_strict_int(rdoc.get("chapter_id")) and rdoc.get("chapter_id") == ch_n
+                and rdoc.get("finding_id") == fid_s
+                and rdoc.get("live_reader_sha") == live_reader_sha
+                and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
+                and isinstance(dec_basis, str) and bool(dec_basis.strip())
+                and len(disp_set) >= 2
+                and failing_sessions.issubset(disp_set)
+                and bool(passing_indep_sessions & disp_set)
+            )
+            if valid_fields:
+                return True, None, {
+                    "chapter_id": ch_n,
+                    "finding_id": fid_s,
+                    "receipt_ref": rref,
+                    "failing_sessions": sorted(failing_sessions),
+                    "passing_independent_sessions": sorted(passing_indep_sessions),
+                    "live_reader_sha": live_reader_sha,
+                }
+            last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:field_or_scope_mismatch"
+        return False, last_err, None
+
+    def _expected_reviewers_for_finding(ch_n: int, fid_s: str, mf_paths: list[Path]) -> tuple[int, list[str]]:
+        req_count = 1
+        mf_viols: list[str] = []
+        seen_mf: set[Path] = set()
+        for mp in mf_paths:
+            if mp in seen_mf:
+                continue
+            seen_mf.add(mp)
+            try:
+                mdoc = read_json_file(mp)
+            except NWUError:
+                mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                continue
+            if not isinstance(mdoc, dict):
+                mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                continue
+            if "expected_reviewers" in mdoc and mdoc["expected_reviewers"] is not None:
+                exp_r = mdoc.get("expected_reviewers")
+                if not is_strict_int(exp_r) or exp_r < 1:
+                    mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                    continue
+            else:
+                exp_r = 1
+            if exp_r < 2:
+                continue
+            scope = mdoc.get("dual_review_scope")
+            in_scope = False
+            if scope is None or scope == "all":
+                in_scope = True
+            elif isinstance(scope, dict):
+                s_fids = scope.get("finding_ids")
+                s_chs = scope.get("chapters")
+                if isinstance(s_fids, list) and fid_s in s_fids:
+                    in_scope = True
+                elif isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
+                    in_scope = True
+            else:
+                mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
+                continue
+            if in_scope and exp_r > req_count:
+                req_count = exp_r
+        return req_count, mf_viols
+
     for (ch, fid), recs in blocking_findings.items():
         if ch not in releasable_set:
             continue
@@ -2557,105 +2919,131 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 r.get("verdict") == "PASS" or r.get("state") == "verified" or r.get("action_status") in {"applied_verified", "kept"}
             ):
                 violations.append(f"A51_BLOCKING_SUBSTITUTION_FORBIDDEN:{ch}:{fid}:{r.get('review_mode')}")
-        latest = recs[-1]
-        latest_sess = str(latest.get("session_id") or "").strip()
-        if is_w3_direct_batch and latest_sess in w3_translator_sessions:
-            violations.append(f"A51_BLOCKING_CONTAMINATED_TRANSLATOR_SESSION:{ch}:{fid}:{latest_sess}")
-        if latest.get("review_mode") != "INDEPENDENT" or latest.get("verdict") != "PASS":
-            violations.append(
-                f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:mode={latest.get('review_mode')}:verdict={latest.get('verdict')}"
-            )
-        else:
-            pkg_sha = latest.get("review_package_sha256")
-            if not isinstance(pkg_sha, str) or not HEX64_RE.match(pkg_sha):
-                violations.append(f"A51_BLOCKING_MISSING_REVIEW_PKG_SHA:{ch}:{fid}")
-            else:
-                # Re-hash on-disk review package/evidence file bound to this INDEPENDENT PASS finding
-                ev_ref = latest.get("evidence_ref")
-                if not isinstance(ev_ref, str) or not ev_ref.strip() or not vs.is_safe_relative_path(ev_ref):
-                    violations.append(f"A51_BLOCKING_MISSING_REVIEW_PKG_FILE:{ch}:{fid}")
-                else:
-                    ev_path = resolve_real(batch_dir / ev_ref)
-                    if not is_within(ev_path, batch_dir) or not ev_path.is_file():
-                        violations.append(f"A51_BLOCKING_REVIEW_PKG_NOT_FOUND:{ch}:{fid}:{ev_ref}")
-                    elif sha256_file(ev_path) != pkg_sha:
-                        violations.append(f"A51_BLOCKING_REVIEW_PKG_SHA_MISMATCH:{ch}:{fid}")
-                    else:
-                        # Verify review package contents match finding_id and verdict == PASS
-                        pkg_recs: list[dict[str, Any]] = []
-                        pkg_ok = True
-                        try:
-                            pkg_txt = read_utf8_strict(ev_path)
-                            stripped_pkg = pkg_txt.strip()
-                            if stripped_pkg.startswith("["):
-                                parsed_pkg = strict_json_loads(stripped_pkg)
-                                if isinstance(parsed_pkg, list) and all(isinstance(x, dict) for x in parsed_pkg):
-                                    pkg_recs = parsed_pkg
-                                else:
-                                    pkg_ok = False
-                            elif stripped_pkg.startswith("{") and "\n" not in stripped_pkg:
-                                parsed_pkg = strict_json_loads(stripped_pkg)
-                                if isinstance(parsed_pkg, dict):
-                                    pkg_recs = [parsed_pkg]
-                                else:
-                                    pkg_ok = False
-                            else:
-                                for pln in stripped_pkg.splitlines():
-                                    if pln.strip():
-                                        item_p = strict_json_loads(pln)
-                                        if not isinstance(item_p, dict):
-                                            pkg_ok = False
-                                            break
-                                        pkg_recs.append(item_p)
-                        except (NWUError, json.JSONDecodeError, ValueError):
-                            pkg_ok = False
-                        rec_rsha = latest.get("reader_readback_sha")
-                        if not pkg_ok:
-                            violations.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch}:{fid}")
-                        else:
-                            matched_pkg = [d for d in pkg_recs if d.get("finding_id") == fid]
-                            has_contam = any(
-                                d.get("verdict") == "BLIND_CONTEXT_CONTAMINATED"
-                                or (
-                                    is_w3_direct_batch
-                                    and d.get("review_mode") == "INDEPENDENT"
-                                    and str(d.get("session_id") or "").strip() in w3_translator_sessions
-                                )
-                                for d in matched_pkg
-                            )
-                            cand_pkg = [
-                                d for d in matched_pkg
-                                if d.get("input_sha256") == ch_in_sha
-                                and d.get("reader_readback_sha") == rec_rsha
-                            ]
-                            latest_pkg = cand_pkg[-1] if cand_pkg else None
-                            latest_sess = str(latest.get("session_id") or "").strip()
-                            pkg_sess = str(latest_pkg.get("session_id") or "").strip() if latest_pkg else ""
-                            session_ok = (
-                                (bool(latest_sess) and pkg_sess == latest_sess)
-                                if ((is_w3_direct_batch and w3_contaminated) or pkg_sess)
-                                else bool(latest_sess)
-                            )
-                            has_effective_pass = (
-                                latest_pkg is not None
-                                and latest_pkg.get("verdict") == "PASS"
-                                and latest_pkg.get("review_mode") == "INDEPENDENT"
-                                and latest_pkg.get("input_sha256") == ch_in_sha
-                                and latest_pkg.get("reader_readback_sha") == rec_rsha
-                                and session_ok
-                            )
-                            if not has_effective_pass or has_contam:
-                                violations.append(f"A51_BLOCKING_REVIEW_PKG_CONTENT_MISMATCH:{ch}:{fid}")
-            if latest.get("input_sha256") != ch_in_sha:
-                violations.append(f"A51_BLOCKING_STALE_INPUT_SHA:{ch}:{fid}")
-            if not _chapter_unchanged_since_reader_sha(
-                batch_dir,
-                ch,
-                latest.get("reader_readback_sha"),
-                live_reader_sha,
-                candidate_line=_extract_candidate_abs_line(latest, ch),
+            elif r.get("review_mode") == "REDTEAM_CHALLENGE" and (
+                r.get("state") == "verified" or r.get("action_status") in {"applied_verified", "kept"}
             ):
-                violations.append(f"A51_BLOCKING_STALE_READER_SHA:{ch}:{fid}")
+                violations.append(f"A51_BLOCKING_SUBSTITUTION_FORBIDDEN:{ch}:{fid}:REDTEAM_CHALLENGE")
+
+        # Group reviewer records per session_id AND separately by mode (INDEPENDENT vs REDTEAM_CHALLENGE)
+        # so Phase 2b REDTEAM_CHALLENGE never overwrites Phase 2a INDEPENDENT PASS or clears an INDEPENDENT FAIL.
+        per_sess_indep: dict[str, list[dict[str, Any]]] = {}
+        per_sess_redteam: dict[str, list[dict[str, Any]]] = {}
+        adj_refs: list[str] = []
+        for r in recs:
+            aref = r.get("adjudication_receipt_ref")
+            if isinstance(aref, str) and aref.strip():
+                adj_refs.append(aref.strip())
+            rm = r.get("review_mode")
+            if rm in {"INDEPENDENT", "REDTEAM_CHALLENGE"} and str(r.get("verdict") or "") not in {"", "N/A"}:
+                rsess = str(r.get("session_id") or "").strip() or "__ANON__"
+                if rm == "INDEPENDENT":
+                    per_sess_indep.setdefault(rsess, []).append(r)
+                else:
+                    per_sess_redteam.setdefault(rsess, []).append(r)
+
+        passing_indep_sessions: set[str] = set()
+        passing_indep_bound_sessions: set[str] = set()
+        passing_indep_live_sessions: set[str] = set()
+        failing_sessions: set[str] = set()
+        pass_candidate_viols: list[str] = []
+        mf_paths: list[Path] = []
+
+        for rsess in sorted(set(per_sess_indep) | set(per_sess_redteam)):
+            if is_w3_direct_batch and rsess in w3_translator_sessions:
+                violations.append(f"A51_BLOCKING_CONTAMINATED_TRANSLATOR_SESSION:{ch}:{fid}:{rsess}")
+                failing_sessions.add(rsess)
+                continue
+            indep_list = per_sess_indep.get(rsess) or []
+            if indep_list:
+                i_latest = indep_list[-1]
+                i_verdict = str(i_latest.get("verdict") or "")
+                if i_verdict in {"FAIL", "BLOCKED"}:
+                    failing_sessions.add(rsess)
+                elif i_verdict == "PASS":
+                    ok_p, p_viols, p_mfs, ev_sess_bound = _validate_single_indep_pass_rec(ch, fid, ch_in_sha, i_latest)
+                    mf_paths.extend(p_mfs)
+                    if ok_p and rsess != "__ANON__":
+                        passing_indep_sessions.add(rsess)
+                        if ev_sess_bound:
+                            passing_indep_bound_sessions.add(rsess)
+                        if i_latest.get("reader_readback_sha") == live_reader_sha:
+                            passing_indep_live_sessions.add(rsess)
+                    else:
+                        pass_candidate_viols.extend(p_viols)
+            rt_list = per_sess_redteam.get(rsess) or []
+            if rt_list:
+                rt_latest = rt_list[-1]
+                rt_verdict = str(rt_latest.get("verdict") or "")
+                if rt_verdict in {"FAIL", "BLOCKED"}:
+                    failing_sessions.add(rsess)
+                # Note: REDTEAM_CHALLENGE with verdict=='PASS' (withdrawn challenge) only closes
+                # REDTEAM_CHALLENGE for that session; it never clears an INDEPENDENT FAIL or grants PASS.
+
+        # Any session with an active FAIL/BLOCKED (in either mode) cannot simultaneously count as passing
+        passing_indep_sessions -= failing_sessions
+        passing_indep_bound_sessions -= failing_sessions
+        passing_indep_live_sessions -= failing_sessions
+
+        if not passing_indep_sessions:
+            if pass_candidate_viols:
+                violations.extend(pass_candidate_viols)
+            else:
+                latest = recs[-1]
+                violations.append(
+                    f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:mode={latest.get('review_mode')}:verdict={latest.get('verdict')}"
+                )
+            if failing_sessions and adj_refs:
+                violations.append(f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch}:{fid}")
+            continue
+
+        adjudicated_fail_sessions: set[str] = set()
+        if failing_sessions:
+            if adj_refs:
+                adj_ok, adj_err, adj_info = _verify_q1_adjudication_receipt(
+                    ch, fid, adj_refs, failing_sessions, passing_indep_live_sessions
+                )
+                if adj_ok and adj_info is not None:
+                    adjudicated_findings.append(adj_info)
+                    adjudicated_finding_keys.add((ch, fid))
+                    adjudicated_fail_sessions.update(failing_sessions)
+                else:
+                    violations.append(adj_err or f"A51_BLOCKING_SESSION_DISAGREEMENT:{ch}:{fid}")
+            else:
+                violations.append(
+                    f"A51_BLOCKING_SESSION_DISAGREEMENT:{ch}:{fid}:failing={','.join(sorted(failing_sessions))}"
+                )
+
+        req_reviewers, mf_viols = _expected_reviewers_for_finding(ch, fid, mf_paths)
+        violations.extend(mf_viols)
+        # For distinct multi-reviewer credit (req_reviewers >= 2), require evidence-bound session_id
+        # so a single legacy evidence file without session_id cannot be credited to 2 ledger sessions!
+        credited_passing = passing_indep_bound_sessions if req_reviewers >= 2 else passing_indep_sessions
+        distinct_covered = credited_passing | adjudicated_fail_sessions
+        if len(distinct_covered) < req_reviewers:
+            violations.append(
+                f"A51_INSUFFICIENT_DISTINCT_REVIEWERS:{ch}:{fid}:required={req_reviewers}:actual={len(distinct_covered)}"
+            )
+
+    # Also catch order-independent reviewer session disagreements on non-blocking or chapter-level items
+    for (rch, rkey), sess_map in reviewer_sessions_by_key.items():
+        if rch not in releasable_set or (rch, rkey) in blocking_findings:
+            continue
+        nonblock_failing = sorted(
+            {
+                s_id
+                for (s_id, _s_mode), srecs in sess_map.items()
+                if str(srecs[-1].get("verdict") or "") in {"FAIL", "BLOCKED"}
+                and srecs[-1].get("action_status") != "unresolved_receipted"
+            }
+        )
+        if nonblock_failing:
+            violations.append(
+                f"A51_REVIEWER_SESSION_FAIL_UNRESOLVED:{rch}:{rkey}:failing={','.join(nonblock_failing)}"
+            )
+
+    for ow_ch, ow_key in open_warning_deferred:
+        if (ow_ch, ow_key) not in adjudicated_finding_keys:
+            violations.append(f"A51_OPEN_WARNING_UNRESOLVED:{ow_ch}:{ow_key}")
 
     # Check unresolved fix_loop_count >= 2 on releasable_chapters
     for (ch, root_id, ckey), recs in fix_loops.items():
@@ -2772,6 +3160,7 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         "live_authority_version": live_auth_ver,
         "live_reader_sha": live_reader_sha,
         "ledger_records_checked": len(records),
+        "adjudicated_findings": adjudicated_findings,
         "w4_feedback_queues_checked": ["batch", "novel"],
     }
 
@@ -3290,8 +3679,38 @@ def extract_clean_style_yaml_body(style_yaml_text: str) -> str:
     return "\n".join(body_lines).strip()
 
 
-def extract_pronoun_matrix_from_canon(canon_text: str) -> str:
-    """Extract clean Pair-Wise Pronoun / Addressing rules from CANON_STYLE.md with all [rule_id:...] tags stripped."""
+_CH_RANGE_PAIR_RE = re.compile(r"\bC?(\d+)\s*(?:[-–—~]|to)\s*C?(\d+)\b", re.IGNORECASE)
+_CH_RANGE_OPEN_RE = re.compile(r"\bC(\d+)\+", re.IGNORECASE)
+
+
+def _table_row_matches_chapter_range(row_line: str, chapter_bounds: tuple[int, int] | None) -> bool:
+    """Return True if a pronoun matrix markdown table row applies to chapter_bounds=(start, end) or has no numeric range."""
+    if chapter_bounds is None or not row_line.startswith("|"):
+        return True
+    cells = [c.strip().strip("`") for c in row_line.strip("|").split("|")]
+    if len(cells) < 3:
+        return True
+    # Preserve markdown header and separator rows unconditionally
+    if all(re.fullmatch(r"[-:\s]+", cell or "-") for cell in cells) or "chapter range" in row_line.casefold() or "speaker" in cells[0].casefold():
+        return True
+    rng_cell = cells[2]
+    b_start, b_end = chapter_bounds
+    m_pair = _CH_RANGE_PAIR_RE.search(rng_cell)
+    if m_pair:
+        lo, hi = int(m_pair.group(1)), int(m_pair.group(2))
+        return not (hi < b_start or lo > b_end)
+    m_open = _CH_RANGE_OPEN_RE.search(rng_cell)
+    if m_open:
+        return int(m_open.group(1)) <= b_end
+    return True
+
+
+def extract_pronoun_matrix_from_canon(
+    canon_text: str,
+    *,
+    chapter_bounds: tuple[int, int] | None = None,
+) -> str:
+    """Extract clean Pair-Wise Pronoun / Addressing rules & Chapter Range matrix rows from CANON_STYLE.md with [rule_id:...] stripped."""
     cleaned = re.sub(r"<!--.*?-->", "", canon_text, flags=re.DOTALL)
     lines = cleaned.splitlines()
     selected: list[str] = []
@@ -3307,8 +3726,10 @@ def extract_pronoun_matrix_from_canon(canon_text: str) -> str:
         if in_pronoun_section and s:
             no_tag = _RULE_TAG_STRIP_RE.sub("", s).strip()
             if no_tag and not no_tag.startswith("```"):
+                if no_tag.startswith("|") and not _table_row_matches_chapter_range(no_tag, chapter_bounds):
+                    continue
                 selected.append(no_tag)
-    return "\n".join(selected[:40]).strip()
+    return "\n".join(selected[:120]).strip()
 
 
 def validate_genre_slug(slug: str, label: str = "genre") -> str:
@@ -3799,12 +4220,61 @@ VALID_W3_SEAM_MODES = frozenset({
 })
 
 
+def build_provisional_newterms_prefix_digests(
+    chunks: list[dict[str, Any]],
+    live_lane_gen: int,
+) -> list[tuple[str, str | None, int]]:
+    """Precompute O(N) prefix digests byte-exact with compute_provisional_newterms_digest(chunks, idx, live_lane_gen)."""
+    h = hashlib.sha256(b"[")
+    count = 0
+    last_cid: str | None = None
+    out: list[tuple[str, str | None, int]] = []
+    for pc in chunks:
+        h_close = h.copy()
+        h_close.update(b"]")
+        out.append((h_close.hexdigest(), last_cid, count))
+        if pc.get("status") == "validated" and pc.get("lane_generation") == live_lane_gen:
+            if count > 0:
+                h.update(b",")
+            cid = str(pc.get("chunk_id") or "")
+            h.update(
+                json.dumps([cid, live_lane_gen, pc.get("newterms_sha256")], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            )
+            count += 1
+            last_cid = cid
+    return out
+
+
+def compute_provisional_newterms_digest(
+    chunks: list[dict[str, Any]],
+    up_to_idx: int,
+    live_lane_gen: int,
+    *,
+    stop_after_chunk_id: str | None = None,
+) -> tuple[str, str | None, int]:
+    """Compute O(1) SHA-256 digest over validated predecessors' [chunk_id, lane_generation, newterms_sha256_or_null]."""
+    entries: list[list[Any]] = []
+    last_cid: str | None = None
+    for pc in chunks[:up_to_idx]:
+        if pc.get("status") != "validated" or pc.get("lane_generation") != live_lane_gen:
+            continue
+        cid = str(pc.get("chunk_id") or "")
+        entries.append([cid, live_lane_gen, pc.get("newterms_sha256")])
+        last_cid = cid
+        if stop_after_chunk_id is not None and cid == stop_after_chunk_id:
+            break
+    canonical = json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return sha256_bytes(canonical), last_cid, len(entries)
+
+
 def check_w3_continuity_stale(
     chunks: list[dict[str, Any]],
     chunk_idx: int,
     live_lane_gen: int,
+    *,
+    _precomputed_prefix: tuple[str, str | None, int] | None = None,
 ) -> tuple[bool, str | None]:
-    """Fail-closed seam/provisional-newterm freshness check for W3_DIRECT chunks (G08 C2-03)."""
+    """Fail-closed seam/provisional-newterm freshness check for W3_DIRECT chunks (G08 C2-03 + S1 O(1) digest)."""
     cobj = chunks[chunk_idx]
     metrics = cobj.get("metrics") if isinstance(cobj.get("metrics"), dict) else {}
     if metrics.get("continuity_stale") is True:
@@ -3838,13 +4308,45 @@ def check_w3_continuity_stale(
         if pinned_prev_sha is not None and pinned_prev_sha != live_prev_sha:
             return True, f"predecessor {prev_cid or prev_c.get('chunk_id')} output_sha256 drifted"
 
-    for np_entry in (pin.get("provisional_newterms_pins") or []):
-        if not isinstance(np_entry, dict):
-            continue
-        p_cid = str(np_entry.get("chunk_id") or "")
-        p_chunk = by_cid.get(p_cid)
-        if p_chunk is None or p_chunk.get("lane_generation") != live_lane_gen or p_chunk.get("newterms_sha256") != np_entry.get("newterms_sha256"):
-            return True, f"provisional_newterms SHA drifted for predecessor {p_cid}"
+    # S1: O(1) canonical digest verification (with 100% backward-compat fallback for legacy provisional_newterms_pins)
+    if "provisional_newterms_digest_sha256" in pin:
+        pinned_digest = pin.get("provisional_newterms_digest_sha256")
+        pinned_up_to = pin.get("provisional_newterms_pinned_up_to")
+        pinned_count = pin.get("provisional_newterms_count")
+        if seam_mode in {"validated_vi_tail", "continuous_session_in_order"}:
+            if not isinstance(pinned_digest, str) or not HEX64_RE.match(pinned_digest):
+                return True, "invalid provisional_newterms_digest_sha256"
+            if not is_strict_int(pinned_count) or pinned_count < 0:
+                return True, f"invalid provisional_newterms_count: {pinned_count!r}"
+            # Before a continuous_session_in_order chunk seals its canonical validation, verify up to pinned_up_to
+            is_unsealed_cont = seam_mode == "continuous_session_in_order" and cobj.get("status") != "validated"
+            if is_unsealed_cont and pinned_count == 0 and pinned_up_to is None:
+                empty_digest = sha256_bytes(b"[]")
+                if pinned_digest != empty_digest:
+                    return True, "provisional_newterms_digest_sha256 mismatch for empty continuous prefix"
+            else:
+                stop_cid = str(pinned_up_to) if (is_unsealed_cont and isinstance(pinned_up_to, str) and pinned_up_to) else None
+                if stop_cid is None and _precomputed_prefix is not None:
+                    live_digest, live_up_to, live_count = _precomputed_prefix
+                else:
+                    live_digest, live_up_to, live_count = compute_provisional_newterms_digest(
+                        chunks, chunk_idx, live_lane_gen, stop_after_chunk_id=stop_cid
+                    )
+                if live_digest != pinned_digest or live_count != pinned_count or live_up_to != pinned_up_to:
+                    return (
+                        True,
+                        f"provisional_newterms_digest_sha256 drifted (pinned={pinned_digest[:12]}:{pinned_count}:{pinned_up_to} vs live={live_digest[:12]}:{live_count}:{live_up_to})",
+                    )
+        elif pinned_digest is not None:
+            return True, f"unexpected provisional_newterms_digest_sha256 on seam_mode={seam_mode}"
+    else:
+        for np_entry in (pin.get("provisional_newterms_pins") or []):
+            if not isinstance(np_entry, dict):
+                continue
+            p_cid = str(np_entry.get("chunk_id") or "")
+            p_chunk = by_cid.get(p_cid)
+            if p_chunk is None or p_chunk.get("lane_generation") != live_lane_gen or p_chunk.get("newterms_sha256") != np_entry.get("newterms_sha256"):
+                return True, f"provisional_newterms SHA drifted for predecessor {p_cid}"
 
     return False, None
 

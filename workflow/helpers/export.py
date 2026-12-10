@@ -360,7 +360,85 @@ def _build_epub_bytes(title: str, novel_id: str, chapter_payloads: list[tuple[in
             + '\n  </spine>\n</package>\n'
         )
         _w(zf, "OEBPS/content.opf", _validate_xml_bytes(opf.encode("utf-8"), "OEBPS/content.opf"))
-    return buf.getvalue()
+    epub_bytes = buf.getvalue()
+    expected_hrefs = [f"ch_{idx:04d}.xhtml" for idx, _ in enumerate(chapter_payloads, 1)]
+    verify_epub3_export_gate(
+        epub_bytes,
+        expected_chapter_count=len(chapter_payloads),
+        expected_lang="vi",
+        expected_spine_hrefs=expected_hrefs,
+    )
+    return epub_bytes
+
+
+def verify_epub3_export_gate(
+    epub_bytes: bytes,
+    *,
+    expected_chapter_count: int,
+    expected_lang: str = "vi",
+    expected_spine_hrefs: list[str] | None = None,
+) -> None:
+    """Fail-closed EPUB 3 export gate verifying mimetype ZIP_STORED position, container rootfile, unique ordered OPF/nav/ncx spine parity & xml:lang."""
+    with zipfile.ZipFile(io.BytesIO(epub_bytes), "r") as zf:
+        infos = zf.infolist()
+        if not infos or infos[0].filename != "mimetype" or infos[0].compress_type != zipfile.ZIP_STORED:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_MIMETYPE_INVALID", "mimetype must be first uncompressed ZIP_STORED entry")
+        if zf.read("mimetype") != b"application/epub+zip":
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_MIMETYPE_INVALID", "Invalid mimetype payload")
+        raw_names = [inf.filename for inf in infos]
+        if len(set(raw_names)) != len(raw_names):
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_DUPLICATE_MEMBER", "EPUB archive contains duplicate member filenames")
+        names = set(raw_names)
+        for req in ("META-INF/container.xml", "OEBPS/content.opf", "OEBPS/nav.xhtml", "OEBPS/toc.ncx", "OEBPS/style.css"):
+            if req not in names:
+                raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_MISSING_MEMBER", f"Missing required EPUB 3 member {req}")
+        cont_root = ET.fromstring(zf.read("META-INF/container.xml"))
+        cont_ns = "{urn:oasis:names:tc:opendocument:xmlns:container}"
+        rootfiles = [el.attrib.get("full-path", "") for el in cont_root.iter(f"{cont_ns}rootfile")]
+        if rootfiles != ["OEBPS/content.opf"]:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_CONTAINER_INVALID", f"container.xml rootfile mismatch: {rootfiles!r}")
+        opf_root = ET.fromstring(zf.read("OEBPS/content.opf"))
+        dc_ns = "{http://purl.org/dc/elements/1.1/}"
+        opf_ns = "{http://www.idpf.org/2007/opf}"
+        langs = [(el.text or "").strip() for el in opf_root.iter(f"{dc_ns}language")]
+        if langs != [expected_lang]:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_LANG_MISMATCH", f"OPF dc:language {langs!r} != [{expected_lang!r}]")
+        manifest_hrefs: dict[str, str] = {}
+        for item in opf_root.iter(f"{opf_ns}item"):
+            iid = item.attrib.get("id", "")
+            href = item.attrib.get("href", "")
+            if iid and href:
+                manifest_hrefs[iid] = href
+        spine_refs = [ir.attrib.get("idref", "") for ir in opf_root.iter(f"{opf_ns}itemref")]
+        if len(spine_refs) != expected_chapter_count:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_SPINE_MISMATCH", f"Spine count {len(spine_refs)} != {expected_chapter_count}")
+        if len(set(spine_refs)) != len(spine_refs):
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_SPINE_DUPLICATE", "Duplicate spine idref in content.opf")
+        spine_hrefs: list[str] = []
+        for idref in spine_refs:
+            href = manifest_hrefs.get(idref)
+            member = f"OEBPS/{href}" if href else ""
+            if not href or member not in names:
+                raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_SPINE_BROKEN_REF", f"Spine idref {idref!r} missing member {member!r}")
+            ET.fromstring(zf.read(member))
+            spine_hrefs.append(href)
+        if len(set(spine_hrefs)) != len(spine_hrefs):
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_SPINE_DUPLICATE_HREF", "Multiple spine items reference the same XHTML chapter")
+        if expected_spine_hrefs is not None and spine_hrefs != expected_spine_hrefs:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_SPINE_HREF_MISMATCH", f"Spine hrefs {spine_hrefs!r} != expected {expected_spine_hrefs!r}")
+        nav_root = ET.fromstring(zf.read("OEBPS/nav.xhtml"))
+        xml_lang = nav_root.attrib.get("{http://www.w3.org/XML/1998/namespace}lang", "")
+        if xml_lang != expected_lang:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_NAV_LANG_MISMATCH", f"nav.xhtml xml:lang {xml_lang!r} != {expected_lang!r}")
+        xhtml_ns = "{http://www.w3.org/1999/xhtml}"
+        nav_hrefs = [a.attrib.get("href", "") for a in nav_root.iter(f"{xhtml_ns}a") if a.attrib.get("href")]
+        if nav_hrefs != spine_hrefs:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_NAV_SPINE_MISMATCH", f"nav.xhtml hrefs {nav_hrefs!r} != spine {spine_hrefs!r}")
+        ncx_root = ET.fromstring(zf.read("OEBPS/toc.ncx"))
+        ncx_ns = "{http://www.daisy.org/z3986/2005/ncx/}"
+        ncx_srcs = [c_el.attrib.get("src", "") for c_el in ncx_root.iter(f"{ncx_ns}content")]
+        if ncx_srcs != spine_hrefs:
+            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "EPUB3_NCX_SPINE_MISMATCH", f"toc.ncx content@src {ncx_srcs!r} != spine {spine_hrefs!r}")
 
 
 # ---------------------------------------------------------------------------

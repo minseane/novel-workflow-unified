@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.3.1"
+_FALLBACK_VERSION = "1.4.0"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -123,8 +123,155 @@ def _print_help() -> None:
         "  patch      Guarded Reader patching, /save-edits, Tier-2 delta commits, rollback & history compaction\n"
         "  export     W5 multi-format & surgical --publish-only export, freeze-exports & hybrid /wiki export\n"
         "  radar      Deterministic Layer-1 zh->vi radar, Layer-3 sweep-family & read-only sweep-posted\n"
+        "  diagnose   Read-only workspace, Python, helper-import, lock/WAL & Tier-3 health check (0 writes)\n"
         "  --version  Print NWU version\n"
     )
+
+
+def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
+    """Read-only workspace & runtime diagnostic (strictly separated from recovery; 0 writes/locks)."""
+    as_json = "--json" in rest
+    novel_filter = _extract_cli_path_arg(rest, "--novel")
+    explicit_ws = _extract_cli_path_arg(rest, "--workspace")
+    py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    py_supported = (3, 11) <= sys.version_info[:2] <= (3, 15)
+    issues: list[str] = []
+    next_steps: list[str] = []
+    if not py_supported:
+        issues.append(f"PYTHON_VERSION_UNSUPPORTED:{py_ver} (supported: 3.11-3.15)")
+        next_steps.append("Install or select Python 3.11-3.15 on PATH (see UPGRADE.md).")
+
+    ws_root: Path | None = None
+    ws_valid = False
+    ws_err: str | None = None
+    cand = Path(explicit_ws).resolve() if explicit_ws else (env_root if env_root is not None else DEFAULT_ROOT)
+    if _is_site_packages_path(cand):
+        ws_err = f"SITE_PACKAGES_WORKSPACE_FORBIDDEN:{cand}"
+    elif not (cand.is_dir() and (cand / "WORKSPACE.json").is_file()):
+        ws_err = f"MISSING_WORKSPACE_JSON:{cand}"
+    else:
+        try:
+            wdoc = json.loads((cand / "WORKSPACE.json").read_text(encoding="utf-8"))
+            if isinstance(wdoc, dict) and wdoc.get("schema_version") == 1 and str(wdoc.get("workspace_id") or "").strip():
+                ws_root = cand
+                ws_valid = True
+            else:
+                ws_err = "INVALID_WORKSPACE_JSON_SCHEMA"
+        except Exception as exc:
+            ws_err = f"CORRUPT_WORKSPACE_JSON:{exc}"
+    if ws_err:
+        issues.append(ws_err)
+        next_steps.append("Run from NWU repo root or pass --workspace <path> (Class 0 bootstrap fallback).")
+
+    default_str = str(DEFAULT_ROOT)
+    if not sys.path or sys.path[0] != default_str:
+        sys.path.insert(0, default_str)
+    helper_imports: dict[str, str] = {}
+    for h_key, mod_name in HELPER_MAP.items():
+        try:
+            importlib.import_module(mod_name)
+            helper_imports[h_key] = "ok"
+        except Exception as exc:
+            helper_imports[h_key] = f"error:{type(exc).__name__}:{exc}"
+            issues.append(f"HELPER_IMPORT_FAILED:{h_key}")
+
+    sys_versions_ok = False
+    tier3_journal_pending = False
+    pending_t3_count = 0
+    novels_report: list[dict[str, object]] = []
+    if ws_root is not None:
+        sp = ws_root / "shared" / "system_patches"
+        sys_versions_ok = (sp / "SYSTEM_VERSIONS.json").is_file()
+        if not sys_versions_ok:
+            issues.append("MISSING_SYSTEM_VERSIONS_JSON")
+        pend_dir = sp / "pending"
+        if pend_dir.is_dir():
+            tier3_journal_pending = any(p.name.endswith("journal.json") for p in pend_dir.iterdir() if p.is_file())
+            pending_t3_count = sum(1 for p in pend_dir.glob("*.json") if not p.name.endswith("journal.json") and not p.name.startswith("."))
+            if tier3_journal_pending:
+                issues.append("TIER3_SWAP_JOURNAL_PENDING")
+                next_steps.append("Run 'python -B nwu.py integrity system-recover --patch-id <id> --json'.")
+        novels_dir = ws_root / "novels"
+        if novels_dir.is_dir():
+            for nd in sorted(novels_dir.iterdir()):
+                if not nd.is_dir() or nd.name == "_template":
+                    continue
+                if novel_filter and nd.name.casefold() != novel_filter.casefold():
+                    continue
+                ab_p = nd / "ACTIVE_BATCHES.json"
+                active_cnt: int | None = 0
+                ab_err = None
+                if ab_p.is_file():
+                    try:
+                        ab_d = json.loads(ab_p.read_text(encoding="utf-8"))
+                        if isinstance(ab_d, dict) and isinstance(ab_d.get("active_batches"), list):
+                            active_cnt = len(ab_d["active_batches"])
+                        else:
+                            active_cnt = None
+                            ab_err = "INVALID_ACTIVE_BATCHES_SCHEMA"
+                            issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
+                    except Exception as exc:
+                        active_cnt = None
+                        ab_err = str(exc)
+                        issues.append(f"CORRUPT_ACTIVE_BATCHES:{nd.name}")
+                wal_intents: list[Path] = []
+                nd_real = os.path.realpath(str(nd))
+                hist_dirs: list[Path] = []
+                if (nd / "history").is_dir() and not (nd / "history").is_symlink():
+                    hist_dirs.append(nd / "history")
+                batches_d = nd / "batches"
+                if batches_d.is_dir() and not batches_d.is_symlink():
+                    for bhist in sorted(batches_d.glob("*/history")):
+                        if bhist.is_dir() and not bhist.is_symlink():
+                            hist_dirs.append(bhist)
+                for hdir in hist_dirs:
+                    for ip in sorted(hdir.glob("intent_*.json")):
+                        if ip.is_symlink() or not ip.is_file():
+                            continue
+                        try:
+                            ip_real = os.path.realpath(str(ip))
+                            if os.path.commonpath([os.path.normcase(ip_real), os.path.normcase(nd_real)]) == os.path.normcase(nd_real):
+                                wal_intents.append(ip)
+                        except ValueError:
+                            continue
+                if wal_intents:
+                    issues.append(f"PENDING_WAL_INTENTS:{nd.name}:{len(wal_intents)}")
+                    next_steps.append(f"Run 'python -B nwu.py batch resume --novel {nd.name} --batch <id> --session <sid> --json' to recover WAL intents.")
+                novels_report.append({
+                    "novel_id": nd.name,
+                    "active_batches": active_cnt,
+                    "pending_wal_intents": len(wal_intents),
+                    "active_batches_error": ab_err,
+                })
+
+    status = "OK" if not issues else ("ERROR" if (not py_supported or not ws_valid or any(v != "ok" for v in helper_imports.values())) else "WARN")
+    payload = {
+        "status": status,
+        "read_only": True,
+        "operation": "nwu.diagnose",
+        "nwu_version": _resolve_version(),
+        "python_version": py_ver,
+        "python_supported": py_supported,
+        "platform": sys.platform,
+        "workspace_root": str(ws_root) if ws_root is not None else str(cand),
+        "workspace_valid": ws_valid,
+        "system_versions_present": sys_versions_ok,
+        "tier3_recovery_pending": tier3_journal_pending,
+        "pending_tier3_patches": pending_t3_count,
+        "helper_imports": helper_imports,
+        "novels": novels_report,
+        "issues": issues,
+        "recommended_next_steps": next_steps,
+    }
+    if as_json:
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    else:
+        sys.stdout.write(f"NWU diagnose [{status}] (read-only) | NWU v{payload['nwu_version']} | Python {py_ver} | workspace_valid={ws_valid} | issues={len(issues)}\n")
+        for iss in issues:
+            sys.stdout.write(f"  - ISSUE: {iss}\n")
+        for step in next_steps:
+            sys.stdout.write(f"  - NEXT:  {step}\n")
+    return 0 if status != "ERROR" else 2
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -149,6 +296,8 @@ def main(argv: list[str] | None = None) -> int:
     if args[0] in {"-V", "--version", "version"}:
         sys.stdout.write(f"nwu {_resolve_version()}\n")
         return 0
+    if args[0] == "diagnose":
+        return _run_diagnose(args[1:], env_root)
 
     group = args[0]
     rest = args[1:]

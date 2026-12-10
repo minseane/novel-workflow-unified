@@ -474,10 +474,12 @@ try:
         atomic_write_bytes,
         atomic_write_json,
         build_clean_subprocess_env,
+        build_provisional_newterms_prefix_digests,
         check_a51_gate,
         check_input_path,
         check_output_path,
         check_w3_continuity_stale,
+        compute_provisional_newterms_digest,
         collect_tracked_core_files,
         compute_core_manifest_sha,
         compute_w3_chunks_fingerprint,
@@ -911,6 +913,7 @@ def _copy_core_to_staging(workspace: Path, staging_root: Path) -> None:
         "THIRD_PARTY_NOTICES.json",
         "pyproject.toml",
         "assets",
+        "docs",
         "presets",
         "WORKSPACE.json",
         "shared/system_patches/SYSTEM_VERSIONS.json",
@@ -1074,29 +1077,56 @@ def _is_pure_doc_tier3_patch(changes: list[dict[str, Any]]) -> bool:
     return True
 
 
-def _run_staging_test_suite(staging_root: Path, *, doc_only: bool = False) -> dict[str, Any]:
+def _has_behavioral_doc_tier3_patch(changes: list[dict[str, Any]]) -> bool:
+    """Return True if any pure-doc Tier-3 target is a behavioral contract/rule/skill/stage/subagent .md."""
+    for ch in changes:
+        rel = str(ch.get("target_relpath", "")).replace("\\", "/").strip().lower()
+        if rel in {"agents.md", "workflow/communication_protocol.md"}:
+            return True
+        if rel.startswith((".agents/rules/", ".agents/skills/", "workflow/stages/", "workflow/subagents/")) and rel.endswith(".md"):
+            return True
+    return False
+
+
+def _run_staging_test_suite(
+    staging_root: Path,
+    *,
+    doc_only: bool = False,
+    include_parity: bool = False,
+) -> dict[str, Any]:
     """Run isolated staging unittest suite and verify all workflow.* imports stay inside staging."""
-    test_file = staging_root / "workflow" / "tests" / "test_helpers.py"
-    schema_test_file = staging_root / "workflow" / "tests" / "test_authority_schemas.py"
     run_doc_only = bool(doc_only)
-    if not schema_test_file.is_file():
+    run_parity = bool(include_parity)
+    full_modules = (
+        "test_helpers.py",
+        "test_authority_schemas.py",
+        "test_e05_evolution.py",
+        "test_build2_parity.py",
+        "test_e2e_integration.py",
+    )
+    if run_doc_only:
+        selected_modules = ["test_authority_schemas.py"]
+        if run_parity:
+            selected_modules.append("test_build2_parity.py")
+    else:
+        selected_modules = list(full_modules)
+    missing_modules = [
+        m for m in selected_modules if not (staging_root / "workflow" / "tests" / m).is_file()
+    ]
+    if missing_modules:
         raise NWUError(
             EXIT_GATE_BLOCKED,
             "STAGING_TEST_SUITE_MISSING",
-            f"Required fixed schema test suite not found in staging: {schema_test_file}",
-        )
-    if not run_doc_only and not test_file.is_file():
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "STAGING_TEST_SUITE_MISSING",
-            f"Required fixed test suite not found in staging: {test_file}",
+            f"Required staging test module(s) missing: {', '.join(missing_modules)}",
+            {"missing_modules": missing_modules, "selected_modules": selected_modules},
         )
 
     wrapper = (
-        "import os, sys, unittest\n"
+        "import json, os, sys, unittest\n"
         "from pathlib import Path\n"
         "root = os.path.realpath(sys.argv[1])\n"
         "doc_only = sys.argv[2] == '1'\n"
+        "mod_list = json.loads(sys.argv[3])\n"
         "if root in sys.path:\n"
         "    sys.path.remove(root)\n"
         "sys.path.insert(0, root)\n"
@@ -1133,10 +1163,16 @@ def _run_staging_test_suite(staging_root: Path, *, doc_only: bool = False) -> di
         "loader = unittest.TestLoader()\n"
         "tests_dir = os.path.join(root, 'workflow', 'tests')\n"
         "suite = unittest.TestSuite()\n"
-        "if not doc_only:\n"
-        "    suite.addTests(loader.discover(tests_dir, pattern='test_helpers.py', top_level_dir=root))\n"
-        "if os.path.isfile(os.path.join(tests_dir, 'test_authority_schemas.py')):\n"
-        "    suite.addTests(loader.discover(tests_dir, pattern='test_authority_schemas.py', top_level_dir=root))\n"
+        "for pat in mod_list:\n"
+        "    mod_path = os.path.join(tests_dir, pat)\n"
+        "    if not os.path.isfile(mod_path):\n"
+        "        sys.stderr.write(f'STAGING_TEST_MODULE_MISSING:{pat}\\n')\n"
+        "        sys.exit(12)\n"
+        "    sub_suite = loader.discover(tests_dir, pattern=pat, top_level_dir=root)\n"
+        "    if sub_suite.countTestCases() == 0:\n"
+        "        sys.stderr.write(f'STAGING_EMPTY_TEST_MODULE:{pat}\\n')\n"
+        "        sys.exit(12)\n"
+        "    suite.addTests(sub_suite)\n"
         "res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
         "bad = []\n"
         "root_nc = os.path.normcase(root)\n"
@@ -1168,9 +1204,10 @@ def _run_staging_test_suite(staging_root: Path, *, doc_only: bool = False) -> di
     )
 
     timeout_sec = 180 if run_doc_only else 900
+    suite_scope = "doc_only_with_parity" if (run_doc_only and "test_build2_parity.py" in selected_modules) else ("doc_only" if run_doc_only else "full")
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", wrapper, str(staging_root), "1" if run_doc_only else "0"],
+            [sys.executable, "-c", wrapper, str(staging_root), "1" if run_doc_only else "0", json.dumps(selected_modules)],
             cwd=str(staging_root),
             env=env,
             stdin=subprocess.DEVNULL,
@@ -1196,14 +1233,16 @@ def _run_staging_test_suite(staging_root: Path, *, doc_only: bool = False) -> di
             f"Isolated staging test suite failed (returncode={proc.returncode})",
             {
                 "returncode": proc.returncode,
-                "suite_scope": "doc_only" if run_doc_only else "full",
+                "suite_scope": suite_scope,
+                "test_modules_run": selected_modules,
                 "stdout_tail": proc.stdout[-2000:],
                 "stderr_tail": proc.stderr[-2000:],
             },
         )
     return {
         "returncode": proc.returncode,
-        "suite_scope": "doc_only" if run_doc_only else "full",
+        "suite_scope": suite_scope,
+        "test_modules_run": selected_modules,
         "imports_verified_in_staging": True,
     }
 
@@ -3211,13 +3250,20 @@ def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
                 prev_c = chunks[tidx - 1]
                 if updated_pin.get("prev_chunk_output_sha256") is None:
                     updated_pin["prev_chunk_output_sha256"] = prev_c.get("output_sha256")
-                existing_pins = list(updated_pin.get("provisional_newterms_pins") or [])
-                existing_pin_cids = {str(e.get("chunk_id") or "") for e in existing_pins if isinstance(e, dict)}
-                for pc in chunks[:tidx]:
-                    if pc.get("status") == "validated" and pc.get("lane_generation") == lane_gen and pc["chunk_id"] not in existing_pin_cids:
-                        existing_pins.append({"chunk_id": pc["chunk_id"], "newterms_sha256": pc.get("newterms_sha256")})
-                        existing_pin_cids.add(pc["chunk_id"])
-                updated_pin["provisional_newterms_pins"] = existing_pins
+                if "provisional_newterms_digest_sha256" in updated_pin or "provisional_newterms_pins" not in updated_pin:
+                    p_dig, p_up, p_cnt = compute_provisional_newterms_digest(chunks, tidx, lane_gen)
+                    updated_pin["provisional_newterms_digest_sha256"] = p_dig
+                    updated_pin["provisional_newterms_pinned_up_to"] = p_up
+                    updated_pin["provisional_newterms_count"] = p_cnt
+                    updated_pin.pop("provisional_newterms_pins", None)
+                else:
+                    existing_pins = list(updated_pin.get("provisional_newterms_pins") or [])
+                    existing_pin_cids = {str(e.get("chunk_id") or "") for e in existing_pins if isinstance(e, dict)}
+                    for pc in chunks[:tidx]:
+                        if pc.get("status") == "validated" and pc.get("lane_generation") == lane_gen and pc["chunk_id"] not in existing_pin_cids:
+                            existing_pins.append({"chunk_id": pc["chunk_id"], "newterms_sha256": pc.get("newterms_sha256")})
+                            existing_pin_cids.add(pc["chunk_id"])
+                    updated_pin["provisional_newterms_pins"] = existing_pins
 
             metrics = {
                 "zh_cjk": zh_cjk,
@@ -3249,6 +3295,20 @@ def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
                 )
 
             if check_only:
+                verbose_out = bool(getattr(args, "verbose", False))
+                co_metrics = metrics
+                if not verbose_out and "continuity_pin" in metrics:
+                    co_metrics = {k: v for k, v in metrics.items() if k != "continuity_pin"}
+                    cp = metrics["continuity_pin"]
+                    if isinstance(cp, dict):
+                        co_metrics["continuity_pin_summary"] = {
+                            "seam_mode": cp.get("seam_mode"),
+                            "w4_seam_check_required": cp.get("w4_seam_check_required"),
+                            "provisional_newterms_count": cp.get(
+                                "provisional_newterms_count",
+                                len(cp.get("provisional_newterms_pins") or []),
+                            ),
+                        }
                 return {
                     "status": "PASS",
                     "gate": "W3_CHUNK_VALIDATE_CHECK_ONLY",
@@ -3260,7 +3320,7 @@ def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
                     "w3_lane_generation": lane_gen,
                     "output_sha256": out_sha,
                     "newterms_sha256": nt_sha,
-                    "metrics": metrics,
+                    "metrics": co_metrics,
                     "warnings": warnings,
                 }
 
@@ -3285,7 +3345,7 @@ def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
                     dm = dict(dc.get("metrics") or {}) if isinstance(dc.get("metrics"), dict) else {}
                     dp = dm.get("continuity_pin") if isinstance(dm.get("continuity_pin"), dict) else {}
                     d_prov = [str(p.get("chunk_id") or "") for p in (dp.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
-                    if dp.get("seam_mode") in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                    if dp.get("seam_mode") in {"validated_vi_tail", "continuous_session_in_order"} or dp.get("provisional_newterms_digest_sha256") is not None or cid in d_prov:
                         dm["continuity_stale"] = True
                         dm["continuity_stale_reason"] = f"upstream chunk {cid} output or provisional_newterms changed after validation"
                         dc["metrics"] = dm
@@ -3387,9 +3447,15 @@ def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
             now = utc_now_iso()
 
             seam_chunks: list[dict[str, Any]] = []
+            prefix_digests = build_provisional_newterms_prefix_digests(chunks, lane_gen)
             for tidx_m, cobj in enumerate(chunks):
                 cid = cobj["chunk_id"]
-                cont_stale, cont_reason = check_w3_continuity_stale(chunks, tidx_m, lane_gen)
+                cont_stale, cont_reason = check_w3_continuity_stale(
+                    chunks,
+                    tidx_m,
+                    lane_gen,
+                    _precomputed_prefix=prefix_digests[tidx_m],
+                )
                 if cont_stale:
                     raise NWUError(
                         EXIT_CONFLICT,
@@ -3485,6 +3551,16 @@ def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
                                 EXIT_CONFLICT,
                                 "W3_NEWTERMS_CONFLICT",
                                 f"Cross-chunk newterms conflict for {src_k!r}: {merged_newterms[src_k]['target']!r} vs {item['target']!r}",
+                                {
+                                    "recurring_or_conflicting_newterms": [
+                                        {
+                                            "source": src_k,
+                                            "reason": "conflicting_targets",
+                                            "targets": [merged_newterms[src_k]["target"], item["target"]],
+                                            "chunks": sorted(set(merged_newterms[src_k]["chunks"]) | {cid}),
+                                        }
+                                    ]
+                                },
                             )
                         if src_k not in merged_newterms:
                             merged_newterms[src_k] = {
@@ -3602,6 +3678,32 @@ def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
                 workspace,
                 novel_id=novel_id,
             )
+            # S8: deterministic recurring (>=2 chunks) or target-colliding newterms for early W4 --wave-hints triage
+            target_to_sources: dict[str, list[str]] = {}
+            for src_k in sorted(merged_newterms.keys()):
+                tgt_cf = str(merged_newterms[src_k].get("target") or "").strip().casefold()
+                if tgt_cf:
+                    target_to_sources.setdefault(tgt_cf, []).append(src_k)
+            recurring_or_conflicting_newterms: list[dict[str, Any]] = []
+            for src_k in sorted(merged_newterms.keys()):
+                entry_m = merged_newterms[src_k]
+                reasons: list[str] = []
+                if len(entry_m.get("chunks") or []) >= 2:
+                    reasons.append("recurring_multi_chunk")
+                tgt_cf = str(entry_m.get("target") or "").strip().casefold()
+                if tgt_cf and len(target_to_sources.get(tgt_cf, [])) >= 2:
+                    reasons.append("shared_target_across_sources")
+                if reasons:
+                    recurring_or_conflicting_newterms.append(
+                        {
+                            "source": src_k,
+                            "target": entry_m["target"],
+                            "category": entry_m["category"],
+                            "chunks": list(entry_m["chunks"]),
+                            "reasons": reasons,
+                        }
+                    )
+
             newterms_doc = {
                 "schema_version": 1,
                 "novel_id": novel_id,
@@ -3609,6 +3711,7 @@ def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
                 "w3_lane_generation": lane_gen,
                 "term_count": len(merged_newterms),
                 "terms": [merged_newterms[k] for k in sorted(merged_newterms.keys())],
+                "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
                 "merged_at": now,
             }
 
@@ -3659,6 +3762,7 @@ def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
                 "chapters_merged": merged_nums,
                 "chunks_merged": len(chunks),
                 "newterms_merged_count": len(merged_newterms),
+                "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
                 "feedback_items_added": fb_added,
                 "transaction": tx,
             }
@@ -4031,7 +4135,12 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
 
         post_tracked = collect_tracked_core_files(staging_root)
         post_manifest_sha = compute_core_manifest_sha(post_tracked)
-        test_info = _run_staging_test_suite(staging_root, doc_only=_is_pure_doc_tier3_patch(changes))
+        is_doc_only = _is_pure_doc_tier3_patch(changes)
+        test_info = _run_staging_test_suite(
+            staging_root,
+            doc_only=is_doc_only,
+            include_parity=(is_doc_only and _has_behavioral_doc_tier3_patch(changes)),
+        )
 
     # Acquire .system.lock as role="promoter"
     with NonBlockingFileLock(_system_lock_path(ws_real)):
@@ -4726,6 +4835,7 @@ def build_parser() -> NWUArgumentParser:
     p_vw3.add_argument("--newterms", default=None, help="Optional 3-col newterms TSV path inside batch staging/")
     p_vw3.add_argument("--allow-cjk-terms", default=None, help="Optional comma-separated allowed CJK exception strings")
     p_vw3.add_argument("--check-only", action="store_true", help="Validate chunk output read-only without mutating BATCH_STATE or W3_MANIFEST")
+    p_vw3.add_argument("--verbose", action="store_true", help="Include full continuity_pin metadata in --check-only stdout")
 
     p_mw3 = sub.add_parser("merge-w3-direct", help="Re-hash, stitch validated W3_DIRECT chunks into staging RAW0, merge newterms & queue feedback")
     add_global_flags(p_mw3, suppress_defaults=True)

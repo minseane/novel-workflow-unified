@@ -823,6 +823,20 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertEqual(pl_doc["status"], "OK")
         self.assertGreaterEqual(pl_doc["count"], 10)
 
+        p_diag = subprocess.run(
+            [sys.executable, "-B", str(nwu_py), "diagnose", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(p_diag.returncode, 0, p_diag.stderr)
+        diag_doc = json.loads(p_diag.stdout)
+        self.assertTrue(diag_doc["read_only"])
+        self.assertEqual(diag_doc["operation"], "nwu.diagnose")
+        self.assertIn(diag_doc["status"], {"OK", "WARN"})
+        self.assertTrue(diag_doc["workspace_valid"])
+        self.assertEqual(set(diag_doc["helper_imports"].keys()), {"batch", "integrity", "patch", "export", "radar"})
+        self.assertTrue(all(v == "ok" for v in diag_doc["helper_imports"].values()))
+
         # Reject site-packages / dist-packages workspaces in BOTH nwu.py AND direct helper call
         with tempfile.TemporaryDirectory() as tmp:
             fake_sp = Path(tmp) / "site-packages" / "nwu_fake"
@@ -863,7 +877,11 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
         pdf_p = NWU_ROOT / "docs" / "QUICK_START_VI.pdf"
         self.assertTrue(pdf_p.is_file(), "docs/QUICK_START_VI.pdf missing")
-        self.assertTrue(pdf_p.read_bytes().startswith(b"%PDF-"))
+        pdf_bytes = pdf_p.read_bytes()
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+        self.assertEqual(len(pdf_bytes), 161456)
+        self.assertEqual(cm.sha256_bytes(pdf_bytes), "17511e0e12ac19929f2e2a13785500022188e22b9f11157b2c35a6b632ec76bc")
+        self.assertTrue((NWU_ROOT / "workflow" / "COMMUNICATION_PROTOCOL.md").is_file())
 
         for doc_name in ("README.md", "START_HERE.md"):
             txt = (NWU_ROOT / doc_name).read_text(encoding="utf-8")
@@ -880,7 +898,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("docs/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.3.1")
+        self.assertEqual(pyp["project"]["version"], "1.4.0")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())

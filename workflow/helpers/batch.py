@@ -4934,7 +4934,14 @@ def _build_w3_static_prefix_text(
     brief_mode = bool(is_agent_direct_brief or decoded_style.lstrip().startswith("# Lane B W3_DIRECT Brief"))
 
     canon_path = novel_dir / "CANON_STYLE.md"
-    pronoun_block = cm.extract_pronoun_matrix_from_canon(cm.read_utf8_strict(canon_path)) if canon_path.is_file() else ""
+    ch_bounds: tuple[int, int] | None = None
+    bs_p_prefix = batch_dir / "BATCH_STATE.json"
+    if bs_p_prefix.is_file():
+        with contextlib.suppress(cm.NWUError, OSError, KeyError, TypeError, ValueError):
+            rr = cm.read_json_file(bs_p_prefix).get("reserved_range")
+            if isinstance(rr, dict) and cm.is_strict_int(rr.get("start")) and cm.is_strict_int(rr.get("end")):
+                ch_bounds = (int(rr["start"]), int(rr["end"]))
+    pronoun_block = cm.extract_pronoun_matrix_from_canon(cm.read_utf8_strict(canon_path), chapter_bounds=ch_bounds) if canon_path.is_file() else ""
 
     if brief_mode:
         # Verified agent_direct delivery brief: normalize EOL in memory only (never mutates verified delivery bytes on disk)
@@ -5059,7 +5066,6 @@ def _build_w3_chunk_input_pack(
 
     # Rolling provisional_newterms from already-validated earlier chunks in this lane_generation (containment + single-read SHA verified)
     all_provisional_terms: list[dict[str, str]] = []
-    provisional_newterms_pins: list[dict[str, Any]] = []
     seen_prov: set[str] = set()
     prev_validated_sources: set[str] = set()
     for prev_c in chunks[:chunk_idx]:
@@ -5068,7 +5074,6 @@ def _build_w3_chunk_input_pack(
         prev_validated_sources = set()
         nt_rel = prev_c.get("newterms_relpath")
         expected_nt_sha = prev_c.get("newterms_sha256")
-        provisional_newterms_pins.append({"chunk_id": prev_c["chunk_id"], "newterms_sha256": expected_nt_sha})
         nt_exists = isinstance(nt_rel, str) and bool(nt_rel) and (batch_dir / nt_rel).is_file()
         if expected_nt_sha is None:
             if nt_exists:
@@ -5167,6 +5172,11 @@ def _build_w3_chunk_input_pack(
     else:
         prev_scene, prev_scene_origin = _find_prev_scene_for_batch_start(novel_dir, batch_dir, profile, bs_doc)
 
+    if seam_mode in {"validated_vi_tail", "continuous_session_in_order"}:
+        prov_digest, prov_up_to, prov_cnt = cm.compute_provisional_newterms_digest(chunks, chunk_idx, lane_generation)
+    else:
+        prov_digest, prov_up_to, prov_cnt = None, None, 0
+
     continuity_pin = {
         "seam_mode": seam_mode,
         "w4_seam_check_required": seam_mode == "parallel_frozen_source_tail",
@@ -5175,7 +5185,9 @@ def _build_w3_chunk_input_pack(
         "prev_chunk_lane_generation": prev_gen_pin,
         "prev_chunk_output_sha256": prev_out_sha_pin,
         "prev_source_slice_sha256": prev_src_sha_pin,
-        "provisional_newterms_pins": provisional_newterms_pins if seam_mode in {"validated_vi_tail", "continuous_session_in_order"} else [],
+        "provisional_newterms_digest_sha256": prov_digest,
+        "provisional_newterms_pinned_up_to": prov_up_to,
+        "provisional_newterms_count": prov_cnt,
     }
 
     # next_head resolution (strictly by next sub-chunk OR next actual active_chapters entry — F3 fix!)
@@ -5926,7 +5938,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     d_pin = d_metrics.get("continuity_pin") if isinstance(d_metrics.get("continuity_pin"), dict) else {}
                     d_seam = d_pin.get("seam_mode")
                     d_prov = [str(p.get("chunk_id") or "") for p in (d_pin.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
-                    if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                    if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or d_pin.get("provisional_newterms_digest_sha256") is not None or cid in d_prov:
                         d_metrics["continuity_stale"] = True
                         d_metrics["continuity_stale_reason"] = f"upstream chunk {cid} reclaimed/retried as attempt {new_att}"
                         dc["metrics"] = d_metrics
@@ -6236,7 +6248,7 @@ def cmd_w3_record(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 d_pin = d_metrics.get("continuity_pin") if isinstance(d_metrics.get("continuity_pin"), dict) else {}
                 d_seam = d_pin.get("seam_mode")
                 d_prov = [str(p.get("chunk_id") or "") for p in (d_pin.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
-                if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or cid in d_prov:
+                if d_seam in {"validated_vi_tail", "continuous_session_in_order"} or d_pin.get("provisional_newterms_digest_sha256") is not None or cid in d_prov:
                     d_metrics["continuity_stale"] = True
                     d_metrics["continuity_stale_reason"] = f"upstream chunk {cid} recorded failed"
                     dc["metrics"] = d_metrics
@@ -6283,6 +6295,88 @@ def cmd_w3_record(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 # Subcommand: scan-adoption-inputs (Read-Only Project Adoption Inventory & 4-Bucket Triage)
 # ---------------------------------------------------------------------------
 
+_ADOPTION_PRONOUN_STYLE_KEYS = frozenset({
+    "pronoun", "pronouns", "addressing", "address_form", "address_forms", "xung_ho", "xưng hô",
+    "relationship", "relationships", "speaker", "addressee", "listener", "chapter_range", "style", "voice", "register",
+})
+_ADOPTION_LORE_CONT_KEYS = frozenset({
+    "character", "characters", "cast", "faction", "factions", "lore", "world", "worldbuilding",
+    "continuity", "timeline", "arc", "arcs", "location", "locations", "skill", "skills", "realm", "realms", "rules", "errors",
+})
+_XML_DANGEROUS_RE = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _inspect_structured_adoption(ext: str, text: str) -> tuple[str | None, list[str], list[str]]:
+    """Stdlib-only, XXE-safe structural sniff for arbitrary .json/.xml adoption inputs -> existing 3 canonical targets."""
+    if ext not in {".json", ".xml"} or not text:
+        return None, [], []
+    if ext == ".xml" and _XML_DANGEROUS_RE.search(text):
+        return "xml_unsafe_dtd", [], ["XML_DOCTYPE_OR_ENTITY_REJECTED"]
+    if len(text) > 2_000_000:
+        return ("xml_needs_review" if ext == ".xml" else "json_needs_review"), [], ["STRUCTURED_FILE_TOO_LARGE_FOR_SNIFF"]
+    warnings: list[str] = []
+    tokens: set[str] = set()
+    has_src_tgt_pair = False
+
+    if ext == ".json":
+        try:
+            doc = json.loads(text)
+        except Exception:
+            return "json_needs_review", [], ["MALFORMED_JSON"]
+        stack: list[Any] = [doc]
+        visited = 0
+        while stack and visited < 1500:
+            cur = stack.pop()
+            visited += 1
+            if isinstance(cur, dict):
+                lkeys = {str(k).strip().casefold() for k in cur}
+                tokens.update(lkeys)
+                if ({"source", "target"} <= lkeys) or ({"src", "dst"} <= lkeys) or ({"original", "translated"} <= lkeys) or ({"term", "translation"} <= lkeys):
+                    has_src_tgt_pair = True
+                for v in list(cur.values())[:64]:
+                    if isinstance(v, (dict, list)):
+                        stack.append(v)
+            elif isinstance(cur, list):
+                for item in cur[:64]:
+                    if isinstance(item, (dict, list)):
+                        stack.append(item)
+    else:
+        try:
+            root = ET.fromstring(text.lstrip("\ufeff"))
+        except Exception:
+            return "xml_needs_review", [], ["MALFORMED_XML"]
+        elem_cnt = 0
+        for elem in root.iter():
+            elem_cnt += 1
+            if elem_cnt > 3000:
+                break
+            tag = elem.tag.split("}", 1)[-1].strip().casefold()
+            tokens.add(tag)
+            attr_keys = {k.split("}", 1)[-1].strip().casefold() for k in elem.attrib}
+            tokens.update(attr_keys)
+            child_tags = {ch.tag.split("}", 1)[-1].strip().casefold() for ch in elem}
+            combined_local = attr_keys | child_tags
+            if ({"source", "target"} <= combined_local) or ({"src", "dst"} <= combined_local) or ({"original", "translated"} <= combined_local) or ({"term", "translation"} <= combined_local) or (tag == "tu" and "tuv" in child_tags):
+                has_src_tgt_pair = True
+
+    targets: list[str] = []
+    is_glossary = has_src_tgt_pair or bool(tokens & {"glossary", "terms", "termbase", "dictionary", "tu", "tuv"})
+    is_pronoun_style = bool(tokens & _ADOPTION_PRONOUN_STYLE_KEYS)
+    is_lore_cont = bool(tokens & _ADOPTION_LORE_CONT_KEYS)
+    if is_glossary or bool(tokens & {"character", "characters", "cast", "faction", "factions", "location", "locations", "skill", "skills"}):
+        targets.append("MASTER_GLOSSARY.json")
+    if is_pronoun_style:
+        targets.append("CANON_STYLE.md")
+    if is_lore_cont:
+        targets.append("DOMAIN_ERRORS_AND_LORE.md")
+
+    if is_glossary and not (is_pronoun_style or is_lore_cont):
+        return ("glossary_xml" if ext == ".xml" else "glossary_json"), targets, warnings
+    if is_pronoun_style or is_lore_cont:
+        return ("continuity_xml" if ext == ".xml" else "continuity_json"), targets, warnings
+    return None, targets, warnings
+
+
 def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
     name_low = path.name.casefold()
     ext = path.suffix.lower()
@@ -6319,14 +6413,35 @@ def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
     vi_ch_headings = sum(1 for ln in lines if cm.VI_CHAPTER_HEADING_RE.match(ln.strip()))
     cjk_ch_headings = sum(1 for ln in lines if re.match(r"^第\s*[0-9一二三四五六七八九十百千万萬两兩零〇]+\s*[章回话話节節卷]", ln.strip()))
 
-    if any(k in name_low for k in ("glossary", "tu_dien", "tudien", "term", "dict", "name")):
+    struct_hint: str | None = None
+    mapping_targets: list[str] = []
+    struct_warnings: list[str] = []
+    if ext in {".json", ".xml"} and encoding != "binary" and text:
+        struct_hint, mapping_targets, struct_warnings = _inspect_structured_adoption(ext, text)
+
+    if struct_hint == "xml_unsafe_dtd":
+        atype = "xml_unsafe_dtd"
+        bucket = "CONFLICT_REVIEW"
+        reason = "Rejected XML containing unsafe DOCTYPE/ENTITY declaration; sanitize before adoption"
+    elif struct_hint in {"xml_needs_review", "json_needs_review"} or (ext == ".xml" and encoding == "binary"):
+        atype = struct_hint or "xml_needs_review"
+        bucket = "CONFLICT_REVIEW"
+        reason = "Structured JSON/XML could not be safely parsed or exceeded sniff cap; inspect manually before adoption"
+    elif any(k in name_low for k in ("glossary", "tu_dien", "tudien", "term", "dict", "name")) or struct_hint in {"glossary_json", "glossary_xml"}:
         atype = "glossary"
-        bucket = "ADOPT" if ext in {".json", ".csv", ".tsv", ".txt"} else "QUARANTINE_REFERENCE"
-        reason = "Detected legacy glossary/terminology asset (requires schema normalization & Stop 1 conflict review)"
+        xml_struct_ok = (ext != ".xml") or (struct_hint in {"glossary_xml", "continuity_xml"})
+        bucket = "ADOPT" if (ext in {".json", ".xml", ".csv", ".tsv", ".txt"} and encoding != "binary" and xml_struct_ok) else "QUARANTINE_REFERENCE"
+        if not mapping_targets:
+            mapping_targets = ["MASTER_GLOSSARY.json"]
+        reason = "Detected legacy glossary/terminology asset (requires schema normalization into MASTER_GLOSSARY.json & Stop 1 conflict review)"
     elif any(k in name_low for k in ("skill", "prompt", "agent")) and ext in {".md", ".txt", ".yaml", ".yml", ".json"}:
         atype = "skill_or_prompt"
         bucket = "QUARANTINE_REFERENCE"
         reason = "Detected existing skill/prompt instruction asset; review conflicts before merging into novel rules"
+    elif struct_hint in {"continuity_json", "continuity_xml"}:
+        atype = struct_hint
+        bucket = "ADOPT"
+        reason = f"Detected structured continuity/character/pronoun data; map into existing {', '.join(mapping_targets)} via new-adoption (zero parallel DB)"
     elif any(k in name_low for k in ("style", "pronoun", "xung_ho", "canon", "voice", "rule")):
         atype = "style_rules"
         bucket = "ADOPT" if encoding != "binary" else "QUARANTINE_REFERENCE"
@@ -6397,7 +6512,7 @@ def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
             bucket = "CONFLICT_REVIEW"
             reason = "Unclassified text file; inspect during Stop 1 Grilling"
 
-    return {
+    out_rec: dict[str, Any] = {
         "path": str(path),
         "name": path.name,
         "bytes": size,
@@ -6411,6 +6526,11 @@ def _classify_adoption_file(path: Path, raw_bytes: bytes) -> dict[str, Any]:
         "recommended_bucket": bucket,
         "reason": reason,
     }
+    if mapping_targets:
+        out_rec["mapping_targets"] = mapping_targets
+    if struct_warnings:
+        out_rec["warnings"] = struct_warnings
+    return out_rec
 
 
 def cmd_scan_adoption_inputs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -7230,17 +7350,157 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             if ln_v is not None:
                 prev_ln = ln_v
 
-    # Build 1x shared_authority_compact.json scoped strictly to touched chapters/items
+    # Build 1x shared_authority_compact.json scoped by --authority-scope (scene|chapter, lossless with automatic fallback)
+    requested_scope = str(getattr(args, "authority_scope", "scene") or "scene")
+    if requested_scope not in {"scene", "chapter"}:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_AUTHORITY_SCOPE", f"--authority-scope must be scene or chapter, got {requested_scope!r}")
+    effective_scope = requested_scope
+    scope_fallback_reason: str | None = None
+    if requested_scope == "scene":
+        if not cleaned_items or any(not cm.is_strict_int(it.get("line")) for it in cleaned_items):
+            effective_scope = "chapter"
+            scope_fallback_reason = "missing_item_line_coordinates"
+
     profile = cm.load_novel_profile(workspace, novel_dir)
-    combined_ch_text_parts: list[str] = []
-    for fname, pmode in (("SOURCE_CLEAN.txt", "source"), ("Reader_CURRENT.txt", "reader")):
-        fpath = batch_dir / fname
-        if fpath.is_file():
-            with contextlib.suppress(cm.NWUError, OSError):
-                for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(fpath), profile, mode=pmode):
-                    if sl.chapter_num in touched_chapters:
-                        combined_ch_text_parts.append(sl.heading_line + "\n" + sl.body_text)
+    bs_doc_pkg: dict[str, Any] = {}
+    with contextlib.suppress(cm.NWUError, OSError):
+        bs_doc_pkg = cm.load_batch_state(workspace, batch_dir)
+
+    item_text_parts: list[str] = []
+    for it in cleaned_items:
+        for tk in ("source_term", "source", "raw0", "reader", "before", "after", "anchor", "context", "excerpt", "quote"):
+            tv = it.get(tk)
+            if isinstance(tv, str) and tv.strip():
+                item_text_parts.append(tv)
+
+    src_slices_map: dict[int, cm.ChapterSlice] = {}
+    rdr_slices_map: dict[int, cm.ChapterSlice] = {}
+    rdr_all_lines: list[str] = []
+    src_p = batch_dir / "SOURCE_CLEAN.txt"
+    rdr_p = batch_dir / "Reader_CURRENT.txt"
+    if src_p.is_file():
+        with contextlib.suppress(cm.NWUError, OSError):
+            for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(src_p), profile, mode="source"):
+                if sl.chapter_num in touched_chapters:
+                    src_slices_map[sl.chapter_num] = sl
+    if rdr_p.is_file():
+        with contextlib.suppress(cm.NWUError, OSError):
+            rdr_raw = cm.read_bytes_strict(rdr_p)
+            rdr_all_lines = rdr_raw.decode("utf-8", errors="strict").splitlines()
+            for sl in cm.parse_chapters_from_bytes(rdr_raw, profile, mode="reader"):
+                if sl.chapter_num in touched_chapters:
+                    rdr_slices_map[sl.chapter_num] = sl
+
+    if effective_scope == "scene" and touched_chapters:
+        if any(ch_k not in rdr_slices_map for ch_k in touched_chapters):
+            effective_scope = "chapter"
+            scope_fallback_reason = "missing_chapter_slices"
+        else:
+            for ch_k in sorted(touched_chapters):
+                r_sl_chk = rdr_slices_map[ch_k]
+                for it_chk in by_ch.get(ch_k, []):
+                    ln_chk = int(it_chk["line"])
+                    if not (r_sl_chk.start_line <= ln_chk <= r_sl_chk.end_line):
+                        effective_scope = "chapter"
+                        scope_fallback_reason = "item_line_out_of_chapter_range"
+                        break
+                if effective_scope != "scene":
+                    break
+
+    combined_ch_text_parts: list[str] = list(item_text_parts)
+    full_src_ch_text_parts: list[str] = []
+    if effective_scope == "scene":
+        # Extract +-scene_radius non-empty paragraphs from Reader_CURRENT and mapped +-scene_radius paragraphs from SOURCE_CLEAN
+        # (using BOTH paragraph-index ratio AND cumulative character-position ratio, plus full-chapter SOURCE safety net for ceo_lock terms)
+        para_pad = max(scene_radius, 2)
+        for ch_k in sorted(touched_chapters):
+            ch_items = by_ch.get(ch_k, [])
+            r_sl = rdr_slices_map.get(ch_k)
+            s_sl = src_slices_map.get(ch_k)
+            r_para_ratios: list[float] = []
+            r_char_ratios: list[float] = []
+            r_ne_count = 0
+            if r_sl is not None:
+                combined_ch_text_parts.append(r_sl.heading_line)
+                r_body_lines = r_sl.body_text.splitlines()
+                r_ne_indices = [i for i, ln in enumerate(r_body_lines) if ln.strip()]
+                r_ne_count = len(r_ne_indices)
+                r_cum_chars: list[int] = []
+                r_tot_chars = 0
+                for idx_ne in r_ne_indices:
+                    r_tot_chars += len(r_body_lines[idx_ne].strip())
+                    r_cum_chars.append(r_tot_chars)
+                picked_r_lines: set[int] = set()
+                body_start_abs = r_sl.start_line + 1
+                for it in ch_items:
+                    ln_abs = int(it["line"])
+                    rel_idx = max(0, min(len(r_body_lines) - 1, ln_abs - body_start_abs)) if r_body_lines else 0
+                    # Find closest non-empty paragraph index in chapter
+                    if r_ne_indices:
+                        ne_pos = min(range(len(r_ne_indices)), key=lambda k: abs(r_ne_indices[k] - rel_idx))
+                        r_para_ratios.append(ne_pos / max(1, len(r_ne_indices) - 1) if len(r_ne_indices) > 1 else 0.0)
+                        if r_tot_chars > 0:
+                            r_char_ratios.append(r_cum_chars[ne_pos] / r_tot_chars)
+                        lo_ne = max(0, ne_pos - para_pad)
+                        hi_ne = min(len(r_ne_indices) - 1, ne_pos + para_pad)
+                        for k in range(lo_ne, hi_ne + 1):
+                            picked_r_lines.add(r_ne_indices[k])
+                    for off in range(-scene_radius, scene_radius + 1):
+                        cand_abs = ln_abs + off
+                        if 1 <= cand_abs <= len(rdr_all_lines) and r_sl.start_line <= cand_abs <= r_sl.end_line:
+                            combined_ch_text_parts.append(rdr_all_lines[cand_abs - 1])
+                for li in sorted(picked_r_lines):
+                    combined_ch_text_parts.append(r_body_lines[li])
+            if s_sl is not None:
+                full_src_ch_text_parts.append(s_sl.heading_line + "\n" + s_sl.body_text)
+                combined_ch_text_parts.append(s_sl.heading_line)
+                s_body_lines = s_sl.body_text.splitlines()
+                s_ne_indices = [i for i, ln in enumerate(s_body_lines) if ln.strip()]
+                para_aligned = (
+                    r_ne_count > 0
+                    and len(s_ne_indices) > 0
+                    and abs(len(s_ne_indices) - r_ne_count) <= max(2, int(0.15 * max(1, len(s_ne_indices))))
+                )
+                if not para_aligned or not r_para_ratios or len(s_ne_indices) <= (2 * (para_pad + 2) + 1):
+                    combined_ch_text_parts.append(s_sl.body_text)
+                else:
+                    s_cum_chars: list[int] = []
+                    s_tot_chars = 0
+                    for idx_ne in s_ne_indices:
+                        s_tot_chars += len(s_body_lines[idx_ne].strip())
+                        s_cum_chars.append(s_tot_chars)
+                    picked_s_lines: set[int] = set()
+                    s_pad = para_pad + 2
+                    for ratio in r_para_ratios:
+                        s_pos = int(round(ratio * max(0, len(s_ne_indices) - 1)))
+                        lo_s = max(0, s_pos - s_pad)
+                        hi_s = min(len(s_ne_indices) - 1, s_pos + s_pad)
+                        for k in range(lo_s, hi_s + 1):
+                            picked_s_lines.add(s_ne_indices[k])
+                    if s_tot_chars > 0:
+                        for cratio in r_char_ratios:
+                            target_c = cratio * s_tot_chars
+                            c_pos = min(range(len(s_cum_chars)), key=lambda k: abs(s_cum_chars[k] - target_c))
+                            lo_s = max(0, c_pos - s_pad)
+                            hi_s = min(len(s_ne_indices) - 1, c_pos + s_pad)
+                            for k in range(lo_s, hi_s + 1):
+                                picked_s_lines.add(s_ne_indices[k])
+                    for li in sorted(picked_s_lines):
+                        combined_ch_text_parts.append(s_body_lines[li])
+    else:
+        for ch_k in sorted(touched_chapters):
+            if ch_k in src_slices_map:
+                s_sl = src_slices_map[ch_k]
+                full_src_ch_text_parts.append(s_sl.heading_line + "\n" + s_sl.body_text)
+                combined_ch_text_parts.append(s_sl.heading_line + "\n" + s_sl.body_text)
+            if ch_k in rdr_slices_map:
+                r_sl = rdr_slices_map[ch_k]
+                combined_ch_text_parts.append(r_sl.heading_line + "\n" + r_sl.body_text)
+
     combined_ch_text = "\n".join(combined_ch_text_parts)
+    combined_ch_text_cf = combined_ch_text.casefold()
+    full_src_ch_text = "\n".join(full_src_ch_text_parts)
+    ref_sources_cf = {rs.casefold() for rs in ref_sources}
 
     mg_doc = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json")
     compact_terms: list[dict[str, Any]] = []
@@ -7249,7 +7509,19 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             continue
         vars_t = [str(t.get("source") or "").strip()] + [str(v).strip() for v in (t.get("source_variants") or [])]
         vars_t = [v for v in vars_t if v]
-        if any(v in ref_sources or (combined_ch_text and v in combined_ch_text) for v in vars_t):
+        target_t = str(t.get("target") or "").strip()
+        is_ceo_lock = str(t.get("target_lock") or "") == "ceo_lock"
+        src_hit = any(
+            v in ref_sources
+            or (combined_ch_text and v in combined_ch_text)
+            or (is_ceo_lock and full_src_ch_text and v in full_src_ch_text)
+            for v in vars_t
+        )
+        tgt_hit = bool(target_t) and (
+            target_t.casefold() in ref_sources_cf
+            or (combined_ch_text_cf and target_t.casefold() in combined_ch_text_cf)
+        )
+        if src_hit or tgt_hit:
             compact_terms.append(
                 {
                     k: t[k]
@@ -7257,6 +7529,18 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
                     if k in t
                 }
             )
+    compact_watchlist: list[dict[str, Any]] = []
+    for wl in (bs_doc_pkg.get("w4_watchlist") or []):
+        if not isinstance(wl, dict):
+            continue
+        wl_cn = str(wl.get("term_cn") or "").strip()
+        wl_tgt = str(wl.get("expected_target") or "").strip()
+        if (
+            (wl_cn and (wl_cn in ref_sources or (combined_ch_text and wl_cn in combined_ch_text)))
+            or (wl_tgt and (wl_tgt.casefold() in ref_sources_cf or (combined_ch_text_cf and wl_tgt.casefold() in combined_ch_text_cf)))
+        ):
+            compact_watchlist.append(wl)
+
     nk_all = cm.read_negative_keep(workspace, novel_dir)
     compact_nk = [
         {
@@ -7266,7 +7550,15 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         }
         for nk in nk_all
         if nk["chapter_id"] in touched_chapters
-        or (nk["scope"] in {"batch", "global"} and (not combined_ch_text or nk["source_exact"] in combined_ch_text or nk["source_exact"] in ref_sources))
+        or (
+            nk["scope"] in {"batch", "global"}
+            and (
+                not combined_ch_text
+                or nk["source_exact"] in combined_ch_text
+                or nk["source_exact"].casefold() in combined_ch_text_cf
+                or nk["source_exact"] in ref_sources
+            )
+        )
     ]
     shared_auth_path = cm.check_output_path(
         out_dir / "shared_authority_compact.json",
@@ -7281,8 +7573,12 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             "schema_version": 1,
             "novel_id": novel_id,
             "batch_id": batch_id,
+            "authority_scope_requested": requested_scope,
+            "authority_scope_effective": effective_scope,
+            "authority_scope_fallback_reason": scope_fallback_reason,
             "touched_chapters": sorted(touched_chapters),
             "terms": compact_terms,
+            "w4_watchlist": compact_watchlist,
             "negative_keep": compact_nk,
         },
     )
@@ -7329,23 +7625,62 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             }
         )
 
-    if len(wave_manifests) <= 1:
+    req_topo = str(getattr(args, "review_topology", "auto") or "auto")
+    exp_rev_arg = getattr(args, "expected_reviewers", None)
+    if req_topo == "redteam":
+        rec_topo = "2_PRIMARY_PLUS_REDTEAM"
+    elif req_topo == "disjoint":
+        rec_topo = "2_DISJOINT_WAVES"
+    elif req_topo == "serial":
+        rec_topo = "1_SERIAL_WAVES"
+    elif req_topo == "single":
+        rec_topo = "1_SINGLE"
+    elif len(wave_manifests) <= 1:
         rec_topo = "1_SINGLE"
     elif max_conc == 2 and (band_h_count > 0 or total_payload_bytes > wave_max_bytes):
         rec_topo = "2_CONCURRENT_STAGGERED"
     else:
         rec_topo = "1_SERIAL_WAVES"
 
-    pkg_manifest = {
+    expected_reviewers_val = int(exp_rev_arg) if exp_rev_arg is not None else (2 if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else 1)
+    if expected_reviewers_val not in {1, 2}:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_EXPECTED_REVIEWERS", f"--expected-reviewers must be 1 or 2, got {expected_reviewers_val}")
+    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" and expected_reviewers_val < 2:
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "INVALID_EXPECTED_REVIEWERS",
+            "--review-topology redteam requires --expected-reviewers 2 (got 1)",
+        )
+    dual_review_scope: dict[str, Any] | None = None
+    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" or expected_reviewers_val == 2:
+        redteam_fids = [
+            str(it.get("finding_id") or it.get("item_id") or it.get("id"))
+            for it in cleaned_items
+            if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
+        ]
+        if not redteam_fids:
+            redteam_fids = [str(it.get("finding_id") or it.get("item_id") or it.get("id")) for it in cleaned_items]
+        dual_review_scope = {
+            "mode": "2_PRIMARY_PLUS_REDTEAM" if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else "dual_verified",
+            "finding_ids": sorted(set(redteam_fids)),
+            "chapters": sorted(touched_chapters),
+        }
+
+    pkg_manifest: dict[str, Any] = {
         "schema_version": 1,
         "novel_id": novel_id,
         "batch_id": batch_id,
         "max_concurrent_reviewers": max_conc,
         "recommended_topology": rec_topo,
+        "expected_reviewers": expected_reviewers_val,
+        "authority_scope_requested": requested_scope,
+        "authority_scope_effective": effective_scope,
+        "authority_scope_fallback_reason": scope_fallback_reason,
         "baseline_status": "PROVISIONAL_EMPIRICAL_BASELINE",
         "http_429_circuit_breaker": "degrade_2_to_1",
         "shared_authority_compact": "shared_authority_compact.json",
         "shared_authority_compact_sha256": shared_auth_sha,
+        "shared_authority_terms_count": len(compact_terms),
         "total_items": len(cleaned_items),
         "total_bytes": total_payload_bytes,
         "band_h_count": band_h_count,
@@ -7353,6 +7688,8 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         "waves": wave_manifests,
         "generated_at": cm.utc_now_iso(),
     }
+    if dual_review_scope is not None:
+        pkg_manifest["dual_review_scope"] = dual_review_scope
     pkg_manifest_path = cm.check_output_path(
         out_dir / "review_pkg_manifest.json",
         out_dir,
@@ -7368,6 +7705,11 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         "batch_id": batch_id,
         "out_dir": str(out_dir),
         "recommended_topology": rec_topo,
+        "expected_reviewers": expected_reviewers_val,
+        "authority_scope_requested": requested_scope,
+        "authority_scope_effective": effective_scope,
+        "authority_scope_fallback_reason": scope_fallback_reason,
+        "shared_authority_terms_count": len(compact_terms),
         "baseline_status": "PROVISIONAL_EMPIRICAL_BASELINE",
         "max_concurrent_reviewers": max_conc,
         "total_items": len(cleaned_items),
@@ -8074,6 +8416,9 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--wave-max-items", type=int, default=120)
     sp.add_argument("--wave-max-bytes", type=int, default=180000)
     sp.add_argument("--scene-radius", type=int, default=2)
+    sp.add_argument("--authority-scope", choices=["scene", "chapter"], default="scene")
+    sp.add_argument("--review-topology", choices=["auto", "single", "serial", "disjoint", "redteam"], default="auto")
+    sp.add_argument("--expected-reviewers", type=int, default=None)
 
     return p
 

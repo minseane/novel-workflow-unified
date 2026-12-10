@@ -376,7 +376,11 @@ class TestE05EvolutionNWU(unittest.TestCase):
             p3_txt = (bd / c3["input_pack_relpath"]).read_text(encoding="utf-8")
             self.assertEqual(c3["pack_meta"]["provisional_newterms_count"], 3)
             self.assertEqual(c3["pack_meta"]["provisional_newterms_total"], 4)
-            self.assertEqual(len(c3["pack_meta"]["continuity_pin"]["provisional_newterms_pins"]), 2)
+            cp3 = c3["pack_meta"]["continuity_pin"]
+            self.assertNotIn("provisional_newterms_pins", cp3)
+            self.assertEqual(cp3["provisional_newterms_count"], 2)
+            self.assertEqual(cp3["provisional_newterms_pinned_up_to"], c2["chunk_id"])
+            self.assertRegex(cp3["provisional_newterms_digest_sha256"], r"^[0-9a-f]{64}$")
             self.assertIn("玄墨谷", p3_txt)
             self.assertIn("青霜老祖", p3_txt)
             self.assertIn("白雾桥", p3_txt)
@@ -891,6 +895,1373 @@ class TestE05EvolutionNWU(unittest.TestCase):
                     "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(blind_dir), "--json",
                 ])
             self.assertEqual(ctx_cor.exception.code, "BLIND_DIR_PROTECTED")
+
+    def test_projected_agent_direct_check_a51_passes_and_catches_tampering(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid = _seed_novel_and_batch(
+                ws,
+                "SYNTH_A51_PROJ",
+                [(1, "序章", "林青走入山门。")],
+                w3_lane="agent_direct",
+                w3_adapter="agent_direct",
+            )
+            bg_path = bd / "BATCH_GLOSSARY.json"
+            st_path = bd / "STYLE.yaml"
+            _write_json(
+                bg_path,
+                {
+                    "name": "SYNTH_A51_PROJ",
+                    "source_lang": "zh",
+                    "target_lang": "vi",
+                    "terms": [{"source": "林青", "target": "Lâm Thanh", "category": "character", "gender": "male"}],
+                },
+            )
+            st_path.write_text("translation: |-\n  Dịch chuẩn xác.\n", encoding="utf-8", newline="\n")
+            bg_raw_sha = cm.sha256_file(bg_path)
+            st_raw_sha = cm.sha256_file(st_path)
+
+            deliv_dir = bd / "deliveries" / "DEL_A51_PROJ"
+            integrity._dispatch([
+                "--workspace", str(ws), "project-w2-delivery",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--adapter", "agent_direct", "--out-dir", str(deliv_dir), "--json",
+            ])
+            w2_dec = bd / "staging" / "w2_decisions.json"
+            _write_json(w2_dec, {"decisions": []})
+            rcpt_p = bd / "deliveries" / "DEL_A51_PROJ_receipt.json"
+            _write_json(
+                rcpt_p,
+                {
+                    "novel_id": "SYNTH_A51_PROJ",
+                    "edition_id": "ed1",
+                    "batch_id": bid,
+                    "delivery_id": "DEL_A51_PROJ",
+                    "lineage_proven": True,
+                    "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
+                    "batch_glossary_sha256": bg_raw_sha,
+                    "style_sha256": st_raw_sha,
+                },
+            )
+            integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--out-dir", str(deliv_dir), "--w2-decisions", str(w2_dec),
+                "--delivery-receipt", str(rcpt_p), "--adapter", "agent_direct", "--json",
+            ])
+
+            nxt, _ = batch._dispatch([
+                "--workspace", str(ws), "w3-next",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--session", "S_W3_TR", "--soft-max-cjk", "100", "--json",
+            ])
+            chk = nxt["claimed_chunks"][0]
+            out_p = bd / chk["output_relpath"]
+            nt_p = bd / chk["newterms_relpath"]
+            out_p.write_text("Chương 1: Tự chương\n\nLâm Thanh bước vào sơn môn.\n", encoding="utf-8", newline="\n")
+            nt_p.write_text("source\ttarget\tcategory\n", encoding="utf-8", newline="\n")
+            integrity._dispatch([
+                "--workspace", str(ws), "validate-w3-chunk",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--chunk-id", chk["chunk_id"], "--output", str(out_p), "--newterms", str(nt_p),
+                "--lane-generation", str(chk["lane_generation"]), "--attempt-id", str(chk["attempt_id"]), "--json",
+            ])
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--chunk-id", chk["chunk_id"], "--session", "S_W3_TR",
+                "--lane-generation", str(chk["lane_generation"]), "--attempt-id", str(chk["attempt_id"]),
+                "--input-pack-sha", chk["input_pack_sha256"],
+                "--output-sha", cm.sha256_file(out_p),
+                "--status", "validated", "--json",
+            ])
+            merged_raw0 = bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"
+            integrity._dispatch([
+                "--workspace", str(ws), "merge-w3-direct",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid, "--json",
+            ])
+            self.assertTrue(merged_raw0.is_file())
+            intake_res, _ = integrity._dispatch([
+                "--workspace", str(ws), "intake-raw0",
+                "--novel", "SYNTH_A51_PROJ", "--batch", bid,
+                "--raw0", str(merged_raw0), "--delivery-id", "DEL_A51_PROJ",
+                "--origin", "w3_direct", "--session", "S_W4_QA", "--json",
+            ])
+            raw0_sha = intake_res["raw0_sha"]
+            now = cm.utc_now_iso()
+            auth_v = cm.get_live_authority_version(nd)
+            ledger_rows = [
+                {
+                    "operation_id": "OP_RAD_1", "pass_id": "W4_R1", "chapter_id": 1,
+                    "state": "radar_done", "input_sha256": raw0_sha, "coord_mode": "absolute_line",
+                    "action": "NO_PROMOTION", "family_id": None, "finding_id": None,
+                    "root_issue_id": None, "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY",
+                    "consumer": "check-a51", "action_status": "no_promotion",
+                    "review_mode": "N/A", "verdict": "N/A", "review_package_sha256": None,
+                    "reader_readback_sha": raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
+                    "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+                    "session_id": "S_W4_QA", "timestamp": now,
+                },
+                {
+                    "operation_id": "OP_SEM_1", "pass_id": "W4_SEM", "chapter_id": 1,
+                    "state": "semantic_reviewed", "input_sha256": raw0_sha, "coord_mode": "absolute_line",
+                    "action": "NO_PROMOTION", "family_id": None, "finding_id": None,
+                    "root_issue_id": None, "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY",
+                    "consumer": "check-a51", "action_status": "no_promotion",
+                    "review_mode": "N/A", "verdict": "N/A", "review_package_sha256": None,
+                    "reader_readback_sha": raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
+                    "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+                    "session_id": "S_W4_QA", "timestamp": now,
+                },
+                {
+                    "operation_id": "OP_SUM", "pass_id": "W4_CLOSE", "chapter_id": None,
+                    "state": "summary", "input_sha256": raw0_sha, "coord_mode": "absolute_line",
+                    "action": "SUMMARY", "family_id": None, "finding_id": None,
+                    "root_issue_id": None, "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY",
+                    "consumer": "check-a51", "action_status": "summary_recorded",
+                    "review_mode": "N/A", "verdict": "N/A", "review_package_sha256": None,
+                    "reader_readback_sha": raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
+                    "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+                    "session_id": "S_W4_QA", "timestamp": now,
+                },
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(ledger_rows))
+            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_A51_PROJ", "--batch", bid, "--chapters", "1", "--input-sha", raw0_sha])
+            batch._dispatch(["--workspace", str(ws), "diff-master", "--novel", "SYNTH_A51_PROJ", "--batch", bid])
+
+            res_ok, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_A51_PROJ", "--batch", bid, "--json"])
+            self.assertEqual(res_ok["status"], "PASS")
+            self.assertEqual(res_ok["live_authority_version"], auth_v)
+
+            # Tampering projected W3_DIRECT_BRIEF.md OR batch STYLE.yaml OR missing receipt MUST fail closed!
+            brief_p = deliv_dir / "W3_DIRECT_BRIEF.md"
+            orig_brief = brief_p.read_bytes()
+            brief_p.write_bytes(orig_brief + b"\n# tampered\n")
+            with self.assertRaises(cm.NWUError) as ctx_b:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_A51_PROJ", "--batch", bid])
+            self.assertTrue(any("A51_ADAPTER_DELIVERY_SHA_DRIFT:W3_DIRECT_BRIEF.md" in v for v in ctx_b.exception.details["violations"]))
+            brief_p.write_bytes(orig_brief)
+
+            orig_style = st_path.read_bytes()
+            st_path.write_bytes(orig_style + b"\n  tampered\n")
+            with self.assertRaises(cm.NWUError) as ctx_s:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_A51_PROJ", "--batch", bid])
+            self.assertTrue(any("A51_STYLE_YAML_SHA_DRIFT:receipt=" in v for v in ctx_s.exception.details["violations"]))
+            st_path.write_bytes(orig_style)
+
+            orig_rcpt = rcpt_p.read_bytes()
+            rcpt_p.unlink()
+            with self.assertRaises(cm.NWUError) as ctx_r:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_A51_PROJ", "--batch", bid])
+            self.assertTrue(any("A51_ADAPTER_DELIVERY_RECEIPT_MISSING:agent_direct:DEL_A51_PROJ" in v for v in ctx_r.exception.details["violations"]))
+            rcpt_p.write_bytes(orig_rcpt)
+
+
+class TestNWUv140WPNWU1(unittest.TestCase):
+    """WP-NWU1: S2 (F01 + Q1 adjudication_receipt + expected_reviewers), S3 (d0c68aa E2E), S5 (multiline split), S7 (staging runner)."""
+
+    def _lrec(
+        self,
+        op_id: str,
+        ch_id: int | None,
+        state: str,
+        raw0_sha: str,
+        *,
+        action: str = "NO_PROMOTION",
+        action_status: str = "no_promotion",
+        finding_id: str | None = None,
+        review_mode: str = "N/A",
+        verdict: str = "N/A",
+        pkg_sha: str | None = None,
+        reader_sha: str | None = None,
+        blocking_level: str = "NONE",
+        evidence_ref: str | None = None,
+        readback_sha: str | None = None,
+        session_id: str = "S_MAIN",
+        adjudication_receipt_ref: str | None = None,
+    ) -> dict[str, Any]:
+        rec: dict[str, Any] = {
+            "operation_id": op_id,
+            "pass_id": "P_V140",
+            "chapter_id": ch_id,
+            "state": state,
+            "input_sha256": raw0_sha,
+            "coord_mode": "absolute_line" if ch_id is not None else None,
+            "action": action,
+            "family_id": None,
+            "finding_id": finding_id,
+            "root_issue_id": None,
+            "candidate_key": None,
+            "owner_job": "JOB3_REVIEW_ONLY",
+            "consumer": "check-a51",
+            "action_status": action_status,
+            "review_mode": review_mode,
+            "verdict": verdict,
+            "review_package_sha256": pkg_sha,
+            "reader_readback_sha": reader_sha,
+            "blocking_level": blocking_level,
+            "fix_loop_count": 0,
+            "scope_expansion_reason": None,
+            "evidence_ref": evidence_ref,
+            "readback_sha": readback_sha,
+            "session_id": session_id,
+            "timestamp": cm.utc_now_iso(),
+        }
+        if adjudication_receipt_ref is not None:
+            rec["adjudication_receipt_ref"] = adjudication_receipt_ref
+        return rec
+
+    def _setup_w4_batch(self, ws: Path, novel_id: str) -> tuple[Path, Path, str, str, str]:
+        nd, bd, bid = _seed_novel_and_batch(
+            ws,
+            novel_id,
+            [(1, "第1章 开端", "林青走进星澜殿，准备接受考验。"), (2, "第2章 续篇", "林青继续前行，穿过长廊。")],
+            w3_lane="external_tbl",
+            w3_adapter="tbl",
+        )
+        rdr_txt = (
+            "Chương 1: Khởi đầu\n\n"
+            "Lâm Thanh bước vào Tinh Lan Điện. Hắn chuẩn bị nhận khảo nghiệm.\n\n"
+            "Chương 2: Tiếp theo\n\n"
+            "Lâm Thanh tiếp tục tiến bước, băng qua hành lang dài.\n"
+        )
+        (bd / "BATCH_GLOSSARY.json").write_text(json.dumps({"terms": []}) + "\n", encoding="utf-8", newline="\n")
+        (bd / "STYLE.yaml").write_text("voice: natural\n", encoding="utf-8", newline="\n")
+        (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+        (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
+        raw0_sha = cm.sha256_file(bd / "RAW0.txt")
+        style_sha = cm.sha256_file(bd / "STYLE.yaml")
+        bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+        bs.update({
+            "source_clean_sha": cm.sha256_file(bd / "SOURCE_CLEAN.txt"),
+            "batch_glossary_sha": cm.sha256_file(bd / "BATCH_GLOSSARY.json"),
+            "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
+            "lineage_proven": True,
+            "delivery_id": f"DEL_{novel_id}",
+            "style_yaml_sha": style_sha,
+            "style_yaml_sha_at_raw0": style_sha,
+            "raw0_sha": raw0_sha,
+            "reader_current_sha": raw0_sha,
+            "stage": "W4",
+            "current_gate": "W4_INTAKE_DONE",
+        })
+        _write_json(bd / "BATCH_STATE.json", bs)
+        batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", novel_id, "--batch", bid, "--chapters", "1-2", "--input-sha", raw0_sha])
+        batch._dispatch(["--workspace", str(ws), "diff-master", "--novel", novel_id, "--batch", bid])
+        return nd, bd, bid, raw0_sha, raw0_sha
+
+    def test_s2_f01_order_independent_q1_adjudication_and_expected_reviewers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, live_sha = self._setup_w4_batch(ws, "SYNTH_F01")
+            pkg_dir = bd / "staging" / "rpkg"
+            pkg_dir.mkdir(parents=True, exist_ok=True)
+            pkg1 = pkg_dir / "qa1.jsonl"
+            pkg1.write_text(
+                json.dumps({
+                    "finding_id": "F001", "review_mode": "INDEPENDENT", "verdict": "PASS",
+                    "input_sha256": raw0_sha, "reader_readback_sha": live_sha, "session_id": "SES_QA1",
+                }) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pkg1_sha = cm.sha256_file(pkg1)
+            pkg2 = pkg_dir / "qa2.jsonl"
+            pkg2.write_text(
+                json.dumps({
+                    "finding_id": "F001", "review_mode": "INDEPENDENT", "verdict": "PASS",
+                    "input_sha256": raw0_sha, "reader_readback_sha": live_sha, "session_id": "SES_QA2",
+                }) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pkg2_sha = cm.sha256_file(pkg2)
+
+            base_rows = [
+                self._lrec("R1", 1, "radar_done", raw0_sha),
+                self._lrec("R2", 2, "radar_done", raw0_sha),
+                self._lrec("S1", 1, "semantic_reviewed", raw0_sha),
+                self._lrec("S2", 2, "semantic_reviewed", raw0_sha),
+                self._lrec("SM", None, "summary", raw0_sha, action="SUMMARY", action_status="summary_recorded"),
+            ]
+            qa2_fail = self._lrec(
+                "Q2_F", 1, "semantic_reviewed", raw0_sha,
+                action="KEEP", action_status="open", finding_id="F001",
+                review_mode="INDEPENDENT", verdict="FAIL",
+                reader_sha=live_sha, blocking_level="A", session_id="SES_QA2",
+            )
+            qa1_pass = self._lrec(
+                "Q1_P", 1, "verified", raw0_sha,
+                action="KEEP", action_status="kept", finding_id="F001",
+                review_mode="INDEPENDENT", verdict="PASS",
+                pkg_sha=pkg1_sha, reader_sha=live_sha, blocking_level="A",
+                evidence_ref="staging/rpkg/qa1.jsonl", session_id="SES_QA1",
+            )
+
+            # 1. Order 1 (QA2 FAIL -> QA1 PASS) AND Order 2 (QA1 PASS -> QA2 FAIL) BOTH block!
+            for order_label, pair in (("fail_then_pass", [qa2_fail, qa1_pass]), ("pass_then_fail", [qa1_pass, qa2_fail])):
+                (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + pair))
+                with self.assertRaises(cm.NWUError, msg=order_label) as ctx:
+                    integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+                self.assertTrue(
+                    any("A51_BLOCKING_SESSION_DISAGREEMENT:1:F001" in v for v in ctx.exception.details["violations"]),
+                    (order_label, ctx.exception.details["violations"]),
+                )
+
+            # 2. Q1 adjudication_receipt WITHOUT QA 1 INDEPENDENT PASS MUST FAIL (anti-waiver!)
+            adj_p = bd / "staging" / "adj_f001.json"
+            adj_doc = {
+                "ceo_approved": True,
+                "novel_id": "SYNTH_F01",
+                "batch_id": bid,
+                "chapter_id": 1,
+                "finding_id": "F001",
+                "live_reader_sha": live_sha,
+                "disputing_sessions": ["SES_QA1", "SES_QA2"],
+                "primary_evidence_summary": "Verified against SOURCE_CLEAN.txt line 3 and MASTER_GLOSSARY Tinh Lan Dien.",
+                "decision_basis": "CEO_CONFIRMED_QA1_OVER_QA2_FALSE_POSITIVE",
+            }
+            _write_json(adj_p, adj_doc)
+            adj_sum = self._lrec(
+                "ADJ_1", 1, "summary", raw0_sha,
+                action="SUMMARY", action_status="summary_recorded", finding_id="F001",
+                reader_sha=live_sha, session_id="S_MAIN",
+                adjudication_receipt_ref="staging/adj_f001.json",
+            )
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa2_fail, adj_sum]))
+            with self.assertRaises(cm.NWUError) as ctx_waive:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertTrue(
+                any("A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:1:F001" in v for v in ctx_waive.exception.details["violations"]),
+                ctx_waive.exception.details["violations"],
+            )
+
+            # 3. Valid Q1 adjudication_receipt WITH simultaneous QA 1 INDEPENDENT PASS passes while keeping QA 2 FAIL verbatim!
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa1_pass, qa2_fail, adj_sum]))
+            res_adj, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertEqual(res_adj["status"], "PASS")
+            self.assertEqual(len(res_adj["adjudicated_findings"]), 1)
+            self.assertEqual(res_adj["adjudicated_findings"][0]["failing_sessions"], ["SES_QA2"])
+            self.assertIn('"verdict": "FAIL"', (bd / "QA_LEDGER.jsonl").read_text(encoding="utf-8"))
+
+            # 4. Stale live_reader_sha in adjudication_receipt fails closed
+            _write_json(adj_p, {**adj_doc, "live_reader_sha": "0" * 64})
+            with self.assertRaises(cm.NWUError) as ctx_bad_adj:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertTrue(
+                any("A51_ADJUDICATION_RECEIPT_INVALID:1:F001" in v for v in ctx_bad_adj.exception.details["violations"]),
+                ctx_bad_adj.exception.details["violations"],
+            )
+
+            # 5. Phase 2b REDTEAM_CHALLENGE: FAIL blocks, withdrawal unblocks with QA 1 PASS, closing substitution blocked!
+            rt_fail = self._lrec(
+                "RT_F", 1, "semantic_reviewed", raw0_sha,
+                action="KEEP", action_status="open", finding_id="F001",
+                review_mode="REDTEAM_CHALLENGE", verdict="FAIL",
+                reader_sha=live_sha, blocking_level="A", session_id="SES_QA2",
+            )
+            rt_withdraw = self._lrec(
+                "RT_W", 1, "semantic_reviewed", raw0_sha,
+                action="SUMMARY", action_status="summary_recorded", finding_id="F001",
+                review_mode="REDTEAM_CHALLENGE", verdict="PASS",
+                reader_sha=live_sha, blocking_level="A", session_id="SES_QA2",
+            )
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa1_pass, rt_fail]))
+            with self.assertRaises(cm.NWUError) as ctx_rt:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertTrue(any("A51_BLOCKING_SESSION_DISAGREEMENT:1:F001" in v for v in ctx_rt.exception.details["violations"]))
+
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa1_pass, rt_fail, rt_withdraw]))
+            res_rt_ok, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertEqual(res_rt_ok["status"], "PASS")
+
+            # REDTEAM_CHALLENGE cannot substitute for INDEPENDENT PASS
+            rt_sub = self._lrec(
+                "RT_SUB", 1, "verified", raw0_sha,
+                action="KEEP", action_status="kept", finding_id="F001",
+                review_mode="REDTEAM_CHALLENGE", verdict="PASS",
+                pkg_sha=pkg2_sha, reader_sha=live_sha, blocking_level="A",
+                evidence_ref="staging/rpkg/qa2.jsonl", session_id="SES_QA2",
+            )
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [rt_sub]))
+            with self.assertRaises(cm.NWUError) as ctx_sub:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertTrue(any("A51_REVIEW_SUBSTITUTION_FORBIDDEN" in v for v in ctx_sub.exception.details["violations"]))
+
+            # 6. Optional expected_reviewers=2 on review_pkg_manifest.json: same session twice fails, 2 distinct pass!
+            _write_json(
+                pkg_dir / "review_pkg_manifest.json",
+                {"schema_version": 1, "expected_reviewers": 2, "dual_review_scope": {"finding_ids": ["F001"]}},
+            )
+            qa1_dup = {**qa1_pass, "operation_id": "Q1_P2"}
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa1_pass, qa1_dup]))
+            with self.assertRaises(cm.NWUError) as ctx_dup:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertTrue(
+                any("A51_INSUFFICIENT_DISTINCT_REVIEWERS:1:F001:required=2:actual=1" in v for v in ctx_dup.exception.details["violations"]),
+                ctx_dup.exception.details["violations"],
+            )
+            qa2_pass = {**qa1_pass, "operation_id": "Q2_P", "session_id": "SES_QA2", "review_package_sha256": pkg2_sha, "evidence_ref": "staging/rpkg/qa2.jsonl"}
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(base_rows + [qa1_pass, qa2_pass]))
+            res_2ok, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_F01", "--batch", bid])
+            self.assertEqual(res_2ok["status"], "PASS")
+
+    def test_s3_d0c68aa_receipt_master_source_sha_and_w2_to_w5_e2e(self) -> None:
+        from workflow.helpers import export
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid = _seed_novel_and_batch(
+                ws,
+                "SYNTH_E2E_W2W5",
+                [(1, "第1章 启程", "林青站在星澜殿门前，眺望远方山岳，心中暗自下定决心。")],
+                w3_lane="agent_direct",
+                w3_adapter="agent_direct",
+            )
+            deliv_dir = bd / "deliveries" / "DEL_E2E_W2W5"
+            integrity._dispatch([
+                "--workspace", str(ws), "project-w2-delivery",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid, "--out-dir", str(deliv_dir), "--json",
+            ])
+            rcpt_p = bd / "deliveries" / "delivery_receipt_DEL_E2E_W2W5.json"
+            _write_json(rcpt_p, {
+                "novel_id": "SYNTH_E2E_W2W5",
+                "edition_id": "ed1",
+                "batch_id": bid,
+                "delivery_id": "DEL_E2E_W2W5",
+                "lineage_proven": True,
+                "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
+                "source_clean_sha": cm.sha256_file(bd / "SOURCE_CLEAN.txt"),
+            })
+            w2d_p = bd / "staging" / "w2d.json"
+            _write_json(w2d_p, {"decisions": []})
+            ver, _ = integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid,
+                "--out-dir", str(deliv_dir), "--delivery-receipt", str(rcpt_p), "--w2-decisions", str(w2d_p),
+            ])
+            self.assertEqual(ver["status"], "PASS")
+
+            nxt, _ = batch._dispatch([
+                "--workspace", str(ws), "w3-next",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid, "--session", "S_W3_TRANS",
+            ])
+            chk = nxt["claimed_chunks"][0]
+            out_p = bd / chk["output_relpath"]
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(
+                "Chương 1: Khởi hành\n\nLâm Thanh đứng trước cửa Tinh Lan Điện, dõi mắt nhìn về dãy núi xa xăm, trong lòng thầm hạ quyết tâm.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            integrity._dispatch([
+                "--workspace", str(ws), "validate-w3-chunk",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid,
+                "--chunk-id", chk["chunk_id"],
+                "--attempt-id", str(chk["attempt_id"]),
+                "--lane-generation", str(chk["lane_generation"]),
+                "--output", str(out_p),
+            ])
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid,
+                "--chunk-id", chk["chunk_id"], "--attempt-id", str(chk["attempt_id"]),
+                "--lane-generation", str(chk["lane_generation"]),
+                "--session", "S_W3_TRANS", "--input-pack-sha", chk["input_pack_sha256"],
+                "--output-sha", cm.sha256_file(out_p), "--status", "validated",
+            ])
+            integrity._dispatch(["--workspace", str(ws), "merge-w3-direct", "--novel", "SYNTH_E2E_W2W5", "--batch", bid])
+            intake, _ = integrity._dispatch([
+                "--workspace", str(ws), "intake-raw0",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid,
+                "--raw0", str(bd / "staging" / "W3_DIRECT_MERGED_RAW0.txt"),
+                "--delivery-id", "DEL_E2E_W2W5", "--origin", "w3_direct", "--session", "S_W4_FRESH",
+            ])
+            raw0_sha = intake["raw0_sha"]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes([
+                self._lrec("R1", 1, "radar_done", raw0_sha, session_id="S_W4_FRESH"),
+                self._lrec("S1", 1, "semantic_reviewed", raw0_sha, session_id="S_W4_FRESH"),
+                self._lrec("SM", None, "summary", raw0_sha, action="SUMMARY", action_status="summary_recorded", session_id="S_W4_FRESH"),
+            ]))
+            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_E2E_W2W5", "--batch", bid, "--chapters", "1", "--input-sha", raw0_sha])
+            batch._dispatch(["--workspace", str(ws), "diff-master", "--novel", "SYNTH_E2E_W2W5", "--batch", bid])
+
+            a51, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_E2E_W2W5", "--batch", bid])
+            self.assertEqual(a51["status"], "PASS")
+
+            # Negative tamper controls on receipt master_sha256 & source_clean_sha
+            orig_rcpt = json.loads(rcpt_p.read_text(encoding="utf-8"))
+            _write_json(rcpt_p, {**orig_rcpt, "master_sha256": "a" * 64})
+            with self.assertRaises(cm.NWUError) as ctx_m:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_E2E_W2W5", "--batch", bid])
+            self.assertTrue(any("A51_DELIVERY_RECEIPT_MASTER_SHA_DRIFT" in v for v in ctx_m.exception.details["violations"]))
+
+            _write_json(rcpt_p, {**orig_rcpt, "source_clean_sha": "b" * 64})
+            with self.assertRaises(cm.NWUError) as ctx_s:
+                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_E2E_W2W5", "--batch", bid])
+            self.assertTrue(any("A51_DELIVERY_RECEIPT_SOURCE_CLEAN_SHA_DRIFT" in v for v in ctx_s.exception.details["violations"]))
+            _write_json(rcpt_p, orig_rcpt)
+
+            # Complete W5 export cleanly!
+            exp_dir = bd / "exports" / "E2E_OUT"
+            exp_res, _ = export._dispatch([
+                "--workspace", str(ws), "w5-export",
+                "--novel", "SYNTH_E2E_W2W5", "--batch", bid,
+                "--hako-range", "1-1", "--out-dir", str(exp_dir),
+            ])
+            self.assertEqual(exp_res["status"], "OK")
+            self.assertTrue(Path(exp_res["full_reader_path"]).is_file())
+
+    def test_s5_opt_in_multiline_paragraph_split_guards_and_exact_rollback(self) -> None:
+        from workflow.helpers import guarded_patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, before_sha = self._setup_w4_batch(ws, "SYNTH_SPLIT")
+            # Seed a numeric NEGATIVE_KEEP sitting AFTER line 3 in chapter 1 (e.g. line 4)
+            nk_entry = {
+                "keep_id": "NK_CH1_L4",
+                "type": "usage_correct",
+                "chapter_id": 1,
+                "source_exact": "khảo nghiệm",
+                "coord_mode": "absolute_line",
+                "anchor_ref": "line:4",
+                "verdict_tag": "KEEP_EXACT",
+                "reason": "test numeric line warning",
+                "scope": "chapter",
+                "provenance": "unit_test",
+                "unchanged_verified": True,
+            }
+            (nd / "NEGATIVE_KEEP.jsonl").write_bytes(cm.dump_jsonl_bytes([nk_entry]))
+
+            # 1. Without allow_paragraph_split -> fail closed
+            p_no = bd / "staging" / "p_no.json"
+            _write_json(p_no, {
+                "expected_before_sha": before_sha,
+                "coord_mode": "absolute_line",
+                "edits": [{"line": 3, "expected_before": "Lâm Thanh bước vào Tinh Lan Điện. Hắn chuẩn bị nhận khảo nghiệm.", "replacement": "Lâm Thanh bước vào Tinh Lan Điện.\n\nHắn chuẩn bị nhận khảo nghiệm."}],
+            })
+            with self.assertRaises(cm.NWUError) as ctx_no:
+                guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_SPLIT", "--batch", bid, "--patch-file", str(p_no)])
+            self.assertEqual(ctx_no.exception.code, "MULTILINE_REPLACEMENT_UNSUPPORTED")
+
+            # 2. Fake heading injection with allow_paragraph_split=True -> blocked by READER_CHAPTER_SET_DRIFT
+            p_fake = bd / "staging" / "p_fake.json"
+            _write_json(p_fake, {
+                "expected_before_sha": before_sha,
+                "coord_mode": "absolute_line",
+                "edits": [{
+                    "line": 3,
+                    "allow_paragraph_split": True,
+                    "expected_before": "Lâm Thanh bước vào Tinh Lan Điện. Hắn chuẩn bị nhận khảo nghiệm.",
+                    "replacement": "Lâm Thanh bước vào Tinh Lan Điện.\n\nChương 99: Giả mạo\n\nHắn chuẩn bị nhận khảo nghiệm.",
+                }],
+            })
+            with self.assertRaises(cm.NWUError) as ctx_fake:
+                guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_SPLIT", "--batch", bid, "--patch-file", str(p_fake)])
+            self.assertEqual(ctx_fake.exception.code, "READER_CHAPTER_SET_DRIFT")
+
+            # 3. Valid opt-in paragraph split succeeds, emits line_count_changed & NEGATIVE_KEEP warning, isolates invalidation to ch1, and rolls back byte-exact!
+            p_ok = bd / "staging" / "p_ok.json"
+            _write_json(p_ok, {
+                "expected_before_sha": before_sha,
+                "coord_mode": "absolute_line",
+                "edits": [{
+                    "line": 3,
+                    "allow_paragraph_split": True,
+                    "expected_before": "Lâm Thanh bước vào Tinh Lan Điện. Hắn chuẩn bị nhận khảo nghiệm.",
+                    "replacement": "Lâm Thanh bước vào Tinh Lan Điện.\n\nHắn chuẩn bị nhận khảo nghiệm.",
+                    "reason": "Split merged dialogue paragraph",
+                }],
+            })
+            res_ap, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_SPLIT", "--batch", bid, "--patch-file", str(p_ok)])
+            self.assertTrue(res_ap["line_count_changed"])
+            self.assertEqual(len(res_ap.get("reindexed_negative_keep_warnings") or []), 1)
+            self.assertEqual(res_ap["reindexed_negative_keep_warnings"][0]["keep_id"], "NK_CH1_L4")
+            after_sha = res_ap["after_sha"]
+            self.assertNotEqual(after_sha, before_sha)
+            # Invalidation isolated to ch1 (ch1 returns False, untouched ch2 still returns True!)
+            self.assertFalse(cm._chapter_unchanged_since_reader_sha(bd, 1, before_sha, after_sha, candidate_line=1))
+            self.assertTrue(cm._chapter_unchanged_since_reader_sha(bd, 2, before_sha, after_sha, candidate_line=7))
+
+            # Byte-exact rollback restores original before_sha!
+            rb_res, _ = guarded_patch._dispatch([
+                "--workspace", str(ws), "rollback",
+                "--novel", "SYNTH_SPLIT", "--batch", bid, "--delta-id", res_ap["delta_id"],
+            ])
+            self.assertEqual(rb_res["status"], "OK")
+            self.assertEqual(cm.sha256_file(bd / "Reader_CURRENT.txt"), before_sha)
+
+    def test_s7_staging_test_runner_behavioral_doc_parity_and_full_modules(self) -> None:
+        self.assertTrue(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": "AGENTS.md"}]))
+        self.assertTrue(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": "workflow/stages/W4_READER_QA.md"}]))
+        self.assertTrue(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": ".agents/rules/nwu-safety-invariants.md"}]))
+        self.assertTrue(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": ".agents/skills/nwu-reader-qa/SKILL.md"}]))
+        self.assertFalse(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": "capabilities/SKILL_ROUTER.md"}]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stg = Path(tmp) / "stg"
+            (stg / "workflow" / "tests").mkdir(parents=True, exist_ok=True)
+            (stg / "workflow" / "__init__.py").write_text("", encoding="utf-8")
+            (stg / "workflow" / "tests" / "__init__.py").write_text("", encoding="utf-8")
+            for mod_name in ("test_helpers.py", "test_authority_schemas.py", "test_e05_evolution.py", "test_build2_parity.py", "test_e2e_integration.py"):
+                (stg / "workflow" / "tests" / mod_name).write_text(
+                    f"import unittest\nclass T_{mod_name[:-3]}(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
+                    encoding="utf-8",
+                )
+            r_doc = integrity._run_staging_test_suite(stg, doc_only=True, include_parity=True)
+            self.assertEqual(r_doc["suite_scope"], "doc_only_with_parity")
+            self.assertEqual(r_doc["test_modules_run"], ["test_authority_schemas.py", "test_build2_parity.py"])
+
+            r_plain = integrity._run_staging_test_suite(stg, doc_only=True, include_parity=False)
+            self.assertEqual(r_plain["suite_scope"], "doc_only")
+            self.assertEqual(r_plain["test_modules_run"], ["test_authority_schemas.py"])
+
+            r_full = integrity._run_staging_test_suite(stg, doc_only=False)
+            self.assertEqual(r_full["suite_scope"], "full")
+            self.assertEqual(
+                r_full["test_modules_run"],
+                ["test_helpers.py", "test_authority_schemas.py", "test_e05_evolution.py", "test_build2_parity.py", "test_e2e_integration.py"],
+            )
+
+
+class TestNWUv140WPNWU2(unittest.TestCase):
+    """WP-NWU2: S1 (O(1) continuity_pin digest + legacy compat + compact --check-only), S4 (scene-scoped review pkg), S8 (recurring newterms)."""
+
+    def _verify_w2_direct(self, ws: Path, nd: Path, bd: Path, novel_id: str, bid: str) -> None:
+        del_id = f"DEL_{novel_id}"
+        deliv_dir = bd / "deliveries" / del_id
+        integrity._dispatch([
+            "--workspace", str(ws), "project-w2-delivery",
+            "--novel", novel_id, "--batch", bid, "--out-dir", str(deliv_dir),
+        ])
+        rcpt_p = bd / "deliveries" / f"delivery_receipt_{del_id}.json"
+        _write_json(rcpt_p, {
+            "novel_id": novel_id,
+            "edition_id": "ed1",
+            "batch_id": bid,
+            "delivery_id": del_id,
+            "lineage_proven": True,
+            "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
+            "source_clean_sha": cm.sha256_file(bd / "SOURCE_CLEAN.txt"),
+        })
+        w2d_p = bd / "staging" / "w2d.json"
+        _write_json(w2d_p, {"decisions": []})
+        integrity._dispatch([
+            "--workspace", str(ws), "verify-w2-delivery",
+            "--novel", novel_id, "--batch", bid,
+            "--out-dir", str(deliv_dir), "--delivery-receipt", str(rcpt_p), "--w2-decisions", str(w2d_p),
+        ])
+
+    def test_s1_o1_provisional_newterms_digest_absence_proof_legacy_compat_and_compact_check_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid = _seed_novel_and_batch(
+                ws,
+                "SYNTH_S1_DIG",
+                [
+                    (1, "第1章 一", "林青走进星澜殿，准备第一段旅程，周围景色壮丽非凡。"),
+                    (2, "第2章 二", "林青遇到神秘长老，继续前行探索星澜殿深处秘密。"),
+                ],
+                w3_lane="agent_direct",
+                w3_adapter="agent_direct",
+            )
+            self._verify_w2_direct(ws, nd, bd, "SYNTH_S1_DIG", bid)
+            # Claim & validate chunk 1 WITHOUT newterms (newterms_sha256 == None)
+            r1, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "SYNTH_S1_DIG", "--batch", bid, "--session", "S_S1", "--soft-max-cjk", "30"])
+            c1 = r1["claimed_chunks"][0]
+            out1 = bd / c1["output_relpath"]
+            out1.parent.mkdir(parents=True, exist_ok=True)
+            out1.write_text("Chương 1: Một\n\nLâm Thanh bước vào Tinh Lan Điện, chuẩn bị cho chặng hành trình đầu tiên, cảnh sắc xung quanh hùng vĩ phi thường.\n", encoding="utf-8", newline="\n")
+            integrity._dispatch([
+                "--workspace", str(ws), "validate-w3-chunk", "--novel", "SYNTH_S1_DIG", "--batch", bid,
+                "--chunk-id", c1["chunk_id"], "--attempt-id", str(c1["attempt_id"]), "--lane-generation", str(c1["lane_generation"]),
+                "--output", str(out1),
+            ])
+            batch._dispatch([
+                "--workspace", str(ws), "w3-record", "--novel", "SYNTH_S1_DIG", "--batch", bid,
+                "--chunk-id", c1["chunk_id"], "--attempt-id", str(c1["attempt_id"]), "--lane-generation", str(c1["lane_generation"]),
+                "--session", "S_S1", "--input-pack-sha", c1["input_pack_sha256"], "--output-sha", cm.sha256_file(out1), "--status", "validated",
+            ])
+
+            # Claim chunk 2 -> O(1) digest pins [chunk_001, 1, None]
+            r2, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "SYNTH_S1_DIG", "--batch", bid, "--session", "S_S1", "--soft-max-cjk", "30"])
+            c2 = r2["claimed_chunks"][0]
+            cp2 = c2["pack_meta"]["continuity_pin"]
+            self.assertNotIn("provisional_newterms_pins", cp2)
+            self.assertEqual(cp2["provisional_newterms_count"], 1)
+            self.assertEqual(cp2["provisional_newterms_pinned_up_to"], c1["chunk_id"])
+            expected_null_digest = cm.sha256_bytes(json.dumps([[c1["chunk_id"], 1, None]], separators=(",", ":")).encode("utf-8"))
+            self.assertEqual(cp2["provisional_newterms_digest_sha256"], expected_null_digest)
+
+            # Compact --check-only omits verbose continuity_pin by default, includes it under --verbose
+            out2 = bd / c2["output_relpath"]
+            out2.write_text("Chương 2: Hai\n\nLâm Thanh gặp vị trưởng lão thần bí, tiếp tục tiến sâu khám phá bí mật Tinh Lan Điện.\n", encoding="utf-8", newline="\n")
+            co_compact, _ = integrity._dispatch([
+                "--workspace", str(ws), "validate-w3-chunk", "--novel", "SYNTH_S1_DIG", "--batch", bid,
+                "--chunk-id", c2["chunk_id"], "--attempt-id", str(c2["attempt_id"]), "--lane-generation", str(c2["lane_generation"]),
+                "--output", str(out2), "--check-only",
+            ])
+            self.assertNotIn("continuity_pin", co_compact["metrics"])
+            self.assertEqual(co_compact["metrics"]["continuity_pin_summary"]["provisional_newterms_count"], 1)
+
+            co_verb, _ = integrity._dispatch([
+                "--workspace", str(ws), "validate-w3-chunk", "--novel", "SYNTH_S1_DIG", "--batch", bid,
+                "--chunk-id", c2["chunk_id"], "--attempt-id", str(c2["attempt_id"]), "--lane-generation", str(c2["lane_generation"]),
+                "--output", str(out2), "--check-only", "--verbose",
+            ])
+            self.assertIn("continuity_pin", co_verb["metrics"])
+
+            # Absence proof & drift tests on check_w3_continuity_stale: null->sha, sha->null, sha1->sha2, lane_gen drift!
+            bs_now = cm.read_json_file(bd / "BATCH_STATE.json")
+            chunks_base = [dict(c) for c in bs_now["w3_chunks"]]
+            self.assertEqual(cm.check_w3_continuity_stale(chunks_base, 1, 1), (False, None))
+
+            # null -> sha fails closed
+            c_null_to_sha = [dict(c) for c in chunks_base]
+            c_null_to_sha[0]["newterms_sha256"] = "a" * 64
+            stale1, _ = cm.check_w3_continuity_stale(c_null_to_sha, 1, 1)
+            self.assertTrue(stale1)
+
+            # sha -> null and sha1 -> sha2 fail closed
+            c_sha = [dict(c) for c in chunks_base]
+            c_sha[0]["newterms_sha256"] = "a" * 64
+            d_sha1, u1, cnt1 = cm.compute_provisional_newterms_digest(c_sha, 1, 1)
+            c_sha[1] = json.loads(json.dumps(c_sha[1]))
+            c_sha[1]["metrics"]["continuity_pin"]["provisional_newterms_digest_sha256"] = d_sha1
+            c_sha[1]["metrics"]["continuity_pin"]["provisional_newterms_pinned_up_to"] = u1
+            c_sha[1]["metrics"]["continuity_pin"]["provisional_newterms_count"] = cnt1
+            self.assertEqual(cm.check_w3_continuity_stale(c_sha, 1, 1), (False, None))
+            c_sha[0]["newterms_sha256"] = None
+            self.assertTrue(cm.check_w3_continuity_stale(c_sha, 1, 1)[0])
+            c_sha[0]["newterms_sha256"] = "b" * 64
+            self.assertTrue(cm.check_w3_continuity_stale(c_sha, 1, 1)[0])
+            # lane_generation drift fails closed
+            c_sha[0]["newterms_sha256"] = "a" * 64
+            self.assertTrue(cm.check_w3_continuity_stale(c_sha, 1, 2)[0])
+
+            # 100% backward compatibility with legacy provisional_newterms_pins array (like Genshin batch)
+            c_legacy = json.loads(json.dumps(chunks_base))
+            c_legacy[1]["metrics"]["continuity_pin"].pop("provisional_newterms_digest_sha256")
+            c_legacy[1]["metrics"]["continuity_pin"].pop("provisional_newterms_pinned_up_to")
+            c_legacy[1]["metrics"]["continuity_pin"].pop("provisional_newterms_count")
+            c_legacy[1]["metrics"]["continuity_pin"]["provisional_newterms_pins"] = [
+                {"chunk_id": c1["chunk_id"], "newterms_sha256": None}
+            ]
+            self.assertEqual(cm.check_w3_continuity_stale(c_legacy, 1, 1), (False, None))
+            c_legacy[0]["newterms_sha256"] = "c" * 64
+            self.assertTrue(cm.check_w3_continuity_stale(c_legacy, 1, 1)[0])
+
+    def test_s4_scene_scoped_review_pkg_lossless_and_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            terms = [
+                _make_master_term("T_LOCAL", "青云剑", "Thanh Vân Kiếm", lock="ceo_lock"),
+                _make_master_term("T_COMP", "青云剑诀", "Thanh Vân Kiếm Quyết"),
+                _make_master_term("T_POLY", "白石", "Bạch Thạch"),
+                _make_master_term("T_FAR", "天魔皇宫", "Thiên Ma Hoàng Cung", category="entity.location", gender="not_applicable"),
+            ]
+            # Build a long chapter where T_LOCAL/T_COMP/T_POLY are near paragraph 1 and T_FAR is far away at paragraph 18
+            filler_zh = "\n\n".join(f"第{i}段普通风景描写，微风拂过山谷。" for i in range(2, 18))
+            filler_vi = "\n\n".join(f"Đoạn {i} miêu tả phong cảnh bình thường, gió nhẹ thổi qua thung lũng." for i in range(2, 18))
+            ch1_zh = f"林青挥动青云剑施展青云剑诀，脚下踩着白石。\n\n{filler_zh}\n\n远处的天魔皇宫隐没在云雾之中。"
+            ch1_vi = f"Chương 1: Kiểm thử\n\nLâm Thanh vung Thanh Vân Kiếm thi triển Thanh Vân Kiếm Quyết, chân đạp lên Bạch Thạch.\n\n{filler_vi}\n\nThiên Ma Hoàng Cung ở đằng xa ẩn hiện trong mây mù.\n"
+            nd, bd, bid = _seed_novel_and_batch(ws, "SYNTH_S4_SC", [(1, "第1章 测试", ch1_zh)], terms=terms, w3_lane="external_tbl", w3_adapter="tbl")
+            (bd / "Reader_CURRENT.txt").write_text(ch1_vi, encoding="utf-8", newline="\n")
+            bs = cm.read_json_file(bd / "BATCH_STATE.json")
+            bs["w4_watchlist"] = [
+                {"term_cn": "白石", "branch": "B", "expected_target": "Bạch Thạch", "ordinary_senses_note": "white stone"},
+                {"term_cn": "天魔皇宫", "branch": "C", "expected_target": "Thiên Ma Hoàng Cung", "ordinary_senses_note": "far palace"},
+            ]
+            _write_json(bd / "BATCH_STATE.json", bs)
+            nk_entry = {
+                "keep_id": "NK_SC1", "type": "usage_correct", "chapter_id": 1, "source_exact": "Bạch Thạch",
+                "coord_mode": "absolute_line", "anchor_ref": "line:3", "verdict_tag": "KEEP_EXACT",
+                "reason": "keep", "scope": "chapter", "provenance": "test", "unchanged_verified": True,
+            }
+            (nd / "NEGATIVE_KEEP.jsonl").write_bytes(cm.dump_jsonl_bytes([nk_entry]))
+
+            items_p = bd / "staging" / "s4_items.jsonl"
+            items_p.write_text(
+                json.dumps({"finding_id": "F1", "chapter_id": 1, "line": 3, "blocking_level": "A", "raw0": "Thanh Vân Kiếm", "reader": "Thanh Vân Kiếm"}) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            out_scene = bd / "staging" / "pkg_scene"
+            res_sc, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_S4_SC", "--batch", bid,
+                "--items", str(items_p), "--out-dir", str(out_scene), "--authority-scope", "scene", "--scene-radius", "1",
+            ])
+            self.assertEqual(res_sc["authority_scope_effective"], "scene")
+            auth_sc = cm.read_json_file(out_scene / "shared_authority_compact.json")
+            sc_srcs = {t["source"] for t in auth_sc["terms"]}
+            # Scene scope losslessly retains local compound + ceo_lock + polysemy + NEGATIVE_KEEP + local watchlist, while pruning far-away term!
+            self.assertTrue({"青云剑", "青云剑诀", "白石"}.issubset(sc_srcs), sc_srcs)
+            self.assertNotIn("天魔皇宫", sc_srcs)
+            self.assertEqual([w["term_cn"] for w in auth_sc["w4_watchlist"]], ["白石"])
+            self.assertEqual([n["keep_id"] for n in auth_sc["negative_keep"]], ["NK_SC1"])
+
+            # Chapter scope retains ALL 4 terms (including far-away term)
+            out_chap = bd / "staging" / "pkg_chap"
+            res_ch, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_S4_SC", "--batch", bid,
+                "--items", str(items_p), "--out-dir", str(out_chap), "--authority-scope", "chapter",
+            ])
+            self.assertEqual(res_ch["authority_scope_effective"], "chapter")
+            auth_ch = cm.read_json_file(out_chap / "shared_authority_compact.json")
+            self.assertIn("天魔皇宫", {t["source"] for t in auth_ch["terms"]})
+            self.assertLess((out_scene / "shared_authority_compact.json").stat().st_size, (out_chap / "shared_authority_compact.json").stat().st_size)
+
+            # Missing line coordinate triggers automatic fail-safe fallback to chapter!
+            items_noline = bd / "staging" / "s4_noline.jsonl"
+            items_noline.write_text(json.dumps({"finding_id": "F2", "chapter_id": 1, "raw0": "A", "reader": "B"}) + "\n", encoding="utf-8")
+            out_fb = bd / "staging" / "pkg_fb"
+            res_fb, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_S4_SC", "--batch", bid,
+                "--items", str(items_noline), "--out-dir", str(out_fb), "--authority-scope", "scene",
+            ])
+            self.assertEqual(res_fb["authority_scope_effective"], "chapter")
+            self.assertEqual(res_fb["authority_scope_fallback_reason"], "missing_item_line_coordinates")
+
+    def test_s8_merge_w3_direct_emits_recurring_or_conflicting_newterms(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid = _seed_novel_and_batch(
+                ws,
+                "SYNTH_S8_NT",
+                [
+                    (1, "第1章 一", "林青来到玄铁城，见到了碧玉阁主。"),
+                    (2, "第2章 二", "林青离开玄铁城，前往金霞谷。"),
+                ],
+                w3_lane="agent_direct",
+                w3_adapter="agent_direct",
+            )
+            self._verify_w2_direct(ws, nd, bd, "SYNTH_S8_NT", bid)
+            # Chunk 1 + Chunk 2 both discover 玄铁城 (recurring_multi_chunk)
+            for idx_c, (vi_t, nt_lines) in enumerate([
+                ("Chương 1: Một\n\nLâm Thanh đến Huyền Thiết Thành, gặp Bích Ngọc Các Chủ.\n", "source\ttarget\tcategory\n玄铁城\tHuyền Thiết Thành\tlocation\n碧玉阁\tBích Ngọc Các\torganization\n"),
+                ("Chương 2: Hai\n\nLâm Thanh rời Huyền Thiết Thành, đi về phía Kim Hà Cốc.\n", "source\ttarget\tcategory\n玄铁城\tHuyền Thiết Thành\tlocation\n金霞谷\tKim Hà Cốc\tlocation\n"),
+            ], 1):
+                r, _ = batch._dispatch(["--workspace", str(ws), "w3-next", "--novel", "SYNTH_S8_NT", "--batch", bid, "--session", "S_S8", "--soft-max-cjk", "25"])
+                c = r["claimed_chunks"][0]
+                op = bd / c["output_relpath"]
+                op.parent.mkdir(parents=True, exist_ok=True)
+                op.write_text(vi_t, encoding="utf-8", newline="\n")
+                ntp = bd / c["newterms_relpath"]
+                ntp.write_text(nt_lines, encoding="utf-8", newline="\n")
+                integrity._dispatch([
+                    "--workspace", str(ws), "validate-w3-chunk", "--novel", "SYNTH_S8_NT", "--batch", bid,
+                    "--chunk-id", c["chunk_id"], "--attempt-id", str(c["attempt_id"]), "--lane-generation", str(c["lane_generation"]),
+                    "--output", str(op), "--newterms", str(ntp),
+                ])
+                batch._dispatch([
+                    "--workspace", str(ws), "w3-record", "--novel", "SYNTH_S8_NT", "--batch", bid,
+                    "--chunk-id", c["chunk_id"], "--attempt-id", str(c["attempt_id"]), "--lane-generation", str(c["lane_generation"]),
+                    "--session", "S_S8", "--input-pack-sha", c["input_pack_sha256"], "--output-sha", cm.sha256_file(op), "--status", "validated",
+                ])
+            mres, _ = integrity._dispatch(["--workspace", str(ws), "merge-w3-direct", "--novel", "SYNTH_S8_NT", "--batch", bid])
+            rec_nt = mres["recurring_or_conflicting_newterms"]
+            self.assertEqual(len(rec_nt), 1)
+            self.assertEqual(rec_nt[0]["source"], "玄铁城")
+            self.assertIn("recurring_multi_chunk", rec_nt[0]["reasons"])
+            nt_disk = cm.read_json_file(bd / "staging" / "w3_newterms_merged.json")
+            self.assertEqual(nt_disk["recurring_or_conflicting_newterms"], rec_nt)
+
+
+class TestNWUv140Tier1BlindQARegressions(unittest.TestCase):
+    """Targeted regression tests for all Tier-1 Blind QA (gpt-6.2-sol high) findings."""
+
+    def _seed_a51_two_chapter_batch(self, ws: Path, novel_id: str) -> tuple[Path, Path, str, str, str]:
+        nd, bd, bid = _seed_novel_and_batch(
+            ws,
+            novel_id,
+            [
+                (1, "第1章 一", "林青站在门口。\n\n他看了看四周。"),
+                (2, "第2章 二", "星澜殿灯火通明。\n\n林青迈步而入。"),
+            ],
+            w3_lane="external_tbl",
+            w3_adapter="tbl",
+        )
+        raw0_txt = (
+            "Chương 1: Một\n\nLâm Thanh đứng trước cửa.\n\nHắn nhìn quanh bốn phía.\n\n"
+            "Chương 2: Hai\n\nTinh Lan Điện đèn đuốc sáng trưng.\n\nLâm Thanh bước vào trong.\n"
+        )
+        raw0_b = raw0_txt.encode("utf-8")
+        (bd / "RAW0.txt").write_bytes(raw0_b)
+        (bd / "Reader_CURRENT.txt").write_bytes(raw0_b)
+        raw0_sha = cm.sha256_bytes(raw0_b)
+        bs = cm.read_json_file(bd / "BATCH_STATE.json")
+        bs["raw0_sha"] = raw0_sha
+        bs["reader_current_sha"] = raw0_sha
+        (bd / "BATCH_GLOSSARY.json").write_text('{"schema_version": 1, "terms": []}\n', encoding="utf-8")
+        (bd / "STYLE.yaml").write_text("tone: neutral\n", encoding="utf-8")
+        bs["delivery_id"] = f"DEL_{novel_id}"
+        bs["lineage_proven"] = True
+        bs["batch_glossary_sha"] = cm.sha256_file(bd / "BATCH_GLOSSARY.json")
+        bs["style_yaml_sha"] = cm.sha256_file(bd / "STYLE.yaml")
+        bs["style_yaml_sha_at_raw0"] = bs["style_yaml_sha"]
+        bs["source_clean_sha"] = cm.sha256_file(bd / "SOURCE_CLEAN.txt")
+        bs["master_sha256"] = cm.sha256_file(nd / "MASTER_GLOSSARY.json")
+        bs["active_chapters"] = [1, 2]
+        bs["releasable_chapters"] = [1, 2]
+        bs["last_diffed_authority_version"] = cm.get_live_authority_version(nd)
+        for ch_s in ("1", "2"):
+            ch_entry = dict(bs["chapters"].get(ch_s) or {})
+            ch_entry.update({
+                "state": "verified",
+                "input_sha256": raw0_sha,
+                "reviewed_authority_version": bs["last_diffed_authority_version"],
+                "hold_receipt_ref": None,
+            })
+            bs["chapters"][ch_s] = ch_entry
+        _write_json(bd / "BATCH_STATE.json", bs)
+        return nd, bd, bid, raw0_sha, raw0_sha
+
+    def _base_ledger_rows(self, raw0_sha: str) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for ch in (1, 2):
+            rows.append({
+                "operation_id": f"OP_RAD_{ch}", "pass_id": "P1", "chapter_id": ch, "state": "radar_done",
+                "input_sha256": raw0_sha, "coord_mode": "absolute_line", "action": "SUMMARY",
+                "family_id": None, "finding_id": None, "root_issue_id": None, "candidate_key": None,
+                "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4_A51", "action_status": "summary_recorded",
+                "review_mode": "N/A", "verdict": "N/A", "review_package_sha256": None,
+                "reader_readback_sha": raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
+                "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+                "session_id": "S_RAD", "timestamp": "2026-12-10T00:00:00Z",
+            })
+            rows.append({
+                "operation_id": f"OP_SEM_{ch}", "pass_id": "P1", "chapter_id": ch, "state": "semantic_reviewed",
+                "input_sha256": raw0_sha, "coord_mode": "absolute_line", "action": "SUMMARY",
+                "family_id": None, "finding_id": None, "root_issue_id": None, "candidate_key": None,
+                "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4_A51", "action_status": "summary_recorded",
+                "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None,
+                "reader_readback_sha": raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
+                "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+                "session_id": "S_QA1", "timestamp": "2026-12-10T00:01:00Z",
+            })
+        rows.append({
+            "operation_id": "OP_SUM", "pass_id": "P1", "chapter_id": None, "state": "summary",
+            "input_sha256": None, "coord_mode": None, "action": "SUMMARY",
+            "family_id": None, "finding_id": None, "root_issue_id": None, "candidate_key": None,
+            "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4_A51", "action_status": "summary_recorded",
+            "review_mode": "N/A", "verdict": "N/A", "review_package_sha256": None,
+            "reader_readback_sha": None, "blocking_level": "NONE", "fix_loop_count": 0,
+            "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+            "session_id": "S_MAIN", "timestamp": "2026-12-10T00:02:00Z",
+        })
+        return rows
+
+    def _write_pkg_pass(
+        self,
+        bd: Path,
+        rel_pkg: str,
+        *,
+        fid: str,
+        raw0_sha: str,
+        reader_sha: str,
+        session_id: str,
+        extra: dict[str, Any] | None = None,
+    ) -> str:
+        p = bd / rel_pkg
+        p.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "finding_id": fid,
+            "review_mode": "INDEPENDENT",
+            "verdict": "PASS",
+            "input_sha256": raw0_sha,
+            "reader_readback_sha": reader_sha,
+            "session_id": session_id,
+        }
+        if extra:
+            rec.update(extra)
+        b = (json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8")
+        p.write_bytes(b)
+        return cm.sha256_bytes(b)
+
+    def _rec(self, op_id: str, ch: int, raw0_sha: str, reader_sha: str, **kw: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "operation_id": op_id, "pass_id": "P2", "chapter_id": ch, "state": "verified",
+            "input_sha256": raw0_sha, "coord_mode": "absolute_line", "action": "KEEP",
+            "family_id": None, "finding_id": "F_TEST", "root_issue_id": None, "candidate_key": f"C{ch}:L3",
+            "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4_A51", "action_status": "kept",
+            "review_mode": "INDEPENDENT", "verdict": "PASS", "review_package_sha256": None,
+            "reader_readback_sha": reader_sha, "blocking_level": "A", "fix_loop_count": 0,
+            "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": None,
+            "session_id": "S_QA1", "timestamp": "2026-12-10T00:05:00Z",
+        }
+        base.update(kw)
+        return base
+
+    def test_p1_1_f01_upgrade_blocking_level_order_independent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, _, raw0_sha, r_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P1_1")
+            pkg_sha = self._write_pkg_pass(bd, "staging/pkg/qa1.jsonl", fid="F_UP", raw0_sha=raw0_sha, reader_sha=r_sha, session_id="S_QA1")
+            rows = self._base_ledger_rows(raw0_sha) + [
+                # Earlier QA 2 FAIL logged at blocking_level=C BEFORE QA 1 logs at blocking_level=A!
+                self._rec("OP_Q2_FAIL", 1, raw0_sha, r_sha, finding_id="F_UP", state="semantic_reviewed", action="NO_PROMOTION", action_status="open", verdict="FAIL", blocking_level="C", session_id="S_QA2"),
+                self._rec("OP_Q1_PASS", 1, raw0_sha, r_sha, finding_id="F_UP", review_package_sha256=pkg_sha, evidence_ref="staging/pkg/qa1.jsonl", blocking_level="A", session_id="S_QA1"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows))
+            with self.assertRaises(cm.NWUError) as ctx:
+                cm.check_a51_gate(ws, nd, bd)
+            viols = ctx.exception.details["violations"]
+            self.assertTrue(any("A51_BLOCKING_SESSION_DISAGREEMENT:1:F_UP" in v for v in viols), viols)
+
+    def test_p1_2_q1_adjudication_rejects_delta_inherited_stale_reader_sha(self) -> None:
+        from workflow.helpers import guarded_patch
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, old_r_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P1_2")
+            pkg_old_sha = self._write_pkg_pass(bd, "staging/pkg/qa1_old.jsonl", fid="F_Q1", raw0_sha=raw0_sha, reader_sha=old_r_sha, session_id="S_QA1")
+            # Edit Ch 2 via guarded_patch so Ch 1 is delta-unchanged while live_reader_sha advances!
+            spec = bd / "staging" / "edit_ch2.json"
+            _write_json(spec, {
+                "expected_before_sha": old_r_sha, "coord_mode": "absolute_line",
+                "edits": [{"line": 9, "expected_before": "Tinh Lan Điện đèn đuốc sáng trưng.", "replacement": "Tinh Lan Điện rực sáng đèn đuốc.", "chapter_id": 2, "reason": "polish"}],
+            })
+            guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P1_2", "--batch", bid, "--patch-file", str(spec)])
+            live_r_sha = cm.sha256_file(bd / "Reader_CURRENT.txt")
+            self.assertNotEqual(live_r_sha, old_r_sha)
+            adj_p = bd / "staging" / "adj_q1.json"
+            _write_json(adj_p, {
+                "ceo_approved": True, "novel_id": "SYNTH_P1_2", "batch_id": bid, "chapter_id": 1, "finding_id": "F_Q1",
+                "live_reader_sha": live_r_sha, "disputing_sessions": ["S_QA1", "S_QA2"],
+                "primary_evidence_summary": "Verified against SOURCE_CLEAN.txt and MASTER_GLOSSARY.json.",
+                "decision_basis": "SOURCE_CLEAN_EXACT",
+            })
+            rows = self._base_ledger_rows(raw0_sha) + [
+                self._rec("OP_FIX2", 2, raw0_sha, live_r_sha, state="patched", action="FIX", action_status="applied_verified", finding_id=None, candidate_key=None, blocking_level="NONE", review_mode="N/A", verdict="N/A", readback_sha=live_r_sha, session_id="S_MAIN"),
+                self._rec("OP_Q1_OLD", 1, raw0_sha, old_r_sha, finding_id="F_Q1", review_package_sha256=pkg_old_sha, evidence_ref="staging/pkg/qa1_old.jsonl", session_id="S_QA1"),
+                self._rec("OP_Q2_FAIL", 1, raw0_sha, live_r_sha, finding_id="F_Q1", state="semantic_reviewed", action="NO_PROMOTION", action_status="open", review_mode="REDTEAM_CHALLENGE", verdict="FAIL", session_id="S_QA2", adjudication_receipt_ref="staging/adj_q1.json"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows))
+            with self.assertRaises(cm.NWUError) as ctx:
+                cm.check_a51_gate(ws, nd, bd)
+            viols = ctx.exception.details["violations"]
+            self.assertTrue(any("A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:1:F_Q1" in v for v in viols), viols)
+
+    def test_p1_3_phase2a_and_phase2b_same_session_separated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, _, raw0_sha, r_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P1_3")
+            pkg_dir = bd / "staging" / "pkg"
+            _write_json(pkg_dir / "review_pkg_manifest.json", {"expected_reviewers": 2, "dual_review_scope": {"finding_ids": ["F_RT"]}})
+            p1_sha = self._write_pkg_pass(bd, "staging/pkg/qa1.jsonl", fid="F_RT", raw0_sha=raw0_sha, reader_sha=r_sha, session_id="S_QA1")
+            p2_sha = self._write_pkg_pass(bd, "staging/pkg/qa2.jsonl", fid="F_RT", raw0_sha=raw0_sha, reader_sha=r_sha, session_id="S_QA2")
+            # Scenario A: QA 2 Phase 2a INDEPENDENT PASS + Phase 2b REDTEAM_CHALLENGE PASS (withdrawn) -> STILL counts as 2 distinct reviewers!
+            rows_ok = self._base_ledger_rows(raw0_sha) + [
+                self._rec("OP_Q1", 1, raw0_sha, r_sha, finding_id="F_RT", review_package_sha256=p1_sha, evidence_ref="staging/pkg/qa1.jsonl", session_id="S_QA1"),
+                self._rec("OP_Q2A", 1, raw0_sha, r_sha, finding_id="F_RT", review_package_sha256=p2_sha, evidence_ref="staging/pkg/qa2.jsonl", session_id="S_QA2"),
+                self._rec("OP_Q2B", 1, raw0_sha, r_sha, finding_id="F_RT", state="semantic_reviewed", action="SUMMARY", action_status="summary_recorded", review_mode="REDTEAM_CHALLENGE", verdict="PASS", session_id="S_QA2"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows_ok))
+            res_ok = cm.check_a51_gate(ws, nd, bd)
+            self.assertEqual(res_ok["status"], "PASS", res_ok)
+
+            # Scenario B: QA 2 Phase 2a INDEPENDENT FAIL CANNOT be erased by a later Phase 2b REDTEAM_CHALLENGE PASS!
+            rows_bad = self._base_ledger_rows(raw0_sha) + [
+                self._rec("OP_Q1", 1, raw0_sha, r_sha, finding_id="F_RT", review_package_sha256=p1_sha, evidence_ref="staging/pkg/qa1.jsonl", session_id="S_QA1"),
+                self._rec("OP_Q2A_FAIL", 1, raw0_sha, r_sha, finding_id="F_RT", state="semantic_reviewed", action="NO_PROMOTION", action_status="open", review_mode="INDEPENDENT", verdict="FAIL", session_id="S_QA2"),
+                self._rec("OP_Q2B_WD", 1, raw0_sha, r_sha, finding_id="F_RT", state="semantic_reviewed", action="SUMMARY", action_status="summary_recorded", review_mode="REDTEAM_CHALLENGE", verdict="PASS", session_id="S_QA2"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows_bad))
+            with self.assertRaises(cm.NWUError) as ctx_bad:
+                cm.check_a51_gate(ws, nd, bd)
+            viols_bad = ctx_bad.exception.details["violations"]
+            self.assertTrue(any("A51_BLOCKING_SESSION_DISAGREEMENT:1:F_RT" in v for v in viols_bad), viols_bad)
+
+    def test_p1_4_redteam_cli_and_corrupt_manifest_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, r_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P1_4")
+            items_p = bd / "staging" / "items.jsonl"
+            items_p.write_text(json.dumps({"finding_id": "F1", "chapter_id": 1, "line": 3}) + "\n", encoding="utf-8")
+            with self.assertRaises(cm.NWUError) as ctx:
+                batch._dispatch([
+                    "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_P1_4", "--batch", bid,
+                    "--items", str(items_p), "--out-dir", str(bd / "staging" / "pkg_err"),
+                    "--review-topology", "redteam", "--expected-reviewers", "1",
+                ])
+            self.assertEqual(ctx.exception.code, "INVALID_EXPECTED_REVIEWERS")
+
+            # Corrupt sibling review_pkg_manifest.json must fail closed, not silently fall back to 1 reviewer
+            pkg_dir = bd / "staging" / "pkg_corrupt"
+            pkg_dir.mkdir(parents=True, exist_ok=True)
+            (pkg_dir / "review_pkg_manifest.json").write_text("{corrupt json", encoding="utf-8")
+            p_sha = self._write_pkg_pass(bd, "staging/pkg_corrupt/qa1.jsonl", fid="F_MF", raw0_sha=raw0_sha, reader_sha=r_sha, session_id="S_QA1")
+            rows = self._base_ledger_rows(raw0_sha) + [
+                self._rec("OP_Q1", 1, raw0_sha, r_sha, finding_id="F_MF", review_package_sha256=p_sha, evidence_ref="staging/pkg_corrupt/qa1.jsonl", session_id="S_QA1"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows))
+            with self.assertRaises(cm.NWUError) as ctx_mf:
+                cm.check_a51_gate(ws, nd, bd)
+            viols_mf = ctx_mf.exception.details["violations"]
+            self.assertTrue(any("A51_REVIEW_PKG_MANIFEST_INVALID:1:F_MF" in v for v in viols_mf), viols_mf)
+
+    def test_p1_5_and_p1_6_split_line_shift_inheritance_and_rollback(self) -> None:
+        from workflow.helpers import guarded_patch
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, r0_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P1_56")
+            # Line 9 is "Tinh Lan Điện đèn đuốc sáng trưng." in Ch 2 (1-based)
+            lines0 = (bd / "Reader_CURRENT.txt").read_text(encoding="utf-8").splitlines()
+            ch2_target_line0 = next(i + 1 for i, ln in enumerate(lines0) if "Tinh Lan Điện" in ln)
+            # Delta 1: split line 3 in Ch 1 (+1 line -> shifts Ch 2 line by +1)
+            spec1 = bd / "staging" / "sp1.json"
+            _write_json(spec1, {
+                "expected_before_sha": r0_sha, "coord_mode": "absolute_line",
+                "edits": [{"line": 3, "expected_before": "Lâm Thanh đứng trước cửa.", "replacement": "Lâm Thanh đứng trước cửa.\nHắn khẽ thở dài.", "allow_paragraph_split": True, "chapter_id": 1, "reason": "split"}],
+            })
+            d1_res, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P1_56", "--batch", bid, "--patch-file", str(spec1)])
+            r1_sha = d1_res["after_sha"]
+            # Delta 2: edit shifted Ch 2 line (ch2_target_line0 + 1)
+            spec2 = bd / "staging" / "sp2.json"
+            _write_json(spec2, {
+                "expected_before_sha": r1_sha, "coord_mode": "absolute_line",
+                "edits": [{"line": ch2_target_line0 + 1, "expected_before": "Tinh Lan Điện đèn đuốc sáng trưng.", "replacement": "Tinh Lan Điện sáng rực đèn.", "chapter_id": 2, "reason": "edit"}],
+            })
+            d2_res, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P1_56", "--batch", bid, "--patch-file", str(spec2)])
+            r2_sha = d2_res["after_sha"]
+            # P1-5: Finding at C2:L<ch2_target_line0> recorded at r0_sha MUST NOT inherit PASS across split + edit of shifted line!
+            self.assertFalse(cm._chapter_unchanged_since_reader_sha(bd, 2, r0_sha, r2_sha, candidate_line=ch2_target_line0))
+            # While an untouched line in Ch 2 (e.g. ch2_target_line0 + 2) STILL inherits cleanly!
+            self.assertTrue(cm._chapter_unchanged_since_reader_sha(bd, 2, r0_sha, r2_sha, candidate_line=ch2_target_line0 + 2))
+
+            # P1-6: Rollback of an earlier delta across an intervening line-count-changing split MUST fail closed!
+            # Apply Delta 3 (split in Ch 1) after Delta 2, then attempt rollback of Delta 2
+            spec3 = bd / "staging" / "sp3.json"
+            _write_json(spec3, {
+                "expected_before_sha": r2_sha, "coord_mode": "absolute_line",
+                "edits": [{"line": 3, "expected_before": "Lâm Thanh đứng trước cửa.", "replacement": "Lâm Thanh dừng chân.\nĐứng trước cửa.", "allow_paragraph_split": True, "chapter_id": 1, "reason": "split2"}],
+            })
+            guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P1_56", "--batch", bid, "--patch-file", str(spec3)])
+            with self.assertRaises(cm.NWUError) as rb_ctx:
+                guarded_patch._dispatch(["--workspace", str(ws), "rollback", "--novel", "SYNTH_P1_56", "--batch", bid, "--delta-id", d2_res["delta_id"]])
+            self.assertEqual(rb_ctx.exception.code, "ROLLBACK_CONFLICT_OVERWRITTEN")
+
+    def test_p1_7_scene_scope_out_of_range_and_source_alignment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            terms = [
+                _make_master_term("T_NEAR", "青云剑", "Thanh Vân Kiếm"),
+                _make_master_term("T_FAR", "天魔皇宫", "Thiên Ma Hoàng Cung", category="entity.location", gender="not_applicable"),
+            ]
+            # Deliberately mismatched paragraph count: SOURCE has 14 paragraphs (T_FAR in para 14), Reader merged into 4 paragraphs!
+            src_paras = ["青云剑在手。"] + [f"普通句子{i}。" for i in range(2, 14)] + ["远方是天魔皇宫。"]
+            rdr_paras = ["Thanh Vân Kiếm trong tay.", "Đoạn gộp một.", "Đoạn gộp hai.", "Đoạn gộp ba."]
+            nd, bd, bid = _seed_novel_and_batch(
+                ws, "SYNTH_P1_7", [(1, "第1章 一", "\n\n".join(src_paras))],
+                terms=terms, w3_lane="external_tbl", w3_adapter="tbl",
+            )
+            (bd / "Reader_CURRENT.txt").write_text("Chương 1: Một\n\n" + "\n\n".join(rdr_paras) + "\n", encoding="utf-8", newline="\n")
+            # 1) Out-of-range item line falls back to chapter
+            items_oor = bd / "staging" / "oor.jsonl"
+            items_oor.write_text(json.dumps({"finding_id": "F_OOR", "chapter_id": 1, "line": 999}) + "\n", encoding="utf-8")
+            res_oor, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_P1_7", "--batch", bid,
+                "--items", str(items_oor), "--out-dir", str(bd / "staging" / "pkg_oor"), "--authority-scope", "scene",
+            ])
+            self.assertEqual(res_oor["authority_scope_effective"], "chapter")
+            self.assertEqual(res_oor["authority_scope_fallback_reason"], "item_line_out_of_chapter_range")
+            # 2) Valid item line with diverged SOURCE vs Reader paragraph count retains full SOURCE chapter terms (no silent drop!)
+            items_ok = bd / "staging" / "ok.jsonl"
+            items_ok.write_text(json.dumps({"finding_id": "F_OK", "chapter_id": 1, "line": 3}) + "\n", encoding="utf-8")
+            out_mis = bd / "staging" / "pkg_mis"
+            res_mis, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_P1_7", "--batch", bid,
+                "--items", str(items_ok), "--out-dir", str(out_mis), "--authority-scope", "scene", "--scene-radius", "1",
+            ])
+            self.assertEqual(res_mis["authority_scope_effective"], "scene")
+            auth_mis = cm.read_json_file(out_mis / "shared_authority_compact.json")
+            self.assertIn("天魔皇宫", {t["source"] for t in auth_mis["terms"]})
+
+    def test_p1_8_p1_9_staging_suite_fail_closed_and_diagnose_wal(self) -> None:
+        import subprocess, sys
+        self.assertTrue(integrity._has_behavioral_doc_tier3_patch([{"target_relpath": "workflow/COMMUNICATION_PROTOCOL.md"}]))
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            shutil.copy2(NWU_ROOT / "nwu.py", ws / "nwu.py")
+            # Remove one required test module -> _run_staging_test_suite MUST fail closed!
+            (ws / "workflow" / "tests" / "test_build2_parity.py").unlink()
+            with self.assertRaises(cm.NWUError) as ctx_full:
+                integrity._run_staging_test_suite(ws, doc_only=False)
+            self.assertEqual(ctx_full.exception.code, "STAGING_TEST_SUITE_MISSING")
+            with self.assertRaises(cm.NWUError) as ctx_doc:
+                integrity._run_staging_test_suite(ws, doc_only=True, include_parity=True)
+            self.assertEqual(ctx_doc.exception.code, "STAGING_TEST_SUITE_MISSING")
+
+            # P1-9: nwu.py diagnose detects real WAL intent_<op_id>.json files
+            nd, bd, _ = _seed_novel_and_batch(ws, "SYNTH_P1_9", [(1, "第1章 一", "林青来了。")])
+            intent_p = bd / "history" / "intent_OP_20261210T000000_deadbeef.json"
+            intent_p.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(intent_p, {"operation_id": "OP_20261210T000000_deadbeef"})
+            proc = subprocess.run(
+                [sys.executable, "-B", str(ws / "nwu.py"), "diagnose", "--workspace", str(ws), "--novel", "SYNTH_P1_9", "--json"],
+                capture_output=True, text=True, encoding="utf-8", timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            diag = json.loads(proc.stdout)
+            self.assertEqual(diag["status"], "WARN")
+            self.assertEqual(diag["novels"][0]["pending_wal_intents"], 1)
+            self.assertTrue(any("PENDING_WAL_INTENTS:SYNTH_P1_9:1" in x for x in diag["issues"]), diag["issues"])
+
+    def test_p2_1_p2_2_p2_3_p2_4_regressions(self) -> None:
+        from workflow.helpers import guarded_patch
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            nd, bd, bid, raw0_sha, r_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_P2_ALL")
+            # P2-1: lineage_proven=True with delivery receipt missing master_sha256 fails A51
+            bs = cm.read_json_file(bd / "BATCH_STATE.json")
+            bs["lineage_proven"] = True
+            bs["delivery_id"] = "DEL_P2"
+            bs["master_sha256"] = cm.sha256_file(nd / "MASTER_GLOSSARY.json")
+            bs["source_clean_sha"] = cm.sha256_file(bd / "SOURCE_CLEAN.txt")
+            _write_json(bd / "BATCH_STATE.json", bs)
+            _write_json(bd / "deliveries" / "delivery_receipt_DEL_P2.json", {
+                "delivery_id": "DEL_P2", "novel_id": "SYNTH_P2_ALL", "edition_id": bs["edition_id"],
+                "batch_id": bid, "adapter_id": "tbl", "verified_pass": True,
+                # master_sha256 and source_clean_sha omitted on purpose!
+            })
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger_rows(raw0_sha)))
+            with self.assertRaises(cm.NWUError) as ctx_p21:
+                cm.check_a51_gate(ws, nd, bd)
+            viols_p21 = ctx_p21.exception.details["violations"]
+            self.assertTrue(any("A51_DELIVERY_RECEIPT_MASTER_SHA_DRIFT" in v for v in viols_p21), viols_p21)
+            self.assertTrue(any("A51_DELIVERY_RECEIPT_SOURCE_CLEAN_SHA_DRIFT" in v for v in viols_p21), viols_p21)
+
+            # P2-2: EOF line without trailing EOL rejects replacement ending in "\n"
+            no_eol_b = (bd / "Reader_CURRENT.txt").read_bytes().rstrip(b"\n")
+            (bd / "Reader_CURRENT.txt").write_bytes(no_eol_b)
+            bs["reader_current_sha"] = cm.sha256_bytes(no_eol_b)
+            _write_json(bd / "BATCH_STATE.json", bs)
+            last_ln = len(no_eol_b.decode("utf-8").splitlines())
+            spec_eof = bd / "staging" / "eof.json"
+            _write_json(spec_eof, {
+                "expected_before_sha": bs["reader_current_sha"], "coord_mode": "absolute_line",
+                "edits": [{"line": last_ln, "expected_before": "Lâm Thanh bước vào trong.", "replacement": "Lâm Thanh bước vào trong.\n", "allow_paragraph_split": True, "chapter_id": 2, "reason": "bad_eof"}],
+            })
+            with self.assertRaises(cm.NWUError) as eof_ctx:
+                guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P2_ALL", "--batch", bid, "--patch-file", str(spec_eof)])
+            self.assertEqual(eof_ctx.exception.code, "MULTILINE_EOF_TRAILING_NEWLINE_UNSUPPORTED")
+
+            # P2-3: Cross-chapter absolute_line NEGATIVE_KEEP + chapter-local nonempty_index NEGATIVE_KEEP warnings
+            nk_rows = [
+                {"keep_id": "NK_ABS_CH2", "type": "usage_correct", "chapter_id": 2, "source_exact": "Tinh Lan Điện", "coord_mode": "absolute_line", "anchor_ref": "L9", "verdict_tag": "KEEP_EXACT", "reason": "k", "scope": "chapter", "provenance": "t", "unchanged_verified": True},
+                {"keep_id": "NK_NE_CH1", "type": "usage_correct", "chapter_id": 1, "source_exact": "Hắn", "coord_mode": "nonempty_index", "anchor_ref": "P3:Hắn", "verdict_tag": "KEEP_EXACT", "reason": "k", "scope": "chapter", "provenance": "t", "unchanged_verified": True},
+            ]
+            (nd / "NEGATIVE_KEEP.jsonl").write_bytes(cm.dump_jsonl_bytes(nk_rows))
+            spec_nk = bd / "staging" / "nk_split.json"
+            _write_json(spec_nk, {
+                "expected_before_sha": bs["reader_current_sha"], "coord_mode": "absolute_line",
+                "edits": [{"line": 3, "expected_before": "Lâm Thanh đứng trước cửa.", "replacement": "Lâm Thanh đứng trước cửa.\n\nHắn dừng lại.", "allow_paragraph_split": True, "chapter_id": 1, "reason": "split_blank"}],
+            })
+            res_nk, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_P2_ALL", "--batch", bid, "--patch-file", str(spec_nk)])
+            warns = {w["keep_id"]: w for w in res_nk["reindexed_negative_keep_warnings"]}
+            self.assertIn("NK_ABS_CH2", warns)
+            self.assertEqual(warns["NK_ABS_CH2"]["added_lines"], 2)  # +2 total physical lines (including blank line)
+            self.assertIn("NK_NE_CH1", warns)
+            self.assertEqual(warns["NK_NE_CH1"]["added_lines"], 1)  # +1 non-empty paragraph ONLY (blank line excluded!)
+
+            # P2-4: O(N) prefix digest builder is byte-exact with compute_provisional_newterms_digest
+            synth_chunks = [
+                {"chunk_id": f"chunk_{i:03d}", "status": "validated" if i % 3 != 0 else "pending", "lane_generation": 1, "newterms_sha256": (f"{i:064x}" if i % 2 == 0 else None)}
+                for i in range(1, 25)
+            ]
+            pref = cm.build_provisional_newterms_prefix_digests(synth_chunks, 1)
+            for idx in range(len(synth_chunks)):
+                self.assertEqual(pref[idx], cm.compute_provisional_newterms_digest(synth_chunks, idx, 1))
+
+    def test_tier2_astra_v140_regressions(self) -> None:
+        import subprocess, sys
+        from workflow.helpers import guarded_patch
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_ws(Path(tmp))
+            shutil.copy2(NWU_ROOT / "nwu.py", ws / "nwu.py")
+            nd, bd, bid, raw0_sha, r0_sha = self._seed_a51_two_chapter_batch(ws, "SYNTH_T2_ASTRA")
+
+            # T2-P1-2: Single evidence PASS lacking session_id CANNOT credit 2 distinct reviewers!
+            pkg_dir = bd / "staging" / "pkg_t2"
+            _write_json(pkg_dir / "review_pkg_manifest.json", {"expected_reviewers": 2, "dual_review_scope": {"finding_ids": ["F_SPOOF"]}})
+            ev_p = pkg_dir / "shared_nosess.jsonl"
+            ev_b = (json.dumps({
+                "finding_id": "F_SPOOF", "review_mode": "INDEPENDENT", "verdict": "PASS",
+                "input_sha256": raw0_sha, "reader_readback_sha": r0_sha,
+            }) + "\n").encode("utf-8")
+            ev_p.write_bytes(ev_b)
+            ev_sha = cm.sha256_bytes(ev_b)
+            rows_spoof = self._base_ledger_rows(raw0_sha) + [
+                self._rec("OP_SP1", 1, raw0_sha, r0_sha, finding_id="F_SPOOF", review_package_sha256=ev_sha, evidence_ref="staging/pkg_t2/shared_nosess.jsonl", session_id="S_QA1"),
+                self._rec("OP_SP2", 1, raw0_sha, r0_sha, finding_id="F_SPOOF", review_package_sha256=ev_sha, evidence_ref="staging/pkg_t2/shared_nosess.jsonl", session_id="S_QA2"),
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(rows_spoof))
+            with self.assertRaises(cm.NWUError) as ctx_sp:
+                cm.check_a51_gate(ws, nd, bd)
+            viols_sp = ctx_sp.exception.details["violations"]
+            self.assertTrue(any("A51_INSUFFICIENT_DISTINCT_REVIEWERS:1:F_SPOOF" in v for v in viols_sp), viols_sp)
+
+            # T2-P1-1: Untracked manual line insertion above identical lines MUST fail rollback closed!
+            (bd / "Reader_CURRENT.txt").write_text(
+                "Chương 1: Một\n\nDòng B giống hệt.\n\nDòng A cũ.\n\nChương 2: Hai\n\nNội dung chương hai.\n",
+                encoding="utf-8", newline="\n",
+            )
+            bs = cm.read_json_file(bd / "BATCH_STATE.json")
+            bs["reader_current_sha"] = cm.sha256_file(bd / "Reader_CURRENT.txt")
+            _write_json(bd / "BATCH_STATE.json", bs)
+            spec_ab = bd / "staging" / "ab.json"
+            _write_json(spec_ab, {
+                "expected_before_sha": bs["reader_current_sha"], "coord_mode": "absolute_line",
+                "edits": [{"line": 5, "expected_before": "Dòng A cũ.", "replacement": "Dòng B giống hệt.", "chapter_id": 1, "reason": "a_to_b"}],
+            })
+            d_ab, _ = guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_T2_ASTRA", "--batch", bid, "--patch-file", str(spec_ab)])
+            # Manual untracked insertion shifts lines down so old line 5 now points to the FIRST "Dòng B giống hệt."
+            (bd / "Reader_CURRENT.txt").write_text(
+                "Chương 1: Một\n\nDòng chèn thủ công.\n\nDòng B giống hệt.\n\nDòng B giống hệt.\n\nChương 2: Hai\n\nNội dung chương hai.\n",
+                encoding="utf-8", newline="\n",
+            )
+            with self.assertRaises(cm.NWUError) as ctx_rb:
+                guarded_patch._dispatch(["--workspace", str(ws), "rollback", "--novel", "SYNTH_T2_ASTRA", "--batch", bid, "--delta-id", d_ab["delta_id"]])
+            self.assertEqual(ctx_rb.exception.code, "ROLLBACK_CONFLICT_OVERWRITTEN")
+
+            # T2-P1-3: Empty staging test module (0 test cases) fails _run_staging_test_suite!
+            (ws / "workflow" / "tests" / "test_build2_parity.py").write_text("# intentionally empty\n", encoding="utf-8")
+            with self.assertRaises(cm.NWUError) as ctx_emp:
+                integrity._run_staging_test_suite(ws, doc_only=True, include_parity=True)
+            self.assertEqual(ctx_emp.exception.code, "STAGING_TESTS_FAILED")
+            self.assertIn("STAGING_EMPTY_TEST_MODULE:test_build2_parity.py", ctx_emp.exception.details.get("stderr_tail", ""))
+
+            # T2-P1-4: ceo_lock term in chapter SOURCE is never dropped in scene scope even under shifted merge/split + mistranslation
+            mg = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+            mg["terms"].append(_make_master_term("T_LOCK_MID", "紫霄宫", "Tử Tiêu Cung", lock="ceo_lock"))
+            _write_json(nd / "MASTER_GLOSSARY.json", mg)
+            src_paras = [f"前段{i}。" for i in range(1, 7)] + ["核心地点是紫霄宫。"] + [f"后段{i}。" for i in range(1, 7)]
+            rdr_paras = ["Gộp đầu 1.", "Gộp đầu 2.", "Đoạn dịch sai cung điện.", "Tách 1.", "Tách 2.", "Tách 3.", "Tách 4.", "Tách 5.", "Tách 6.", "Tách 7.", "Tách 8.", "Tách 9.", "Tách 10."]
+            (bd / "SOURCE_CLEAN.txt").write_text("第1章 一\n\n" + "\n\n".join(src_paras) + "\n", encoding="utf-8", newline="\n")
+            (bd / "Reader_CURRENT.txt").write_text("Chương 1: Một\n\n" + "\n\n".join(rdr_paras) + "\n", encoding="utf-8", newline="\n")
+            it_p = bd / "staging" / "t2_scene.jsonl"
+            it_p.write_text(json.dumps({"finding_id": "F_LOCK", "chapter_id": 1, "line": 7}) + "\n", encoding="utf-8")
+            out_t2s = bd / "staging" / "pkg_t2_scene"
+            res_t2s, _ = batch._dispatch([
+                "--workspace", str(ws), "build-review-pkg", "--novel", "SYNTH_T2_ASTRA", "--batch", bid,
+                "--items", str(it_p), "--out-dir", str(out_t2s), "--authority-scope", "scene", "--scene-radius", "1",
+            ])
+            self.assertEqual(res_t2s["authority_scope_effective"], "scene")
+            auth_t2s = cm.read_json_file(out_t2s / "shared_authority_compact.json")
+            self.assertIn("紫霄宫", {t["source"] for t in auth_t2s["terms"]})
+
+            # T2-P2-6: diagnose flags non-dict or non-list active_batches as CORRUPT_ACTIVE_BATCHES with null count
+            for bad_payload in ("[]", '{"active_batches": "abc"}'):
+                (nd / "ACTIVE_BATCHES.json").write_text(bad_payload, encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(ws / "nwu.py"), "diagnose", "--workspace", str(ws), "--novel", "SYNTH_T2_ASTRA", "--json"],
+                    capture_output=True, text=True, encoding="utf-8", timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                dg = json.loads(proc.stdout)
+                self.assertEqual(dg["status"], "WARN")
+                self.assertIsNone(dg["novels"][0]["active_batches"])
+                self.assertIn("CORRUPT_ACTIVE_BATCHES:SYNTH_T2_ASTRA", dg["issues"])
 
 
 if __name__ == "__main__":

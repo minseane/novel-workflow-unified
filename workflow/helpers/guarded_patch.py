@@ -417,8 +417,14 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             repl = ed.get("replacement")
             if not isinstance(exp_before, str) or not isinstance(repl, str):
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_EDIT_ITEM", f"edits[{e_idx}] requires string expected_before and replacement")
-            if "\r" in repl or "\n" in repl:
-                raise cm.NWUError(cm.EXIT_USAGE, "MULTILINE_REPLACEMENT_UNSUPPORTED", f"edits[{e_idx}] replacement must be single-line")
+            allow_split_raw = ed.get("allow_paragraph_split", False)
+            if not isinstance(allow_split_raw, bool):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_EDIT_ITEM", f"edits[{e_idx}] allow_paragraph_split must be boolean")
+            allow_split = allow_split_raw
+            if "\r" in repl:
+                raise cm.NWUError(cm.EXIT_USAGE, "MULTILINE_REPLACEMENT_UNSUPPORTED", f"edits[{e_idx}] replacement must not contain raw CR (use \\n with allow_paragraph_split=true)")
+            if "\n" in repl and not allow_split:
+                raise cm.NWUError(cm.EXIT_USAGE, "MULTILINE_REPLACEMENT_UNSUPPORTED", f"edits[{e_idx}] replacement must be single-line unless allow_paragraph_split=true")
 
             line_idx0: int | None = None
             if coord_mode == "absolute_line":
@@ -483,18 +489,108 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                     f"edits[{e_idx}] claimed chapter {ed['chapter_id']} but line {line_idx0 + 1} belongs to chapter {owner_ch}",
                 )
 
+            line_count_changed = "\n" in new_line
+            if line_count_changed and working_lines[line_idx0][1] == "" and new_line.endswith("\n"):
+                raise cm.NWUError(
+                    cm.EXIT_USAGE,
+                    "MULTILINE_EOF_TRAILING_NEWLINE_UNSUPPORTED",
+                    f"edits[{e_idx}] cannot end with a trailing newline on an EOF line without EOL",
+                )
             resolved_edits.append(
                 {
                     "line": line_idx0 + 1,
                     "chapter_id": owner_ch,
                     "before_line": cur_line,
                     "after_line": new_line,
+                    "allow_paragraph_split": allow_split,
+                    "line_count_changed": line_count_changed,
+                    "after_line_count": new_line.count("\n") + 1,
                     "reason": ed.get("reason", ""),
                     "evidence": ed.get("evidence", ""),
                     "ceo_lock_receipt": ed.get("ceo_lock_receipt"),
                 }
             )
             working_lines[line_idx0][0] = new_line
+
+        # Compute post-edit 1-based line coordinates and detect numeric NEGATIVE_KEEP lines shifted by paragraph splits
+        any_line_count_changed = any(e.get("line_count_changed") for e in resolved_edits)
+        reindexed_negative_keep_warnings: list[dict[str, Any]] = []
+        if any_line_count_changed:
+            extra_before_by_idx0: dict[int, int] = {}
+            running_extra = 0
+            for idx0, (content, _) in enumerate(working_lines):
+                extra_before_by_idx0[idx0] = running_extra
+                if "\n" in content:
+                    running_extra += content.count("\n")
+            for e in resolved_edits:
+                idx0 = e["line"] - 1
+                e["after_line_start"] = e["line"] + extra_before_by_idx0.get(idx0, 0)
+
+            nk_entries = cm.read_negative_keep(workspace, novel_dir)
+            all_split_edits = [e for e in resolved_edits if e.get("line_count_changed")]
+            split_edits_by_ch: dict[int, list[dict[str, Any]]] = {}
+            for e in all_split_edits:
+                split_edits_by_ch.setdefault(e["chapter_id"], []).append(e)
+            ch_ne_idx_by_abs: dict[int, dict[int, int]] = {}
+            for sl in slices:
+                ne_rank = 0
+                per_ch_map: dict[int, int] = {}
+                for abs_ln in range(sl.start_line, sl.end_line + 1):
+                    if 1 <= abs_ln <= len(lines_eol) and lines_eol[abs_ln - 1][0].strip():
+                        ne_rank += 1
+                        per_ch_map[abs_ln] = ne_rank
+                ch_ne_idx_by_abs[sl.chapter_num] = per_ch_map
+            for nk in nk_entries:
+                nk_ch = nk.get("chapter_id")
+                nk_cmode = str(nk.get("coord_mode") or "")
+                if nk_cmode not in {"absolute_line", "nonempty_index"}:
+                    continue
+                aref = str(nk.get("anchor_ref") or "").strip()
+                m_num = re.search(r"(\d+)", aref)
+                if not m_num:
+                    continue
+                nk_num = int(m_num.group(1))
+                if nk_cmode == "absolute_line":
+                    prior_splits = [se for se in all_split_edits if nk_num > se["line"]]
+                    if prior_splits:
+                        total_added = sum(se["after_line_count"] - 1 for se in prior_splits)
+                        reindexed_negative_keep_warnings.append(
+                            {
+                                "keep_id": nk.get("keep_id"),
+                                "chapter_id": nk_ch,
+                                "coord_mode": nk_cmode,
+                                "anchor_ref": aref,
+                                "split_line": prior_splits[0]["line"],
+                                "split_lines": [se["line"] for se in prior_splits],
+                                "added_lines": total_added,
+                                "warning": f"NEGATIVE_KEEP {nk.get('keep_id')} ({aref}) sits after split line(s) {[se['line'] for se in prior_splits]}; absolute line coordinate shifted by +{total_added}",
+                            }
+                        )
+                elif nk_ch in split_edits_by_ch:
+                    ch_ne_map = ch_ne_idx_by_abs.get(nk_ch, {})
+                    prior_ne_splits: list[tuple[dict[str, Any], int]] = []
+                    for se in split_edits_by_ch[nk_ch]:
+                        split_ne_coord = ch_ne_map.get(se["line"])
+                        if split_ne_coord is not None and nk_num > split_ne_coord:
+                            before_ne = 1 if str(se.get("before_line") or "").strip() else 0
+                            after_ne = sum(1 for p in str(se.get("after_line") or "").split("\n") if p.strip())
+                            ne_delta = after_ne - before_ne
+                            if ne_delta != 0:
+                                prior_ne_splits.append((se, ne_delta))
+                    if prior_ne_splits:
+                        total_ne_added = sum(d for _, d in prior_ne_splits)
+                        reindexed_negative_keep_warnings.append(
+                            {
+                                "keep_id": nk.get("keep_id"),
+                                "chapter_id": nk_ch,
+                                "coord_mode": nk_cmode,
+                                "anchor_ref": aref,
+                                "split_line": prior_ne_splits[0][0]["line"],
+                                "split_lines": [se["line"] for se, _ in prior_ne_splits],
+                                "added_lines": total_ne_added,
+                                "warning": f"NEGATIVE_KEEP {nk.get('keep_id')} ({aref}) sits after split line(s) {[se['line'] for se, _ in prior_ne_splits]} in chapter {nk_ch}; non-empty paragraph index shifted by {total_ne_added:+d}",
+                            }
+                        )
 
         # Enforce all guards BEFORE any write
         prov_items = _load_reader_provenance(batch_dir)
@@ -510,7 +606,15 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             override_protected_provenance=bool(getattr(args, "override_protected_provenance", False)),
         )
 
-        after_text = "".join(content + eol for content, eol in working_lines)
+        default_eol = "\r\n" if str(profile.get("source_eol") or "LF").upper() == "CRLF" else "\n"
+        out_parts: list[str] = []
+        for content, eol in working_lines:
+            if "\n" in content:
+                seg_eol = eol or default_eol
+                out_parts.append(content.replace("\n", seg_eol) + eol)
+            else:
+                out_parts.append(content + eol)
+        after_text = "".join(out_parts)
         after_bytes = after_text.encode("utf-8")
         after_sha = cm.sha256_bytes(after_bytes)
 
@@ -640,12 +744,29 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                     "after_line": e["after_line"],
                     "reason": e["reason"],
                     "evidence": e["evidence"],
+                    **(
+                        {
+                            "allow_paragraph_split": True,
+                            "line_count_changed": True,
+                            "after_line_start": e["after_line_start"],
+                            "after_line_count": e["after_line_count"],
+                        }
+                        if e.get("line_count_changed")
+                        else (
+                            {"after_line_start": e["after_line_start"], "after_line_count": 1}
+                            if any_line_count_changed
+                            else {}
+                        )
+                    ),
                 }
                 for e in resolved_edits
             ],
+            "line_count_changed": any_line_count_changed,
             "rolled_back": False,
             "created_at": now,
         }
+        if reindexed_negative_keep_warnings:
+            delta_record["reindexed_negative_keep_warnings"] = reindexed_negative_keep_warnings
         if posted_backup_rel:
             delta_record["posted_backup_relpath"] = posted_backup_rel
         if override_reason:
@@ -691,10 +812,13 @@ def cmd_apply_reader(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "after_sha": after_sha,
             "readback_sha": after_sha,
             "affected_chapters": affected_chapters,
+            "line_count_changed": any_line_count_changed,
             "before_after": before_after_report,
             "recovered_intents": recovered,
             "transaction": tx,
         }
+        if reindexed_negative_keep_warnings:
+            res_payload["reindexed_negative_keep_warnings"] = reindexed_negative_keep_warnings
         if posted_backup_rel:
             res_payload["posted_backup_relpath"] = posted_backup_rel
         if override_reason:
@@ -944,12 +1068,102 @@ def cmd_sync_manual_edit(workspace: Path, args: argparse.Namespace) -> dict[str,
 # Subcommand 2: commit-deltas (Tier-2 7-File Transactional Merge)
 # ---------------------------------------------------------------------------
 
+_NWU_VALID_CAT_RE = re.compile(r"^(entity|lore|mechanic|object|media|language|ui)\.[a-z0-9_]+$")
+
+
+def _normalize_adopted_term(
+    term: dict[str, Any],
+    idx: int,
+    *,
+    used_canonical_ids: set[str] | None = None,
+    existing_canonical_id: str | None = None,
+) -> dict[str, Any]:
+    """Deterministically normalize a minimal legacy adopted glossary entry to full NWU MASTER_GLOSSARY schema."""
+    if not isinstance(term, dict):
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"Adopted glossary entry #{idx + 1} must be a JSON object")
+    out = copy.deepcopy(term)
+    raw_src = out.get("source")
+    raw_dst = out.get("target")
+    if not isinstance(raw_src, str) or not raw_src.strip():
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"Adopted glossary entry #{idx + 1} requires non-empty string 'source'")
+    if not isinstance(raw_dst, str) or not raw_dst.strip():
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"Adopted glossary entry #{idx + 1} requires non-empty string 'target'")
+    src = raw_src.strip()
+    dst = raw_dst.strip()
+    explicit_cid = out.get("canonical_id")
+    if isinstance(explicit_cid, str) and explicit_cid.strip():
+        cid = explicit_cid.strip()
+    elif isinstance(existing_canonical_id, str) and existing_canonical_id.strip():
+        cid = existing_canonical_id.strip()
+    else:
+        used = used_canonical_ids if used_canonical_ids is not None else set()
+        seq = idx + 1
+        while f"ADOPT_{seq:04d}" in used:
+            seq += 1
+        cid = f"ADOPT_{seq:04d}"
+    if used_canonical_ids is not None:
+        used_canonical_ids.add(cid)
+    out["canonical_id"] = cid
+    out["source"] = src
+    raw_vars = out.get("source_variants")
+    if raw_vars is None:
+        out["source_variants"] = []
+    elif isinstance(raw_vars, list):
+        if any(not isinstance(v, str) for v in raw_vars):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"Adopted glossary entry #{idx + 1} source_variants items must be strings")
+        out["source_variants"] = list(dict.fromkeys(v.strip() for v in raw_vars if v.strip()))
+    else:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_DELTA", f"Adopted glossary entry #{idx + 1} source_variants must be a list of strings")
+    out["target"] = dst
+    cat = str(out.get("category") or "entity.term").strip().lower()
+    if not _NWU_VALID_CAT_RE.match(cat):
+        cat_map = {
+            "character": "entity.character",
+            "location": "entity.location",
+            "organization": "entity.organization",
+            "faction": "entity.organization",
+            "title": "entity.title",
+            "creature": "entity.creature",
+            "item": "object.item",
+            "skill": "mechanic.skill",
+            "realm": "lore.realm",
+            "event": "lore.event",
+        }
+        cat = cat_map.get(cat, "entity.term")
+    out["category"] = cat
+    out.setdefault("subcategory", "")
+    if not out.get("senses"):
+        out["senses"] = [{"sense_id": "s1", "meaning": dst or src, "usage_type": "proper"}]
+    out.setdefault("gender", "unknown")
+    out.setdefault("scope", "global")
+    lock = str(out.get("target_lock") or "open")
+    out["target_lock"] = lock
+    out.setdefault("authority_tier", "ceo_locked" if lock == "ceo_lock" else "canon_verified")
+    out.setdefault("decision_status", "approved")
+    out.setdefault("owner", "JOB2_TERMINOLOGY")
+    out.setdefault("first_use", None)
+    out.setdefault("occurrences_by_batch", {})
+    out.setdefault("witness", None)
+    out.setdefault("source_context_short", "")
+    out.setdefault("negative_guards", [])
+    out.setdefault("source_version", "adopted")
+    prov = str(out.get("provenance") or "adopted_legacy").strip()
+    if not prov.lower().startswith("adopted_"):
+        prov = f"adopted_{prov}"
+    out["provenance"] = prov
+    out.setdefault("version", 1)
+    out.setdefault("change_history", [])
+    out.setdefault("remark", "")
+    return out
+
+
 def _apply_master_glossary_ops(
     workspace: Path,
     mg_doc: dict[str, Any],
     ops: list[dict[str, Any]],
     *,
     default_edition_id: str = "default",
+    normalize_adopted: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
     new_mg = copy.deepcopy(mg_doc)
     terms: list[dict[str, Any]] = new_mg["terms"]
@@ -966,9 +1180,24 @@ def _apply_master_glossary_ops(
         s.discard("")
         return s
 
-    for op_item in ops:
+    used_canonical_ids: set[str] = {
+        str(t.get("canonical_id") or "").strip()
+        for t in terms
+        if isinstance(t, dict) and str(t.get("canonical_id") or "").strip()
+    }
+    for op_idx, op_item in enumerate(ops):
         op = op_item.get("op", "upsert")
         term_payload = op_item.get("term") or op_item.get("entry")
+        if normalize_adopted and op != "delete" and isinstance(term_payload, dict):
+            mk_tmp = _mkey(term_payload)
+            ex_match = next((t for t in terms if _mkey(t) == mk_tmp), None)
+            ex_cid = str(ex_match.get("canonical_id") or "").strip() if isinstance(ex_match, dict) else None
+            term_payload = _normalize_adopted_term(
+                term_payload,
+                op_idx,
+                used_canonical_ids=used_canonical_ids,
+                existing_canonical_id=ex_cid,
+            )
         if op == "delete":
             src = str(op_item.get("source", (term_payload or {}).get("source", ""))).strip()
             scope = str(op_item.get("scope", (term_payload or {}).get("scope", "global")))
@@ -2240,6 +2469,7 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
                 mg_doc,
                 ops_by_file["MASTER_GLOSSARY.json"],
                 default_edition_id=default_edition_id,
+                normalize_adopted=(stage_context == "new-adoption"),
             )
             all_statuses.extend(sts)
             if chs:
@@ -2587,21 +2817,92 @@ def _rollback_reader_delta(
 
     # Case 1: No intervening commit touched Reader_CURRENT.txt -> exact line revert + 100% byte restore check
     intervening = live_sha != delta["after_sha"]
+    if intervening:
+        # Unconditionally prove a zero-line-count-change delta chain links delta["after_sha"] -> live_sha
+        # before reusing delta's stored line coordinates (blocks manual/untracked line insertions too!).
+        deltas_dir = batch_dir / "history" / "deltas"
+        by_before: dict[str, list[tuple[str, bool]]] = {}
+        if deltas_dir.is_dir():
+            for dp in sorted(deltas_dir.glob("*.json")):
+                try:
+                    dd = cm.strict_json_loads(dp.read_bytes().decode("utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                    continue
+                if not isinstance(dd, dict) or dd.get("kind") != "reader_patch":
+                    continue
+                if dd.get("delta_id") == delta["delta_id"]:
+                    continue
+                ed_list = dd.get("edits") if isinstance(dd.get("edits"), list) else []
+                dd_changes_lines = bool(dd.get("line_count_changed")) or any(
+                    isinstance(e, dict)
+                    and (
+                        bool(e.get("line_count_changed"))
+                        or "\n" in str(e.get("after_line") or "")
+                        or "\n" in str(e.get("before_line") or "")
+                    )
+                    for e in ed_list
+                )
+                b_s = dd.get("before_sha")
+                a_s = dd.get("after_sha")
+                if isinstance(b_s, str) and isinstance(a_s, str):
+                    by_before.setdefault(b_s, []).append((a_s, dd_changes_lines))
+                if dd.get("rolled_back") is True:
+                    rb_from = dd.get("rollback_from_sha")
+                    rb_to = dd.get("rollback_to_sha")
+                    if isinstance(rb_from, str) and isinstance(rb_to, str):
+                        by_before.setdefault(rb_from, []).append((rb_to, dd_changes_lines))
+        seen_shas = {delta["after_sha"]}
+        stack = [delta["after_sha"]]
+        clean_1to1_chain = False
+        while stack:
+            cur_s = stack.pop()
+            for nxt_s, changes_lines in by_before.get(cur_s, ()):
+                if changes_lines:
+                    continue
+                if nxt_s == live_sha:
+                    clean_1to1_chain = True
+                    break
+                if nxt_s not in seen_shas:
+                    seen_shas.add(nxt_s)
+                    stack.append(nxt_s)
+            if clean_1to1_chain:
+                break
+        if not clean_1to1_chain:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "ROLLBACK_CONFLICT_OVERWRITTEN",
+                f"Cannot rollback delta {delta['delta_id']}: no verified line-preserving delta chain links {delta['after_sha'][:12]} to live Reader {live_sha[:12]}",
+            )
 
-    for ed in delta["edits"]:
-        target_line_idx0 = ed["line"] - 1
+    # Process edits in descending post-edit coordinate order so multiline splits collapse cleanly
+    # without shifting earlier line indices.
+    ordered_rb_edits = sorted(
+        delta["edits"],
+        key=lambda e: int(e.get("after_line_start") or e["line"]),
+        reverse=True,
+    )
+    for ed in ordered_rb_edits:
+        target_line_idx0 = int(ed.get("after_line_start") or ed["line"]) - 1
         after_line = ed["after_line"]
         before_line = ed["before_line"]
         ch = ed["chapter_id"]
+        split_parts = after_line.split("\n")
+        span_len = int(ed.get("after_line_count") or len(split_parts))
+        if span_len != len(split_parts):
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "ROLLBACK_CONFLICT_OVERWRITTEN",
+                f"Cannot rollback delta {delta['delta_id']}: corrupt multiline span metadata at line {ed['line']}",
+            )
 
-        # Because apply-reader enforces single-line edits (never shifting line numbers),
-        # require exact original line identity + chapter ownership (never mutate a different line!)
         if (
-            0 <= target_line_idx0 < len(working_lines)
-            and _find_owner_chapter(target_line_idx0 + 1, slices) == ch
-            and working_lines[target_line_idx0][0] == after_line
+            0 <= target_line_idx0
+            and target_line_idx0 + span_len <= len(working_lines)
+            and all(_find_owner_chapter(target_line_idx0 + off + 1, slices) == ch for off in range(span_len))
+            and [working_lines[target_line_idx0 + off][0] for off in range(span_len)] == split_parts
         ):
-            working_lines[target_line_idx0][0] = before_line
+            orig_eol = working_lines[target_line_idx0 + span_len - 1][1]
+            working_lines[target_line_idx0 : target_line_idx0 + span_len] = [[before_line, orig_eol]]
         else:
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
@@ -2693,6 +2994,8 @@ def _rollback_reader_delta(
     new_delta = copy.deepcopy(delta)
     new_delta["rolled_back"] = True
     new_delta["rolled_back_at"] = now
+    new_delta["rollback_from_sha"] = live_sha
+    new_delta["rollback_to_sha"] = restored_sha
 
     rb_targets: list[tuple[Path, bytes | None]] = [
         (reader_path, restored_bytes),

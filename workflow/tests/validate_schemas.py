@@ -904,6 +904,16 @@ def validate_batch_state_invariants(doc: dict[str, Any], live_master_sha: str | 
                             for pe in p_pins
                         ):
                             errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
+                    if "provisional_newterms_digest_sha256" in cpin:
+                        p_dig = cpin.get("provisional_newterms_digest_sha256")
+                        p_up = cpin.get("provisional_newterms_pinned_up_to")
+                        p_cnt = cpin.get("provisional_newterms_count")
+                        if p_dig is not None and (not isinstance(p_dig, str) or not HEX64_RE.match(p_dig)):
+                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
+                        if p_up is not None and (not isinstance(p_up, str) or not p_up.strip()):
+                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
+                        if not isinstance(p_cnt, int) or isinstance(p_cnt, bool) or p_cnt < 0:
+                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
 
     return errors
 

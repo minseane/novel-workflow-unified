@@ -1,10 +1,27 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.3.1`**.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.4.0`**.
 
 > **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
 
 ---
+
+## Upgrading from `v1.3.1` to `v1.4.0`
+- **Zero forced migration (100% backward compatible with live `v1.3.x` / `v1.2.x` batches):** Legacy `W3_DIRECT` batches storing `provisional_newterms_pins` arrays continue passing `check_w3_continuity_stale`, `check-a51`, and `w5-export` cleanly with zero re-runs.
+- **What's new in `v1.4.0` (Integrity, Efficiency, Risk-Triggered Dual QA & 5-Class Incident Recovery):**
+  - **Order-Independent Per-Session Gate `A51` & Q1 Adjudication (`_common.py`, `QA_LEDGER.schema.json`):** Closed cross-session verdict overwrite (`F01`) so `QA2 FAIL -> QA1 PASS` and `QA1 PASS -> QA2 FAIL` both block deterministically; added strict CEO-approved Q1 `adjudication_receipt` (`adjudication_receipt_ref`, requiring simultaneous `QA 1 INDEPENDENT PASS` on `live_reader_sha`, keeping `QA 2` `FAIL` verbatim, never waiving A51) and optional `expected_reviewers` / `dual_review_scope` on `review_pkg_manifest.json`; hardened delivery receipt `master_sha256` & `source_clean_sha` checks.
+  - **Opt-In Paragraph Split (`guarded_patch.py`):** Added `allow_paragraph_split: true` on `apply-reader` with chapter-heading lock, `reindexed_negative_keep_warnings`, chapter-only invalidation, and byte-exact `rollback`.
+  - **Full 5-Module Tier-3 Staging Verification (`integrity.py`):** Non-doc Tier-3 staging now runs all 5 test modules (`test_helpers`, `test_authority_schemas`, `test_e05_evolution`, `test_build2_parity`, `test_e2e_integration`, `900s`); behavioral `.md` contracts/rules/skills/stages/subagents also run `test_build2_parity` alongside `test_authority_schemas` (`180s`).
+  - **$O(1)$ Continuity Pin, Scene-Scoped Review Packages & Early Newterms Triage (`batch.py`, `integrity.py`):** Replaced $O(N^2)$ `provisional_newterms_pins` arrays in new chunks with $O(1)$ `provisional_newterms_digest_sha256` (preserving `null` absence proof & legacy compat); compacted default `validate-w3-chunk --check-only` stdout (`--verbose` for full pin); added lossless `build-review-pkg --authority-scope scene|chapter` (auto-fallback to `chapter` when line coords are absent); emitted `recurring_or_conflicting_newterms` in `merge-w3-direct`; documented flexible Warm-Cache Multi-Window W2 worker reuse.
+  - **Risk-Triggered `2_PRIMARY_PLUS_REDTEAM` Dual QA (`batch.py`, `W4_READER_QA.md`, `independent-qa-reviewer.md`, `W6_LEARNING.md`):** Phase 2a (`INDEPENDENT`, true blind) -> Phase 2b (`REDTEAM_CHALLENGE`, non-blind on warm session) with Main primary-evidence adjudication first (`cap = 2`, no voting).
+  - **Read-Only `nwu.py diagnose`, 5-Class Incident Recovery & Updated Quick Start PDF:** Added `python -B nwu.py diagnose [--novel <id>] --json` (strictly read-only, separated from recovery), created [workflow/COMMUNICATION_PROTOCOL.md](workflow/COMMUNICATION_PROTOCOL.md) (5-Class Incident Recovery + Class 0 Pre-Helper Bootstrap Fallback + Local Owner vs Upstream Maintainer boundaries), pruned `AGENTS.md` No-Loss safely under `24 KB`, and updated `docs/QUICK_START_VI.pdf`.
+
+### Proportional Verification After Upgrades & Recovery
+Choose verification depth proportionally to risk (do NOT run unnecessary full matrices after trivial local recovery, and NEVER skip full verification on releases or Core code edits):
+- **Routine local recovery / health check (no Core `.py`/schema changes):** Run `python -B nwu.py diagnose --json` (read-only) + targeted helper verification (`batch.py resume` or `integrity.py check-a51` on the affected batch).
+- **Local Core maintenance / doc or narrow helper edit:** Run targeted unit tests for the touched seam (`python -B -m unittest workflow.tests.test_build2_parity workflow.tests.test_authority_schemas -v` or `test_e05_evolution`), then `python -B nwu.py diagnose --json`.
+- **Upgrading to a new release (`git pull` / `.zip`) or cutting a release:** Run the full test suite (`python -B -m unittest discover -s workflow/tests -v`), confirm `python -B nwu.py --version` and `python -B nwu.py diagnose --json`, then reset the offline update reminder (`python -B nwu.py batch prefs-set --mark-update-checked --json`).
+- **Pre-Helper Bootstrap Fallback (Class 0):** If Python (`3.11–3.15`) is missing/misconfigured or `nwu.py` fails to import helpers, verify `python --version`, confirm you are in the repository root containing `WORKSPACE.json`, and follow Path A (`git status` / `git checkout -- <core>`) or Path B (extract fresh `.zip` into a sibling folder and copy only `novels/<novel_id>/` + `user_config/`) — never overwrite `novels/` or `user_config/`.
 
 ## Upgrading from `v1.3.0` to `v1.3.1`
 - **Zero forced migration (safe for paused batches at clean stage boundaries):** All existing `v1.3.0` novels, verified `W2` deliveries (`agent_direct` or `external_*`), and active batches continue cleanly with zero W2 re-runs.

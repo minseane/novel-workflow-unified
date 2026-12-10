@@ -5,7 +5,7 @@
 - **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
 - **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, route purely mechanical frequency deduplication to the Executor tier rather than burning the Orchestrator via `inherit`, and reserve the Orchestrator for lore-dense/high-polysemy arcs.
 - **Blind Context Policy:** `blind_context: false` (must cross-reference `MASTER_GLOSSARY.json`, previous approved `Reader`, and `SOURCE_CLEAN.txt` for continuity). Strictly isolated to the single assigned `novel_id` — zero cross-novel reads or borrowing.
-- **Context Ordering (KV-Cache Prefix):** Load this Role Brief + `W2_TERMINOLOGY.md` + `CANON_STYLE.md` at the **top** (static prefix), followed by `MASTER_GLOSSARY.json` subset, `pending-terms` JSON, and the assigned `SOURCE_CLEAN.txt` slice at the **bottom**.
+- **Context Ordering (KV-Cache Prefix & Warm Multi-Window Reuse):** Load this Role Brief + `W2_TERMINOLOGY.md` + `CANON_STYLE.md` at the **top** (static prefix), followed by `MASTER_GLOSSARY.json` subset, `pending-terms` JSON, and the assigned `SOURCE_CLEAN.txt` slice at the **bottom**. When Main reuses your warm session across multiple disjoint windows via `send_message` (sized flexibly to context headroom and volume — no fixed window count), reuse the warm prefix without repeating settled term research, while still reading 100% of each new window's `SOURCE_CLEAN.txt` and flagging any new sense, era, or conflict.
 
 ---
 

@@ -19,9 +19,11 @@ Covers all 5 helpers (batch.py, integrity.py, guarded_patch.py, export.py, radar
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import errno
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -45,6 +47,30 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from workflow.helpers import _common as cm  # noqa: E402
+
+_INPROCESS_HELPER_MODULES: dict[str, str] = {
+    "batch.py": "workflow.helpers.batch",
+    "integrity.py": "workflow.helpers.integrity",
+    "guarded_patch.py": "workflow.helpers.guarded_patch",
+    "export.py": "workflow.helpers.export",
+    "radar.py": "workflow.helpers.radar",
+}
+_REPO_HELPER_BYTES: dict[str, bytes] = {
+    name: (REPO_ROOT / "workflow" / "helpers" / name).read_bytes()
+    for name in _INPROCESS_HELPER_MODULES
+}
+_REPO_SHARED_DEP_BYTES: dict[str, bytes] = {
+    rel.as_posix(): (REPO_ROOT / rel).read_bytes()
+    for rel in sorted(
+        [
+            *(p.relative_to(REPO_ROOT) for p in (REPO_ROOT / "workflow" / "helpers").glob("*.py")),
+            *(p.relative_to(REPO_ROOT) for p in (REPO_ROOT / "workflow" / "adapters").glob("*.py")),
+            Path("workflow/tests/validate_schemas.py"),
+        ]
+    )
+    if (REPO_ROOT / rel).is_file()
+}
+_LOADED_HELPER_MODS: dict[str, Any] = {}
 
 
 def _sha256(data: bytes) -> str:
@@ -240,6 +266,22 @@ class HelperTestBase(unittest.TestCase):
                 "    unittest.main()\n"
             )
             (ws / "workflow" / "tests" / "test_authority_schemas.py").write_text(mini_schema, encoding="utf-8")
+            for extra_mod, cls_name in (
+                ("test_e05_evolution.py", "MiniE05StageCheck"),
+                ("test_build2_parity.py", "MiniParityStageCheck"),
+                ("test_e2e_integration.py", "MiniE2EStageCheck"),
+            ):
+                stub = (
+                    "import unittest\n"
+                    "from pathlib import Path\n"
+                    "from workflow.helpers import _common as cm\n"
+                    f"class {cls_name}(unittest.TestCase):\n"
+                    "    def test_module_in_staging(self):\n"
+                    "        self.assertTrue(Path(cm.__file__).is_file())\n"
+                    "if __name__ == '__main__':\n"
+                    "    unittest.main()\n"
+                )
+                (ws / "workflow" / "tests" / extra_mod).write_text(stub, encoding="utf-8")
 
         sp = ws / "shared" / "system_patches"
         for sub in ("pending", "applied", "backups"):
@@ -318,9 +360,67 @@ class HelperTestBase(unittest.TestCase):
         *,
         env_extra: dict[str, str] | None = None,
         workspace: Path | None = None,
+        force_subprocess: bool = False,
     ) -> tuple[int, dict[str, Any] | None, str]:
         ws = workspace or self.ws
         script = ws / "workflow" / "helpers" / helper_name
+        use_inprocess = (
+            not force_subprocess
+            and workspace is None
+            and not env_extra
+            and "NWU_ASSERT_MODULE_ROOT" not in os.environ
+            and os.environ.get("NWU_FORCE_SUBPROCESS_TESTS") != "1"
+            and threading.current_thread() is threading.main_thread()
+            and helper_name in _INPROCESS_HELPER_MODULES
+            and script.is_file()
+            and script.read_bytes() == _REPO_HELPER_BYTES[helper_name]
+            and all(
+                (ws / rel).is_file() and (ws / rel).read_bytes() == expected_b
+                for rel, expected_b in _REPO_SHARED_DEP_BYTES.items()
+            )
+        )
+        if use_inprocess:
+            self._last_run_cli_backend = "inprocess"
+            mod = _LOADED_HELPER_MODS.get(helper_name)
+            if mod is None:
+                mod = importlib.import_module(_INPROCESS_HELPER_MODULES[helper_name])
+                _LOADED_HELPER_MODS[helper_name] = mod
+            argv = ["--workspace", str(ws), "--json", *args]
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            old_cwd = os.getcwd()
+            env_keys = ("NWU_LOCK_RETRIES", "NWU_LOCK_DELAY_MS", "NWU_ROOT", "NWU_TEST_MODE")
+            old_env = {k: os.environ.get(k) for k in env_keys}
+            try:
+                os.chdir(str(ws))
+                os.environ["NWU_LOCK_RETRIES"] = "3"
+                os.environ["NWU_LOCK_DELAY_MS"] = "25"
+                os.environ.pop("NWU_ROOT", None)
+                os.environ.pop("NWU_TEST_MODE", None)
+                with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
+                    try:
+                        rc = int(mod.main(argv))
+                    except SystemExit as exc:
+                        code = exc.code
+                        rc = int(code) if isinstance(code, int) else (0 if code is None else 1)
+            finally:
+                os.chdir(old_cwd)
+                for k, v in old_env.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            out_s = stdout_buf.getvalue()
+            err_s = stderr_buf.getvalue()
+            parsed = None
+            if out_s.strip():
+                try:
+                    parsed = json.loads(out_s)
+                except json.JSONDecodeError:
+                    parsed = None
+            return rc, parsed, err_s
+
+        self._last_run_cli_backend = "subprocess"
         extra_env: dict[str, str] = {
             "NWU_LOCK_RETRIES": "3",
             "NWU_LOCK_DELAY_MS": "25",
@@ -6045,10 +6145,12 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
                 _write_bytes(ntp, "source\ttarget\tcategory\n玄微秘库\tHuyền Vi Bí Khố\tlocation\n".encode("utf-8"))
                 nt_args = ["--newterms", str(ntp)]
             else:
-                # Ch2: E05 filters non-matching older provisional_newterms from rendered text while keeping 100% SHA pins!
+                # Ch2: E05 filters non-matching older provisional_newterms from rendered text while S1 keeps O(1) SHA digest!
                 p2_txt = (bdir / ci["input_pack_relpath"]).read_text(encoding="utf-8")
                 self.assertIn("(Read-Only Advisory, Subordinate to Glossary: 0/1)", p2_txt)
-                self.assertIn('"chunk_id":"chunk_001a"', p2_txt)
+                self.assertIn('"provisional_newterms_count":2', p2_txt)
+                self.assertIn('"provisional_newterms_pinned_up_to":"chunk_001b"', p2_txt)
+                self.assertIn('"provisional_newterms_digest_sha256":"', p2_txt)
                 rep_vi = "Phàm kẻ bước vào bí cảnh đều phải giữ vững bản tâm chớ quên sơ tâm, kẻ trái lời tất chịu phản phệ vĩnh viễn đọa lạc chốn u minh sâu thẳm."
                 ch2_vi = (
                     "Chương 2: Bí cảnh hồi âm\n\n"
@@ -7838,7 +7940,13 @@ class TestV120G08AndG12(HelperTestBase):
         bs_done = cm.read_json_file(bdir / "BATCH_STATE.json")
         c2_pin = bs_done["w3_chunks"][1]["metrics"]["continuity_pin"]
         self.assertEqual(c2_pin["prev_chunk_output_sha256"], bs_done["w3_chunks"][0]["output_sha256"])
-        self.assertEqual(c2_pin["provisional_newterms_pins"], [{"chunk_id": "chunk_001", "newterms_sha256": cm.sha256_file(nt1_p)}])
+        self.assertNotIn("provisional_newterms_pins", c2_pin)
+        self.assertEqual(c2_pin["provisional_newterms_count"], 1)
+        self.assertEqual(c2_pin["provisional_newterms_pinned_up_to"], "chunk_001")
+        self.assertEqual(
+            c2_pin["provisional_newterms_digest_sha256"],
+            cm.sha256_bytes(json.dumps([["chunk_001", 1, cm.sha256_file(nt1_p)]], separators=(",", ":")).encode("utf-8")),
+        )
 
         rc_m, out_m, err_m = self.run_cli("integrity.py", ["merge-w3-direct", "--novel", "SYNTH_G08C", "--batch", bid])
         self.assertEqual(rc_m, 0, (out_m, err_m))
@@ -7870,12 +7978,21 @@ class TestV120G08AndG12(HelperTestBase):
         self.assertEqual(self.run_cli("batch.py", ["w3-record", "--novel", "SYNTH_G08INC", "--batch", bid_inc, "--chunk-id", ic2["chunk_id"], "--session", "S_INC", "--lane-generation", "1", "--attempt-id", "1", "--input-pack-sha", ic2["input_pack_sha256"], "--output-sha", ov_iv2["output_sha256"], "--status", "validated"])[0], 0)
         rc_iv3, ov_iv3, _ = self.run_cli("integrity.py", ["validate-w3-chunk", "--novel", "SYNTH_G08INC", "--batch", bid_inc, "--chunk-id", ic3["chunk_id"], "--output", str(bdir_inc / ic3["output_relpath"]), "--lane-generation", "1", "--attempt-id", "1"])
         self.assertEqual(rc_iv3, 0, ov_iv3)
+        c3_pin = ov_iv3["metrics"]["continuity_pin"]
+        self.assertNotIn("provisional_newterms_pins", c3_pin)
+        self.assertEqual(c3_pin["provisional_newterms_count"], 2)
+        self.assertEqual(c3_pin["provisional_newterms_pinned_up_to"], "chunk_002")
         self.assertEqual(
-            ov_iv3["metrics"]["continuity_pin"]["provisional_newterms_pins"],
-            [
-                {"chunk_id": "chunk_001", "newterms_sha256": cm.sha256_file(int1)},
-                {"chunk_id": "chunk_002", "newterms_sha256": cm.sha256_file(int2)},
-            ],
+            c3_pin["provisional_newterms_digest_sha256"],
+            cm.sha256_bytes(
+                json.dumps(
+                    [
+                        ["chunk_001", 1, cm.sha256_file(int1)],
+                        ["chunk_002", 1, cm.sha256_file(int2)],
+                    ],
+                    separators=(",", ":"),
+                ).encode("utf-8")
+            ),
         )
 
         # 5. P1 #1 / #3 / #4 guards: out-of-order --chunk-id, --work-order-id static prefix conflict, and invalid seam_mode pin
@@ -8500,6 +8617,139 @@ class TestBuild1WP0WP2Regressions(HelperTestBase):
         rc_ab, out_ab, _ = self.run_cli("batch.py", ["mark-posted", "--novel", "SYNTH_MP_GATE", "--batch", bid, "--range", "3-3", "--reader", str(rdr)])
         self.assertEqual(rc_ab, cm.EXIT_GATE_BLOCKED)
         self.assertEqual(out_ab["code"], "BATCH_NOT_VERIFIED_FOR_POSTING")
+
+    def test_q3_real_subprocess_cli_smoke_all_5_helpers(self) -> None:
+        """Preserve real cold-subprocess CLI verification across all 5 helpers alongside fast in-process mode."""
+        smoke_cases = [
+            ("batch.py", ["parse-range", "--expr", "1-10"], 0),
+            ("batch.py", ["preset-list"], 0),
+            ("integrity.py", ["sha256", "--file", str(self.ws / "WORKSPACE.json")], 0),
+            ("guarded_patch.py", ["rollback", "--novel", "NO_SUCH", "--delta-id", "D1"], cm.EXIT_IO),
+            ("export.py", ["glossary-export", "--novel", "NO_SUCH"], cm.EXIT_IO),
+            ("radar.py", ["sweep-posted", "--novel", "NO_SUCH", "--pattern-file", str(self.ws / "WORKSPACE.json")], cm.EXIT_IO),
+        ]
+        expect_inp_backend = (
+            "subprocess"
+            if ("NWU_ASSERT_MODULE_ROOT" in os.environ or os.environ.get("NWU_FORCE_SUBPROCESS_TESTS") == "1")
+            else "inprocess"
+        )
+        for hname, hargs, exp_rc in smoke_cases:
+            r_sub = self.run_cli(hname, hargs, force_subprocess=True)
+            self.assertEqual(self._last_run_cli_backend, "subprocess")
+            r_inp = self.run_cli(hname, hargs, force_subprocess=False)
+            self.assertEqual(self._last_run_cli_backend, expect_inp_backend)
+            self.assertEqual(r_sub[0], exp_rc, (hname, r_sub))
+            self.assertEqual(r_inp[0], exp_rc, (hname, r_inp))
+            self.assertEqual(r_sub[1], r_inp[1], (hname, r_sub[1], r_inp[1]))
+
+    def test_bidirectional_parity_json_xml_adoption_term_norm_epub3_gate_and_chapter_range(self) -> None:
+        """Verify UNTW->NWU bidirectional parity: JSON/XML adoption sniff + XXE block, minimal adopted term norm, EPUB3 gate & Chapter Range pronoun extraction."""
+        from workflow.helpers import export as nwu_export
+
+        # 1. Chapter Range pronoun matrix preserved cleanly and filtered by chapter_bounds
+        canon_tpl = (self.ws / "novels" / "_template" / "CANON_STYLE.md").read_text(encoding="utf-8")
+        extracted = cm.extract_pronoun_matrix_from_canon(canon_tpl)
+        self.assertIn("Chapter Range", extracted)
+        self.assertIn("`C1+`", extracted)
+        multi_canon = canon_tpl.replace(
+            "| *(Narrator)* | *(Reader)* | `C1+` | — | — | Giọng kể nền & ngôi kể (tùy chỉnh theo truyện; ghi rõ mốc chương như `C1–C120` -> `C121+` khi quan hệ đổi) |",
+            "| *(Narrator)* | *(Reader)* | `C1+` | — | — | Giọng kể nền & ngôi kể (tùy chỉnh theo truyện; ghi rõ mốc chương như `C1–C120` -> `C121+` khi quan hệ đổi) |\n| A | B | `C1-C50` | ta | ngươi | early |\n| A | B | `C51-C100` | huynh | đệ | mid |",
+        )
+        ex_mid = cm.extract_pronoun_matrix_from_canon(multi_canon, chapter_bounds=(60, 80))
+        self.assertIn("C51-C100", ex_mid)
+        self.assertNotIn("C1-C50", ex_mid)
+        self.assertIn("`C1+`", ex_mid)
+
+        # Tier-1 P2-2: _normalize_adopted_term rejects null target and string source_variants
+        from workflow.helpers import guarded_patch as nwu_gp
+        with self.assertRaises(cm.NWUError):
+            nwu_gp._normalize_adopted_term({"source": "青云宗", "target": None}, 0)
+        with self.assertRaises(cm.NWUError):
+            nwu_gp._normalize_adopted_term({"source": "青云宗", "target": "Thanh Vân Tông", "source_variants": "青云"}, 0)
+
+        # 2. Arbitrary JSON & XML glossary/continuity adoption scan + XXE rejection
+        drop_dir = self.ws / "staging_ad_parity"
+        drop_dir.mkdir(parents=True, exist_ok=True)
+        (drop_dir / "legacy_terms.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?><termbase><entry><source>青云宗</source><target>Thanh Vân Tông</target></entry></termbase>',
+            encoding="utf-8",
+        )
+        (drop_dir / "continuity_export.json").write_text(
+            json.dumps({"characters": [{"name": "Lâm Phong"}], "relationships": [{"speaker": "A", "addressee": "B", "chapter_range": "C1-C120", "pronoun": "ta/ngươi"}]}),
+            encoding="utf-8",
+        )
+        (drop_dir / "bad_xxe.xml").write_text(
+            '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><r>&e;</r>',
+            encoding="utf-8",
+        )
+        rc_s, out_s, err_s = self.run_cli("batch.py", ["scan-adoption-inputs", "--paths", str(drop_dir)])
+        self.assertEqual(rc_s, 0, (out_s, err_s))
+        by_name = {rec["name"]: rec for rec in out_s["files"]}
+        self.assertEqual(by_name["legacy_terms.xml"]["recommended_bucket"], "ADOPT")
+        self.assertEqual(by_name["legacy_terms.xml"]["artifact_type"], "glossary")
+        self.assertIn("MASTER_GLOSSARY.json", by_name["legacy_terms.xml"]["mapping_targets"])
+        self.assertEqual(by_name["continuity_export.json"]["recommended_bucket"], "ADOPT")
+        self.assertEqual(by_name["continuity_export.json"]["artifact_type"], "continuity_json")
+        self.assertIn("CANON_STYLE.md", by_name["continuity_export.json"]["mapping_targets"])
+        self.assertIn("DOMAIN_ERRORS_AND_LORE.md", by_name["continuity_export.json"]["mapping_targets"])
+        self.assertEqual(by_name["bad_xxe.xml"]["recommended_bucket"], "CONFLICT_REVIEW")
+        self.assertEqual(by_name["bad_xxe.xml"]["artifact_type"], "xml_unsafe_dtd")
+        self.assertIn("XML_DOCTYPE_OR_ENTITY_REJECTED", by_name["bad_xxe.xml"]["warnings"])
+
+        # 3. Minimal adopted legacy term auto-normalizes cleanly under --stage-context new-adoption (distinct ADOPT_0001/0002 & preserved ID on update)
+        rc_i, out_i, err_i = self.run_cli("batch.py", ["init-novel", "--novel", "SYNTH_ADNORM", "--title", "Adopt Norm"])
+        self.assertEqual(rc_i, 0, (out_i, err_i))
+        nd = self.ws / "novels" / "SYNTH_ADNORM"
+        prof = cm.read_json_file(nd / "NOVEL_PROFILE.json")
+        deltas_p = nd / "staging" / "ad_norm_deltas.jsonl"
+        deltas_p.parent.mkdir(parents=True, exist_ok=True)
+        delta_lines = [
+            json.dumps({"target": "MASTER_GLOSSARY.json", "op": "upsert", "term": {"source": "青云宗", "target": "Thanh Vân Tông", "category": "organization"}}, ensure_ascii=False),
+            json.dumps({"target": "MASTER_GLOSSARY.json", "op": "upsert", "term": {"source": "玄天剑", "target": "Huyền Thiên Kiếm", "category": "item"}}, ensure_ascii=False),
+        ]
+        _write_bytes(deltas_p, ("\n".join(delta_lines) + "\n").encode("utf-8"))
+        rcpt_p = nd / "staging" / "ad_norm_manifest.json"
+        _write_json(rcpt_p, {
+            "ceo_approved": True,
+            "novel_id": "SYNTH_ADNORM",
+            "primary_edition_id": prof["primary_edition_id"],
+            "initial_authority_version": 1,
+            "input_manifest_sha256": out_s["input_manifest_sha256"],
+            "deltas_sha256": cm.sha256_file(deltas_p),
+        })
+        rc_c, out_c, err_c = self.run_cli(
+            "guarded_patch.py",
+            ["commit-deltas", "--novel", "SYNTH_ADNORM", "--stage-context", "new-adoption", "--adoption-receipt", str(rcpt_p), "--deltas", str(deltas_p)],
+        )
+        self.assertEqual(rc_c, 0, (out_c, err_c))
+        mg_after = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+        self.assertEqual(len(mg_after["terms"]), 2)
+        cids = {t["canonical_id"] for t in mg_after["terms"]}
+        self.assertEqual(len(cids), 2)
+        self.assertEqual(mg_after["terms"][0]["category"], "entity.organization")
+        self.assertEqual(mg_after["terms"][0]["provenance"], "adopted_legacy")
+
+        # 4. EPUB 3 Export Gate validates clean EPUB & rejects corrupted mimetype and duplicate spine hrefs
+        good_epub = nwu_export._build_epub_bytes("Test Title", "SYNTH_EP", [(1, "Chương 1: Khởi đầu\n\nNội dung chương một.\n".encode("utf-8"))])
+        nwu_export.verify_epub3_export_gate(good_epub, expected_chapter_count=1, expected_lang="vi")
+        bad_buf = io.BytesIO()
+        with zipfile.ZipFile(bad_buf, "w") as zf_bad:
+            zf_bad.writestr("mimetype", b"application/epub+zip", compress_type=zipfile.ZIP_DEFLATED)
+        with self.assertRaises(cm.NWUError) as ctx_ep:
+            nwu_export.verify_epub3_export_gate(bad_buf.getvalue(), expected_chapter_count=1, expected_lang="vi")
+        self.assertEqual(ctx_ep.exception.code, "EPUB3_MIMETYPE_INVALID")
+        # Tier-2 P2-10: Duplicate spine href in content.opf must be rejected
+        dup_buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(good_epub), "r") as zin, zipfile.ZipFile(dup_buf, "w") as zout:
+            for item in zin.infolist():
+                data = zin.read(item.filename)
+                if item.filename.endswith("content.opf"):
+                    txt = data.decode("utf-8").replace("</spine>", '<itemref idref="ch_0001"/></spine>', 1)
+                    data = txt.encode("utf-8")
+                zout.writestr(item, data, compress_type=item.compress_type)
+        with self.assertRaises(cm.NWUError) as ctx_dup_sp:
+            nwu_export.verify_epub3_export_gate(dup_buf.getvalue(), expected_chapter_count=2, expected_lang="vi")
+        self.assertEqual(ctx_dup_sp.exception.code, "EPUB3_SPINE_DUPLICATE")
 
 
 if __name__ == "__main__":
