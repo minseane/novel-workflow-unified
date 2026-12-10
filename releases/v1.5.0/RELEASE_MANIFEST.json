@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "version": "v1.5.0",
-  "candidate_commit": "49083cf6b2ab2f77e5d1c9ed612c17433102bd79",
-  "generated_at": "2026-12-10T18:28:14Z",
+  "candidate_commit": "d5c559e953404ff3b9f6097fc13dff353be408ce",
+  "generated_at": "2026-12-10T18:35:56Z",
   "core_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "c06f52aa237e28579d0cdfdc32f28de98924402903cc16c1fa97ea2c1516c40f",
@@ -497,12 +497,12 @@
       "bytes": 580370
     },
     "workflow/tests/test_wave1_foundation.py": {
-      "sha256": "4cbc04fcc74cddb82de6a0e98d466fa5ecd67a750bc67d24ff4795ffa67cd6e9",
-      "bytes": 10933
+      "sha256": "97a638a5a9de95f2e2858b41360d57c6f19add6fff78b8ad08e1e1c7ec73b4dd",
+      "bytes": 10961
     },
     "workflow/tests/test_wave2_qa_topology_and_dispatch.py": {
-      "sha256": "755aa746a1ed9683a43fccd7f62118fbff65287d29ac2783a09881436c85eb96",
-      "bytes": 21623
+      "sha256": "8ac00c3e77aa8b2f36731b361ea3df19598bca325b1fd9254250f1f0a0a38631",
+      "bytes": 21651
     },
     "workflow/tests/validate_schemas.py": {
       "sha256": "a4401dd637e08909711c9c0a9408ce2283ea993b334f831200c17391c2bc0ce9",

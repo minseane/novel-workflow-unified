@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -25,7 +26,7 @@ def _sha(b: bytes) -> str:
 
 class NWUWave1FoundationTests(unittest.TestCase):
     def _make_ws(self, td: str) -> Path:
-        ws = Path(td) / "ws"
+        ws = Path(os.path.realpath(td)) / "ws"
         ws.mkdir()
         (ws / "WORKSPACE.json").write_text(json.dumps({"schema_version": 1, "workspace_id": "test-nwu"}), encoding="utf-8")
         (ws / "novels").mkdir()
@@ -98,7 +99,7 @@ class NWUWave1FoundationTests(unittest.TestCase):
             src_bytes = b"chapter 1 content\n"
             src.write_bytes(src_bytes)
             src_sha = _sha(src_bytes)
-            consent_p = nd / "staging" / "EGRESS_CONSENT.json"
+            consent_p = nd / "staging" / "egress_consent.json"
             consent_p.write_text(json.dumps({
                 "schema_version": 1,
                 "novel_id": "N1",
@@ -176,7 +177,7 @@ class NWUWave1FoundationTests(unittest.TestCase):
             src_bytes = b"chapter 1 content\n"
             src.write_bytes(src_bytes)
             src_sha = _sha(src_bytes)
-            (nd / "staging" / "EGRESS_CONSENT.json").write_text(json.dumps({
+            (nd / "staging" / "egress_consent.json").write_text(json.dumps({
                 "schema_version": 1, "novel_id": "N2", "service": "web_ai", "approved": True,
                 "approved_at": "2026-12-10T00:00:00Z", "purpose": "test",
                 "allowed_files": [{"relpath": "SOURCE/ORIGINAL/ch1.txt", "sha256": src_sha}],

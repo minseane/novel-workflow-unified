@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -19,7 +20,7 @@ from workflow.helpers import batch, guarded_patch, radar  # noqa: E402
 
 class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
     def _make_batch_ws(self, td: str) -> tuple[Path, str, str, Path]:
-        ws = Path(td) / "ws"
+        ws = Path(os.path.realpath(td)) / "ws"
         ws.mkdir()
         (ws / "WORKSPACE.json").write_text(json.dumps({"schema_version": 1, "workspace_id": "test-w2"}), encoding="utf-8")
         shutil.copytree(REPO_ROOT / "novels" / "_template", ws / "novels" / "_template")
