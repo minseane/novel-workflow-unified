@@ -5642,35 +5642,89 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             new_bs["w3_translator_sessions"].append(cs)
         new_bs["last_session_id"] = cs
 
-        # Step 2: Handle non-destructive --session-ref attach on already-claimed chunk (RESUME FIRST)
-        if session_ref and not reclaim:
-            if not req_cid:
-                raise cm.NWUError(cm.EXIT_USAGE, "CHUNK_ID_REQUIRED", "--session-ref requires --chunk-id")
-            target_idx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == req_cid), None)
-            if target_idx is None:
-                raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {req_cid!r} not found in W3 plan")
-            ch_obj = chunks[target_idx]
-            if ch_obj["status"] != "claimed":
-                raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_NOT_CLAIMED", f"Chunk {req_cid} status is {ch_obj['status']!r}, cannot attach session_ref")
-            existing_ref = ch_obj.get("worker_session_ref")
-            if (existing_ref and existing_ref != session_ref) or ch_obj["attempt_id"] > 1:
-                if req_attempt_id is None:
+        # Step 2: Handle non-destructive --session-ref attach on already-claimed chunk(s) (RESUME FIRST / A3.2)
+        attach_only = bool(getattr(args, "attach_session", False))
+        attach_wo_id = str(getattr(args, "work_order_id", None) or "").strip() or None
+        if attach_only:
+            if not session_ref or not str(session_ref).strip():
+                raise cm.NWUError(cm.EXIT_USAGE, "MISSING_SESSION_REF", "--attach-session requires --session-ref.")
+            if reclaim:
+                raise cm.NWUError(cm.EXIT_USAGE, "CONFLICTING_FLAGS", "--attach-session cannot be combined with --reclaim.")
+        if session_ref and not reclaim and (req_cid or attach_only):
+            wref = str(session_ref).strip()
+
+            def _chunk_matches_wo(ch_rec: dict[str, Any]) -> bool:
+                if not attach_wo_id:
+                    return True
+                if ch_rec.get("work_order_id") == attach_wo_id:
+                    return True
+                if ch_rec.get("work_order_id") is None:
+                    att = int(ch_rec.get("attempt_id") or 0)
+                    lg = int(ch_rec.get("lane_generation") or lane_gen)
+                    pack_p = w3_root / "packs" / f"{ch_rec['chunk_id']}_g{lg}_a{att}.pack.md"
+                    exp_psha = ch_rec.get("input_pack_sha256")
+                    if exp_psha:
+                        try:
+                            pack_safe = cm.assert_no_junction_escape(pack_p, batch_dir)
+                            if pack_safe.is_file():
+                                raw_pb = cm.read_bytes_strict(pack_safe)
+                                if cm.sha256_bytes(raw_pb) == exp_psha:
+                                    hdr = raw_pb[:4096].decode("utf-8", errors="ignore")
+                                    return f"- `work_order_id`: `{attach_wo_id}`" in hdr
+                        except Exception:
+                            return False
+                return False
+
+            target_indices: list[int] = []
+            if req_cid:
+                t_idx = next((i for i, c in enumerate(chunks) if c["chunk_id"] == req_cid), None)
+                if t_idx is None:
+                    raise cm.NWUError(cm.EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {req_cid!r} not found in W3 plan")
+                if attach_wo_id and not _chunk_matches_wo(chunks[t_idx]):
                     raise cm.NWUError(
                         cm.EXIT_CONFLICT,
-                        "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
-                        f"Chunk {req_cid} already has session_ref or attempt_id > 1; pass explicit --attempt-id {ch_obj['attempt_id']}",
+                        "WORK_ORDER_MISMATCH",
+                        f"Chunk {req_cid!r} does not belong to --work-order-id {attach_wo_id!r}.",
                     )
-            if req_attempt_id is not None and req_attempt_id != ch_obj["attempt_id"]:
-                raise cm.NWUError(
-                    cm.EXIT_CONFLICT,
-                    "STALE_ATTEMPT_REJECTED",
-                    f"Attempt mismatch for {req_cid}: requested {req_attempt_id}, live {ch_obj['attempt_id']}",
-                )
-            wref = str(session_ref).strip()
-            ch_obj["worker_session_ref"] = wref
+                target_indices = [t_idx]
+            else:
+                target_indices = [
+                    i for i, c in enumerate(chunks)
+                    if c.get("status") == "claimed" and _chunk_matches_wo(c)
+                ]
+                if not target_indices:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "NO_CLAIMED_CHUNKS_TO_ATTACH",
+                        "No claimed chunks match --attach-session / --work-order-id.",
+                    )
+            # Pre-validate ALL target chunks before mutating any worker_session_ref
+            for t_idx in target_indices:
+                ch_obj = chunks[t_idx]
+                if ch_obj["status"] != "claimed":
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "CHUNK_NOT_CLAIMED", f"Chunk {ch_obj['chunk_id']} status is {ch_obj['status']!r}, cannot attach session_ref")
+                existing_ref = ch_obj.get("worker_session_ref")
+                if (existing_ref and existing_ref != wref) or ch_obj["attempt_id"] > 1:
+                    if req_attempt_id is None:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "ATTEMPT_ID_REQUIRED_TO_REPLACE_SESSION",
+                            f"Chunk {ch_obj['chunk_id']} already has session_ref or attempt_id > 1; pass explicit --attempt-id {ch_obj['attempt_id']}",
+                        )
+                if req_attempt_id is not None and req_attempt_id != ch_obj["attempt_id"]:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "STALE_ATTEMPT_REJECTED",
+                        f"Attempt mismatch for {ch_obj['chunk_id']}: requested {req_attempt_id}, live {ch_obj['attempt_id']}",
+                    )
+            attached_ids: list[str] = []
+            for t_idx in target_indices:
+                ch_obj = chunks[t_idx]
+                ch_obj["worker_session_ref"] = wref
+                ch_obj["updated_at"] = now
+                attached_ids.append(ch_obj["chunk_id"])
             if wref and wref not in new_bs["w3_translator_sessions"]:
                 new_bs["w3_translator_sessions"].append(wref)
-            ch_obj["updated_at"] = now
             new_bs["w3_chunks"] = chunks
             new_bs["updated_at"] = now
             manifest_doc = {
@@ -5687,15 +5741,17 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             tx = cm.execute_write_ahead_transaction(
                 novel_dir, batch_dir / "history", operation="batch.w3-next.attach", batch_id=batch_id, targets=tx_targets
             )
+            first_ch = chunks[target_indices[0]]
             return {
                 "status": "OK",
                 "action": "attached_session_ref",
                 "novel_id": novel_id,
                 "batch_id": batch_id,
                 "w3_lane_generation": lane_gen,
-                "chunk_id": req_cid,
-                "attempt_id": ch_obj["attempt_id"],
-                "worker_session_ref": ch_obj["worker_session_ref"],
+                "chunk_id": first_ch["chunk_id"],
+                "attached_chunk_ids": attached_ids,
+                "attempt_id": first_ch["attempt_id"],
+                "worker_session_ref": first_ch["worker_session_ref"],
                 "transaction": tx,
             }
 
@@ -5920,6 +5976,7 @@ def cmd_w3_next(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             cobj["newterms_relpath"] = f"staging/w3_chunks/newterms_{cid}_g{lane_gen}_a{new_att}.tsv"
             cobj["newterms_sha256"] = None
             cobj["task_result_relpath"] = f"staging/w3_chunks/{cid}.g{lane_gen}.a{new_att}.task_result.json"
+            cobj["work_order_id"] = wo_id
             wref = str(session_ref).strip() if session_ref else None
             cobj["worker_session_ref"] = wref
             if wref and wref not in new_bs["w3_translator_sessions"]:
@@ -6106,7 +6163,13 @@ def cmd_w3_record(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             tr_doc = cm.read_json_file(tr_path)
             tr_schema = vs.load_schema(cm.schemas_dir(workspace), "TASK_RESULT.schema.json")
             tr_errs = vs.validate_json_schema(tr_doc, tr_schema)
-            tr_errs.extend(vs.validate_task_result_invariants(tr_doc, allowed_staging_root="staging/w3_chunks"))
+            tr_errs.extend(
+                vs.validate_task_result_invariants(
+                    tr_doc,
+                    allowed_staging_root="staging/w3_chunks",
+                    workspace_root=batch_dir,
+                )
+            )
             if tr_errs:
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TASK_RESULT", f"TASK_RESULT invalid: {tr_errs[0]}", {"errors": tr_errs})
             if tr_doc.get("role") != "w3-chunk-translator":
@@ -7247,6 +7310,11 @@ _BLIND_REVIEW_ITEM_ALLOWLIST = {
     "scene_cluster_id",
     "input_sha256",
     "reader_readback_sha",
+    "risk_flags",
+    "family_id",
+    "sensitive_keep",
+    "w3_seam",
+    "negative_space_sample",
 }
 
 
@@ -7376,8 +7444,8 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
     src_slices_map: dict[int, cm.ChapterSlice] = {}
     rdr_slices_map: dict[int, cm.ChapterSlice] = {}
     rdr_all_lines: list[str] = []
-    src_p = batch_dir / "SOURCE_CLEAN.txt"
-    rdr_p = batch_dir / "Reader_CURRENT.txt"
+    src_p = cm.assert_no_junction_escape(batch_dir / "SOURCE_CLEAN.txt", batch_dir)
+    rdr_p = cm.assert_no_junction_escape(batch_dir / "Reader_CURRENT.txt", batch_dir)
     if src_p.is_file():
         with contextlib.suppress(cm.NWUError, OSError):
             for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(src_p), profile, mode="source"):
@@ -7651,20 +7719,205 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             "INVALID_EXPECTED_REVIEWERS",
             "--review-topology redteam requires --expected-reviewers 2 (got 1)",
         )
+    qa2_scope_mode = str(getattr(args, "qa2_scope_mode", "adaptive") or "adaptive")
+    qa2_max_sentinel = max(1, int(getattr(args, "qa2_max_sentinel_items", 20) or 20))
     dual_review_scope: dict[str, Any] | None = None
+    qa2_wave_manifests: list[dict[str, Any]] = []
+    qa2_total_bytes = 0
+    qa2_selected_items: list[dict[str, Any]] = []
+
+    def _item_fid(it: dict[str, Any]) -> str:
+        return str(it.get("finding_id") or it.get("item_id") or it.get("id"))
+
+    def _is_risk_flagged_sentinel(it: dict[str, Any]) -> bool:
+        if it.get("sensitive_keep") is True or it.get("w3_seam") is True:
+            return True
+        rflags = it.get("risk_flags")
+        if isinstance(rflags, list) and any(str(x).strip() for x in rflags):
+            return True
+        return False
+
     if rec_topo == "2_PRIMARY_PLUS_REDTEAM" or expected_reviewers_val == 2:
-        redteam_fids = [
-            str(it.get("finding_id") or it.get("item_id") or it.get("id"))
-            for it in cleaned_items
-            if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
-        ]
-        if not redteam_fids:
-            redteam_fids = [str(it.get("finding_id") or it.get("item_id") or it.get("id")) for it in cleaned_items]
+        if qa2_scope_mode == "all":
+            qa2_selected_items = list(cleaned_items)
+            h_cnt = sum(1 for it in qa2_selected_items if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A")
+            s_cnt = 0
+            m_fb_cnt = len(qa2_selected_items) - h_cnt
+            sel_mode_lbl = "all"
+        else:
+            h_items = [
+                it for it in cleaned_items
+                if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
+            ]
+            h_ids = {_item_fid(it) for it in h_items}
+            sentinel_items = [
+                it for it in cleaned_items
+                if _item_fid(it) not in h_ids and _is_risk_flagged_sentinel(it)
+            ]
+            m_fb_items: list[dict[str, Any]] = []
+            if not h_items and not sentinel_items and cleaned_items:
+                # F01 fix: do NOT blindly fall back to 100% ALL M items; pick bounded risk-ranked sentinels
+                target_cap = min(len(cleaned_items), min(qa2_max_sentinel, max(3, (len(cleaned_items) + 4) // 5)))
+                seen_fam: set[str] = set()
+                seen_ch: set[int] = set()
+                for it in cleaned_items:
+                    if len(m_fb_items) >= target_cap:
+                        break
+                    fam = str(it.get("family_id") or "").strip()
+                    ch_i = int(it["chapter_id"]) if cm.is_strict_int(it.get("chapter_id")) else 0
+                    if fam and fam not in seen_fam:
+                        seen_fam.add(fam)
+                        seen_ch.add(ch_i)
+                        m_fb_items.append(it)
+                    elif not fam and ch_i not in seen_ch:
+                        seen_ch.add(ch_i)
+                        m_fb_items.append(it)
+                if len(m_fb_items) < target_cap:
+                    picked = {_item_fid(x) for x in m_fb_items}
+                    for it in cleaned_items:
+                        if len(m_fb_items) >= target_cap:
+                            break
+                        if _item_fid(it) not in picked:
+                            picked.add(_item_fid(it))
+                            m_fb_items.append(it)
+            qa2_selected_items = h_items + sentinel_items + m_fb_items
+            h_cnt = len(h_items)
+            s_cnt = len(sentinel_items)
+            m_fb_cnt = len(m_fb_items)
+            sel_mode_lbl = "adaptive_risk_ranked"
+
+        qa2_fids = sorted({_item_fid(it) for it in qa2_selected_items})
+        qa2_chs = sorted({int(it["chapter_id"]) for it in qa2_selected_items if cm.is_strict_int(it.get("chapter_id"))})
         dual_review_scope = {
+            "scope_version": 2,
             "mode": "2_PRIMARY_PLUS_REDTEAM" if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else "dual_verified",
-            "finding_ids": sorted(set(redteam_fids)),
-            "chapters": sorted(touched_chapters),
+            "selection_mode": sel_mode_lbl,
+            "explicit_empty_ok": True,
+            "require_phase2a_independent": rec_topo == "2_PRIMARY_PLUS_REDTEAM",
+            "finding_ids": qa2_fids,
+            "chapters": qa2_chs,
+            "h_mandatory_count": h_cnt,
+            "risk_sentinel_count": s_cnt,
+            "m_fallback_sentinel_count": m_fb_cnt,
         }
+
+        # F03 + F11 fix: emit dedicated compact physical QA2 waves strictly respecting wave_max_items & wave_max_bytes
+        if qa2_selected_items:
+            qa2_by_ch: dict[int, list[dict[str, Any]]] = {}
+            for it in qa2_selected_items:
+                ck = int(it["chapter_id"]) if cm.is_strict_int(it.get("chapter_id")) else 0
+                qa2_by_ch.setdefault(ck, []).append(it)
+            q_groups: list[tuple[list[int], list[dict[str, Any]], bytes]] = []
+            q_chs: list[int] = []
+            q_its: list[dict[str, Any]] = []
+            q_b = 0
+
+            def _flush_q_group() -> None:
+                nonlocal q_chs, q_its, q_b
+                if not q_its:
+                    return
+                pb = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in q_its).encode("utf-8")
+                q_groups.append((sorted(set(q_chs)), list(q_its), pb))
+                q_chs, q_its, q_b = [], [], 0
+
+            for ck, ch_its in sorted(qa2_by_ch.items()):
+                item_encoded = [
+                    (it, (json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+                    for it in ch_its
+                ]
+                for it, ib in item_encoded:
+                    if len(ib) > wave_max_bytes:
+                        raise cm.NWUError(
+                            cm.EXIT_USAGE,
+                            "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
+                            f"QA2 review item {_item_fid(it)!r} ({len(ib)} B) exceeds --wave-max-bytes ({wave_max_bytes} B).",
+                        )
+                grp_bytes = sum(len(ib) for _, ib in item_encoded)
+                if len(ch_its) <= wave_max_items and grp_bytes <= wave_max_bytes:
+                    if q_its and (len(q_its) + len(ch_its) > wave_max_items or q_b + grp_bytes > wave_max_bytes):
+                        _flush_q_group()
+                    if ck > 0:
+                        q_chs.append(ck)
+                    q_its.extend(ch_its)
+                    q_b += grp_bytes
+                else:
+                    for it, ib in item_encoded:
+                        if q_its and (len(q_its) + 1 > wave_max_items or q_b + len(ib) > wave_max_bytes):
+                            _flush_q_group()
+                        if ck > 0:
+                            q_chs.append(ck)
+                        q_its.append(it)
+                        q_b += len(ib)
+            _flush_q_group()
+            for q_idx, (w_chs_q, w_its_q, w_bytes_q) in enumerate(q_groups, 1):
+                q_id = f"qa2_wave_{q_idx:02d}"
+                q_name = f"{q_id}.jsonl"
+                qp = cm.check_output_path(out_dir / q_name, out_dir, workspace, novel_id=novel_id, input_paths=[items_path])
+                q_sha = cm.atomic_write_bytes(qp, w_bytes_q, verify_readback=True)
+                qa2_total_bytes += len(w_bytes_q)
+                qa2_wave_manifests.append({
+                    "wave_id": q_id,
+                    "relpath": q_name,
+                    "chapters": sorted(w_chs_q),
+                    "item_count": len(w_its_q),
+                    "bytes": len(w_bytes_q),
+                    "review_package_sha256": q_sha,
+                    "shared_authority_compact_sha256": shared_auth_sha,
+                })
+
+    negative_space_manifest: dict[str, Any] | None = None
+    neg_ch_raw = getattr(args, "negative_space_chapters", None)
+    if neg_ch_raw:
+        neg_chs = sorted({int(x.strip()) for x in str(neg_ch_raw).split(",") if x.strip().isdigit()})
+        if neg_chs:
+            ns_profile = cm.load_novel_profile(workspace, novel_dir)
+            src_fp = cm.assert_no_junction_escape(batch_dir / "SOURCE_CLEAN.txt", batch_dir)
+            rdr_fp = cm.assert_no_junction_escape(batch_dir / "Reader_CURRENT.txt", batch_dir)
+            if not src_fp.is_file() or not rdr_fp.is_file():
+                raise cm.NWUError(
+                    cm.EXIT_IO,
+                    "NEGATIVE_SPACE_SOURCE_OR_READER_MISSING",
+                    "Negative-space probe requires both SOURCE_CLEAN.txt and Reader_CURRENT.txt in batch directory.",
+                )
+            src_map_ns = {
+                sl.chapter_num: sl.raw_bytes.decode("utf-8").splitlines()
+                for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(src_fp), ns_profile, mode="source")
+            }
+            rdr_map_ns = {
+                sl.chapter_num: sl.raw_bytes.decode("utf-8").splitlines()
+                for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(rdr_fp), ns_profile, mode="reader")
+            }
+            ns_samples = []
+            for nch in neg_chs:
+                s_lines = src_map_ns.get(nch, [])[:25]
+                r_lines = rdr_map_ns.get(nch, [])[:25]
+                if not s_lines or not r_lines:
+                    raise cm.NWUError(
+                        cm.EXIT_IO,
+                        "NEGATIVE_SPACE_CHAPTER_MISSING",
+                        f"Requested negative-space chapter {nch} missing excerpt in SOURCE_CLEAN.txt or Reader_CURRENT.txt.",
+                    )
+                ns_samples.append({
+                    "chapter_id": nch,
+                    "source_excerpt": "\n".join(s_lines),
+                    "reader_excerpt": "\n".join(r_lines),
+                    "neutral_negative_space": True,
+                })
+            ns_path = cm.check_output_path(out_dir / "qa2_negative_space.json", out_dir, workspace, novel_id=novel_id, input_paths=[items_path])
+            ns_sha = cm.atomic_write_json(ns_path, {
+                "schema_version": 1,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "purpose": "NEUTRAL_NEGATIVE_SPACE_PROBE",
+                "chapters": neg_chs,
+                "samples": ns_samples,
+            })
+            negative_space_manifest = {
+                "relpath": "qa2_negative_space.json",
+                "sha256": ns_sha,
+                "chapters": neg_chs,
+                "sample_count": len(ns_samples),
+            }
 
     pkg_manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -7673,6 +7926,7 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         "max_concurrent_reviewers": max_conc,
         "recommended_topology": rec_topo,
         "expected_reviewers": expected_reviewers_val,
+        "require_phase2a_independent": bool(dual_review_scope and dual_review_scope.get("require_phase2a_independent")),
         "authority_scope_requested": requested_scope,
         "authority_scope_effective": effective_scope,
         "authority_scope_fallback_reason": scope_fallback_reason,
@@ -7690,6 +7944,11 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
     }
     if dual_review_scope is not None:
         pkg_manifest["dual_review_scope"] = dual_review_scope
+        pkg_manifest["qa2_total_items"] = len(qa2_selected_items)
+        pkg_manifest["qa2_total_bytes"] = qa2_total_bytes
+        pkg_manifest["qa2_waves"] = qa2_wave_manifests
+    if negative_space_manifest is not None:
+        pkg_manifest["negative_space_manifest"] = negative_space_manifest
     pkg_manifest_path = cm.check_output_path(
         out_dir / "review_pkg_manifest.json",
         out_dir,
@@ -7714,11 +7973,109 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         "max_concurrent_reviewers": max_conc,
         "total_items": len(cleaned_items),
         "wave_count": len(wave_manifests),
+        "qa2_total_items": len(qa2_selected_items),
+        "qa2_total_bytes": qa2_total_bytes,
+        "qa2_waves": qa2_wave_manifests,
+        "dual_review_scope": dual_review_scope,
+        "negative_space_manifest": negative_space_manifest,
         "shared_authority_compact_sha256": shared_auth_sha,
         "manifest_path": str(pkg_manifest_path),
         "manifest_sha256": pkg_manifest_sha,
         "waves": wave_manifests,
     }
+
+
+def compute_term_locus_delta(
+    source_text: str,
+    old_patterns: list[str],
+    candidate_patterns: list[str],
+    *,
+    max_evidence: int = 50,
+) -> dict[str, Any]:
+    """LinguaGacha Candidate A: exact position-set delta for root/alias/compound consolidation."""
+    old_clean = [p for p in dict.fromkeys(str(x).strip() for x in old_patterns if str(x).strip())]
+    cand_clean = [p for p in dict.fromkeys(str(x).strip() for x in candidate_patterns if str(x).strip())]
+    if not old_clean or not cand_clean:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERNS", "Both old_patterns and candidate_patterns must be non-empty.")
+
+    ch_re = re.compile(r"^\s*(?:第\s*(\d+)\s*[章回节]|Chapter\s+(\d+)|Chương\s+(\d+))", re.IGNORECASE)
+
+    def _find_spans(patterns: list[str]) -> list[tuple[int, int, int, int, str, str]]:
+        hits: list[tuple[int, int, int, int, str, str]] = []
+        cur_ch = 0
+        for line_no, line in enumerate(source_text.splitlines(), 1):
+            m_ch = ch_re.match(line)
+            if m_ch:
+                for g in m_ch.groups():
+                    if g:
+                        cur_ch = int(g)
+                        break
+            for pat in patterns:
+                start = 0
+                while True:
+                    idx = line.find(pat, start)
+                    if idx < 0:
+                        break
+                    hits.append((cur_ch, line_no, idx, idx + len(pat), pat, line.strip()[:120]))
+                    start = idx + 1
+        return hits
+
+    old_hits = _find_spans(old_clean)
+    cand_hits = _find_spans(cand_clean)
+
+    old_exact_keys = {(h[0], h[1], h[2], h[3]) for h in old_hits}
+    cand_exact_keys = {(h[0], h[1], h[2], h[3]) for h in cand_hits}
+    exact_added = [h for h in cand_hits if (h[0], h[1], h[2], h[3]) not in old_exact_keys]
+    exact_removed = [h for h in old_hits if (h[0], h[1], h[2], h[3]) not in cand_exact_keys]
+
+    def _covered(span: tuple[int, int, int, int, str, str], by_spans: list[tuple[int, int, int, int, str, str]]) -> bool:
+        ch, ln, s, e, _, _ = span
+        return any(och == ch and oln == ln and not (oe <= s or e <= os_) for och, oln, os_, oe, _, _ in by_spans)
+
+    added = [h for h in cand_hits if not _covered(h, old_hits)]
+    removed = [h for h in old_hits if not _covered(h, cand_hits)]
+    retained = len(old_hits) - len(removed)
+    cap = max(1, int(max_evidence))
+    truncated = len(added) > cap or len(removed) > cap
+    return {
+        "old_patterns": old_clean,
+        "candidate_patterns": cand_clean,
+        "old_total_hits": len(old_hits),
+        "candidate_total_hits": len(cand_hits),
+        "retained_count": retained,
+        "added_count": len(added),
+        "removed_count": len(removed),
+        "exact_added_count": len(exact_added),
+        "exact_removed_count": len(exact_removed),
+        "matches_complete": not truncated,
+        "safe_exact_equivalence": old_exact_keys == cand_exact_keys and len(old_hits) == len(cand_hits),
+        "added_loci": [
+            {"chapter_id": h[0], "line": h[1], "start_col": h[2], "end_col": h[3], "pattern": h[4], "excerpt": h[5]}
+            for h in added[:cap]
+        ],
+        "removed_loci": [
+            {"chapter_id": h[0], "line": h[1], "start_col": h[2], "end_col": h[3], "pattern": h[4], "excerpt": h[5]}
+            for h in removed[:cap]
+        ],
+    }
+
+
+def cmd_term_locus_delta(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    novel_dir = cm.get_novel_dir(workspace, novel_id)
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
+    src_path = cm.assert_no_junction_escape(batch_dir / "SOURCE_CLEAN.txt", batch_dir)
+    if not src_path.is_file():
+        raise cm.NWUError(cm.EXIT_IO, "SOURCE_CLEAN_MISSING", f"Missing {src_path}")
+    src_text = cm.read_utf8_strict(src_path)
+    delta = compute_term_locus_delta(
+        src_text,
+        args.old_pattern,
+        args.candidate_pattern,
+        max_evidence=int(getattr(args, "max_evidence", 50) or 50),
+    )
+    return {"status": "OK", "operation": "batch.term-locus-delta", "novel_id": novel_id, "batch_id": batch_id, **delta}
 
 
 # ---------------------------------------------------------------------------
@@ -8113,6 +8470,31 @@ def cmd_prefs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             prefs["session_habit"] = args.session_habit
         if getattr(args, "lang_prof", None):
             prefs["lang_proficiency"] = args.lang_prof
+        if getattr(args, "host_environment", None) is not None:
+            prefs["host_environment"] = args.host_environment.strip() or None
+        if getattr(args, "external_ai_assist", None) is not None:
+            prefs["external_ai_assist"] = args.external_ai_assist == "on"
+        if getattr(args, "external_ai_tools", None) is not None:
+            prefs["external_ai_tools"] = [str(x).strip() for x in args.external_ai_tools if str(x).strip()]
+        if getattr(args, "external_ai_preference", None) is not None:
+            prefs["external_ai_preference"] = args.external_ai_preference.strip() or None
+        if getattr(args, "onboarding_env_captured", False):
+            prefs["onboarding_env_captured"] = True
+        tool_decisions_args = getattr(args, "tool_decision", None) or []
+        if tool_decisions_args:
+            from workflow.helpers import tool_obligations as _to  # noqa: PLC0415
+
+            td_map = dict(prefs.get("tool_decisions") or {})
+            now_iso = cm.utc_now_iso()
+            for spec in tool_decisions_args:
+                try:
+                    canonical, entry = _to.parse_tool_decision_spec(spec, updated_at=now_iso)
+                except ValueError as exc:
+                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TOOL_DECISION", str(exc)) from exc
+                for stale_k in [k for k in list(td_map.keys()) if _to._try_normalize_tool_id(k) == canonical]:
+                    td_map.pop(stale_k, None)
+                td_map[canonical] = entry
+            prefs["tool_decisions"] = td_map
         if getattr(args, "update_reminder", None):
             prefs["update_reminder_enabled"] = args.update_reminder == "on"
         if getattr(args, "update_reminder_days", None) is not None:
@@ -8306,6 +8688,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--max-chunks", type=int, default=1)
     sp.add_argument("--chunk-id", default=None)
     sp.add_argument("--session-ref", default=None)
+    sp.add_argument("--attach-session", action="store_true", help="Attach --session-ref to already-claimed chunk(s) (by --chunk-id or --work-order-id)")
     sp.add_argument("--attempt-id", type=int, default=None)
     sp.add_argument("--reclaim", action="store_true")
     sp.add_argument("--force-reclaim", action="store_true")
@@ -8386,6 +8769,12 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--guidance-level", default=None)
     sp.add_argument("--session-habit", default=None)
     sp.add_argument("--lang-prof", default=None)
+    sp.add_argument("--host-environment", default=None)
+    sp.add_argument("--external-ai-assist", default=None, choices=["on", "off"])
+    sp.add_argument("--external-ai-tools", nargs="*", default=None)
+    sp.add_argument("--external-ai-preference", default=None)
+    sp.add_argument("--onboarding-env-captured", action="store_true")
+    sp.add_argument("--tool-decision", action="append", default=[], help="Durable tool decision: <tool>=<allow|global_never|project_only:id|defer[:trigger]>")
     sp.add_argument("--update-reminder", default=None, choices=["on", "off"])
     sp.add_argument("--update-reminder-days", type=int, default=None)
     sp.add_argument("--mark-update-checked", action="store_true")
@@ -8419,6 +8808,17 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--authority-scope", choices=["scene", "chapter"], default="scene")
     sp.add_argument("--review-topology", choices=["auto", "single", "serial", "disjoint", "redteam"], default="auto")
     sp.add_argument("--expected-reviewers", type=int, default=None)
+    sp.add_argument("--qa2-scope-mode", choices=["adaptive", "all"], default="adaptive")
+    sp.add_argument("--qa2-max-sentinel-items", type=int, default=20)
+    sp.add_argument("--negative-space-chapters", default=None, help="Comma-separated clean chapters for neutral QA2 negative-space probe")
+
+    sp = sub.add_parser("term-locus-delta")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--old-pattern", action="append", required=True)
+    sp.add_argument("--candidate-pattern", action="append", required=True)
+    sp.add_argument("--max-evidence", type=int, default=50)
 
     return p
 
@@ -8459,6 +8859,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "check-update-reminder": lambda: cmd_check_update_reminder(workspace, args),
         "render-gate-report": lambda: cmd_render_gate_report(workspace, args),
         "build-review-pkg": lambda: cmd_build_review_pkg(workspace, args),
+        "term-locus-delta": lambda: cmd_term_locus_delta(workspace, args),
         "scan-adoption-inputs": lambda: cmd_scan_adoption_inputs(workspace, args),
         "preset-list": lambda: cmd_preset_list(workspace, args),
         "preset-scaffold": lambda: cmd_preset_scaffold(workspace, args),

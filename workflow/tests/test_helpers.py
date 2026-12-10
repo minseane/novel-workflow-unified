@@ -8625,7 +8625,7 @@ class TestBuild1WP0WP2Regressions(HelperTestBase):
             ("batch.py", ["preset-list"], 0),
             ("integrity.py", ["sha256", "--file", str(self.ws / "WORKSPACE.json")], 0),
             ("guarded_patch.py", ["rollback", "--novel", "NO_SUCH", "--delta-id", "D1"], cm.EXIT_IO),
-            ("export.py", ["glossary-export", "--novel", "NO_SUCH"], cm.EXIT_IO),
+            ("export.py", ["freeze-exports", "--novel", "NO_SUCH", "--batch", "B1"], cm.EXIT_IO),
             ("radar.py", ["sweep-posted", "--novel", "NO_SUCH", "--pattern-file", str(self.ws / "WORKSPACE.json")], cm.EXIT_IO),
         ]
         expect_inp_backend = (

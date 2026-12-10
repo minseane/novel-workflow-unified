@@ -35,8 +35,6 @@ from workflow.helpers import _common as cm  # noqa: E402
 
 ALLOWED_CUSTOM_SPLIT_MODES = frozenset({"single_file", "per_chapter", "every_n_chapters"})
 _SAFE_EXPORT_FORMAT_SPEC_RE = re.compile(r"^[0-9]*[dxX]?$")
-_HYBRID_RANGE_TAG_RE = re.compile(r"^C0*([1-9][0-9]*)[_-]0*([1-9][0-9]*)(?:$|[_-])", re.IGNORECASE)
-_HYBRID_SINGLE_TAG_RE = re.compile(r"^C0*([1-9][0-9]*)(?:$|[_-])", re.IGNORECASE)
 _VI_HEADING_SUBTITLE_RE = re.compile(
     r"^(?:\*{0,3}\s*)?(?:Chương|Chuong|Chapter|Ch\.|Hồi|Hoi)\s*[0-9]+(?:\.[0-9]+)?\s*(?:[:：.\-—–|]|\s+)\s*(.+)$",
     re.IGNORECASE,
@@ -75,34 +73,6 @@ def _safe_format_export_template(tpl: str, values: dict[str, Any], allowed_field
             raise cm.NWUError(cm.EXIT_USAGE, "TEMPLATE_FIELD_TOO_LONG", f"{label} placeholder {{{field_name}}} exceeds 512 chars")
         out.append(rendered_piece)
     return "".join(out)
-
-
-def _md_escape_wiki(val: Any) -> str:
-    s = str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ").strip()
-    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    s = s.replace("|", "\\|").replace("`", "\\`")
-    return s
-
-
-def _parse_hybrid_first_use(raw_val: Any) -> tuple[str, int | None, int | None]:
-    """Q3 hybrid zero-migration parser for NWU first_use (int | legacy batch tag | null)."""
-    if cm.is_strict_int(raw_val) and raw_val >= 1:
-        return ("exact", int(raw_val), int(raw_val))
-    if isinstance(raw_val, str):
-        s = raw_val.strip()
-        if s.isdigit() and int(s) >= 1:
-            n = int(s)
-            return ("exact", n, n)
-        m_rng = _HYBRID_RANGE_TAG_RE.match(s)
-        if m_rng:
-            a, b = int(m_rng.group(1)), int(m_rng.group(2))
-            if a <= b:
-                return ("range", a, b)
-        m_one = _HYBRID_SINGLE_TAG_RE.match(s)
-        if m_one:
-            n = int(m_one.group(1))
-            return ("exact", n, n)
-    return ("unnumbered", None, None)
 
 
 def _extract_vi_subtitle(heading: str) -> str:
@@ -1679,155 +1649,6 @@ def cmd_w5_export(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     return _execute_w5_export(workspace, args, require_zip=False)
 
 
-def cmd_glossary_export(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Spoiler-free /wiki export with Q3 hybrid zero-migration first_use (int | C001_100_* batch tag | null)."""
-    novel_id = cm.validate_identifier(args.novel, "--novel")
-    novel_dir = cm.get_novel_dir(workspace, novel_id)
-    profile = cm.load_novel_profile(workspace, novel_dir)
-    mg = cm.read_json_file(novel_dir / "MASTER_GLOSSARY.json", exit_on_bad_json=cm.EXIT_USAGE)
-    cmap_rows = cm.read_chapter_map(novel_dir)
-    eff_edition = getattr(args, "edition", None) or profile["primary_edition_id"]
-    omit_summaries = bool(getattr(args, "omit_summaries", False))
-
-    posted_chapter_set: set[int] | None = None
-    if args.up_to_chapter is not None:
-        cutoff = int(args.up_to_chapter)
-        if cutoff < 0:
-            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CUTOFF", "--up-to-chapter must be >= 0")
-    else:
-        posted_chapter_set = {
-            int(r["canonical_chapter"])
-            for r in cmap_rows
-            if r.get("posted", "").lower() == "true" and r.get("edition_id", "").casefold() == eff_edition.casefold()
-        }
-        cutoff = max(posted_chapter_set, default=0)
-
-    public_entries: list[dict[str, Any]] = []
-    legacy_missing_first_use: list[dict[str, Any]] = []
-    excluded_future_count = 0
-    for t in (mg.get("terms") or []) if isinstance(mg, dict) else []:
-        if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
-            continue
-        raw_fu = t.get("first_use")
-        kind, s_ch, e_ch = _parse_hybrid_first_use(raw_fu)
-        if kind == "exact" and e_ch is not None:
-            if e_ch > cutoff or (posted_chapter_set is not None and e_ch not in posted_chapter_set):
-                excluded_future_count += 1
-                continue
-            disp_fu = f"Ch. {e_ch}"
-            sort_fu = e_ch
-        elif kind == "range" and s_ch is not None and e_ch is not None:
-            if s_ch > cutoff or e_ch > cutoff or (
-                posted_chapter_set is not None and any(c not in posted_chapter_set for c in range(s_ch, e_ch + 1))
-            ):
-                excluded_future_count += 1
-                continue
-            disp_fu = f"Ch. {s_ch}–{e_ch}"
-            sort_fu = e_ch
-        else:
-            legacy_missing_first_use.append(
-                {"source": str(t["source"]), "target": str(t["target"]), "category": str(t.get("category", "")), "canonical_id": str(t.get("canonical_id", "")), "raw_first_use": raw_fu}
-            )
-            continue
-
-        summary = ""
-        if not omit_summaries:
-            for s in t.get("senses") or []:
-                if not isinstance(s, dict):
-                    continue
-                meaning = str(s.get("meaning", ""))
-                if re.search(r"(?i)\[\s*spoiler", meaning):
-                    meaning = re.sub(r"(?is)\[\s*spoiler[^\]]*\].*$", "", meaning).strip()
-                if meaning:
-                    summary = meaning
-                    break
-        public_entries.append(
-            {
-                "source": str(t["source"]),
-                "target": str(t["target"]),
-                "category": str(t.get("category", "")),
-                "summary": summary,
-                "first_use_display": disp_fu,
-                "first_use_sort": sort_fu,
-            }
-        )
-
-    public_entries.sort(key=lambda x: (x["first_use_sort"], x["category"], x["target"]))
-    if args.format == "md":
-        if omit_summaries:
-            lines = [f"# Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", "", "| Tên dịch | Nguyên tác | Nhóm | Xuất hiện |", "|---|---|---|---|"]
-            for e in public_entries:
-                lines.append(f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` | {_md_escape_wiki(e['first_use_display'])} |")
-        else:
-            lines = [f"# Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", "", "| Tên dịch | Nguyên tác | Nhóm | Xuất hiện | Tóm tắt |", "|---|---|---|---|---|"]
-            for e in public_entries:
-                lines.append(
-                    f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` | {_md_escape_wiki(e['first_use_display'])} | {_md_escape_wiki(e['summary'])} |"
-                )
-        rendered = "\n".join(lines) + "\n"
-    else:
-        lines = [f"Wiki Thuật Ngữ & Nhân Vật (Đến chương {cutoff})", ""]
-        for e in public_entries:
-            if omit_summaries:
-                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, {e['first_use_display']}]")
-            else:
-                lines.append(f"- {e['target']} ({e['source']}) [{e['category']}, {e['first_use_display']}]: {e['summary']}")
-        rendered = "\n".join(lines) + "\n"
-
-    if legacy_missing_first_use and getattr(args, "include_legacy_unnumbered", False):
-        if args.format == "md":
-            rendered += "\n## Thuật ngữ cũ chưa chốt mốc chương chính xác\n\n| Tên dịch | Nguyên tác | Nhóm |\n|---|---|---|\n"
-            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
-                rendered += f"| {_md_escape_wiki(e['target'])} | {_md_escape_wiki(e['source'])} | `{_md_escape_wiki(e['category'])}` |\n"
-        else:
-            rendered += "\nThuật ngữ cũ chưa chốt mốc chương chính xác\n"
-            for e in sorted(legacy_missing_first_use, key=lambda x: (x["category"], x["target"])):
-                rendered += f"- {e['target']} ({e['source']}) [{e['category']}]\n"
-
-    out_str: str | None = None
-    if getattr(args, "out", None):
-        out_p = cm.check_output_path(args.out, novel_dir, workspace, novel_id=novel_id)
-        rel_out = out_p.relative_to(cm.resolve_real(novel_dir)).as_posix()
-        rel_cf = rel_out.casefold()
-        protected_top_cf = {
-            x.casefold()
-            for x in (
-                "MASTER_GLOSSARY.json",
-                "NOVEL_PROFILE.json",
-                "ACTIVE_BATCHES.json",
-                "CHAPTER_MAP.csv",
-                "CANON_STYLE.md",
-                "NEGATIVE_KEEP.jsonl",
-                "ISSUES_AND_LESSONS.csv",
-                "DOMAIN_ERRORS_AND_LORE.md",
-            )
-        }
-        if rel_cf in protected_top_cf or rel_cf.startswith(("batches/", "source/", "history/")):
-            raise cm.NWUError(cm.EXIT_CONFLICT, "FORBIDDEN_OUTPUT_PATH", f"glossary-export cannot overwrite protected path: {rel_out}")
-        for r in cmap_rows:
-            if str(r.get("posted", "")).strip().lower() == "true":
-                prel = str(r.get("posted_reader_relpath") or "").strip()
-                if prel and cm.paths_equal(out_p, novel_dir / prel):
-                    raise cm.NWUError(cm.EXIT_CONFLICT, "FORBIDDEN_OUTPUT_PATH", f"glossary-export cannot overwrite POSTED snapshot: {prel}")
-        out_p.parent.mkdir(parents=True, exist_ok=True)
-        cm.atomic_write_bytes(out_p, rendered.encode("utf-8"), verify_readback=True)
-        out_str = str(out_p)
-    return {
-        "status": "OK",
-        "operation": "export.glossary-export",
-        "novel_id": novel_id,
-        "edition_id": eff_edition,
-        "up_to_chapter": cutoff,
-        "omit_summaries": omit_summaries,
-        "exported_terms": len(public_entries),
-        "legacy_missing_first_use": len(legacy_missing_first_use),
-        "excluded_future_terms": excluded_future_count,
-        "include_legacy_unnumbered": bool(getattr(args, "include_legacy_unnumbered", False)),
-        "out_path": out_str,
-        "content": rendered,
-    }
-
-
 # ---------------------------------------------------------------------------
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
@@ -1875,16 +1696,6 @@ def build_parser() -> cm.NWUArgumentParser:
     sp_frz.add_argument("--batch", required=True)
     sp_frz.add_argument("--reason", default="level3_canon_arc_revision")
 
-    sp_wiki = sub.add_parser("glossary-export")
-    cm.add_global_flags(sp_wiki, suppress_defaults=True)
-    sp_wiki.add_argument("--novel", required=True)
-    sp_wiki.add_argument("--edition", default=None)
-    sp_wiki.add_argument("--up-to-chapter", type=int, default=None)
-    sp_wiki.add_argument("--format", choices=["md", "txt"], default="md")
-    sp_wiki.add_argument("--out", default=None)
-    sp_wiki.add_argument("--omit-summaries", action="store_true")
-    sp_wiki.add_argument("--include-legacy-unnumbered", action="store_true")
-
     return p
 
 
@@ -1898,7 +1709,6 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "w5-export": cmd_w5_export,
         "w5-zip": cmd_w5_zip,
         "freeze-exports": cmd_freeze_exports,
-        "glossary-export": cmd_glossary_export,
     }
     with cm.helper_system_lease(workspace, f"export.{args.subcommand}"):
         return handlers[args.subcommand](workspace, args), as_json

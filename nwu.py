@@ -121,9 +121,10 @@ def _print_help() -> None:
         "  batch      Novel onboarding, clean-source, diff-view, estimate, prefs, presets & batch lifecycle\n"
         "  integrity  W2 adapter projection/verification, W3_DIRECT validation/merge, RAW0 intake & Gate A51\n"
         "  patch      Guarded Reader patching, /save-edits, Tier-2 delta commits, rollback & history compaction\n"
-        "  export     W5 multi-format & surgical --publish-only export, freeze-exports & hybrid /wiki export\n"
+        "  export     W5 multi-format & surgical --publish-only export & freeze-exports\n"
         "  radar      Deterministic Layer-1 zh->vi radar, Layer-3 sweep-family & read-only sweep-posted\n"
         "  diagnose   Read-only workspace, Python, helper-import, lock/WAL & Tier-3 health check (0 writes)\n"
+        "  context-budget  One-call read-only context budget & workload estimator (Main + subagents, 0 writes)\n"
         "  --version  Print NWU version\n"
     )
 
@@ -298,6 +299,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args[0] == "diagnose":
         return _run_diagnose(args[1:], env_root)
+    if args[0] == "context-budget":
+        default_str = str(DEFAULT_ROOT)
+        if not sys.path or sys.path[0] != default_str:
+            sys.path.insert(0, default_str)
+        from workflow.helpers import context_budget as _cb  # noqa: PLC0415
+
+        return int(_cb.main(args[1:]))
 
     group = args[0]
     rest = args[1:]

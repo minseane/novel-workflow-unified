@@ -166,6 +166,7 @@
           "newterms_relpath": { "type": ["string", "null"] },
           "newterms_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
           "task_result_relpath": { "type": ["string", "null"] },
+          "work_order_id": { "type": ["string", "null"] },
           "worker_session_ref": { "type": ["string", "null"] },
           "feedback_emitted": { "type": "boolean" },
           "metrics": { "type": ["object", "null"] },

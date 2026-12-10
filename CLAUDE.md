@@ -1,6 +1,6 @@
 # Claude Code Bridge — NWU (`zh -> vi`)
 
-Read `AGENTS.md` and `.agents/rules/nwu-safety-invariants.md` in full before executing any workflow command (`/new`, `/clean-source`, `/w1`..`/w6`, `/compare`, `/save-edits`, `/wiki`, `/level`, `/upgrade`).
+Read `AGENTS.md` and `.agents/rules/nwu-safety-invariants.md` in full before executing any workflow command (`/new`, `/clean-source`, `/w1`..`/w6`, `/compare`, `/save-edits`, `/level`, `/upgrade`).
 
 - Canonical contract & routing: `@AGENTS.md`
 - Safety invariants: `@.agents/rules/nwu-safety-invariants.md`

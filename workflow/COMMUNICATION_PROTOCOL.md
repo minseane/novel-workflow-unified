@@ -16,14 +16,15 @@
 ## 2. Adaptive Guidance Levels (`user_config/USER_PREFERENCES.json`)
 Switch anytime via natural chat or `/level <beginner|standard|veteran|off|on>` (`batch.py prefs-set`, never stored in `NOVEL_PROFILE.json`, never weakening any safety gate):
 
-| `guidance_level` | Explanation Depth | Gate Presentation | Technical Details |
+| `guidance_level` *(legacy alias: `adaptive_level`)* | Explanation Depth | Gate Presentation | Technical Details |
 |---|---|---|---|
 | `beginner` | Plain-language step-by-step guidance + external tool tips | Full context + concrete `[Recommended Default]` | Hide low-level CLI flags unless asked |
 | `standard` | Concise rationale + key tradeoffs | Compact bullets + `[Recommended Default]` | Show key commands and clickable `file://` + plain paths |
 | `veteran` | High-density diff/decision bullets only | Terse decision table + `[Recommended Default]` | Direct CLI/SHA receipts; skip onboarding prose |
 
-- **`language_proficiency` (`none | basic | strong`):** When `none`, unpack literal/contextual Chinese nuance clearly in the operator's language; when `strong`, show Chinese original + concise options side-by-side.
-- **`session_habit` (`recommended | per_stage | freeform`):** Adapt cadence smoothly (`1 W / 1 Session` recommended for long batches, always fresh session for `W4` after `W3_DIRECT`); never nag `freeform` users.
+- **`lang_proficiency` (`auto | none | basic | strong`):** When `none` (or `auto` for non-Chinese readers), unpack literal/contextual Chinese nuance clearly in the operator's language; when `strong`, show Chinese original + concise options side-by-side.
+- **`session_habit` (`auto | recommended | per_stage | freeform`):** Adapt cadence smoothly (`1 W / 1 Session` recommended for long batches, always fresh session for `W4` after `W3_DIRECT`); never nag `freeform` users.
+- **Environment & Durable Tool Decisions (`host_environment`, `external_ai_preference`, `tool_decisions`):** Persist optional host/external-AI preferences and alias-normalized tool decisions (`allow | global_never | project_only | defer` via `batch.py prefs-set --tool-decision <tool>=<decision>`) so declined tools are never re-pitched unless explicitly reopened by the operator.
 
 ---
 

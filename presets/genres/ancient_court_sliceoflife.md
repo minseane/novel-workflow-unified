@@ -5,15 +5,15 @@
 
 ---
 
-## 1. Phân Biệt Ba Cực Giọng Văn & Tỷ Lệ Hán–Việt
+## 1. Phân Biệt Ba Cực Giọng Văn & Sắc Thái Hán–Việt (Không Ép Mốc `%` Máy Móc)
 
-Ba nhánh của thể loại này tuy cùng bối cảnh cổ đại nhưng **thanh ghi chênh lệch rất rõ** — cấm dịch Điền văn bằng giọng cung đình nặng nề hoặc dịch Cung đấu bằng khẩu ngữ chợ búa!
+Ba nhánh của thể loại này tuy cùng bối cảnh cổ đại nhưng **thanh ghi chênh lệch rất rõ** — cấm dịch Điền văn bằng giọng cung đình nặng nề hoặc dịch Cung đấu bằng khẩu ngữ chợ búa! Chọn mật độ Hán–Việt theo thanh ghi cảnh và vai vế nhân vật, **tuyệt đối không áp đặt tỷ lệ `%` máy móc**:
 
-| Phân nhánh | Giọng văn nền & Nhịp điệu | Tỷ lệ Hán–Việt | Trọng tâm cảm xúc |
+| Phân nhánh | Giọng văn nền & Nhịp điệu | Sắc thái Hán–Việt theo ngữ cảnh | Trọng tâm cảm xúc |
 |---|---|---|---|
-| **Cung đấu (Hậu cung)** | Tinh tế, kín kẽ, ngoài mềm trong sắc (`khẩu mật phúc kiếm`), nặng lễ nghi, ẩn ý từng chữ | Lời kể `25–35%`; thoại trước mặt vua/phi tần `30–45%` | Chênh lệch phẩm vị, đâm chọt lịch sự, giữ thể diện |
-| **Trạch đấu / Gia đấu (Phủ đệ thế gia)** | Uyển chuyển, sâu sắc, vừa có quy củ đại gia tộc vừa có sinh hoạt nội trạch (chưởng quỹ, ma ma, nha hoàn) | Lời kể `20–30%`; thoại chính thất/di nương `20–35%` | Lễ pháp `Đích – Thứ`, phân quyền quản gia, hôn nhân môn đăng hộ đối |
-| **Điền văn (Chủng điền / Nông gia / Buôn bán)** | Ấm áp, mộc mạc, gần gũi đời sống, giàu chi tiết bếp núc/đồng áng/chợ quê, thoại tự nhiên dí dỏm | Lời kể `10–18%`; thoại thôn xóm `5–12%` (thuần Việt chủ đạo!) | Từng bước gây dựng cơ nghiệp, tình cảm gia đình, tranh cãi xóm làng |
+| **Cung đấu (Hậu cung)** | Tinh tế, kín kẽ, ngoài mềm trong sắc (`khẩu mật phúc kiếm`), nặng lễ nghi, ẩn ý từng chữ | Lời kể trang nhã, có độ cổ kính vừa phải; thoại trước mặt vua/phi tần giữ lễ nghi và điển nhã chuẩn mực | Chênh lệch phẩm vị, đâm chọt lịch sự, giữ thể diện |
+| **Trạch đấu / Gia đấu (Phủ đệ thế gia)** | Uyển chuyển, sâu sắc, vừa có quy củ đại gia tộc vừa có sinh hoạt nội trạch (chưởng quỹ, ma ma, nha hoàn) | Cân bằng giữa quy củ thế gia (thuật ngữ gia tộc, lễ pháp) và lời kể/sinh hoạt mượt mà dễ đọc | Lễ pháp `Đích – Thứ`, phân quyền quản gia, hôn nhân môn đăng hộ đối |
+| **Điền văn (Chủng điền / Nông gia / Buôn bán)** | Ấm áp, mộc mạc, gần gũi đời sống, giàu chi tiết bếp núc/đồng áng/chợ quê, thoại tự nhiên dí dỏm | Thuần Việt chủ đạo; thoại thôn xóm mộc mạc đời thường, chỉ giữ từ Hán–Việt khi đúng điển lễ/chức danh hoặc văn cảnh có chữ | Từng bước gây dựng cơ nghiệp, tình cảm gia đình, tranh cãi xóm làng |
 
 ---
 

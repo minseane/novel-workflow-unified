@@ -9,12 +9,12 @@
 
 Ở thể loại hiện đại, **chỉ cần 1–2 chữ cổ phong hoặc cú pháp convert rơi vào câu thoại là toàn bộ cảm giác chân thực sụp đổ ngay lập tức.**
 
-1. **Tỷ lệ Hán–Việt:**
-   - Lời thoại đời thường: **`< 5–10%`** (chỉ dùng từ Hán–Việt đã hoàn toàn Việt hóa như *công ty, hợp đồng, lịch sự, tự nhiên*).
-   - Lời kể hiện đại: **`10–18%`** (ưu tiên thuần Việt giàu sắc thái cảm xúc, nhịp câu tự nhiên).
+1. **Sắc thái Hán–Việt & Khẩu ngữ Hiện đại (Không Ép Mốc `%` Máy Móc):**
+   - Lời thoại đời thường: thuần Việt tự nhiên, chỉ giữ những từ Hán–Việt đã hoàn toàn nhập đời sống hiện đại (như *công ty, hợp đồng, lịch sự, tự nhiên*) hoặc thuật ngữ nghề nghiệp/pháp lý thực sự cần thiết.
+   - Lời kể hiện đại: ưu tiên thuần Việt giàu sắc thái cảm xúc, nhịp câu linh hoạt tự nhiên, tránh chen từ cổ trang hay khẩu khí convert nặng nề.
    - Chuyên ngành (thương trường, tài chính, pháp lý, y khoa, showbiz): dùng đúng thuật ngữ chuẩn Việt Nam hiện đại (*hội đồng quản trị, cổ phần, hợp đồng độc quyền, hot search, người đại diện*).
 2. **Danh sách rác convert cần loại bỏ triệt để ở bối cảnh hiện đại:**
-   - Cấm để lọt đại từ cổ (`hắn` trong bối cảnh nhân vật nam gần gũi/hiện đại nếu truyện dùng `anh/cậu` — chú ý chỉ giữ `hắn/gã` khi góc nhìn tạo khoảng cách lạnh hoặc chỉ kẻ phản diện!; cấm tuyệt đối `ngươi – ta`, `nàng`, `y`, `tại hạ`, `bất quá`, `nhất thời`, `liên mang`, `như vậy nói`, `một cái nào đó`).
+   - Tránh để lọt đại từ cổ hoặc khẩu khí convert lệch bối cảnh (`hắn` trong bối cảnh nhân vật nam gần gũi/hiện đại nếu truyện dùng `anh/cậu` — chú ý chỉ giữ `hắn/gã` khi góc nhìn tạo khoảng cách lạnh hoặc chỉ kẻ phản diện!; tránh `ngươi – ta`, `nàng`, `y`, `tại hạ`, `bất quá`, `nhất thời`, `liên mang`, `như vậy nói`, `một cái nào đó` trong lời kể/thoại hiện đại thường nhật, trừ ngoại lệ cố ý như nhân vật trích thơ/đóng phim cổ trang, giỡn nhại hoặc trích dẫn văn cổ).
    - Diệt các cụm AI dịch máy móc kiểu *"nở một nụ cười nhàn nhạt"*, *"trong mắt lóe lên một tia phức tạp"*, *"khóe miệng hơi nhếch lên một độ cong"*, *"hơi thở khựng lại một nhịp"* lặp đi lặp lại — phải biến tấu tự nhiên sát văn gốc (*khẽ cười*, *ánh mắt thoáng vẻ phức tạp*, *khẽ nhếch môi*, *khựng lại một nhịp*).
 3. **Bảo toàn cảm xúc ngầm & độ tiết chế:**
    - Giữ nguyên câu ngập ngừng, câu bỏ lửng (`...`), khoảng lặng, sự châm biếm nhẹ và lời nói ngoài miệng khác trong lòng (*khẩu thị tâm phi*).
@@ -66,7 +66,7 @@
 
 ## 5. Bảng Kiểm Chứng Nhanh (`W2` / `W4` Verification Checklist)
 
-- [ ] **0% mùi cổ trang / convert:** Rà toàn lô đảm bảo không lọt `ngươi/ta`, `nàng`, `y`, `bất quá`, `liên mang`, `nhất thời`, `một cái nào đó`, `củ kết`, `vô ngữ`.
+- [ ] **Sạch mùi cổ trang / convert lệch ngữ cảnh:** Rà toàn lô đảm bảo không lọt `ngươi/ta`, `nàng`, `y`, `bất quá`, `liên mang`, `nhất thời`, `một cái nào đó`, `củ kết`, `vô ngữ` ngoài các ngoại lệ cố ý (đóng kịch, trích dẫn, đùa nhại có chủ đích).
 - [ ] **Đúng mốc chuyển xưng hô (`Shift Trigger`):** Kiểm từng cặp nhân vật chính–phụ — có tự đổi `tôi – anh` thành `em – anh` trước cao trào không? Có giữ nguyên cú tụt xưng hô về lạnh nhạt khi nhân vật cãi nhau không?
 - [ ] **Sạch `False Friends` Hán–Việt:** Kiểm `对象`, `方便`, `便宜`, `大方`, `小心`, `老实`, `委屈`, `夸张`, `到底`, `随便`, `意思`.
 - [ ] **Chính xác vai vế gia đình & nghề nghiệp:** Không gom nhầm bác/chú/cậu, cô/dì, `老师` showbiz vs giáo viên.

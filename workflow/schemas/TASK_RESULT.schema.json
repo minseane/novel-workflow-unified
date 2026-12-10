@@ -108,6 +108,21 @@
     "input_pack_sha256": {
       "type": ["string", "null"],
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "worker_session_ref": {
+      "type": ["string", "null"]
+    },
+    "selected_tools": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "tool_omission_rationale": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "tool_receipts": {
+      "type": "array",
+      "items": { "type": "object" }
     }
   }
 }

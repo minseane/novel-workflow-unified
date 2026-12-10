@@ -58,7 +58,7 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 - **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi quay lại phiên mới, trợ lý tự đối chiếu phần nào đã nghiệm thu xong để làm tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã hoàn tất.
 - **Chốt nhẹ nhàng bằng phỏng vấn ngắn có sẵn gợi ý khuyên dùng:** Thay vì làm bạn mệt với hàng tá lựa chọn vụn, NWU gom đúng những điểm thật sự cần quyết định kèm một phương án ưu tiên có lý do rõ ràng — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
 - **Mỗi bộ truyện nằm gọn một ngăn — Không bao giờ nhiễm chéo:** Làm song song truyện tu tiên, trinh thám lẫn đô thị, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
-- **Xuất thẳng thành phẩm chuẩn đăng web, wiki không spoiler & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown`, `EPUB 3` nền tối và sổ từ điển độc giả `/wiki` tự ẩn spoiler sau mốc chương bạn chọn.
+- **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown` và `EPUB 3` nền tối.
 
 ---
 
@@ -155,7 +155,6 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
 | `/compare` | So sánh *Nguyên tác / Bản nháp đầu / Bản đã soát* song song ở terminal hoặc HTML nội bộ |
 | `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
-| `/wiki` | Xuất sổ nhân vật & thuật ngữ cho độc giả theo mốc chương, tự động ẩn spoiler chương sau |
 | `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
 | `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
 

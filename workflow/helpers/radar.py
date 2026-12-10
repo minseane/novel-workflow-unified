@@ -1831,6 +1831,75 @@ def cmd_sweep_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
 
+def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Lossless worker-facing W4 radar view: versioned envelope avoids any key collision with original records."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if "_radar_compact_v" in rec or "_wrapped" in rec:
+            out.append({"_radar_compact_v": 1, "_wrapped": True, "record": dict(rec)})
+            continue
+        cr = dict(rec)
+        det = cr.get("detail")
+        if (
+            isinstance(det, dict)
+            and "context_sentences" in cr
+            and "reader_context_sentences" in det
+            and det.get("reader_context_sentences") == cr.get("context_sentences")
+        ):
+            d2 = dict(det)
+            d2.pop("reader_context_sentences", None)
+            cr["detail"] = d2
+            cr["_radar_compact_v"] = 1
+        out.append(cr)
+    return out
+
+
+def expand_compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Exact 100% lossless roundtrip restoration for compact worker-facing W4 radar view."""
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if rec.get("_radar_compact_v") == 1 and rec.get("_wrapped") is True and isinstance(rec.get("record"), dict):
+            out.append(dict(rec["record"]))
+            continue
+        rr = dict(rec)
+        if rr.pop("_radar_compact_v", None) == 1:
+            det = rr.get("detail")
+            if isinstance(det, dict) and "context_sentences" in rr:
+                d2 = dict(det)
+                d2["reader_context_sentences"] = rr["context_sentences"]
+                rr["detail"] = d2
+        out.append(rr)
+    return out
+
+
+def cmd_compact_view(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    novel_id = cm.validate_identifier(args.novel, "--novel")
+    batch_id = cm.validate_identifier(args.batch, "--batch")
+    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
+    in_p = cm.check_input_path(args.input, workspace, novel_id=novel_id)
+    out_p = cm.check_output_path(args.out, batch_dir / "staging", workspace, novel_id=novel_id, input_paths=[in_p])
+    raw_bytes = cm.read_bytes_strict(in_p)
+    records = [cm.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
+    if getattr(args, "chapters", None):
+        chs = cm.parse_chapter_selection(args.chapters)
+        ch_set = set(chs)
+        records = [r for r in records if r.get("chapter_id") in ch_set]
+    compact = compact_radar_records(records)
+    comp_bytes = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in compact).encode("utf-8")
+    out_sha = cm.atomic_write_bytes(out_p, comp_bytes, verify_readback=True)
+    return {
+        "status": "OK",
+        "operation": "radar.compact-view",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "record_count": len(compact),
+        "input_bytes": len(raw_bytes),
+        "output_bytes": len(comp_bytes),
+        "out": str(out_p),
+        "out_sha256": out_sha,
+    }
+
+
 def build_parser() -> cm.NWUArgumentParser:
     p = cm.NWUArgumentParser(prog="radar.py", description="NWU Layer-1 W4 Radar & Layer-3 Family Sweeper Helper")
     cm.add_global_flags(p)
@@ -1859,6 +1928,14 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--edition", default=None)
     sp.add_argument("--chapters", default=None)
     sp.add_argument("--out", default=None)
+
+    sp = sub.add_parser("compact-view")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--novel", required=True)
+    sp.add_argument("--batch", required=True)
+    sp.add_argument("--in", dest="input", required=True)
+    sp.add_argument("--out", required=True)
+    sp.add_argument("--chapters", default=None)
 
     return p
 
@@ -1889,6 +1966,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     handlers = {
         "scan": cmd_scan,
         "sweep-family": cmd_sweep_family,
+        "compact-view": cmd_compact_view,
     }
     with cm.helper_system_lease(workspace, f"radar.{args.subcommand}"):
         return handlers[args.subcommand](workspace, args), as_json

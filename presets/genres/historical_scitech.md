@@ -9,10 +9,10 @@
 
 1. **`[DEFAULT]` Giọng văn chặt chẽ, dày chất sử liệu, không khoa trương tiên hiệp:**
    - Lời kể nghiêm cẩn, dứt khoát, giàu cảm giác không gian niên đại và bố cục địa–chính trị; không pha câu cảm thán sáo rỗng hay khẩu khí tu tiên (*"khí thế ngút trời"*, *"kinh thiên động địa"* lạm dụng).
-   - **Tỷ lệ Hán–Việt:**
-     - Chiếu chỉ, tấu chương, đối thoại triều đình/quân cơ: `40–60%` Hán–Việt trang nghiêm.
-     - Lời kể quân sự/chính sự: `25–35%`.
-     - Đối thoại binh sĩ doanh trại, dân thường, thợ thủ công: `10–20%`, giàu chất dân dã thực tế.
+   - **Sắc thái Hán–Việt theo thanh ghi (không áp đặt mốc `%` máy móc):**
+     - Chiếu chỉ, tấu chương, đối thoại triều đình/quân cơ: trang nghiêm, cô đọng, giữ điển cố và thuật ngữ quan chế/binh pháp chuẩn xác.
+     - Lời kể quân sự/chính sự: mạch lạc, sắc nét, cân bằng giữa độ cổ kính lịch sử và nhịp đọc tiếng Việt tự nhiên.
+     - Đối thoại binh sĩ doanh trại, dân thường, thợ thủ công: giàu chất dân dã thực tế, ưu tiên thuần Việt gần gũi đời sống.
 2. **`[HARD]` Chống "hiện đại hóa vô ý" ở lời thoại cổ nhân — và giữ độ lệch có chủ đích ở nhân vật xuyên không:**
    - Cổ nhân **KHÔNG** nói *"triển khai kế hoạch"*, *"tối ưu hóa quy trình"*, *"chiến lược truyền thông"*, *"tư duy đột phá"*, *"hiệu suất công việc"* — phải chuyển sang ngôn từ phù hợp thời đại (*bày mưu tính kế, cắt giảm phiền phức, tung tin đồn tạo thanh thế, làm việc mau lẹ*).
    - **`[EXCEPTION]` Ngoại lệ nhân vật xuyên không:** Khi nhân vật chính xuyên không suy nghĩ nội tâm hoặc giải thích khái niệm khoa học hiện đại (`hóa học`, `luyện thép lò cao`, `cân bằng cung cầu`, `hậu cần`), **giữ nguyên sự tương phản giữa tư duy hiện đại trong đầu nhân vật và ngôn ngữ giải thích lại cho cổ nhân** — đó chính là điểm cuốn hút cốt lõi của thể loại!

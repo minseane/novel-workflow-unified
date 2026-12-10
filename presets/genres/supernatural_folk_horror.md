@@ -10,7 +10,7 @@
 Kinh dị dân gian Trung Quốc có sức ám ảnh đặc biệt vì nó **bám rễ vào đời sống thường nhật** (làng quê tối đèn, đám tang nửa đêm, nhà cũ, phố nhỏ, câu chuyện kể bên bếp lửa) rồi len lỏi vào những điều kiêng kỵ cổ xưa.
 
 1. **`[DEFAULT]` Giọng văn u ám, chậm rãi, gần gũi đời thường — KHÔNG cổ trang hóa giả tạo:**
-   - Phần lớn truyện Linh dị diễn ra ở thời hiện đại hoặc Dân Quốc: lời kể và thoại dân làng/người thành phố PHẢI tự nhiên, đời thường, có chút mộc mạc lạnh gáy (`12–20%` Hán–Việt ở lời kể; thoại dân dã thuần Việt).
+   - Phần lớn truyện Linh dị diễn ra ở thời hiện đại hoặc Dân Quốc: lời kể và thoại dân làng/người thành phố PHẢI tự nhiên, đời thường, có chút mộc mạc lạnh gáy (lời kể ưu tiên thuần Việt đời thường kết hợp vừa đủ từ Hán–Việt/tâm linh đúng ngữ cảnh, không ép mốc `%` máy móc; thoại dân dã thuần Việt).
    - Chỉ chuyển sang âm điệu cổ kính, uy nghiêm ở **câu chú Đạo gia, lời khấn, văn khế âm hôn, khẩu quyết phong thủy, sấm truyền dân gian**.
 2. **`[HARD]` Tách biệt khỏi `mythology_cthulhu` & `xianxia_cultivation`:**
    - **Không** dùng hệ từ vựng Cthulhu phương Tây (`SAN`, `Cổ Thần`, `Tà Thần vũ trụ`, `ô nhiễm tinh thần`) trừ khi nguyên tác thực sự lai (`secondary_mixin`).

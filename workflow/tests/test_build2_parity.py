@@ -260,7 +260,7 @@ class TestBuild2WP3Adapters(unittest.TestCase):
 
 
 class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
-    """Fast isolated coverage of WP4 utilities, Light QA, radar parity, hybrid /wiki, & offline update reminder."""
+    """Fast isolated coverage of WP4 utilities, Light QA, radar parity, & offline update reminder."""
 
     def _setup_pinned_novel(self, ws: Path, novel_id: str = "SYNTH_WP4") -> Path:
         res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel_id])
@@ -415,7 +415,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             self.assertIn("[MISSING]", dv["preview"])
             self.assertIn("… [truncated]", dv["preview"])
 
-    def test_sync_manual_edit_guards_hybrid_wiki_custom_export_and_light_qa(self) -> None:
+    def test_sync_manual_edit_guards_custom_export_and_light_qa(self) -> None:
         from workflow.helpers import export, guarded_patch
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,7 +434,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             mg["terms"] = [t_old, t_int, t_fut, t_null]
             (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            # Seed CHAPTER_MAP with ch 1-2 posted so /wiki cutoff = 2
+            # Seed CHAPTER_MAP with ch 1-2 posted
             res_st, _ = batch._dispatch([
                 "--workspace", str(ws), "start",
                 "--novel", "SYNTH_QA", "--range", "1-2", "--session", "S1",
@@ -571,21 +571,6 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             exp_res, _ = export._dispatch(["--workspace", str(ws), "w5-export", "--novel", "SYNTH_QA", "--batch", bid, "--hako-range", "1-2", "--out-dir", str(exp_out), "--publish-format", "custom", "--custom-template", str(good_tpl)])
             self.assertEqual(exp_res["verification_level"], "SPOT_CHECKED")
             self.assertGreaterEqual(len(list(exp_out.glob("*"))), 2)
-
-            # 4. Hybrid /wiki (glossary-export) with Q3 rules
-            wiki1, _ = export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_QA", "--up-to-chapter", "2", "--omit-summaries"])
-            self.assertEqual(wiki1["exported_terms"], 2)  # T1 (C001_002 end<=2) + T2 (int 1<=2)
-            self.assertEqual(wiki1["excluded_future_terms"], 1)  # T3 (C241_360)
-            self.assertEqual(wiki1["legacy_missing_first_use"], 1)  # T4 (null)
-            self.assertNotIn("Ghi chú", wiki1["content"])
-
-            wiki2, _ = export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_QA", "--up-to-chapter", "2", "--include-legacy-unnumbered"])
-            self.assertEqual(wiki2["exported_terms"], 2)
-            self.assertEqual(wiki2["excluded_future_terms"], 1)
-            self.assertIn("Cựu Từ", wiki2["content"])
-            self.assertNotIn("Thiên Ma Điện", wiki2["content"])
-            self.assertIn("Pipe\\|Safe", wiki2["content"])
-            self.assertNotIn("Line1\nPipe", wiki2["content"])
 
     def test_offline_update_reminder_lifecycle_and_zero_network(self) -> None:
         import concurrent.futures
@@ -743,11 +728,6 @@ class TestBuild2WP5SurgicalPostedErrata(unittest.TestCase):
             with self.assertRaises(cm.NWUError) as ctx_ex:
                 radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_ERR", "--pattern-file", str(pat_f), "--out", str(ex_out)])
             self.assertEqual(ctx_ex.exception.code, "OUTPUT_ALREADY_EXISTS")
-
-            # Tier-2 Astra P0: /wiki blocks Windows case-insensitive Batches/ path
-            with self.assertRaises(cm.NWUError) as ctx_wk:
-                export._dispatch(["--workspace", str(ws), "glossary-export", "--novel", "SYNTH_ERR", "--out", str(nd / "Batches" / bid / "Reader_CURRENT.txt")])
-            self.assertEqual(ctx_wk.exception.code, "FORBIDDEN_OUTPUT_PATH")
 
             # Scope 1: apply-reader --ceo-override-posted --reason "..." auto-backs up & updates CHAPTER_MAP.csv atomically via WAL!
             pf = bd / "staging" / "err_patch.json"
@@ -924,13 +904,9 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         )
         self.assertEqual([c["compound_source"] for c in cands], ["旗舰星舰"])
 
-        # 2. Export format width > 12 blocked & _md_escape_wiki escapes HTML/Markdown
+        # 2. Export format width > 12 blocked
         with self.assertRaises(cm.NWUError):
             ex._safe_format_export_template("Ch {chapter:99999999d}", {"chapter": 1}, frozenset({"chapter"}), label="test")
-        esc = ex._md_escape_wiki("<b>a|b`c</b>\nnext")
-        self.assertNotIn("<b>", esc)
-        self.assertIn("\\|", esc)
-        self.assertIn("\\`", esc)
 
         # 3. AiNiee rejects non-retention exclusion_list & GalTransl rejects unapproved / ceo_lock postDict
         with tempfile.TemporaryDirectory() as tmp:

@@ -56,9 +56,10 @@ does_not_count:
   - "Ignoring tool errors or empty stdout as 0 errors."
 
 acceptance_criteria:
-  - "Output conforms to TASK_RESULT.schema.json (status in DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT, optional session_handle + covered_scope[]) and records explicit chapter/slice coverage (in staging JSONL or read-only transcript) for 3-layer RESUME FIRST — RE-DISPATCH LAST reconciliation (AGENTS.md Section 4)."
+  - "Output conforms to TASK_RESULT.schema.json (status in DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT, optional session_handle + worker_session_ref + covered_scope[], and Selection-to-Execution selected_tools[] / tool_omission_rationale[] / tool_receipts[] when applicable tools exist) and records explicit chapter/slice coverage for 3-layer RESUME FIRST — RE-DISPATCH LAST reconciliation."
   - "All findings include chapter_id, coord_mode, anchor/quote, blocking_level (A/B Blocking vs C Non-blocking), and evidence."
   - "Return summary to Main is <= 30 lines with staging file path (or transcript marker if read-only), SHA-256, session_handle, and exit codes."
+  - "Tool Execution Integrity: every selected_tools[] item MUST close with a machine-checkable tool_receipts[] entry (locator + exit_code=0 + output_sha256 + primary_verified for cloud, OR FALLBACK_JUSTIFIED/SKIPPED_SCOPE_CHANGED/UNAVAILABLE/DECLINED with concrete reason + fallback_used); --version/--help/bare 'USED' is rejected."
 
 failure_and_escalation:
   fix_loop_cap: 2 # persistent in QA_LEDGER.jsonl per (root_issue_id, candidate_key)

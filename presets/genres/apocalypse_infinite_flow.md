@@ -12,8 +12,8 @@ Thể loại này kết hợp **nhịp hành động sinh tử gấp gáp** vớ
 1. **`[HARD]` Độ Chính Xác Từng Chữ Cho Bảng Quy Tắc (`规则怪谈` / Luật Phó Bản):**
    - Trong Vô hạn lưu và Kinh dị Quy tắc, **chính chữ nghĩa trong bảng quy tắc là manh mối sống còn hoặc bẫy chết người** (ví dụ: *"Tuyệt đối không được trả lời nếu nghe tiếng gõ cửa ba lần"*, *"Khi thấy nhân viên mặc đồng phục đỏ, hãy lập tức đi sang toa bên cạnh — LƯU Ý: tàu này không có nhân viên mặc đồng phục đỏ"*).
    - **Cấm tóm tắt, cấm sửa câu mâu thuẫn trong tờ quy tắc, cấm đổi màu sắc/số lần/mốc giờ/phủ định!** Nếu tờ quy tắc có 2 điều khoản mâu thuẫn nhau (Điều 2 bảo tin, Điều 5 bảo đừng tin), đó là **cốt lõi của màn giải đố**, bắt buộc giữ nguyên 100%!
-2. **`[DEFAULT]` Nhịp văn & Tỷ lệ Hán–Việt:**
-   - Lời kể hiện đại sắc gọn, căng như dây đàn (`10–15%` Hán–Việt tối đa; tránh dài dòng sến sẩm). Cảnh truy đuổi/chiến đấu dùng câu ngắn, động từ trực diện, ngắt đoạn nhanh để tạo cảm giác ngạt thở.
+2. **`[DEFAULT]` Nhịp văn & Sắc thái Hán–Việt (Không Ép Mốc `%`):**
+   - Lời kể hiện đại sắc gọn, căng như dây đàn (ưu tiên thuần Việt trực diện, tránh rườm rà sến sẩm hay lạm dụng Hán–Việt cổ trang không hợp bối cảnh; giữ từ Hán–Việt/thuật ngữ khi thật sự đắt nghĩa). Cảnh truy đuổi/chiến đấu dùng câu ngắn, động từ trực diện, ngắt đoạn nhanh để tạo cảm giác ngạt thở.
    - Tách rạch ròi **Thông báo Chủ Thần / Hệ thống phó bản** (`【...】` — giọng máy móc, vô cảm, lạnh lẽo), **Văn bản tờ quy tắc / Nhật ký người chết** (dùng khối trích dẫn/đánh số riêng), và **Đối thoại sinh tồn thực tế** của người chơi/người sống sót.
 
 ---

@@ -4691,6 +4691,42 @@ def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[
                     "--write-binding cannot overlap or be an ancestor of --stage-chunks-dir.",
                 )
 
+        existing_doc: dict[str, Any] = {}
+        if bind_path is not None and bind_path.is_file():
+            try:
+                parsed_prev = read_json_file(bind_path, exit_on_bad_json=EXIT_IO)
+            except NWUError as exc:
+                raise NWUError(
+                    EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding is corrupt or unreadable ({bind_path}): {exc.message}",
+                ) from exc
+            if not isinstance(parsed_prev, dict):
+                raise NWUError(
+                    EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding must be a JSON object: {bind_path}",
+                )
+            if parsed_prev.get("archived_bindings") is not None and not isinstance(parsed_prev.get("archived_bindings"), list):
+                raise NWUError(
+                    EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-list archived_bindings: {bind_path}",
+                )
+            if parsed_prev.get("remote_sources") is not None and not isinstance(parsed_prev.get("remote_sources"), dict):
+                raise NWUError(
+                    EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-object remote_sources: {bind_path}",
+                )
+            if parsed_prev.get("query_receipts") is not None and not isinstance(parsed_prev.get("query_receipts"), list):
+                raise NWUError(
+                    EXIT_IO,
+                    "INVALID_EXISTING_EGRESS_BINDING",
+                    f"Existing egress binding has non-list query_receipts: {bind_path}",
+                )
+            existing_doc = parsed_prev
+
         if chunks_dir is not None:
             if chunks_dir.is_dir():
                 existing_entries = sorted(chunks_dir.iterdir(), key=lambda p: p.name)
@@ -4754,18 +4790,48 @@ def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[
             res["staged_files"] = staged_targets
             res["staged_manifest"] = staged_manifest
         if bind_path is not None:
-            binding_doc = {
+            req_nb_id = str(args.notebook_id or "").strip()
+            prev_same_scope = (
+                existing_doc.get("novel_id") == novel_id
+                and existing_doc.get("service") == service
+            )
+            prev_nb_id = str(existing_doc.get("notebook_id") or "").strip() if prev_same_scope else ""
+            effective_nb_id = req_nb_id or prev_nb_id
+            remote_sources: dict[str, Any] = {}
+            query_receipts: list[Any] = []
+            archived_bindings: list[Any] = list(existing_doc.get("archived_bindings") or []) if prev_same_scope else []
+            if prev_same_scope:
+                prev_remote = existing_doc.get("remote_sources")
+                prev_queries = existing_doc.get("query_receipts")
+                if not prev_nb_id or not req_nb_id or prev_nb_id == req_nb_id:
+                    if isinstance(prev_remote, dict):
+                        remote_sources = dict(prev_remote)
+                    if isinstance(prev_queries, list):
+                        query_receipts = list(prev_queries)
+                elif isinstance(prev_remote, dict) or isinstance(prev_queries, list):
+                    archived_bindings.append({
+                        "notebook_id": prev_nb_id,
+                        "bound_at": existing_doc.get("bound_at"),
+                        "remote_sources": dict(prev_remote) if isinstance(prev_remote, dict) else {},
+                        "query_receipts": list(prev_queries) if isinstance(prev_queries, list) else [],
+                    })
+            binding_doc: dict[str, Any] = {
                 "schema_version": 1,
                 "novel_id": novel_id,
                 "service": service,
-                "notebook_id": args.notebook_id or "",
+                "notebook_id": effective_nb_id,
                 "consent_sha256": consent_sha,
                 "verified_files": res["verified_files"],
+                "remote_sources": remote_sources,
+                "query_receipts": query_receipts,
                 "bound_at": utc_now_iso(),
             }
+            if archived_bindings:
+                binding_doc["archived_bindings"] = archived_bindings
             bind_path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_json(bind_path, binding_doc)
             res["binding_path"] = str(bind_path)
+            res["binding_merged_existing"] = bool(prev_same_scope and (remote_sources or query_receipts))
         return res
 
     if args.stage_chunks_dir or args.write_binding:

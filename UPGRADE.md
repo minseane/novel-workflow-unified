@@ -35,7 +35,7 @@ Choose verification depth proportionally to risk (do NOT run unnecessary full ma
 - **What's new in `v1.3.0`:**
   - Thin root CLI launcher `python -B nwu.py` (blocks false `site-packages` workspaces; all `workflow/helpers/*.py` paths remain intact) + thin `CLAUDE.md` bridge + visual Quick Start guide `docs/QUICK_START_VI.pdf`.
   - 6 external W3 adapters (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, declarative JSON `custom`) + `agent_direct` with shared semantic projection verification (`workflow/adapters/`).
-  - On-demand utilities: `/clean-source`, `/compare` (`diff-view`), `/save-edits` (`sync-manual-edit`), `/wiki` (`glossary-export` with hybrid zero-migration `first_use`), `estimate`, `prefs-get`/`prefs-set`, opt-in Light QA (`SPOT_CHECKED`), declarative custom export (`every_n_chapters`), and `w4-blind-reader.md`.
+  - On-demand utilities: `/clean-source`, `/compare` (`diff-view`), `/save-edits` (`sync-manual-edit`), `estimate`, `prefs-get`/`prefs-set`, opt-in Light QA (`SPOT_CHECKED`), declarative custom export (`every_n_chapters`), and `w4-blind-reader.md`.
   - 2-scope surgical `POSTED` errata (`radar.py sweep-posted`, auto-backup under `history/posted_readers/`, `--ceo-override-posted --reason "..."`, `--publish-only`, discrete `--chapters`) + docs-only opt-in browser publishing guidance (`W5`).
   - Zero-network 21-day offline update reminder stored in `user_config/USER_PREFERENCES.json` (toggle anytime via `python -B nwu.py batch prefs-set --update-reminder off|on --update-reminder-days 21`).
 - **Managed upstream additions:** `nwu.py`, `CLAUDE.md`, `docs/`, `workflow/adapters/`.

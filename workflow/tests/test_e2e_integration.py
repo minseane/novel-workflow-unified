@@ -382,13 +382,14 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
                 resolved_local = (c1 is not None and c1.exists()) or (c2 is not None and c2.exists())
                 self.assertTrue(resolved_local, f"Dead or uncontained link in {rel_mf}: {target}")
 
-            # 2. Helper subcommand & flag parity with build_parser()
-            for m in cli_re.finditer(txt):
-                h_name, sub_cmd, tail = m.group(1), m.group(2), m.group(3)
-                self.assertIn(sub_cmd, cli_contract[h_name], f"Unknown subcommand {h_name}.py {sub_cmd} in {rel_mf}")
-                known_flags = cli_contract[h_name][sub_cmd]
-                for flag in re.findall(r"--[a-z0-9-]+", tail):
-                    self.assertIn(flag, known_flags, f"Unknown flag {flag} on {h_name}.py {sub_cmd} in {rel_mf}")
+            # 2. Helper subcommand & flag parity with build_parser() (skip immutable historical CHANGELOG.md)
+            if rel_mf != "CHANGELOG.md":
+                for m in cli_re.finditer(txt):
+                    h_name, sub_cmd, tail = m.group(1), m.group(2), m.group(3)
+                    self.assertIn(sub_cmd, cli_contract[h_name], f"Unknown subcommand {h_name}.py {sub_cmd} in {rel_mf}")
+                    known_flags = cli_contract[h_name][sub_cmd]
+                    for flag in re.findall(r"--[a-z0-9-]+", tail):
+                        self.assertIn(flag, known_flags, f"Unknown flag {flag} on {h_name}.py {sub_cmd} in {rel_mf}")
 
             # 3. Zero stale schema field suffixes in docs (log path + line number only)
             for ln_no, ln in enumerate(txt.splitlines(), 1):

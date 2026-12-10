@@ -2413,16 +2413,116 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
     semantic_done_by_ch: dict[int, set[str]] = {}
     summary_present = False
 
+    # Collect dual_review_scope finding_ids & validate v2 qa2_waves from staging review_pkg_manifest.json files (F2, F3)
+    staging_manifests: list[Path] = []
+    dual_scope_fids: set[str] = set()
+    dual_scope_pairs: set[tuple[int, str]] = set()
+    st_dir_a51 = batch_dir / "staging"
+    if st_dir_a51.is_dir():
+        for mp_cand in sorted(st_dir_a51.rglob("review_pkg_manifest.json")):
+            try:
+                mp_safe = assert_no_junction_escape(mp_cand, st_dir_a51)
+            except NWUError:
+                violations.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:escape:{mp_cand.name}")
+                continue
+            if not mp_safe.is_file():
+                violations.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:not_file:{mp_cand.name}")
+                continue
+            staging_manifests.append(mp_safe)
+            try:
+                mdoc_pre = read_json_file(mp_safe)
+            except NWUError:
+                violations.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{mp_safe.name}")
+                continue
+            if isinstance(mdoc_pre, dict):
+                sc_pre = mdoc_pre.get("dual_review_scope")
+                is_v2_pre = (
+                    isinstance(sc_pre, dict)
+                    and is_strict_int(sc_pre.get("scope_version"))
+                    and int(sc_pre["scope_version"]) >= 2
+                ) or ("qa2_waves" in mdoc_pre)
+                if is_v2_pre:
+                    q_waves_pre = mdoc_pre.get("qa2_waves")
+                    sc_fids_pre: set[str] = set()
+                    scope_valid_pre = True
+                    if sc_pre is not None and not isinstance(sc_pre, dict):
+                        violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:dual_review_scope_not_object")
+                        scope_valid_pre = False
+                    elif isinstance(sc_pre, dict):
+                        if "finding_ids" in sc_pre:
+                            raw_sfids = sc_pre.get("finding_ids")
+                            if not isinstance(raw_sfids, list) or any(not isinstance(sf, str) or not sf.strip() for sf in raw_sfids):
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:invalid_finding_ids")
+                                scope_valid_pre = False
+                            else:
+                                sc_fids_pre = {sf.strip() for sf in raw_sfids}
+                                dual_scope_fids.update(sc_fids_pre)
+                        if "chapters" in sc_pre:
+                            raw_schs = sc_pre.get("chapters")
+                            if not isinstance(raw_schs, list) or any(not is_strict_int(xc) for xc in raw_schs):
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:invalid_chapters")
+                                scope_valid_pre = False
+                    if not isinstance(q_waves_pre, list):
+                        violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:qa2_waves_not_list")
+                    elif scope_valid_pre and sc_fids_pre and not q_waves_pre:
+                        violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:empty_qa2_waves_for_nonempty_scope")
+                    else:
+                        cov_pre: set[str] = set()
+                        for qw_i, qw_e in enumerate(q_waves_pre):
+                            if not isinstance(qw_e, dict):
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_not_object")
+                                continue
+                            qw_sha = str(qw_e.get("review_package_sha256") or qw_e.get("sha256") or "").strip().lower()
+                            qw_rel = str(qw_e.get("relpath") or "").strip()
+                            if not HEX64_RE.fullmatch(qw_sha):
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_bad_sha")
+                                continue
+                            if not qw_rel or not vs.is_safe_relative_path(qw_rel):
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_unsafe_relpath")
+                                continue
+                            try:
+                                qwp = assert_no_junction_escape(mp_safe.parent / qw_rel.replace("\\", "/"), batch_dir)
+                            except NWUError:
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_path_escape")
+                                continue
+                            if not qwp.is_file() or sha256_file(qwp) != qw_sha:
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_sha_or_file_mismatch")
+                                continue
+                            try:
+                                for ln_q in read_utf8_strict(qwp).splitlines():
+                                    if not ln_q.strip():
+                                        continue
+                                    it_q = strict_json_loads(ln_q)
+                                    if isinstance(it_q, dict):
+                                        qfid = str(it_q.get("finding_id") or it_q.get("item_id") or it_q.get("id") or "").strip()
+                                        if qfid:
+                                            cov_pre.add(qfid)
+                                            qch = it_q.get("chapter_id")
+                                            if is_strict_int(qch) and (not sc_fids_pre or qfid in sc_fids_pre):
+                                                dual_scope_pairs.add((int(qch), qfid))
+                            except Exception:
+                                violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:entry_{qw_i}_unparseable")
+                        if scope_valid_pre and sc_fids_pre and not sc_fids_pre.issubset(cov_pre):
+                            violations.append(f"A51_QA2_WAVES_INVALID:{mp_safe.name}:missing_scope_fids_in_qa2_packs")
+                elif isinstance(sc_pre, dict) and isinstance(sc_pre.get("finding_ids"), list):
+                    for sf in sc_pre["finding_ids"]:
+                        if isinstance(sf, str) and sf.strip():
+                            dual_scope_fids.add(sf.strip())
+
     # Open warnings keyed by (ch, finding_id or candidate_key or operation_id)
     warning_status: dict[tuple[int, str], dict[str, Any]] = {}
-    # Blocking findings keyed by (ch, finding_id) — two-pass so blocking_level upgrades (e.g. C -> A/B) capture ALL prior records!
-    blocking_findings: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    # Blocking + dual_review_scope findings keyed by (ch, finding_id) — two-pass so upgrades & C-sentinels are captured!
+    blocking_findings: dict[tuple[int, str], list[dict[str, Any]]] = {
+        (qch, qfid): [] for (qch, qfid) in sorted(dual_scope_pairs) if qch in releasable_set
+    }
     blocking_keys: set[tuple[int, str]] = {
         (rec["chapter_id"], rec["finding_id"])
         for rec in records
         if is_strict_int(rec.get("chapter_id"))
         and rec.get("finding_id")
-        and rec.get("blocking_level") in {"A", "B"}
+        and (rec.get("blocking_level") in {"A", "B"} or rec.get("finding_id") in dual_scope_fids)
+    } | {
+        (qch, qfid) for (qch, qfid) in dual_scope_pairs if qch in releasable_set
     }
     # Fix loop tracking keyed by (ch, root_issue_id, candidate_key)
     fix_loops: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
@@ -2862,11 +2962,75 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:field_or_scope_mismatch"
         return False, last_err, None
 
-    def _expected_reviewers_for_finding(ch_n: int, fid_s: str, mf_paths: list[Path]) -> tuple[int, list[str]]:
+    def _validate_manifest_qa2_waves(mp: Path, mdoc: dict[str, Any], ch_n: int, fid_s: str) -> list[str]:
+        errs: list[str] = []
+        scope = mdoc.get("dual_review_scope")
+        is_v2 = (isinstance(scope, dict) and is_strict_int(scope.get("scope_version")) and int(scope["scope_version"]) >= 2) or ("qa2_waves" in mdoc)
+        if not is_v2:
+            return errs
+        q_waves = mdoc.get("qa2_waves")
+        if scope is not None and not isinstance(scope, dict):
+            return [f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:dual_review_scope_not_object"]
+        scope_fids: set[str] = set()
+        if isinstance(scope, dict):
+            if "finding_ids" in scope:
+                raw_sf = scope.get("finding_ids")
+                if not isinstance(raw_sf, list) or any(not isinstance(x, str) or not x.strip() for x in raw_sf):
+                    return [f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:invalid_finding_ids"]
+                scope_fids = {x.strip() for x in raw_sf}
+            if "chapters" in scope:
+                raw_sc = scope.get("chapters")
+                if not isinstance(raw_sc, list) or any(not is_strict_int(xc) for xc in raw_sc):
+                    return [f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:invalid_chapters"]
+        if not isinstance(q_waves, list):
+            return [f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:qa2_waves_not_list"]
+        if scope_fids and not q_waves:
+            return [f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:empty_qa2_waves_for_nonempty_scope"]
+        covered_fids: set[str] = set()
+        for w_idx, w in enumerate(q_waves):
+            if not isinstance(w, dict):
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_not_object")
+                continue
+            w_sha = str(w.get("review_package_sha256") or w.get("sha256") or "").strip().lower()
+            w_rel = str(w.get("relpath") or "").strip()
+            if not HEX64_RE.fullmatch(w_sha):
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_bad_sha")
+                continue
+            if not w_rel or not vs.is_safe_relative_path(w_rel):
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_unsafe_relpath")
+                continue
+            try:
+                wp = assert_no_junction_escape(mp.parent / w_rel.replace("\\", "/"), batch_dir)
+            except NWUError:
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_path_escape")
+                continue
+            if not wp.is_file() or sha256_file(wp) != w_sha:
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_sha_or_file_mismatch")
+                continue
+            try:
+                raw_txt = read_utf8_strict(wp)
+                for ln in raw_txt.splitlines():
+                    if not ln.strip():
+                        continue
+                    it = strict_json_loads(ln)
+                    if not isinstance(it, dict):
+                        errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_bad_item")
+                        continue
+                    it_fid = str(it.get("finding_id") or it.get("item_id") or it.get("id") or "").strip()
+                    if it_fid:
+                        covered_fids.add(it_fid)
+            except Exception:
+                errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:entry_{w_idx}_unparseable")
+        if scope_fids and not scope_fids.issubset(covered_fids):
+            errs.append(f"A51_QA2_WAVES_INVALID:{ch_n}:{fid_s}:missing_scope_fids_in_qa2_packs")
+        return errs
+
+    def _expected_reviewers_for_finding(ch_n: int, fid_s: str, mf_paths: list[Path]) -> tuple[int, bool, list[str]]:
         req_count = 1
+        require_p2a = False
         mf_viols: list[str] = []
         seen_mf: set[Path] = set()
-        for mp in mf_paths:
+        for mp in list(mf_paths) + list(staging_manifests):
             if mp in seen_mf:
                 continue
             seen_mf.add(mp)
@@ -2878,6 +3042,7 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             if not isinstance(mdoc, dict):
                 mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
                 continue
+            mf_viols.extend(_validate_manifest_qa2_waves(mp, mdoc, ch_n, fid_s))
             if "expected_reviewers" in mdoc and mdoc["expected_reviewers"] is not None:
                 exp_r = mdoc.get("expected_reviewers")
                 if not is_strict_int(exp_r) or exp_r < 1:
@@ -2889,24 +3054,90 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 continue
             scope = mdoc.get("dual_review_scope")
             in_scope = False
+            scope_p2a = bool(mdoc.get("require_phase2a_independent", False))
             if scope is None or scope == "all":
                 in_scope = True
             elif isinstance(scope, dict):
+                scope_p2a = scope_p2a or bool(scope.get("require_phase2a_independent", False))
                 s_fids = scope.get("finding_ids")
                 s_chs = scope.get("chapters")
-                if isinstance(s_fids, list) and fid_s in s_fids:
-                    in_scope = True
-                elif isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
+                scope_v = scope.get("scope_version", 1)
+                explicit_empty_ok = bool(scope.get("explicit_empty_ok", False)) or (
+                    is_strict_int(scope_v) and scope_v >= 2
+                )
+                if isinstance(s_fids, list):
+                    if fid_s in s_fids:
+                        in_scope = True
+                    elif not explicit_empty_ok and isinstance(s_chs, list) and ch_n in s_chs and not s_fids:
+                        in_scope = True
+                elif isinstance(s_chs, list) and ch_n in s_chs:
                     in_scope = True
             else:
                 mf_viols.append(f"A51_REVIEW_PKG_MANIFEST_INVALID:{ch_n}:{fid_s}")
                 continue
-            if in_scope and exp_r > req_count:
-                req_count = exp_r
-        return req_count, mf_viols
+            if in_scope:
+                if exp_r > req_count:
+                    req_count = exp_r
+                if scope_p2a:
+                    require_p2a = True
+        return req_count, require_p2a, mf_viols
+
+    def _indep_fail_is_evidence_bound(ch_n: int, fid_s: str, ch_in_s: str | None, cand_rec: dict[str, Any]) -> bool:
+        c_sess = str(cand_rec.get("session_id") or "").strip()
+        ev_ref = cand_rec.get("evidence_ref")
+        if not c_sess or c_sess == "__ANON__" or not isinstance(ev_ref, str) or not ev_ref.strip() or not vs.is_safe_relative_path(ev_ref):
+            return False
+        try:
+            ev_path = assert_no_junction_escape(batch_dir / ev_ref.strip().replace("\\", "/"), batch_dir)
+        except NWUError:
+            return False
+        if not ev_path.is_file():
+            return False
+        pkg_sha = cand_rec.get("review_package_sha256")
+        if isinstance(pkg_sha, str) and pkg_sha.strip():
+            if not HEX64_RE.match(pkg_sha.strip()) or sha256_file(ev_path) != pkg_sha.strip():
+                return False
+        try:
+            raw_txt = read_utf8_strict(ev_path).strip()
+            ev_items: list[dict[str, Any]] = []
+            if raw_txt.startswith("["):
+                parsed = strict_json_loads(raw_txt)
+                if isinstance(parsed, list):
+                    ev_items = [x for x in parsed if isinstance(x, dict)]
+            elif raw_txt.startswith("{") and "\n" not in raw_txt:
+                parsed = strict_json_loads(raw_txt)
+                if isinstance(parsed, dict):
+                    ev_items = [parsed]
+            else:
+                for pln in raw_txt.splitlines():
+                    if pln.strip():
+                        obj = strict_json_loads(pln)
+                        if isinstance(obj, dict):
+                            ev_items.append(obj)
+        except Exception:
+            return False
+        rec_rsha = cand_rec.get("reader_readback_sha")
+        for d in ev_items:
+            if d.get("finding_id") != fid_s:
+                continue
+            if str(d.get("session_id") or "").strip() != c_sess:
+                continue
+            if d.get("review_mode") != "INDEPENDENT":
+                continue
+            if str(d.get("verdict") or "") not in {"FAIL", "BLOCKED"}:
+                continue
+            if ch_in_s and d.get("input_sha256") is not None and d.get("input_sha256") != ch_in_s:
+                continue
+            if rec_rsha and d.get("reader_readback_sha") is not None and d.get("reader_readback_sha") != rec_rsha:
+                continue
+            return True
+        return False
 
     for (ch, fid), recs in blocking_findings.items():
         if ch not in releasable_set:
+            continue
+        if not recs:
+            violations.append(f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:missing_ledger")
             continue
         ch_in_sha = (
             pinned_raw0_sha
@@ -2945,6 +3176,7 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         passing_indep_bound_sessions: set[str] = set()
         passing_indep_live_sessions: set[str] = set()
         failing_sessions: set[str] = set()
+        indep_failing_bound_sessions: set[str] = set()
         pass_candidate_viols: list[str] = []
         mf_paths: list[Path] = []
 
@@ -2959,6 +3191,8 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 i_verdict = str(i_latest.get("verdict") or "")
                 if i_verdict in {"FAIL", "BLOCKED"}:
                     failing_sessions.add(rsess)
+                    if _indep_fail_is_evidence_bound(ch, fid, ch_in_sha, i_latest):
+                        indep_failing_bound_sessions.add(rsess)
                 elif i_verdict == "PASS":
                     ok_p, p_viols, p_mfs, ev_sess_bound = _validate_single_indep_pass_rec(ch, fid, ch_in_sha, i_latest)
                     mf_paths.extend(p_mfs)
@@ -3013,12 +3247,13 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                     f"A51_BLOCKING_SESSION_DISAGREEMENT:{ch}:{fid}:failing={','.join(sorted(failing_sessions))}"
                 )
 
-        req_reviewers, mf_viols = _expected_reviewers_for_finding(ch, fid, mf_paths)
+        req_reviewers, require_p2a, mf_viols = _expected_reviewers_for_finding(ch, fid, mf_paths)
         violations.extend(mf_viols)
-        # For distinct multi-reviewer credit (req_reviewers >= 2), require evidence-bound session_id
-        # so a single legacy evidence file without session_id cannot be credited to 2 ledger sessions!
+        # For distinct multi-reviewer credit (req_reviewers >= 2), require evidence-bound session_id.
+        # When require_p2a is True, ONLY sessions with a Phase 2a INDEPENDENT receipt count (never REDTEAM_CHALLENGE-only).
         credited_passing = passing_indep_bound_sessions if req_reviewers >= 2 else passing_indep_sessions
-        distinct_covered = credited_passing | adjudicated_fail_sessions
+        credited_adj = (adjudicated_fail_sessions & indep_failing_bound_sessions) if require_p2a else adjudicated_fail_sessions
+        distinct_covered = credited_passing | credited_adj
         if len(distinct_covered) < req_reviewers:
             violations.append(
                 f"A51_INSUFFICIENT_DISTINCT_REVIEWERS:{ch}:{fid}:required={req_reviewers}:actual={len(distinct_covered)}"
@@ -4366,6 +4601,12 @@ DEFAULT_USER_PREFERENCES: dict[str, Any] = {
     "guidance_level": "standard",
     "session_habit": "auto",
     "lang_proficiency": "auto",
+    "host_environment": None,
+    "external_ai_assist": False,
+    "external_ai_tools": [],
+    "external_ai_preference": None,
+    "onboarding_env_captured": False,
+    "tool_decisions": {},
     "update_reminder_enabled": True,
     "update_reminder_interval_days": 21,
     "last_update_reminder_at": None,
@@ -4373,6 +4614,7 @@ DEFAULT_USER_PREFERENCES: dict[str, Any] = {
 
 _VALID_PREF_LANES = {"external_tbl", "external_adapter", "agent_direct"}
 _VALID_PREF_ADAPTERS = {"tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"}
+_VALID_TOOL_DECISIONS = {"allow", "global_never", "project_only", "defer"}
 
 
 def validate_user_preferences(raw: Any) -> dict[str, Any]:
@@ -4380,6 +4622,8 @@ def validate_user_preferences(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "USER_PREFERENCES.json must be a JSON object")
     doc = dict(DEFAULT_USER_PREFERENCES)
+    doc["external_ai_tools"] = list(DEFAULT_USER_PREFERENCES["external_ai_tools"])
+    doc["tool_decisions"] = dict(DEFAULT_USER_PREFERENCES["tool_decisions"])
     doc.update(raw)
     if doc.get("schema_version") != 1:
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Unsupported schema_version: {doc.get('schema_version')!r}")
@@ -4389,6 +4633,27 @@ def validate_user_preferences(raw: Any) -> dict[str, Any]:
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid default_w3_lane: {doc.get('default_w3_lane')!r}")
     if doc.get("default_w3_adapter") not in _VALID_PREF_ADAPTERS:
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid default_w3_adapter: {doc.get('default_w3_adapter')!r}")
+    host_env = doc.get("host_environment")
+    if host_env is not None and (not isinstance(host_env, str) or not host_env.strip()):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "host_environment must be non-empty string or null")
+    if not isinstance(doc.get("external_ai_assist"), bool):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "external_ai_assist must be boolean")
+    ext_tools = doc.get("external_ai_tools")
+    if not isinstance(ext_tools, list) or any(not isinstance(t, str) or not t.strip() for t in ext_tools):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "external_ai_tools must be a list of non-empty strings")
+    ext_pref = doc.get("external_ai_preference")
+    if ext_pref is not None and not isinstance(ext_pref, (str, dict)):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "external_ai_preference must be string, object, or null")
+    if not isinstance(doc.get("onboarding_env_captured"), bool):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "onboarding_env_captured must be boolean")
+    tdec = doc.get("tool_decisions")
+    if not isinstance(tdec, dict):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "tool_decisions must be an object")
+    for tk, tv in tdec.items():
+        if not isinstance(tk, str) or not tk.strip() or not isinstance(tv, dict):
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid tool_decisions entry: {tk!r}")
+        if tv.get("decision") not in _VALID_TOOL_DECISIONS:
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid tool decision for {tk!r}: {tv.get('decision')!r}")
     if not isinstance(doc.get("update_reminder_enabled"), bool):
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "update_reminder_enabled must be boolean")
     iv = doc.get("update_reminder_interval_days")

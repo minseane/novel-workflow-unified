@@ -2745,10 +2745,14 @@ def _find_related_compound_review_candidates(
         c_cid = str(term.get("canonical_id") or "").strip()
         if not (c_src and c_tgt):
             continue
+        c_aliases = [c_src] + [
+            str(v).strip() for v in (term.get("source_variants") or []) if isinstance(v, str) and v.strip()
+        ]
         for r_src, r_tgt, r_cid in updated_roots:
-            if c_src == r_src or len(c_src) <= len(r_src):
+            if c_src == r_src or (c_cid and r_cid and c_cid == r_cid):
                 continue
-            if r_src not in c_src:
+            matched_alias = next((al for al in c_aliases if r_src in al and al != r_src and len(al) > len(r_src)), None)
+            if matched_alias is None:
                 continue
             if r_tgt.casefold() in c_tgt.casefold():
                 continue
@@ -2763,6 +2767,7 @@ def _find_related_compound_review_candidates(
                     "root_target": r_tgt,
                     "root_canonical_id": r_cid,
                     "compound_source": c_src,
+                    "matched_alias": matched_alias,
                     "compound_target": c_tgt,
                     "compound_canonical_id": c_cid,
                     "target_lock": str(term.get("target_lock") or ""),

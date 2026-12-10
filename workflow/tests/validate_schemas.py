@@ -1025,7 +1025,16 @@ def validate_release_manifest_invariants(doc: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_task_result_invariants(doc: dict[str, Any], allowed_staging_root: str | None = None) -> list[str]:
+def validate_task_result_invariants(
+    doc: dict[str, Any],
+    allowed_staging_root: str | None = None,
+    *,
+    workspace_root: Path | None = None,
+    artifact_verifier: Any = None,
+    verified_connector_receipts: dict[str, str] | None = None,
+    egress_approved_tools: set[str] | frozenset[str] = frozenset(),
+    egress_approved_refs: dict[str, set[str] | frozenset[str]] | None = None,
+) -> list[str]:
     """Validate staging output paths are safe and strictly contained inside a staging directory (never canonical)."""
     errors: list[str] = []
     norm_root = allowed_staging_root.replace("\\", "/").rstrip("/") if allowed_staging_root else None
@@ -1042,6 +1051,22 @@ def validate_task_result_invariants(doc: dict[str, Any], allowed_staging_root: s
         else:
             if "staging" not in parts and not norm.startswith("shared/system_patches/pending/"):
                 errors.append(f"TASK_RESULT_NOT_IN_STAGING:{idx}:{rel}")
+    if any(doc.get(k) for k in ("selected_tools", "tool_omission_rationale", "tool_receipts")):
+        from workflow.helpers.tool_obligations import validate_tool_obligations  # noqa: PLC0415
+
+        t_res = validate_tool_obligations(
+            selected_tools=doc.get("selected_tools") or (),
+            tool_omission_rationale=doc.get("tool_omission_rationale") or (),
+            tool_receipts=doc.get("tool_receipts") or (),
+            require_receipts=True,
+            workspace_root=workspace_root,
+            artifact_verifier=artifact_verifier,
+            verified_connector_receipts=verified_connector_receipts,
+            egress_approved_tools=egress_approved_tools,
+            egress_approved_refs=egress_approved_refs,
+        )
+        for err in t_res["errors"]:
+            errors.append(f"TASK_RESULT_TOOL_OBLIGATION:{err}")
     return errors
 
 
