@@ -325,7 +325,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
                 if w["kind"] in {"cjk_magnitude_yi_ty", "em_dash_overuse", "fullwidth_ellipsis", "fullwidth_bracket_spacing", "duplicate_paragraph", "zh_ocr_artifact"}:
                     self.assertTrue((w.get("detail") or {}).get("advisory"), w)
 
-    def test_clean_source_diff_view_estimate_prefs_adoption_and_glossary_query(self) -> None:
+    def test_clean_source_estimate_prefs_adoption_and_glossary_query(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_isolated_workspace(Path(tmp))
             nd = self._setup_pinned_novel(ws, "SYNTH_UTIL")
@@ -401,19 +401,6 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             self.assertEqual(by_name["posted_c1_2.txt"], "posted_chapters_candidate")
             self.assertEqual(by_name["my_skill.md"], "skill_or_prompt")
             self.assertIn("ADOPTED_EXTERNAL_POSTED", sc["adoption_policy_note"])
-
-            # diff-view with missing chapter & table preview truncation
-            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_UTIL", "--range", "1-2", "--session", "S1"])
-            bd = nd / "batches" / res_st["batch_id"]
-            (bd / "SOURCE_CLEAN.txt").write_text("第1章 开端\n\n" + "林风" * 80 + "\n", encoding="utf-8", newline="\n")
-            (bd / "RAW0.txt").write_text("Chương 1: Khởi đầu\n\n" + "Lâm Phong " * 30 + "\n", encoding="utf-8", newline="\n")
-            (bd / "Reader_CURRENT.txt").write_text("Chương 1: Khởi đầu\n\n" + "Lâm Phong bản sửa " * 25 + "\n", encoding="utf-8", newline="\n")
-            dv, _ = batch._dispatch(["--workspace", str(ws), "diff-view", "--novel", "SYNTH_UTIL", "--batch", res_st["batch_id"], "--chapters", "1-2", "--layout", "table"])
-            self.assertEqual(dv["missing_source_chapters"], [2])
-            self.assertEqual(dv["missing_reader_chapters"], [2])
-            self.assertTrue(dv["table_preview_truncated_label"])
-            self.assertIn("[MISSING]", dv["preview"])
-            self.assertIn("… [truncated]", dv["preview"])
 
     def test_sync_manual_edit_guards_custom_export_and_light_qa(self) -> None:
         from workflow.helpers import export, guarded_patch

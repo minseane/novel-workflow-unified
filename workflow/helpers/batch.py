@@ -8079,7 +8079,7 @@ def cmd_term_locus_delta(workspace: Path, args: argparse.Namespace) -> dict[str,
 
 
 # ---------------------------------------------------------------------------
-# Subcommands (WP4 Parity): clean-source, diff-view, estimate, prefs, check-update-reminder
+# Subcommands (WP4 Parity): clean-source, estimate, prefs, check-update-reminder
 # ---------------------------------------------------------------------------
 
 def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -8298,114 +8298,6 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         result["out_path"] = str(out_path)
         result["sha256"] = sha
     return result
-
-
-def cmd_diff_view(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Zero-model-call /compare renderer for SOURCE_CLEAN vs RAW0 vs Reader_CURRENT."""
-    novel_id = cm.validate_identifier(args.novel, "--novel")
-    batch_id = cm.validate_identifier(args.batch, "--batch")
-    novel_dir = cm.get_novel_dir(workspace, novel_id)
-    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
-    profile = cm.load_novel_profile(workspace, novel_dir)
-    wanted = sorted(set(cm.parse_chapter_selection(args.chapters)))
-
-    def _load_span_map(fpath: Path, mode: str) -> dict[int, str]:
-        if not fpath.is_file():
-            return {}
-        return {
-            sl.chapter_num: sl.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n")
-            for sl in cm.parse_chapters_from_bytes(cm.read_bytes_strict(fpath), profile, mode=mode)
-        }
-
-    src_spans = _load_span_map(batch_dir / "SOURCE_CLEAN.txt", "source")
-    raw0_spans = _load_span_map(batch_dir / "RAW0.txt", "reader")
-    rdr_spans = _load_span_map(batch_dir / "Reader_CURRENT.txt", "reader")
-
-    layout = str(args.layout or "stacked")
-    missing_source = [ch for ch in wanted if ch not in src_spans]
-    missing_raw0 = [ch for ch in wanted if ch not in raw0_spans]
-    missing_reader = [ch for ch in wanted if ch not in rdr_spans]
-    preview_limit = 120
-
-    if layout == "html":
-        rows_html: list[str] = []
-        for ch in wanted:
-            src_raw = src_spans.get(ch)
-            raw_raw = raw0_spans.get(ch)
-            rdr_raw = rdr_spans.get(ch)
-            src_col = "<em>[MISSING]</em>" if src_raw is None else f"<pre>{html.escape(src_raw)}</pre>"
-            if raw_raw is None:
-                raw_col = "<em>[RAW0 MISSING]</em>"
-            elif rdr_raw is not None and raw_raw == rdr_raw:
-                raw_col = "<em>(identical to Reader)</em>"
-            else:
-                raw_col = f"<pre>{html.escape(raw_raw)}</pre>"
-            rdr_col = "<em>[MISSING]</em>" if rdr_raw is None else f"<pre>{html.escape(rdr_raw)}</pre>"
-            rows_html.append(
-                f"<tr><td><strong>Chương {ch}</strong>{src_col}</td>"
-                f"<td>{raw_col}<hr/>{rdr_col}</td></tr>"
-            )
-        rendered = (
-            "<!DOCTYPE html><html lang='vi'><head><meta charset='utf-8'/>"
-            "<title>NWU Diff View</title>"
-            "<style>body{font-family:system-ui,sans-serif;margin:16px}table{width:100%;border-collapse:collapse}"
-            "td{width:50%;vertical-align:top;border:1px solid #cbd5e1;padding:10px}pre{white-space:pre-wrap;margin:0}</style>"
-            f"</head><body><h1>NWU Diff View ({html.escape(novel_id)} / {html.escape(batch_id)})</h1>"
-            f"<table>{''.join(rows_html)}</table></body></html>\n"
-        )
-    elif layout == "table":
-        lines = [
-            f"| Chapter | Source (preview <= {preview_limit} chars) | Reader (preview <= {preview_limit} chars) |",
-            "|---|---|---|",
-        ]
-        for ch in wanted:
-            def _tbl_preview(val: str | None) -> str:
-                if val is None:
-                    return "[MISSING]"
-                flat = val.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("|", "\\|").strip()
-                if len(flat) > preview_limit:
-                    return flat[:preview_limit] + "… [truncated]"
-                return flat
-            lines.append(f"| {ch} | {_tbl_preview(src_spans.get(ch))} | {_tbl_preview(rdr_spans.get(ch))} |")
-        rendered = "\n".join(lines) + "\n"
-    else:
-        chunks_out: list[str] = []
-        for ch in wanted:
-            s_raw = src_spans.get(ch)
-            r0_raw = raw0_spans.get(ch)
-            rd_raw = rdr_spans.get(ch)
-            s_txt = "[MISSING]" if s_raw is None else s_raw.strip()
-            raw_txt = "[MISSING]" if r0_raw is None else r0_raw.strip()
-            rdr_txt = "[MISSING]" if rd_raw is None else rd_raw.strip()
-            block = [f"=== Chapter {ch} ===", "[SOURCE]", s_txt]
-            if raw_txt != rdr_txt:
-                block.extend(["[RAW0]", raw_txt])
-            block.extend(["[READER]", rdr_txt])
-            chunks_out.append("\n".join(block))
-        rendered = "\n\n".join(chunks_out) + "\n"
-
-    out_path_str: str | None = None
-    if getattr(args, "out", None):
-        staging_root = batch_dir / "staging"
-        staging_root.mkdir(parents=True, exist_ok=True)
-        out_p = cm.assert_no_junction_escape(cm.check_input_path(args.out, workspace, novel_id=novel_id), staging_root)
-        cm.atomic_write_bytes(out_p, rendered.encode("utf-8"))
-        out_path_str = str(out_p)
-
-    return {
-        "status": "OK",
-        "operation": "batch.diff-view",
-        "novel_id": novel_id,
-        "batch_id": batch_id,
-        "layout": layout,
-        "table_preview_truncated_label": layout == "table",
-        "chapters": wanted,
-        "missing_source_chapters": missing_source,
-        "missing_raw0_chapters": missing_raw0,
-        "missing_reader_chapters": missing_reader,
-        "out_path": out_path_str,
-        "preview": rendered[:2000],
-    }
 
 
 def cmd_estimate(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
@@ -8744,14 +8636,6 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--out", default=None)
     sp.add_argument("--allow-above-posted-only", action="store_true")
 
-    sp = sub.add_parser("diff-view")
-    cm.add_global_flags(sp, suppress_defaults=True)
-    sp.add_argument("--novel", required=True)
-    sp.add_argument("--batch", required=True)
-    sp.add_argument("--chapters", required=True)
-    sp.add_argument("--layout", default="stacked", choices=["stacked", "html", "table"])
-    sp.add_argument("--out", default=None)
-
     sp = sub.add_parser("estimate")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
@@ -8852,7 +8736,6 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "w3-record": lambda: cmd_w3_record(workspace, args),
         "glossary-query": lambda: cmd_glossary_query(workspace, args),
         "clean-source": lambda: cmd_clean_source(workspace, args),
-        "diff-view": lambda: cmd_diff_view(workspace, args),
         "estimate": lambda: cmd_estimate(workspace, args),
         "prefs-get": lambda: cmd_prefs(workspace, args),
         "prefs-set": lambda: cmd_prefs(workspace, args),
@@ -8868,8 +8751,6 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         args.subcommand == "init-novel" and bool(getattr(args, "check_only", False))
     ) or (
         args.subcommand == "clean-source" and not bool(getattr(args, "apply", False))
-    ) or (
-        args.subcommand == "diff-view" and not bool(getattr(args, "out", None))
     )
     if is_readonly_probe:
         if cm.tier3_swap_journal_path(workspace).exists():

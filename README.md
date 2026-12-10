@@ -153,7 +153,6 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
 | `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
 | `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
-| `/compare` | So sánh *Nguyên tác / Bản nháp đầu / Bản đã soát* song song ở terminal hoặc HTML nội bộ |
 | `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
 | `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
 | `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |

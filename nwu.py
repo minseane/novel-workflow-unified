@@ -118,7 +118,7 @@ def _print_help() -> None:
         "Usage:\n"
         "  python -B nwu.py <group> [args...]\n\n"
         "Groups:\n"
-        "  batch      Novel onboarding, clean-source, diff-view, estimate, prefs, presets & batch lifecycle\n"
+        "  batch      Novel onboarding, clean-source, estimate, prefs, presets & batch lifecycle\n"
         "  integrity  W2 adapter projection/verification, W3_DIRECT validation/merge, RAW0 intake & Gate A51\n"
         "  patch      Guarded Reader patching, /save-edits, Tier-2 delta commits, rollback & history compaction\n"
         "  export     W5 multi-format & surgical --publish-only export & freeze-exports\n"
