@@ -64,7 +64,7 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             ws, novel, bid, bd = self._make_batch_ws(td)
 
-            # Case 1: Pure M-only 40 items -> MUST NOT blindly fall back to 40/40 (100% M)!
+            # F08: QA2 / redteam / disjoint / expected_reviewers=2 / max_concurrent=2 are RETIRED in build-review-pkg
             m_items = [
                 {
                     "finding_id": f"M_{i:03d}",
@@ -76,69 +76,52 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
                     "reader": f"line {i}",
                     "translator_note": "MUST BE STRIPPED",
                 }
-                for i in range(1, 41)
+                for i in range(1, 16)
             ]
             m_path = bd / "staging" / "m_only.json"
             m_path.write_text(json.dumps(m_items), encoding="utf-8")
+            for bad_flags in (
+                ["--review-topology", "redteam"],
+                ["--review-topology", "disjoint"],
+                ["--expected-reviewers", "2"],
+                ["--max-concurrent", "2"],
+            ):
+                with self.assertRaises(cm.NWUError) as ctx_ret:
+                    batch._dispatch([
+                        "--workspace", str(ws), "build-review-pkg",
+                        "--novel", novel, "--batch", bid,
+                        "--items", str(m_path), "--out-dir", str(bd / "staging" / "pkg_retired"),
+                        *bad_flags,
+                    ])
+                self.assertEqual(ctx_ret.exception.code, "QA2_RETIRED")
+
+            # Single Independent QA package succeeds, strips translator_note, and emits Compact 1-Record-Per-Line JSON
             res_m, _ = batch._dispatch([
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(m_path), "--out-dir", str(bd / "staging" / "pkg_m"),
-                "--review-topology", "redteam", "--negative-space-chapters", "2,3",
+                "--review-topology", "single",
             ])
-            self.assertEqual(res_m["total_items"], 40)
-            self.assertEqual(res_m["qa2_total_items"], 8)  # ceil(40*0.2) = 8, NOT 40!
-            self.assertEqual(res_m["dual_review_scope"]["scope_version"], 2)
-            self.assertTrue(res_m["dual_review_scope"]["require_phase2a_independent"])
-            self.assertTrue(res_m["dual_review_scope"]["explicit_empty_ok"])
-            self.assertEqual(len(res_m["qa2_waves"]), 1)
-            self.assertLess(res_m["qa2_total_bytes"], sum(w["bytes"] for w in res_m["waves"]))
-            # Verify QA2 wave has zero builder rationale leakage
-            qa2_txt = (bd / "staging" / "pkg_m" / res_m["qa2_waves"][0]["relpath"]).read_text(encoding="utf-8")
-            self.assertNotIn("MUST BE STRIPPED", qa2_txt)
-            # Negative space staged cleanly
-            self.assertEqual(res_m["negative_space_manifest"]["chapters"], [2, 3])
-            self.assertTrue((bd / "staging" / "pkg_m" / "qa2_negative_space.json").is_file())
+            self.assertEqual(res_m["total_items"], 15)
+            self.assertEqual(res_m["expected_reviewers"], 1)
+            self.assertEqual(res_m["max_concurrent_reviewers"], 1)
+            self.assertGreaterEqual(len(res_m["waves"]), 1)
+            w_txt = (bd / "staging" / "pkg_m" / res_m["waves"][0]["relpath"]).read_text(encoding="utf-8")
+            self.assertNotIn("MUST BE STRIPPED", w_txt)
+            sa_lines = (bd / "staging" / "pkg_m" / "shared_authority_compact.json").read_text(encoding="utf-8").splitlines()
+            self.assertTrue(all(len(ln) < 1024 for ln in sa_lines))
 
-            # Case 2: Mixed H + risk-flagged M sentinel + plain M -> H + sentinel selected, plain M excluded!
-            mixed = [
-                {"finding_id": "H_1", "chapter_id": 1, "line": 1, "blocking_level": "A", "category": "pronoun", "reader": "a"},
-                {"finding_id": "M_SENS", "chapter_id": 2, "line": 2, "blocking_level": "B", "category": "style", "sensitive_keep": True, "reader": "b"},
-                {"finding_id": "M_SEAM", "chapter_id": 2, "line": 3, "blocking_level": "B", "category": "style", "w3_seam": True, "reader": "c"},
-                {"finding_id": "M_PLAIN", "chapter_id": 3, "line": 4, "blocking_level": "B", "category": "style", "reader": "d"},
-            ]
-            mx_path = bd / "staging" / "mixed.json"
-            mx_path.write_text(json.dumps(mixed), encoding="utf-8")
-            res_mx, _ = batch._dispatch([
-                "--workspace", str(ws), "build-review-pkg",
-                "--novel", novel, "--batch", bid,
-                "--items", str(mx_path), "--out-dir", str(bd / "staging" / "pkg_mx"),
-                "--review-topology", "redteam",
-            ])
-            self.assertEqual(res_mx["dual_review_scope"]["finding_ids"], ["H_1", "M_SEAM", "M_SENS"])
-            self.assertEqual(res_mx["dual_review_scope"]["h_mandatory_count"], 1)
-            self.assertEqual(res_mx["dual_review_scope"]["risk_sentinel_count"], 2)
-
-            # Case 3: Explicit --qa2-scope-mode all still selects 100% when explicitly requested
-            res_all, _ = batch._dispatch([
-                "--workspace", str(ws), "build-review-pkg",
-                "--novel", novel, "--batch", bid,
-                "--items", str(mx_path), "--out-dir", str(bd / "staging" / "pkg_all"),
-                "--review-topology", "redteam", "--qa2-scope-mode", "all",
-            ])
-            self.assertEqual(len(res_all["dual_review_scope"]["finding_ids"]), 4)
-
-            # Case 4: Empty items -> empty finding_ids=[] with explicit_empty_ok=True
+            # Empty items still works cleanly in single-reviewer mode
             emp_path = bd / "staging" / "empty.json"
             emp_path.write_text("[]", encoding="utf-8")
             res_emp, _ = batch._dispatch([
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(emp_path), "--out-dir", str(bd / "staging" / "pkg_emp"),
-                "--review-topology", "redteam",
+                "--review-topology", "single",
             ])
-            self.assertEqual(res_emp["dual_review_scope"]["finding_ids"], [])
-            self.assertEqual(res_emp["qa2_waves"], [])
+            self.assertEqual(res_emp["total_items"], 0)
+            self.assertEqual(res_emp["waves"], [])
 
     def test_linguagacha_candidate_a_locus_delta_and_candidate_b_alias_parity(self):
         with tempfile.TemporaryDirectory() as td:
@@ -240,7 +223,7 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
             self.assertNotIn("nlm", prefs_after["tool_decisions"])
             self.assertEqual(to.should_pitch_tool("notebooklm", prefs_after["tool_decisions"]), (False, "SUPPRESSED_GLOBAL_NEVER"))
 
-            # F11: QA2 wave budget strictly splits oversized chapter group and rejects single oversized item
+            # F08 + F11 + F18: Single-reviewer wave splitting & negative-space fail-closed on missing chapter
             two_h = [
                 {"finding_id": "H1", "chapter_id": 1, "line": 1, "blocking_level": "A", "category": "accuracy", "reader": "a"},
                 {"finding_id": "H2", "chapter_id": 1, "line": 2, "blocking_level": "A", "category": "accuracy", "reader": "b"},
@@ -251,10 +234,10 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(two_h_p), "--out-dir", str(bd / "staging" / "pkg_f11"),
-                "--review-topology", "redteam", "--wave-max-items", "1",
+                "--review-topology", "serial", "--wave-max-items", "1",
             ])
-            self.assertEqual(len(res_f11["qa2_waves"]), 2)
-            self.assertTrue(all(w["item_count"] <= 1 for w in res_f11["qa2_waves"]))
+            self.assertEqual(len(res_f11["waves"]), 2)
+            self.assertTrue(all(w["item_count"] <= 1 for w in res_f11["waves"]))
 
             # F18: Negative-space probe uses repo chapter parser (handles "*** Chương 1: ...") and fails closed on missing chapter
             (bd / "Reader_CURRENT.txt").write_text(
@@ -265,16 +248,15 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
                 "--workspace", str(ws), "build-review-pkg",
                 "--novel", novel, "--batch", bid,
                 "--items", str(two_h_p), "--out-dir", str(bd / "staging" / "pkg_f18"),
-                "--review-topology", "redteam", "--negative-space-chapters", "1",
+                "--review-topology", "single", "--negative-space-chapters", "1",
             ])
-            ns_doc = json.loads((bd / "staging" / "pkg_f18" / "qa2_negative_space.json").read_text(encoding="utf-8"))
-            self.assertIn("Nội dung chương 1", ns_doc["samples"][0]["reader_excerpt"])
+            self.assertEqual(res_f18["expected_reviewers"], 1)
             with self.assertRaises(cm.NWUError) as ctx_ns:
                 batch._dispatch([
                     "--workspace", str(ws), "build-review-pkg",
                     "--novel", novel, "--batch", bid,
                     "--items", str(two_h_p), "--out-dir", str(bd / "staging" / "pkg_f18_miss"),
-                    "--review-topology", "redteam", "--negative-space-chapters", "99",
+                    "--review-topology", "single", "--negative-space-chapters", "99",
                 ])
             self.assertEqual(ctx_ns.exception.code, "NEGATIVE_SPACE_CHAPTER_MISSING")
 

@@ -122,6 +122,12 @@
     "chapters_posted": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "qa_mode": { "type": "string", "enum": ["full_mode", "light_mode"] },
     "review_scope": { "type": "string", "enum": ["all", "flagged_only"] },
+    "independent_qa_enabled": { "type": "boolean" },
+    "verification_level": {
+      "type": ["string", "null"],
+      "enum": ["INDEPENDENT_VERIFIED", "FULL_SEMANTIC_MAIN_ONLY", "SPOT_CHECKED", "FULL_SEMANTIC", "SEMANTIC_VERIFIED", null]
+    },
+    "adjudicated_subjective_exception": { "type": "boolean" },
     "spot_checked": { "type": "boolean" },
     "audited_chapters": { "type": "array", "uniqueItems": true, "items": { "type": "integer", "minimum": 1 } },
     "w3_lane": { "type": ["string", "null"], "enum": ["external_tbl", "external_adapter", "agent_direct", null] },

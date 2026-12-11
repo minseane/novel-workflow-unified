@@ -950,7 +950,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 f"Cannot export unverified chapter(s) {unverified_reqs}; W5 export requires state=='verified' and Gate A51 PASS",
                 {"unverified_chapters": {str(k): v for k, v in unverified_reqs.items()}},
             )
-        cm.check_a51_gate(workspace, novel_dir, batch_dir)
+        a51_exp = cm.check_a51_gate(workspace, novel_dir, batch_dir)
 
         posted_chapters_verified: list[dict[str, Any]] = []
         drifted_posted: list[dict[str, Any]] = []
@@ -1317,10 +1317,63 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             zip_bytes = zip_buf.getvalue()
             out_zip_sha = cm.sha256_bytes(zip_bytes)
 
+        # WP-4: Non-blocking pre-export explicit profanity advisory scan (active consumer in W5_CORRECTION_EXPORT.md)
+        # Scans exact cleaned publish title + body (post author-note stripping); malformed policy degrades gracefully.
+        prof_pol_exp = cm.resolve_profanity_policy(profile)
+        exp_prof_samples: list[dict[str, Any]] = []
+        exp_prof_chs: set[int] = set()
+        exp_prof_total = 0
+        prof_advisory_err: str | None = None
+        try:
+            if prof_pol_exp.get("enabled", True):
+                for rch_e in requested_hako_chapters:
+                    cleaned_pub_bytes = hako_item_map.get(rch_e)
+                    if cleaned_pub_bytes is None:
+                        continue
+                    cleaned_pub_txt = cleaned_pub_bytes.decode("utf-8", errors="replace")
+                    for ph in cm.scan_explicit_profanity(cleaned_pub_txt, prof_pol_exp):
+                        exp_prof_total += 1
+                        exp_prof_chs.add(rch_e)
+                        if len(exp_prof_samples) < 20:
+                            exp_prof_samples.append({
+                                "chapter": rch_e,
+                                "term": ph["term"],
+                                "matched_text": ph["matched_text"],
+                                "matcher_mode": ph["matcher_mode"],
+                                **({"is_polysemy": True} if ph.get("is_polysemy") else {}),
+                            })
+        except Exception as exc_prof:
+            prof_advisory_err = f"{type(exc_prof).__name__}: {exc_prof}"
+        explicit_profanity_hits_doc: dict[str, Any] = {
+            "total_hits": exp_prof_total,
+            "chapters_with_hits": sorted(exp_prof_chs),
+            "sample_hits": exp_prof_samples,
+            "matcher_mode": prof_pol_exp.get("matcher_mode"),
+            "strategy": prof_pol_exp.get("strategy"),
+            "uppercase_explicit": bool(prof_pol_exp.get("uppercase_explicit", False)),
+            "platform_filter_disclaimer": prof_pol_exp.get("platform_filter_disclaimer"),
+            "policy_warnings": list(prof_pol_exp.get("policy_warnings") or []),
+            "advisory_error": prof_advisory_err,
+            "non_blocking": True,
+            "main_consumer_action": (
+                "Handle or explicitly disclose explicit_profanity_hits to user per W5_CORRECTION_EXPORT.md before delivering publish files."
+                if exp_prof_total > 0
+                else "none"
+            ),
+        }
+
         qa_mode_eff = str(bs_doc.get("qa_mode") or "full_mode")
         review_scope_eff = str(bs_doc.get("review_scope") or "all")
-        is_spot_checked_exp = bool(bs_doc.get("spot_checked")) or (qa_mode_eff == "light_mode" and review_scope_eff == "flagged_only")
-        verification_level_exp = "SPOT_CHECKED" if is_spot_checked_exp else "FULL_SEMANTIC"
+        is_spot_checked_exp = bool(a51_exp.get("spot_checked")) or bool(bs_doc.get("spot_checked")) or (qa_mode_eff == "light_mode" and review_scope_eff == "flagged_only")
+        independent_qa_exp = False if qa_mode_eff == "light_mode" else bool(bs_doc.get("independent_qa_enabled", True))
+        # Astra P1-8: Trust exact verification_level verified by live A51 on current Reader SHA (never inflate from toggle alone)
+        a51_vl = str(a51_exp.get("verification_level") or "").strip()
+        if a51_vl in {"SPOT_CHECKED", "FULL_SEMANTIC_MAIN_ONLY", "INDEPENDENT_VERIFIED"}:
+            verification_level_exp = a51_vl
+        elif is_spot_checked_exp:
+            verification_level_exp = "SPOT_CHECKED"
+        else:
+            verification_level_exp = "FULL_SEMANTIC_MAIN_ONLY"
         op_name = "export.w5-zip" if require_zip else "export.w5-export"
         receipt_doc: dict[str, Any] = {
             "schema_version": 1,
@@ -1331,7 +1384,13 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "edition_id": edition_id,
             "qa_mode": qa_mode_eff,
             "review_scope": review_scope_eff,
+            "independent_qa_enabled": independent_qa_exp,
+            "independent_verified": (verification_level_exp == "INDEPENDENT_VERIFIED"),
+            "adjudicated_subjective_exception": bool(
+                a51_exp.get("adjudicated_subjective_exception") or bs_doc.get("adjudicated_subjective_exception", False)
+            ),
             "verification_level": verification_level_exp,
+            "explicit_profanity_hits": explicit_profanity_hits_doc,
             "spot_checked": is_spot_checked_exp,
             "audited_chapters": list(bs_doc.get("audited_chapters") or []),
             "reader_current_sha": reader_current_sha,
@@ -1600,6 +1659,12 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "batch_id": batch_id,
             "edition_id": edition_id,
             "verification_level": verification_level_exp,
+            "independent_qa_enabled": independent_qa_exp,
+            "independent_verified": (not is_spot_checked_exp and independent_qa_exp),
+            "adjudicated_subjective_exception": bool(
+                a51_exp.get("adjudicated_subjective_exception") or bs_doc.get("adjudicated_subjective_exception", False)
+            ),
+            "explicit_profanity_hits": explicit_profanity_hits_doc,
             "qa_mode": qa_mode_eff,
             "review_scope": review_scope_eff,
             "reader_current_sha": reader_current_sha,

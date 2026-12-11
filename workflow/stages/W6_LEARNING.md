@@ -22,10 +22,10 @@
 
 ---
 
-## 2. Entry Criteria
+## 2. Entry Criteria & `F06` Fast-Publish Continuity
 
-1. `W5` completed (or explicit `/w6` maintenance run requested) with `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` / `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`), or explicit lesson inputs.
-2. Read current canonical Tier-2 files (and Tier-3 targets if a cross-novel systemic gap is suspected) before staging any delta.
+1. `W5` completed (or explicit `/w6` maintenance run requested) with `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` / `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`), or explicit lesson inputs. `batch.py close` emits a non-blocking `w6_signals_summary` (`F06`) summarizing pending W6 feedback, recurring newterms, and open issues — skipping W6 explicitly requires operator opt-out (distinct from verified `NO_PROMOTION` when zero recurring rules qualify).
+2. Read current canonical Tier-2 files (and Tier-3 targets if a cross-novel systemic gap is suspected) before staging any delta; accumulate newly encountered slang, homophones, safe compounds, or profanity policy refinements (`WP-4`) into `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, or `NOVEL_PROFILE.json#profanity_policy` so future batches inherit them shift-left.
 
 ---
 
@@ -61,7 +61,7 @@ Invoke **`grilling`** with concrete options + one justified recommendation whene
 
 ### Step 3 — Tier-2 Novel Delta Commit (7 Novel-Level Files)
 1. Stage all novel-level updates (`MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, `ISSUES_AND_LESSONS.csv`, `CHAPTER_MAP.csv`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NOVEL_PROFILE.json`) into `batches/<batch_id>/staging/novel_deltas.jsonl`.
-2. Commit atomically via `guarded_patch.py`:
+2. Preview multi-file commits read-only via `--check-only` (`0` disk writes / `0` locks/leases) when helpful, then commit atomically via `guarded_patch.py`:
    ```bash
    python workflow/helpers/guarded_patch.py commit-deltas \
      --novel <novel_id> --batch <batch_id> \
@@ -80,9 +80,9 @@ Invoke **`grilling`** with concrete options + one justified recommendation whene
 Every Tier-2 change (post-commit diff or pre-commit staging) and **EVERY Tier-3 Core patch (STRICTLY BEFORE `system-apply` promotes live Core!)** MUST pass Independent QA within the same `/w6` invocation:
 1. **Preferred Path (Native Subagents Available):** Build a neutral `review_package` (exact staged/committed before/after diffs, affected schemas/rules, isolated candidate `test_helpers.py` outputs, zero builder rationale) and dispatch `workflow/subagents/independent-qa-reviewer.md` (`depth = 1`, `blind_context: true`, `Model: "inherit"`).
 2. **Host Fallback (No Native Subagent Support):** Execute a **separate fresh review session/context** receiving only the same blind `review_package` (zero builder conversation history).
-3. **Single-Context Forced Fallback (Honesty Rule):** If host constraints make a separate context impossible, execute a critical self-audit, label it honestly as **`SELF_REVIEW`** (NEVER claim `INDEPENDENT`), disclose the limitation in closeout, and require CEO sign-off via `grilling` for any Tier-3 or `ceo_lock` change.
+3. **Independent QA `OFF` / Single-Context Fallback (Honesty Rule — `F08`):** When `independent_qa_enabled == false` (or host constraints prevent a separate blind context), execute a critical self-audit, label it honestly as **`SELF_REVIEW`** (NEVER claim `INDEPENDENT`), disclose the limitation in closeout, and require CEO sign-off (`ceo_approved: true`, `signoff_reason: "independent_qa_off"`) bound to **exact `(patch_id, candidate_bundle_sha256)`** for any Tier-3 Core patch (or `grilling` for `ceo_lock` changes).
 4. **Fix-Loop Cap = 2:** If Independent QA finds a `Blocking` (`A`/`B`) defect, apply at most 2 fix-review iterations (tracked persistently in `QA_LEDGER.jsonl`); on second failure, stop and escalate to Main Orchestrator review or `grilling` with CEO.
-5. **Default Scoped `QA1+QA2` Routing, `NO_PROMOTION = 0`, Main A–Z Ownership & Evidence Inheritance:** (a) **`NO_PROMOTION` = `0` mutations & `0` QA** — stop once acceptance evidence suffices and never manufacture optional-polish (`C`) nitpicks; (b) for non-trivial Tier-2 rule promotions or ANY Tier-3 Core patch, **default to scoped `QA1+QA2`** (`INDEPENDENT` primary verifier + risk-scoped `2_PRIMARY_PLUS_REDTEAM` on high-risk seams/schemas/helpers; single `INDEPENDENT` suffices for trivial doc-only Tier-2 updates), with Main owning A–Z integration, Selection-to-Execution `tool_receipts`, and Controlled Ideation (`Gate I1–I3`); (c) after localized fixes, re-verify ONLY the changed scope + affected consumers while inheriting still-valid test/QA evidence on untouched modules.
+5. **Single Independent QA (`ON/OFF` — `F08`), `NO_PROMOTION = 0`, Main A–Z Ownership & Evidence Inheritance:** QA2 / Red-Team is retired in NWU (`F08`). (a) **`NO_PROMOTION` = `0` mutations & `0` QA** — stop once acceptance evidence suffices and never manufacture optional-polish (`C`) nitpicks; (b) for non-trivial Tier-2 rule promotions or ANY Tier-3 Core patch when `independent_qa_enabled == true`, run **1 Independent Blind QA** (`review_mode: "INDEPENDENT"`, genuine T11 falsification, zero builder rationale), with Main owning A–Z integration, Selection-to-Execution `tool_receipts`, `F09` substantive chat reporting, and Controlled Ideation (`Gate I1–I3`); (c) after localized fixes, re-verify ONLY the changed scope + affected consumers while inheriting still-valid test/QA evidence on untouched modules.
 
 ### Step 5 — Tier-3 Shared Core System Patching (Cross-Novel Only)
 Only when a fix is 100% novel-agnostic (zero novel-specific leakage):

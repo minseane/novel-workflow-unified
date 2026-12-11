@@ -1036,9 +1036,15 @@ def _verify_qa_receipt(
                 f"CEO fallback signoff file not found inside workspace: {ref}",
             )
         signoff_doc = read_json_file(signoff_path, exit_on_bad_json=EXIT_USAGE)
+        if not isinstance(signoff_doc, dict):
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CEO_FALLBACK_SIGNOFF_INVALID",
+                "CEO fallback signoff must be a JSON object with ceo_approved=true, patch_id, and candidate_bundle_sha256",
+            )
+        signoff_reason = str(qa_receipt.get("signoff_reason") or signoff_doc.get("signoff_reason") or "").strip()
         if (
-            not isinstance(signoff_doc, dict)
-            or signoff_doc.get("ceo_approved") is not True
+            signoff_doc.get("ceo_approved") is not True
             or signoff_doc.get("patch_id") != patch_id
         ):
             raise NWUError(
@@ -1046,7 +1052,19 @@ def _verify_qa_receipt(
                 "CEO_FALLBACK_SIGNOFF_INVALID",
                 "CEO fallback signoff must have ceo_approved=true and matching patch_id",
             )
-        return {"review_mode": "SELF_REVIEW", "ceo_fallback_signoff_ref": ref}
+        # F08: W6 Tier-3 SELF_REVIEW strictly binds exact (patch_id, candidate_bundle_sha256) CEO signoff;
+        # never treats W1 OFF as pre-approval and never accepts missing/mismatched bundle SHA.
+        if signoff_doc.get("candidate_bundle_sha256") != computed_bundle_sha:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "CEO_FALLBACK_SIGNOFF_BUNDLE_MISMATCH",
+                "CEO signoff candidate_bundle_sha256 must exactly match staged candidate_bundle_sha256",
+            )
+        return {
+            "review_mode": "SELF_REVIEW",
+            "ceo_fallback_signoff_ref": ref,
+            "signoff_reason": signoff_reason or "fallback",
+        }
 
     raise NWUError(
         EXIT_GATE_BLOCKED,
@@ -3266,6 +3284,30 @@ def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
                             existing_pins.append({"chunk_id": pc["chunk_id"], "newterms_sha256": pc.get("newterms_sha256")})
                             existing_pin_cids.add(pc["chunk_id"])
                     updated_pin["provisional_newterms_pins"] = existing_pins
+
+            # High-precision W3 advisory sentinels (<1% FP: odd straight quote, trailing bracket truncation, large para delta)
+            _w3_sentinel_pairs: list[tuple[str, str, str]] = []
+            if multi_ch_aligned:
+                for _ch_s in expected_chs:
+                    if _ch_s not in title_only_chs:
+                        _w3_sentinel_pairs.append((f"ch={_ch_s}", src_by_ch.get(_ch_s, ""), out_by_ch.get(_ch_s, "")))
+            elif not all_title_only and body_for_ratio.strip():
+                _w3_sentinel_pairs.append((f"chunk={cid}", src_for_ratio, body_for_ratio))
+            for _lbl_s, _sb, _ob in _w3_sentinel_pairs:
+                _dq_cnt = _ob.count('"')
+                if _dq_cnt % 2 == 1:
+                    warnings.append(f"W3_ODD_DOUBLE_QUOTE_ADVISORY:{_lbl_s}:count={_dq_cnt}")
+                _sb_ne = [ln.strip() for ln in _sb.splitlines() if ln.strip()]
+                _ob_ne = [ln.strip() for ln in _ob.splitlines() if ln.strip()]
+                if _sb_ne and _ob_ne:
+                    _src_tail = _sb_ne[-1]
+                    _out_tail = _ob_ne[-1]
+                    if _src_tail and _src_tail[-1] in {"】", "」", "』", "》"}:
+                        if not any(_out_tail.endswith(ch_end) for ch_end in ("]", '"', "'", "”", "’", ")", ".", "!", "?", "…", "】", "」", "』", "》")):
+                            warnings.append(f"W3_TRAILING_BRACKET_TRUNCATION_ADVISORY:{_lbl_s}")
+                    _sn, _on = len(_sb_ne), len(_ob_ne)
+                    if abs(_on - _sn) > max(3, int(_sn * 0.15)):
+                        warnings.append(f"W3_LARGE_PARAGRAPH_DELTA_ADVISORY:{_lbl_s}:src={_sn}:out={_on}")
 
             metrics = {
                 "zh_cjk": zh_cjk,

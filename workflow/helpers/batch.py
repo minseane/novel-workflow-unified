@@ -18,6 +18,7 @@ import html
 from html.parser import HTMLParser
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -82,8 +83,165 @@ def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+_HAN_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
+
+
+def _compute_source_volume_stats(
+    slices: list[Any],
+    raw_bytes: bytes,
+    source_lang: str = "zh",
+) -> dict[str, Any]:
+    """Compute language-appropriate volume statistics (pure stdlib; never conflates Han chars with words/tokens)."""
+    per_ch_chars: list[tuple[int, int]] = []
+    total_chars = 0
+    nonspace_chars = 0
+    han_cjk_chars = 0
+    word_count_spaced = 0
+    for sl in slices:
+        txt = (getattr(sl, "heading_line", "") + "\n" + getattr(sl, "body_text", "")).strip()
+        c_len = len(txt)
+        total_chars += c_len
+        nonspace_chars += sum(1 for ch in txt if not ch.isspace())
+        han_cjk_chars += len(_HAN_CJK_RE.findall(txt))
+        word_count_spaced += len(txt.split())
+        per_ch_chars.append((int(getattr(sl, "chapter_num", 0)), c_len))
+    lens = sorted(x[1] for x in per_ch_chars)
+    if lens:
+        n = len(lens)
+        median_c = lens[n // 2] if n % 2 == 1 else (lens[n // 2 - 1] + lens[n // 2]) // 2
+        p90_c = lens[min(n - 1, int(math.ceil(n * 0.90)) - 1)]
+        mean_c = round(sum(lens) / n, 1)
+        mega_thresh = max(8000, int(median_c * 2.5))
+        mega_chs = [ch_n for ch_n, c_len in per_ch_chars if c_len >= mega_thresh][:25]
+        ch_stats: dict[str, Any] = {
+            "min": lens[0],
+            "median": median_c,
+            "p90": p90_c,
+            "max": lens[-1],
+            "mean": mean_c,
+            "mega_chapter_threshold_chars": mega_thresh,
+            "mega_chapters": mega_chs,
+        }
+    else:
+        ch_stats = {"min": 0, "median": 0, "p90": 0, "max": 0, "mean": 0.0, "mega_chapter_threshold_chars": 8000, "mega_chapters": []}
+    slang = (source_lang or "zh").strip().lower()
+    lang_base = slang.split("-", 1)[0].split("_", 1)[0]
+    if lang_base == "zh":
+        primary_unit, primary_count = "han_cjk_chars", han_cjk_chars
+    elif lang_base in {"ja", "ko", "th"}:
+        primary_unit, primary_count = "nonspace_chars", nonspace_chars
+    else:
+        primary_unit, primary_count = "words", word_count_spaced
+    return {
+        "source_lang": slang,
+        "total_bytes": len(raw_bytes),
+        "chapter_count": len(slices),
+        "total_chars": total_chars,
+        "nonspace_chars": nonspace_chars,
+        "han_cjk_chars": han_cjk_chars,
+        "word_count_spaced": word_count_spaced,
+        "primary_unit": primary_unit,
+        "primary_count": primary_count,
+        "chapter_char_stats": ch_stats,
+    }
+
+
+def _collect_w6_signals_summary(novel_dir: Path, batch_dir: Path) -> dict[str, Any]:
+    """Read-only, non-blocking F06 summary of W6 feedback signals & W3 newterms for batch.py close."""
+    latest_by_id: dict[str, dict[str, Any]] = {}
+    malformed_lines = 0
+    for scope_lbl, qpath in (
+        ("batch", batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"),
+        ("novel", novel_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"),
+    ):
+        if not qpath.is_file() or qpath.is_symlink():
+            continue
+        try:
+            raw_lines = cm.read_utf8_strict(qpath).splitlines()
+        except Exception:
+            malformed_lines += 1
+            continue
+        for ln in raw_lines:
+            if not ln.strip():
+                continue
+            try:
+                obj = cm.strict_json_loads(ln)
+            except Exception:
+                malformed_lines += 1
+                continue
+            if not isinstance(obj, dict):
+                malformed_lines += 1
+                continue
+            tgt = str(obj.get("target_stage") or "").strip().upper()
+            fid = str(obj.get("feedback_id") or obj.get("item_id") or "").strip()
+            if tgt == "W6" and fid:
+                latest_by_id[f"{scope_lbl}:{fid}"] = {
+                    "id": fid,
+                    "scope": scope_lbl,
+                    "status": str(obj.get("status") or "PENDING").strip().upper(),
+                }
+    pending_ids = sorted(v["id"] for v in latest_by_id.values() if v["status"] == "PENDING")
+    deferred_ids = sorted(v["id"] for v in latest_by_id.values() if v["status"] == "DEFERRED")
+    nt_count = 0
+    nt_p = batch_dir / "staging" / "w3_newterms_merged.json"
+    if nt_p.is_file() and not nt_p.is_symlink():
+        try:
+            nt_doc = cm.read_json_file(nt_p)
+            if isinstance(nt_doc, dict):
+                nt_count = int(nt_doc.get("term_count") or len(nt_doc.get("terms") or []))
+        except Exception:
+            nt_count = 0
+            malformed_lines += 1
+    return {
+        "w6_pending_count": len(pending_ids),
+        "w6_deferred_count": len(deferred_ids),
+        "w6_pending_ids": pending_ids[:25],
+        "w6_deferred_ids": deferred_ids[:25],
+        "w3_newterms_merged_count": nt_count,
+        "has_actionable_w6_signals": bool(pending_ids or deferred_ids or nt_count > 0),
+        "malformed_lines": malformed_lines,
+        "stats_complete": malformed_lines == 0,
+        "non_blocking": True,
+        "explicit_opt_out_preserves_pending": True,
+    }
+
+
 def _dump_compact_json_bytes(obj: Any) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+
+
+def _dump_one_record_per_line_json_bytes(doc: dict[str, Any], *, max_line_bytes: int = 1024) -> bytes:
+    """Emit valid strict JSON with compact 1-record-per-line list elements (lines <= max_line_bytes UTF-8)."""
+    lines: list[str] = ["{"]
+    items = list(doc.items())
+    for idx, (k, v) in enumerate(items):
+        comma = "," if idx < len(items) - 1 else ""
+        k_json = json.dumps(k, ensure_ascii=False, allow_nan=False)
+        if isinstance(v, list) and v and all(isinstance(el, dict) for el in v):
+            lines.append(f"  {k_json}: [")
+            for j, el in enumerate(v):
+                el_comma = "," if j < len(v) - 1 else ""
+                one_ln = "    " + json.dumps(el, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + el_comma
+                if len(one_ln.encode("utf-8")) <= max_line_bytes:
+                    lines.append(one_ln)
+                else:
+                    pretty_el = json.dumps(el, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
+                    for pi, pln in enumerate(pretty_el):
+                        suf = el_comma if pi == len(pretty_el) - 1 else ""
+                        lines.append("    " + pln + suf)
+            lines.append(f"  ]{comma}")
+        else:
+            one_kv = f"  {k_json}: " + json.dumps(v, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + comma
+            if len(one_kv.encode("utf-8")) <= max_line_bytes:
+                lines.append(one_kv)
+            else:
+                pretty_v = json.dumps(v, ensure_ascii=False, indent=2, allow_nan=False).splitlines()
+                lines.append(f"  {k_json}: " + pretty_v[0])
+                for pi, pln in enumerate(pretty_v[1:], 1):
+                    suf = comma if pi == len(pretty_v) - 1 else ""
+                    lines.append("  " + pln + suf)
+    lines.append("}")
+    return ("\n".join(lines) + "\n").encode("utf-8")
 
 _RULE_ID_LINE_RE = re.compile(r"\[rule_id:\s*([^\]]+)\]")
 _SECTION_HEADING_RE = re.compile(r"^##\s+Section\s+`([^`]+)`")
@@ -417,7 +575,15 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         chapters_list = rng["chapters"]
         req_w3_lane = getattr(args, "w3_lane", None)
         req_w3_adapter = getattr(args, "w3_adapter", None)
-        eff_w3_lane = req_w3_lane or profile.get("default_w3_lane") or "external_tbl"
+        prefs_doc_st: dict[str, Any] = {}
+        prefs_p_st = workspace / "user_config" / "USER_PREFERENCES.json"
+        if prefs_p_st.is_file():
+            with contextlib.suppress(Exception):
+                prefs_doc_st = cm.read_json_file(prefs_p_st)
+        novel_pref_st = (prefs_doc_st.get("novel_prefs") or {}).get(novel_id) if isinstance(prefs_doc_st.get("novel_prefs"), dict) else None
+        if not isinstance(novel_pref_st, dict):
+            novel_pref_st = {}
+        eff_w3_lane = req_w3_lane or novel_pref_st.get("default_w3_lane") or profile.get("default_w3_lane") or "external_tbl"
         if req_w3_adapter is not None:
             eff_w3_adapter = str(req_w3_adapter)
             if eff_w3_lane == "agent_direct" and eff_w3_adapter != "agent_direct":
@@ -429,12 +595,43 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         elif eff_w3_lane == "agent_direct":
             eff_w3_adapter = "agent_direct"
         else:
-            prof_ad = profile.get("default_w3_adapter")
+            prof_ad = novel_pref_st.get("default_w3_adapter") or profile.get("default_w3_adapter")
             eff_w3_adapter = str(prof_ad) if isinstance(prof_ad, str) and prof_ad != "agent_direct" else "tbl"
         qa_mode = str(getattr(args, "qa_mode", None) or "full_mode")
         review_scope = str(getattr(args, "review_scope", None) or "all")
         if review_scope == "flagged_only" and qa_mode != "light_mode":
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_REVIEW_SCOPE", "review_scope='flagged_only' requires qa_mode='light_mode'")
+        req_indep_qa = str(getattr(args, "independent_qa", None) or "auto").strip().lower()
+        if qa_mode == "light_mode":
+            if req_indep_qa == "on":
+                raise cm.NWUError(
+                    cm.EXIT_USAGE,
+                    "LIGHT_MODE_INDEPENDENT_QA_CONFLICT",
+                    "light_mode (all or flagged_only) enforces Independent QA OFF for both W4 and W6; use --qa-mode full_mode to enable Independent QA.",
+                )
+            independent_qa_enabled = False
+        elif req_indep_qa == "off":
+            independent_qa_enabled = False
+        elif req_indep_qa == "on":
+            independent_qa_enabled = True
+        else:
+            prefs_path = workspace / "user_config" / "USER_PREFERENCES.json"
+            pref_indep: bool | None = None
+            if prefs_path.is_file():
+                try:
+                    pdoc = cm.read_json_file(prefs_path)
+                    nprefs = pdoc.get("novel_prefs") if isinstance(pdoc, dict) else None
+                    if isinstance(nprefs, dict) and isinstance(nprefs.get(novel_id), dict):
+                        np_val = nprefs[novel_id].get("independent_qa")
+                        if isinstance(np_val, bool):
+                            pref_indep = np_val
+                    if pref_indep is None and isinstance(pdoc, dict):
+                        wp_val = pdoc.get("default_independent_qa")
+                        if isinstance(wp_val, bool):
+                            pref_indep = wp_val
+                except Exception:
+                    pref_indep = None
+            independent_qa_enabled = True if pref_indep is None else pref_indep
         batch_state = {
             "schema_version": 1,
             "novel_id": novel_id,
@@ -446,6 +643,7 @@ def cmd_start(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             "coord_mode": profile["coord_mode"],
             "qa_mode": qa_mode,
             "review_scope": review_scope,
+            "independent_qa_enabled": independent_qa_enabled,
             "spot_checked": False,
             "audited_chapters": [],
             "stage": "W1",
@@ -963,6 +1161,7 @@ def cmd_close(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     if not args.force_abandon and prev_stage in {"W4", "W5", "W6", "CLOSED"}:
         with contextlib.suppress(Exception):
             upd_rem = cm.check_offline_update_reminder(workspace)
+    w6_signals = _collect_w6_signals_summary(novel_dir, batch_dir)
     return {
         "status": "OK",
         "operation": "batch.close",
@@ -972,6 +1171,7 @@ def cmd_close(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         "released_slot_generation": slot["slot_generation"],
         "a51_verified": a51_result is not None,
         "verification_level": a51_result.get("verification_level") if a51_result else None,
+        "w6_signals_summary": w6_signals,
         "recovered_intents": recovered,
         "update_reminder": upd_rem,
         "transaction": tx,
@@ -1190,6 +1390,7 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         "last_heading": slices[-1].heading_line if slices else None,
         "duplicate_chapter_numbers": dup_ch_nums,
         "chapter_char_stats": char_stats,
+        "volume_stats": _compute_source_volume_stats(slices, raw_bytes, source_lang="zh"),
         "candidate_false_headings": candidate_false_headings,
         "author_note_marker_count": author_note_markers,
         "ui_bracket_marker_count": ui_bracket_markers,
@@ -1838,6 +2039,7 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 },
             )
 
+        volume_stats = _compute_source_volume_stats(slices, utf8_bytes, source_lang=str(profile.get("source_language") or "zh"))
         return {
             "status": "PASS",
             "gate": "W1_TO_W2",
@@ -1851,6 +2053,7 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             "title_only_chapters": title_only_chapters,
             "vip_paywall_stub_chapters": vip_paywall_stub_chapters,
             "chapters_parsed": len(slices),
+            "volume_stats": volume_stats,
             "zh_hygiene_max_line_chars": hyg_max_chars,
             "zh_hygiene_noise_line_count": zh_hygiene_noise_count,
             "zh_hygiene_samples": zh_hygiene_samples,
@@ -2033,8 +2236,8 @@ def _build_radar_window_index(
     radar_provenance: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build schema-resilient, lossless-provenance radar_window_index.json for w4-semantic."""
-    reader_sha_verified = False
-    source_sha_verified = False
+    prov_reader_sha_verified = False
+    prov_source_sha_verified = False
     if radar_provenance is not None:
         p_novel = radar_provenance.get("novel_id")
         p_batch = radar_provenance.get("batch_id")
@@ -2060,8 +2263,8 @@ def _build_radar_window_index(
                 "STALE_RADAR_INPUT",
                 "Radar provenance source_sha256 does not match live SOURCE_CLEAN.txt; re-run radar.py scan.",
             )
-        reader_sha_verified = True
-        source_sha_verified = True
+        prov_reader_sha_verified = True
+        prov_source_sha_verified = True
 
     try:
         raw_txt = radar_bytes.decode("utf-8", errors="strict")
@@ -2083,6 +2286,8 @@ def _build_radar_window_index(
             raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_JSONL", f"Corrupt JSONL at {radar_relpath}:{ln_no}: {exc}") from exc
         if not isinstance(row, dict):
             raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_JSONL", f"Non-object JSONL row at {radar_relpath}:{ln_no}")
+        row_reader_sha_verified = prov_reader_sha_verified
+        row_source_sha_verified = prov_source_sha_verified
         row_rsha = row.get("reader_sha256")
         if row_rsha is not None:
             if not isinstance(row_rsha, str) or row_rsha != live_reader_sha:
@@ -2091,7 +2296,7 @@ def _build_radar_window_index(
                     "STALE_RADAR_INPUT",
                     f"Radar row at {radar_relpath}:{ln_no} reader_sha256 conflicts with live Reader_CURRENT.txt.",
                 )
-            reader_sha_verified = True
+            row_reader_sha_verified = True
         row_ssha = row.get("source_sha256")
         if row_ssha is not None:
             if not isinstance(row_ssha, str) or row_ssha != live_source_sha:
@@ -2100,7 +2305,7 @@ def _build_radar_window_index(
                     "STALE_RADAR_INPUT",
                     f"Radar row at {radar_relpath}:{ln_no} source_sha256 conflicts with live SOURCE_CLEAN.txt.",
                 )
-            source_sha_verified = True
+            row_source_sha_verified = True
         ch_id = row.get("chapter_id")
         if not cm.is_strict_int(ch_id) or int(ch_id) not in ch_set:
             continue
@@ -2123,7 +2328,7 @@ def _build_radar_window_index(
                 abs_ln = int(m.group(1))
                 line_map = source_chapter_line_map if is_source_side else reader_chapter_line_map
                 slice_lines = source_slice_lines if is_source_side else reader_slice_lines
-                side_sha_verified = source_sha_verified if is_source_side else reader_sha_verified
+                side_sha_verified = row_source_sha_verified if is_source_side else row_reader_sha_verified
                 if ch_int in line_map:
                     s_abs, e_abs, s_slice = line_map[ch_int]
                     if not (s_abs <= abs_ln <= e_abs):
@@ -2149,6 +2354,8 @@ def _build_radar_window_index(
                                 f"Radar anchor {anchor} line_text no longer matches live slice line {cand_line} in chapter {ch_int}; re-run radar.py scan.",
                             )
                         verified_line = cand_line
+                    elif side_sha_verified:
+                        verified_line = cand_line
                     elif abs_ln > s_abs:
                         ctx_raw = row.get("context_sentences")
                         ctx_list: list[str] = []
@@ -2162,20 +2369,17 @@ def _build_radar_window_index(
                         elif isinstance(side_ctx, str) and side_ctx.strip():
                             ctx_list.append(side_ctx)
                         norm_ctx = [" ".join(s.split()) for s in ctx_list if s.strip()]
-                        if norm_ctx:
-                            if not actual_norm or not any((ns in actual_norm or actual_norm in ns) for ns in norm_ctx):
-                                raise cm.NWUError(
-                                    cm.EXIT_CONFLICT,
-                                    "STALE_RADAR_INPUT",
-                                    f"Radar anchor {anchor} context no longer matches live slice line {cand_line} in chapter {ch_int}; re-run radar.py scan.",
-                                )
-                            verified_line = cand_line
-                        elif side_sha_verified:
-                            verified_line = cand_line
-                        else:
-                            verified_line = None
-                            anchor_unverified = True
-                            unverified_anchor_count += 1
+                        if norm_ctx and (not actual_norm or not any((ns in actual_norm or actual_norm in ns) for ns in norm_ctx)):
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "STALE_RADAR_INPUT",
+                                f"Radar anchor {anchor} context no longer matches live slice line {cand_line} in chapter {ch_int}; re-run radar.py scan.",
+                            )
+                        # F01: without side SHA provenance or exact detail.line_text,
+                        # neighboring context_sentences cannot certify exact target locus.
+                        verified_line = None
+                        anchor_unverified = True
+                        unverified_anchor_count += 1
                     else:
                         verified_line = cand_line
                     if verified_line is not None:
@@ -2241,7 +2445,7 @@ def _build_radar_window_index(
     return {
         "schema_version": 1,
         "semantic_evidence_notice": "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE",
-        "provenance_mode": "sha_and_line_content_verified" if (reader_sha_verified and source_sha_verified) else "line_content_verified_legacy_radar",
+        "provenance_mode": "sha_and_line_content_verified" if (prov_reader_sha_verified and prov_source_sha_verified) else "line_content_verified_legacy_radar",
         "novel_id": novel_id,
         "batch_id": batch_id,
         "radar_source_relpath": radar_relpath,
@@ -2486,7 +2690,7 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                     "compact_projection": True,
                     "terms": [_compact_master_term(t) for t in global_terms],
                 }
-                sg_sha = cm.atomic_write_bytes(sg_path, _dump_compact_json_bytes(sg_doc))
+                sg_sha = cm.atomic_write_bytes(sg_path, _dump_one_record_per_line_json_bytes(sg_doc))
                 shared_global_meta = {
                     "shared_global_relpath": sg_path.relative_to(cm.resolve_real(batch_dir)).as_posix(),
                     "shared_global_sha256": sg_sha,
@@ -3445,6 +3649,21 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
             else:
+                if stage == "w4-qa":
+                    raw_sid_q = row.get("session_id")
+                    if not isinstance(raw_sid_q, str) or not raw_sid_q.strip():
+                        raise cm.NWUError(
+                            cm.EXIT_USAGE,
+                            "MISSING_SESSION_ID",
+                            f"w4-qa staging record at {win_label}:{ln_no} requires non-empty string 'session_id'.",
+                        )
+                    la_raw = row.get("line_anchor")
+                    if not cm.is_strict_int(la_raw) or int(la_raw) < 1:
+                        raise cm.NWUError(
+                            cm.EXIT_USAGE,
+                            "INVALID_LINE_ANCHOR",
+                            f"w4-qa staging record at {win_label}:{ln_no} requires positive integer 'line_anchor', got {la_raw!r}.",
+                        )
                 _collect_chapters(row.get("chapters"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapters")
                 _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 parsed_findings.append((logical_win, win_label, ln_no, row))
@@ -3596,6 +3815,16 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 ht_item["has_conflict"] = True
             handoff_terms.append(ht_item)
 
+        w2_pipe_slash_alias_warnings: list[dict[str, Any]] = []
+        for key in sorted(term_buckets.keys()):
+            if "|" in key or "/" in key:
+                w2_pipe_slash_alias_warnings.append(
+                    {
+                        "term_cn": key,
+                        "reason": "PIPE_OR_SLASH_IN_SOURCE_TERM",
+                        "advisory": "Verify whether '|' or '/' represents variants of ONE entity (split into source + source_variants[]) rather than bundling distinct entities.",
+                    }
+                )
         out_doc: dict[str, Any] = {
             "schema_version": 1,
             "stage": "w2",
@@ -3616,10 +3845,12 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 "multi_window_agreed_count": len(multi_agreed),
                 "multi_window_conflicting_count": len(multi_conflicting),
                 "single_window_count": len(single_window),
+                "pipe_slash_alias_warning_count": len(w2_pipe_slash_alias_warnings),
                 "non_term_ops_counts": {k: len(v) for k, v in sorted(non_term_ops.items())},
                 "chapter_done_count": len(chapter_done_records),
                 "radar_keep_count": len(radar_keep_records),
             },
+            "w2_pipe_slash_alias_warnings": w2_pipe_slash_alias_warnings,
             "needs_research": needs_research,
             "multi_window_agreed": multi_agreed,
             "multi_window_conflicting": multi_conflicting,
@@ -3862,7 +4093,7 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 "STAGING_AUTHORITY_STALE",
                 "Staging input authority_sha256 pin(s) conflict with live MASTER_GLOSSARY.json.",
             )
-        if stage == "w4" and (len(observed_reader_shas) > 1 or (observed_reader_shas and next(iter(observed_reader_shas)) != rs)):
+        if stage in {"w4", "w4-qa"} and (len(observed_reader_shas) > 1 or (observed_reader_shas and next(iter(observed_reader_shas)) != rs)):
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
                 "STAGING_READER_STALE",
@@ -7949,6 +8180,22 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
 
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=True)
+    # F08: Retire QA2 (2_PRIMARY_PLUS_REDTEAM / dual reviewers) and enforce independent_qa=OFF guard
+    req_topo_pre = str(getattr(args, "review_topology", "auto") or "auto")
+    exp_rev_pre = getattr(args, "expected_reviewers", None)
+    if req_topo_pre in {"redteam", "disjoint"} or (exp_rev_pre is not None and int(exp_rev_pre) >= 2) or max_conc >= 2:
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "QA2_RETIRED",
+            "QA2 / dual-reviewer topologies (redteam/disjoint/expected_reviewers=2/max_concurrent=2) are retired (F08); use 1 Independent QA (--review-topology auto|single|serial, --expected-reviewers 1, --max-concurrent 1). Historical QA2 receipts remain read-only compatible in check-a51.",
+        )
+    bs_brp = cm.load_batch_state(workspace, batch_dir)
+    if bs_brp.get("qa_mode") == "light_mode" or bs_brp.get("independent_qa_enabled") is False:
+        raise cm.NWUError(
+            cm.EXIT_GATE_BLOCKED,
+            "INDEPENDENT_QA_DISABLED",
+            f"Batch {batch_id} has Independent QA OFF (qa_mode={bs_brp.get('qa_mode')!r}, independent_qa_enabled={bs_brp.get('independent_qa_enabled')!r}); refusing to build Independent QA review package.",
+        )
     items_path = cm.check_input_path(args.items, workspace, novel_id=novel_id)
     if not items_path.is_file():
         raise cm.NWUError(cm.EXIT_IO, "ITEMS_FILE_NOT_FOUND", f"--items file not found: {args.items}")
@@ -8230,6 +8477,18 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
             )
         )
     ]
+    # P2-10: Pre-validate single-item wave byte budget BEFORE writing any artifacts to disk
+    for ch_k, ch_items in sorted(by_ch.items()):
+        for it_sz in ch_items:
+            ib_sz = (json.dumps(it_sz, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+            if len(ib_sz) > wave_max_bytes:
+                it_id_sz = str(it_sz.get("finding_id") or it_sz.get("item_id") or it_sz.get("id") or "?")
+                raise cm.NWUError(
+                    cm.EXIT_USAGE,
+                    "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
+                    f"Single review item {it_id_sz!r} ({len(ib_sz)} bytes) exceeds --wave-max-bytes ({wave_max_bytes}).",
+                )
+
     shared_auth_path = cm.check_output_path(
         out_dir / "shared_authority_compact.json",
         out_dir,
@@ -8237,41 +8496,63 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         novel_id=novel_id,
         input_paths=[items_path],
     )
-    shared_auth_sha = cm.atomic_write_json(
+    shared_auth_doc = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "authority_scope_requested": requested_scope,
+        "authority_scope_effective": effective_scope,
+        "authority_scope_fallback_reason": scope_fallback_reason,
+        "touched_chapters": sorted(touched_chapters),
+        "terms": compact_terms,
+        "w4_watchlist": compact_watchlist,
+        "negative_keep": compact_nk,
+    }
+    shared_auth_sha = cm.atomic_write_bytes(
         shared_auth_path,
-        {
-            "schema_version": 1,
-            "novel_id": novel_id,
-            "batch_id": batch_id,
-            "authority_scope_requested": requested_scope,
-            "authority_scope_effective": effective_scope,
-            "authority_scope_fallback_reason": scope_fallback_reason,
-            "touched_chapters": sorted(touched_chapters),
-            "terms": compact_terms,
-            "w4_watchlist": compact_watchlist,
-            "negative_keep": compact_nk,
-        },
+        _dump_one_record_per_line_json_bytes(shared_auth_doc),
+        verify_readback=True,
     )
 
-    # Partition into contiguous whole-chapter waves (never split one chapter across waves!)
+    # Partition into whole-chapter waves when possible; split a single oversized chapter cleanly when exceeding wave limits
     waves_grouped: list[tuple[list[int], list[dict[str, Any]], bytes]] = []
     cur_chs: list[int] = []
     cur_items: list[dict[str, Any]] = []
     cur_bytes = 0
     for ch_k, ch_items in sorted(by_ch.items()):
-        ch_bytes_lines = [json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n" for it in ch_items]
-        ch_b = "".join(ch_bytes_lines).encode("utf-8")
-        if cur_items and (len(cur_items) + len(ch_items) > wave_max_items or cur_bytes + len(ch_b) > wave_max_bytes):
-            payload_b = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in cur_items).encode("utf-8")
-            waves_grouped.append((cur_chs, cur_items, payload_b))
-            cur_chs = []
-            cur_items = []
-            cur_bytes = 0
-        if ch_k > 0:
-            cur_chs.append(ch_k)
-        cur_items.extend(ch_items)
-        cur_bytes += len(ch_b)
-    if cur_items or not waves_grouped:
+        ch_item_bytes = [
+            (it, (json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+            for it in ch_items
+        ]
+        ch_total_b = sum(len(b) for _, b in ch_item_bytes)
+        if len(ch_items) <= wave_max_items and ch_total_b <= wave_max_bytes:
+            sub_groups: list[tuple[list[dict[str, Any]], int]] = [(ch_items, ch_total_b)]
+        else:
+            sub_groups = []
+            sg_items: list[dict[str, Any]] = []
+            sg_b = 0
+            for it, ib in ch_item_bytes:
+                if sg_items and (len(sg_items) + 1 > wave_max_items or sg_b + len(ib) > wave_max_bytes):
+                    sub_groups.append((sg_items, sg_b))
+                    sg_items = [it]
+                    sg_b = len(ib)
+                else:
+                    sg_items.append(it)
+                    sg_b += len(ib)
+            if sg_items:
+                sub_groups.append((sg_items, sg_b))
+        for sg_items, sg_b in sub_groups:
+            if cur_items and (len(cur_items) + len(sg_items) > wave_max_items or cur_bytes + sg_b > wave_max_bytes):
+                payload_b = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in cur_items).encode("utf-8")
+                waves_grouped.append((cur_chs, cur_items, payload_b))
+                cur_chs = []
+                cur_items = []
+                cur_bytes = 0
+            if ch_k > 0 and ch_k not in cur_chs:
+                cur_chs.append(ch_k)
+            cur_items.extend(sg_items)
+            cur_bytes += sg_b
+    if cur_items:
         payload_b = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in cur_items).encode("utf-8")
         waves_grouped.append((cur_chs, cur_items, payload_b))
 
@@ -8296,177 +8577,20 @@ def cmd_build_review_pkg(workspace: Path, args: argparse.Namespace) -> dict[str,
         )
 
     req_topo = str(getattr(args, "review_topology", "auto") or "auto")
-    exp_rev_arg = getattr(args, "expected_reviewers", None)
-    if req_topo == "redteam":
-        rec_topo = "2_PRIMARY_PLUS_REDTEAM"
-    elif req_topo == "disjoint":
-        rec_topo = "2_DISJOINT_WAVES"
-    elif req_topo == "serial":
+    if req_topo == "serial":
         rec_topo = "1_SERIAL_WAVES"
     elif req_topo == "single":
         rec_topo = "1_SINGLE"
     elif len(wave_manifests) <= 1:
         rec_topo = "1_SINGLE"
-    elif max_conc == 2 and (band_h_count > 0 or total_payload_bytes > wave_max_bytes):
-        rec_topo = "2_CONCURRENT_STAGGERED"
     else:
         rec_topo = "1_SERIAL_WAVES"
 
-    expected_reviewers_val = int(exp_rev_arg) if exp_rev_arg is not None else (2 if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else 1)
-    if expected_reviewers_val not in {1, 2}:
-        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_EXPECTED_REVIEWERS", f"--expected-reviewers must be 1 or 2, got {expected_reviewers_val}")
-    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" and expected_reviewers_val < 2:
-        raise cm.NWUError(
-            cm.EXIT_USAGE,
-            "INVALID_EXPECTED_REVIEWERS",
-            "--review-topology redteam requires --expected-reviewers 2 (got 1)",
-        )
-    qa2_scope_mode = str(getattr(args, "qa2_scope_mode", "adaptive") or "adaptive")
-    qa2_max_sentinel = max(1, int(getattr(args, "qa2_max_sentinel_items", 20) or 20))
+    expected_reviewers_val = 1
     dual_review_scope: dict[str, Any] | None = None
     qa2_wave_manifests: list[dict[str, Any]] = []
     qa2_total_bytes = 0
     qa2_selected_items: list[dict[str, Any]] = []
-
-    def _item_fid(it: dict[str, Any]) -> str:
-        return str(it.get("finding_id") or it.get("item_id") or it.get("id"))
-
-    def _is_risk_flagged_sentinel(it: dict[str, Any]) -> bool:
-        if it.get("sensitive_keep") is True or it.get("w3_seam") is True:
-            return True
-        rflags = it.get("risk_flags")
-        if isinstance(rflags, list) and any(str(x).strip() for x in rflags):
-            return True
-        return False
-
-    if rec_topo == "2_PRIMARY_PLUS_REDTEAM" or expected_reviewers_val == 2:
-        if qa2_scope_mode == "all":
-            qa2_selected_items = list(cleaned_items)
-            h_cnt = sum(1 for it in qa2_selected_items if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A")
-            s_cnt = 0
-            m_fb_cnt = len(qa2_selected_items) - h_cnt
-            sel_mode_lbl = "all"
-        else:
-            h_items = [
-                it for it in cleaned_items
-                if it.get("band") == "H" or str(it.get("blocking_level") or "") == "A"
-            ]
-            h_ids = {_item_fid(it) for it in h_items}
-            sentinel_items = [
-                it for it in cleaned_items
-                if _item_fid(it) not in h_ids and _is_risk_flagged_sentinel(it)
-            ]
-            m_fb_items: list[dict[str, Any]] = []
-            if not h_items and not sentinel_items and cleaned_items:
-                # F01 fix: do NOT blindly fall back to 100% ALL M items; pick bounded risk-ranked sentinels
-                target_cap = min(len(cleaned_items), min(qa2_max_sentinel, max(3, (len(cleaned_items) + 4) // 5)))
-                seen_fam: set[str] = set()
-                seen_ch: set[int] = set()
-                for it in cleaned_items:
-                    if len(m_fb_items) >= target_cap:
-                        break
-                    fam = str(it.get("family_id") or "").strip()
-                    ch_i = int(it["chapter_id"]) if cm.is_strict_int(it.get("chapter_id")) else 0
-                    if fam and fam not in seen_fam:
-                        seen_fam.add(fam)
-                        seen_ch.add(ch_i)
-                        m_fb_items.append(it)
-                    elif not fam and ch_i not in seen_ch:
-                        seen_ch.add(ch_i)
-                        m_fb_items.append(it)
-                if len(m_fb_items) < target_cap:
-                    picked = {_item_fid(x) for x in m_fb_items}
-                    for it in cleaned_items:
-                        if len(m_fb_items) >= target_cap:
-                            break
-                        if _item_fid(it) not in picked:
-                            picked.add(_item_fid(it))
-                            m_fb_items.append(it)
-            qa2_selected_items = h_items + sentinel_items + m_fb_items
-            h_cnt = len(h_items)
-            s_cnt = len(sentinel_items)
-            m_fb_cnt = len(m_fb_items)
-            sel_mode_lbl = "adaptive_risk_ranked"
-
-        qa2_fids = sorted({_item_fid(it) for it in qa2_selected_items})
-        qa2_chs = sorted({int(it["chapter_id"]) for it in qa2_selected_items if cm.is_strict_int(it.get("chapter_id"))})
-        dual_review_scope = {
-            "scope_version": 2,
-            "mode": "2_PRIMARY_PLUS_REDTEAM" if rec_topo == "2_PRIMARY_PLUS_REDTEAM" else "dual_verified",
-            "selection_mode": sel_mode_lbl,
-            "explicit_empty_ok": True,
-            "require_phase2a_independent": rec_topo == "2_PRIMARY_PLUS_REDTEAM",
-            "finding_ids": qa2_fids,
-            "chapters": qa2_chs,
-            "h_mandatory_count": h_cnt,
-            "risk_sentinel_count": s_cnt,
-            "m_fallback_sentinel_count": m_fb_cnt,
-        }
-
-        # F03 + F11 fix: emit dedicated compact physical QA2 waves strictly respecting wave_max_items & wave_max_bytes
-        if qa2_selected_items:
-            qa2_by_ch: dict[int, list[dict[str, Any]]] = {}
-            for it in qa2_selected_items:
-                ck = int(it["chapter_id"]) if cm.is_strict_int(it.get("chapter_id")) else 0
-                qa2_by_ch.setdefault(ck, []).append(it)
-            q_groups: list[tuple[list[int], list[dict[str, Any]], bytes]] = []
-            q_chs: list[int] = []
-            q_its: list[dict[str, Any]] = []
-            q_b = 0
-
-            def _flush_q_group() -> None:
-                nonlocal q_chs, q_its, q_b
-                if not q_its:
-                    return
-                pb = "".join(json.dumps(x, ensure_ascii=False, separators=(",", ":")) + "\n" for x in q_its).encode("utf-8")
-                q_groups.append((sorted(set(q_chs)), list(q_its), pb))
-                q_chs, q_its, q_b = [], [], 0
-
-            for ck, ch_its in sorted(qa2_by_ch.items()):
-                item_encoded = [
-                    (it, (json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
-                    for it in ch_its
-                ]
-                for it, ib in item_encoded:
-                    if len(ib) > wave_max_bytes:
-                        raise cm.NWUError(
-                            cm.EXIT_USAGE,
-                            "REVIEW_ITEM_EXCEEDS_WAVE_BUDGET",
-                            f"QA2 review item {_item_fid(it)!r} ({len(ib)} B) exceeds --wave-max-bytes ({wave_max_bytes} B).",
-                        )
-                grp_bytes = sum(len(ib) for _, ib in item_encoded)
-                if len(ch_its) <= wave_max_items and grp_bytes <= wave_max_bytes:
-                    if q_its and (len(q_its) + len(ch_its) > wave_max_items or q_b + grp_bytes > wave_max_bytes):
-                        _flush_q_group()
-                    if ck > 0:
-                        q_chs.append(ck)
-                    q_its.extend(ch_its)
-                    q_b += grp_bytes
-                else:
-                    for it, ib in item_encoded:
-                        if q_its and (len(q_its) + 1 > wave_max_items or q_b + len(ib) > wave_max_bytes):
-                            _flush_q_group()
-                        if ck > 0:
-                            q_chs.append(ck)
-                        q_its.append(it)
-                        q_b += len(ib)
-            _flush_q_group()
-            for q_idx, (w_chs_q, w_its_q, w_bytes_q) in enumerate(q_groups, 1):
-                q_id = f"qa2_wave_{q_idx:02d}"
-                q_name = f"{q_id}.jsonl"
-                qp = cm.check_output_path(out_dir / q_name, out_dir, workspace, novel_id=novel_id, input_paths=[items_path])
-                q_sha = cm.atomic_write_bytes(qp, w_bytes_q, verify_readback=True)
-                qa2_total_bytes += len(w_bytes_q)
-                qa2_wave_manifests.append({
-                    "wave_id": q_id,
-                    "relpath": q_name,
-                    "chapters": sorted(w_chs_q),
-                    "item_count": len(w_its_q),
-                    "bytes": len(w_bytes_q),
-                    "review_package_sha256": q_sha,
-                    "shared_authority_compact_sha256": shared_auth_sha,
-                })
-
     negative_space_manifest: dict[str, Any] | None = None
     neg_ch_raw = getattr(args, "negative_space_chapters", None)
     if neg_ch_raw:
@@ -8957,12 +9081,63 @@ def cmd_prefs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     pfile = cm.assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
     with cm.NonBlockingFileLock(lock_p):
         prefs = cm.load_user_preferences(workspace)
-        if getattr(args, "language", None):
-            prefs["language"] = args.language
-        if getattr(args, "default_w3_lane", None):
-            prefs["default_w3_lane"] = args.default_w3_lane
-        if getattr(args, "default_w3_adapter", None):
-            prefs["default_w3_adapter"] = args.default_w3_adapter
+        pref_scope = str(getattr(args, "scope", "workspace") or "workspace")
+        pref_novel = getattr(args, "novel", None)
+        if pref_scope == "novel":
+            ws_only_set = [
+                flag for flag, attr in (
+                    ("--language", "language"),
+                    ("--adaptive-level", "adaptive_level"),
+                    ("--guidance-level", "guidance_level"),
+                    ("--session-habit", "session_habit"),
+                    ("--lang-prof", "lang_prof"),
+                    ("--host-environment", "host_environment"),
+                    ("--external-ai-assist", "external_ai_assist"),
+                    ("--external-ai-tools", "external_ai_tools"),
+                    ("--external-ai-preference", "external_ai_preference"),
+                    ("--onboarding-env-captured", "onboarding_env_captured"),
+                    ("--tool-decision", "tool_decision"),
+                    ("--clear-tool-decision", "clear_tool_decision"),
+                    ("--update-reminder", "update_reminder"),
+                )
+                if getattr(args, attr, None) not in (None, False, [])
+            ]
+            if ws_only_set:
+                raise cm.NWUError(
+                    cm.EXIT_USAGE,
+                    "SCOPE_FLAG_CONFLICT",
+                    f"--scope novel cannot mutate workspace-level flags: {', '.join(ws_only_set)}",
+                )
+            if not pref_novel or not str(pref_novel).strip():
+                raise cm.NWUError(cm.EXIT_USAGE, "MISSING_NOVEL_FOR_SCOPE", "--scope novel requires --novel <novel_id>")
+            pref_novel = cm.validate_identifier(str(pref_novel), "--novel")
+            np_map = dict(prefs.get("novel_prefs") or {})
+            np_entry = dict(np_map.get(pref_novel) or {})
+            if getattr(args, "default_w3_lane", None):
+                np_entry["default_w3_lane"] = args.default_w3_lane
+            if getattr(args, "default_w3_adapter", None):
+                np_entry["default_w3_adapter"] = args.default_w3_adapter
+            if getattr(args, "default_independent_qa", None) is not None:
+                np_entry["independent_qa"] = args.default_independent_qa == "on"
+            if getattr(args, "no_ask_lane", None) is not None:
+                np_entry["no_ask_lane"] = args.no_ask_lane == "on"
+            if getattr(args, "no_ask_qa", None) is not None:
+                np_entry["no_ask_qa"] = args.no_ask_qa == "on"
+            np_map[pref_novel] = np_entry
+            prefs["novel_prefs"] = np_map
+        else:
+            if getattr(args, "language", None):
+                prefs["language"] = args.language
+            if getattr(args, "default_w3_lane", None):
+                prefs["default_w3_lane"] = args.default_w3_lane
+            if getattr(args, "default_w3_adapter", None):
+                prefs["default_w3_adapter"] = args.default_w3_adapter
+            if getattr(args, "default_independent_qa", None) is not None:
+                prefs["default_independent_qa"] = args.default_independent_qa == "on"
+            if getattr(args, "no_ask_lane", None) is not None:
+                prefs["no_ask_lane"] = args.no_ask_lane == "on"
+            if getattr(args, "no_ask_qa", None) is not None:
+                prefs["no_ask_qa"] = args.no_ask_qa == "on"
         if getattr(args, "adaptive_level", None):
             prefs["adaptive_level"] = args.adaptive_level
         if getattr(args, "guidance_level", None):
@@ -9079,6 +9254,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
     sp.add_argument("--qa-mode", default=None, choices=["full_mode", "light_mode"])
     sp.add_argument("--review-scope", default=None, choices=["all", "flagged_only"])
+    sp.add_argument("--independent-qa", default="auto", choices=["on", "off", "auto"], help="Enable/disable 1 Independent QA for W4+W6 (light_mode always enforces off)")
 
     sp = sub.add_parser("resume")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -9129,7 +9305,7 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--stage", required=True, choices=["w2", "w4"])
+    sp.add_argument("--stage", required=True, choices=["w2", "w4", "w4-qa"])
     sp.add_argument("--inputs", nargs="+", required=True)
     sp.add_argument("--out", default=None)
     sp.add_argument("--check-only", action="store_true", help="Read-only schema/pin/scope/TASK_RESULT/tool_obligations verification (0 disk writes; --out optional and never written)")
@@ -9257,9 +9433,14 @@ def build_parser() -> cm.NWUArgumentParser:
 
     sp = sub.add_parser("prefs-set")
     cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--scope", default="workspace", choices=["workspace", "novel"])
+    sp.add_argument("--novel", default=None, help="Target novel_id when --scope novel")
     sp.add_argument("--language", default=None)
     sp.add_argument("--default-w3-lane", default=None, choices=["external_tbl", "external_adapter", "agent_direct"])
     sp.add_argument("--default-w3-adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"])
+    sp.add_argument("--default-independent-qa", default=None, choices=["on", "off"])
+    sp.add_argument("--no-ask-lane", default=None, choices=["on", "off"])
+    sp.add_argument("--no-ask-qa", default=None, choices=["on", "off"])
     sp.add_argument("--adaptive-level", default=None)
     sp.add_argument("--guidance-level", default=None)
     sp.add_argument("--session-habit", default=None)

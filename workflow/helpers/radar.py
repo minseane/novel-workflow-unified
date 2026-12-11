@@ -858,10 +858,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 src_body = src_sl.body_text
                 rdr_body = rdr_sl.body_text
 
-                # Check 3: paragraph_mismatch (count mismatch & huge length divergence)
+                # Check 3: paragraph_mismatch (large count divergence > max(3, 15%) & huge length divergence;
+                # drops 1:1 count mismatch which had 55.7% FP on natural dialogue/line-break adjustments)
                 src_n = len(src_paras)
                 rdr_n = len(rdr_paras)
-                if src_n != rdr_n:
+                if abs(rdr_n - src_n) > max(3, int(src_n * 0.15)):
                     emit(
                         "paragraph_mismatch",
                         ch,
@@ -1032,6 +1033,29 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         _extract_context_sentences(rdr_full, needle=m_ocr.group(0).strip()),
                         {"advisory": True, "sample": m_ocr.group(0).strip()},
                     )
+
+                # Check 5b: Multilingual explicit_profanity advisory (policy-driven, safe-compound masked)
+                prof_pol = cm.resolve_profanity_policy(profile)
+                if prof_pol.get("enabled", True):
+                    for rp in rdr_paras:
+                        p_hits = cm.scan_explicit_profanity(rp["text"], prof_pol)
+                        for ph in p_hits:
+                            emit(
+                                "explicit_profanity",
+                                ch,
+                                _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rp["text"]),
+                                _extract_context_sentences(rdr_full, needle=ph["matched_text"], target_line_idx=rp["rel_idx"]),
+                                {
+                                    "advisory": True,
+                                    "term": ph["term"],
+                                    "matched_text": ph["matched_text"],
+                                    "matcher_mode": ph["matcher_mode"],
+                                    "line_text": rp["text"],
+                                    "strategy": prof_pol.get("strategy"),
+                                    "uppercase_explicit": bool(prof_pol.get("uppercase_explicit", False)),
+                                    "platform_filter_disclaimer": prof_pol.get("platform_filter_disclaimer"),
+                                },
+                            )
 
                 # Check 6: glossary_longest_match (descending length, suppress covered substrings)
                 if glossary_variants:

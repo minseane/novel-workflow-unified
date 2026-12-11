@@ -8,6 +8,7 @@ Implements subcommands from workflow/helpers/CLI_INTERFACE.md:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import csv
 import difflib
@@ -20,6 +21,10 @@ import sys
 import uuid
 from pathlib import Path
 from typing import Any
+
+# P1-8: Prevent .pyc writes during --check-only read-only dry-runs even without `python -B`
+if "--check-only" in sys.argv:
+    sys.dont_write_bytecode = True
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
@@ -2235,6 +2240,7 @@ def _read_snapshot_tree_bytes(novel_dir: Path) -> dict[str, str]:
 
 
 def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    check_only = bool(getattr(args, "check_only", False))
     novel_id = cm.validate_identifier(args.novel, "--novel")
     stage_context = str(getattr(args, "stage_context", "batch") or "batch")
     batch_arg = getattr(args, "batch", None)
@@ -2301,7 +2307,8 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
     if stage_context == "maintenance" and not raw_ops:
         raise cm.NWUError(cm.EXIT_USAGE, "EMPTY_MAINTENANCE_DELTAS", "maintenance requires at least one delta operation")
 
-    with cm.novel_commit_lock(novel_dir) as recovered:
+    lock_ctx = contextlib.nullcontext([]) if check_only else cm.novel_commit_lock(novel_dir)
+    with lock_ctx as recovered:
         if stage_context == "batch":
             assert batch_dir is not None
             if not batch_dir.is_dir():
@@ -2668,6 +2675,26 @@ def cmd_commit_deltas(workspace: Path, args: argparse.Namespace) -> dict[str, An
             delta_record["preset_snapshot_before"] = preset_snapshot_before or {}
             delta_record["preset_snapshot_after_shas"] = preset_snapshot_after_shas or {}
             delta_record["preset_snapshot_sha256_after"] = refreshed_snap_sha
+
+        if check_only:
+            res_chk: dict[str, Any] = {
+                "status": "OK",
+                "check_only": True,
+                "operation": "guarded_patch.commit-deltas",
+                "stage_context": stage_context,
+                "novel_id": novel_id,
+                "batch_id": batch_id,
+                "delta_id": delta_id,
+                "deltas_sha256": deltas_sha,
+                "live_authority_version": live_auth_ver,
+                "would_bump_authority_version_to": new_auth_ver,
+                "would_modify_files": sorted(file_shas_after.keys()),
+                "change_count": len(all_changes),
+                "op_statuses": all_statuses,
+            }
+            if related_compound_candidates:
+                res_chk["related_compound_review_candidates"] = related_compound_candidates
+            return res_chk
 
         meta_doc = {
             "schema_version": 1,
@@ -4619,6 +4646,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--stage-context", default="batch", choices=["batch", "new-adoption", "preset-refresh", "maintenance"])
     sp.add_argument("--adoption-receipt", default=None)
     sp.add_argument("--ceo-override-posted", action="store_true")
+    sp.add_argument("--check-only", action="store_true", help="Read-only full validation dry-run (0 disk writes, no commit lock/lease)")
 
     sp = sub.add_parser("rollback")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -4653,7 +4681,17 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "rollback": cmd_rollback,
         "compact-history": cmd_compact_history,
     }
-    if args.subcommand == "compact-history" and not bool(getattr(args, "apply", False)):
+    is_readonly_gp = (
+        (args.subcommand == "compact-history" and not bool(getattr(args, "apply", False)))
+        or (args.subcommand == "commit-deltas" and bool(getattr(args, "check_only", False)))
+    )
+    if is_readonly_gp:
+        if cm.tier3_swap_journal_path(workspace).exists():
+            raise cm.NWUError(
+                cm.EXIT_LOCK_BUSY,
+                "TIER3_RECOVERY_PENDING",
+                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before normal helpers.",
+            )
         return handlers[args.subcommand](workspace, args), as_json
     with cm.helper_system_lease(workspace, f"guarded_patch.{args.subcommand}"):
         return handlers[args.subcommand](workspace, args), as_json

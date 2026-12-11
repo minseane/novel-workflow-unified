@@ -1644,7 +1644,7 @@ class TestW5ExportRadarAndTier3SystemPatches(HelperTestBase):
 
             # SELF_REVIEW WITH valid CEO signoff succeeds even while batch is in_progress!
             signoff = t3_ws / "shared" / "system_patches" / "pending" / "_ceo_signoff.json"
-            _write_json(signoff, {"ceo_approved": True, "patch_id": "PATCH_MD_01"})
+            _write_json(signoff, {"ceo_approved": True, "patch_id": "PATCH_MD_01", "candidate_bundle_sha256": st_md["candidate_bundle_sha256"]})
             qa_self = t3_ws / "shared" / "system_patches" / "pending" / "_qa_self.json"
             _write_json(
                 qa_self,
@@ -7509,10 +7509,15 @@ class TestV111R15Fixes(HelperTestBase):
         self.assertEqual(rc_mc3, cm.EXIT_USAGE)
 
         rpkg_dir = bdir / "staging" / "rpkg"
-        rc_rpkg, out_rpkg, err_rpkg = self.run_cli("batch.py", ["build-review-pkg", "--novel", "SYNTH_R15", "--batch", bid, "--items", str(pkg_items_p), "--out-dir", str(rpkg_dir), "--max-concurrent", "2", "--wave-max-items", "2"])
+        rc_mc2, out_mc2, _ = self.run_cli("batch.py", ["build-review-pkg", "--novel", "SYNTH_R15", "--batch", bid, "--items", str(pkg_items_p), "--out-dir", str(bdir / "staging" / "rpkg_mc2"), "--max-concurrent", "2", "--wave-max-items", "2"])
+        self.assertEqual(rc_mc2, cm.EXIT_USAGE)
+        self.assertEqual(out_mc2["code"], "QA2_RETIRED")
+
+        rc_rpkg, out_rpkg, err_rpkg = self.run_cli("batch.py", ["build-review-pkg", "--novel", "SYNTH_R15", "--batch", bid, "--items", str(pkg_items_p), "--out-dir", str(rpkg_dir), "--max-concurrent", "1", "--wave-max-items", "2"])
         self.assertEqual(rc_rpkg, 0, (out_rpkg, err_rpkg))
         self.assertEqual(out_rpkg["baseline_status"], "PROVISIONAL_EMPIRICAL_BASELINE")
-        self.assertEqual(out_rpkg["recommended_topology"], "2_CONCURRENT_STAGGERED")
+        self.assertEqual(out_rpkg["recommended_topology"], "1_SERIAL_WAVES")
+        self.assertEqual(out_rpkg["expected_reviewers"], 1)
         self.assertEqual(out_rpkg["wave_count"], 2)
         w1_txt = (rpkg_dir / "wave_01.jsonl").read_text(encoding="utf-8")
         self.assertNotIn("SECRET_RATIONALE", w1_txt)

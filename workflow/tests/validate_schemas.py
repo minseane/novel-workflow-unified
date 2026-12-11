@@ -345,7 +345,53 @@ def validate_json_schema(instance: Any, schema: dict[str, Any], path: str = "$")
                 elif isinstance(add_props, dict):
                     errors.extend(validate_json_schema(val, add_props, f"{path}.{key}"))
 
+    if errors and path == "$":
+        hint = format_schema_example_hint(schema)
+        if hint:
+            errors[0] = f"{errors[0]} | example: {hint}"
     return errors
+
+
+def format_schema_example_hint(schema: dict[str, Any]) -> str:
+    """Return a concise 1-line schema key hint derived from required properties (respecting min/enum/const)."""
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        return ""
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    req = schema.get("required") if isinstance(schema.get("required"), list) else []
+    sample: dict[str, Any] = {}
+    for k in req:
+        ps = props.get(k) if isinstance(props.get(k), dict) else {}
+        if "const" in ps:
+            sample[k] = ps["const"]
+        elif isinstance(ps.get("enum"), list) and ps["enum"]:
+            sample[k] = ps["enum"][0]
+        else:
+            t = ps.get("type")
+            t0 = t[0] if isinstance(t, list) and t else t
+            if t0 == "integer":
+                sample[k] = int(ps.get("minimum", 1))
+            elif t0 == "number":
+                sample[k] = float(ps.get("minimum", 0.0))
+            elif t0 == "boolean":
+                sample[k] = True
+            elif t0 == "array":
+                sample[k] = ["<item>"] if int(ps.get("minItems", 0) or 0) > 0 else []
+            elif t0 == "object":
+                sample[k] = {}
+            elif t0 == "null":
+                sample[k] = None
+            else:
+                pat = str(ps.get("pattern") or "")
+                if pat == "^[0-9]{4}-[0-9]{2}-[0-9]{2}$":
+                    sample[k] = "2026-01-01"
+                elif pat == "^[0-9a-f]{64}$":
+                    sample[k] = "0" * 64
+                else:
+                    sample[k] = f"<{k}>"
+    if not sample:
+        return ""
+    rendered = json.dumps(sample, ensure_ascii=False, separators=(",", ":"))
+    return rendered if len(rendered) <= 420 else rendered[:417] + "..."
 
 
 def validate_style_yaml(text: str) -> list[str]:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import csv
 import ctypes
 import datetime as dt
@@ -2013,19 +2014,27 @@ _CAND_ABS_LINE_RE = re.compile(r"^C(\d+):L(\d+)(?::|$)")
 
 
 def _extract_candidate_abs_line(rec: dict[str, Any], chapter_id: int) -> int | None:
-    """Return 1-based Reader line number when finding uses absolute_line + C<ch>:L<n> candidate_key."""
-    if rec.get("coord_mode") != "absolute_line":
+    """Return 1-based Reader line number from canonical C<ch>:L<n> candidate_key (cross-checked against line_anchor)."""
+    la = rec.get("line_anchor")
+    la_int = int(la) if (is_strict_int(la) and int(la) >= 1) else None
+    ck_line: int | None = None
+    if rec.get("coord_mode") == "absolute_line":
+        ckey = rec.get("candidate_key")
+        if isinstance(ckey, str):
+            m = _CAND_ABS_LINE_RE.match(ckey.strip())
+            if m is not None:
+                ch_part, line_part = int(m.group(1)), int(m.group(2))
+                if ch_part == chapter_id and line_part >= 1:
+                    ck_line = line_part
+    # P1-6: Never let a conflicting self-declared line_anchor override canonical candidate_key
+    if ck_line is not None and la_int is not None and ck_line != la_int:
         return None
-    ckey = rec.get("candidate_key")
-    if not isinstance(ckey, str):
-        return None
-    m = _CAND_ABS_LINE_RE.match(ckey.strip())
-    if m is None:
-        return None
-    ch_part, line_part = int(m.group(1)), int(m.group(2))
-    if ch_part != chapter_id or line_part < 1:
-        return None
-    return line_part
+    if ck_line is not None:
+        return ck_line
+    # Only trust standalone line_anchor when bound to an evidence_ref or absolute_line record
+    if la_int is not None and (rec.get("coord_mode") == "absolute_line" or rec.get("evidence_ref")):
+        return la_int
+    return None
 
 
 def _chapter_unchanged_since_reader_sha(
@@ -2338,6 +2347,17 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
     if is_w3_direct_batch and (not w3_translator_sessions or not w3_chunks_list):
         violations.append("A51_W3_MISSING_TRANSLATOR_SESSION_PROVENANCE")
 
+    # Compute QA mode and independent_qa_enabled BEFORE ledger scan so OFF-mode SELF_REVIEW closing works cleanly (P1-3)
+    qa_mode = str(bs.get("qa_mode") or "full_mode")
+    review_scope = str(bs.get("review_scope") or "all")
+    spot_mode = qa_mode == "light_mode" and review_scope == "flagged_only"
+    if review_scope == "flagged_only" and qa_mode != "light_mode":
+        violations.append("A51_INVALID_REVIEW_SCOPE:flagged_only_requires_light_mode")
+    # F08: light_mode (all or flagged_only) always enforces Independent QA OFF for W4+W6
+    if qa_mode == "light_mode" and bs.get("independent_qa_enabled") is True:
+        violations.append("A51_LIGHT_MODE_INDEPENDENT_QA_CONFLICT")
+    independent_qa_enabled = False if qa_mode == "light_mode" else bool(bs.get("independent_qa_enabled", True))
+
     latest_indep_by_key: dict[tuple[int, str, str, str], str] = {}
     reviewer_sessions_by_key: dict[tuple[int, str], dict[tuple[str, str], list[dict[str, Any]]]] = {}
     for idx, rec in enumerate(records, 1):
@@ -2386,7 +2406,7 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 reviewer_sessions_by_key.setdefault((ch_r, rkey), {}).setdefault(rsess_mode, []).append(rec)
                 if fid_r and ckey_r and (ch_r, str(ckey_r)) in reviewer_sessions_by_key and rsess_mode in reviewer_sessions_by_key[(ch_r, str(ckey_r))]:
                     reviewer_sessions_by_key[(ch_r, str(ckey_r))][rsess_mode].append(rec)
-        if rmode_v in {"SELF_REVIEW", "BLIND_VI_READER"}:
+        if rmode_v == "BLIND_VI_READER" or (rmode_v == "SELF_REVIEW" and independent_qa_enabled):
             is_closing_rec = (
                 rec.get("verdict") == "PASS"
                 or rec.get("state") == "verified"
@@ -2528,6 +2548,8 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
     fix_loops: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
     # Applied patches
     applied_patches: list[dict[str, Any]] = []
+    # Fresh non-translator semantic passes per chapter (used when W3 is CONTAMINATED in independent_qa=OFF mode)
+    fresh_semantic_by_ch: dict[int, set[str]] = {}
 
     for rec in records:
         ch = rec.get("chapter_id")
@@ -2544,6 +2566,20 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 radar_done_by_ch.setdefault(ch, set()).add(in_sha)
             if st == "semantic_reviewed" and in_sha:
                 semantic_done_by_ch.setdefault(ch, set()).add(in_sha)
+                rs_sem = str(rec.get("session_id") or "").strip()
+                r_rsha_sem = rec.get("reader_readback_sha") or rec.get("readback_sha")
+                live_sem_sha_ok = (
+                    live_reader_sha is not None
+                    and (r_rsha_sem == live_reader_sha or in_sha == live_reader_sha)
+                )
+                if (
+                    rs_sem
+                    and rs_sem not in w3_translator_sessions
+                    and rec.get("review_mode") not in {"BLIND_VI_READER", "REDTEAM_CHALLENGE"}
+                    and rec.get("verdict") == "PASS"
+                    and live_sem_sha_ok
+                ):
+                    fresh_semantic_by_ch.setdefault(ch, set()).add(in_sha)
 
             fid = rec.get("finding_id")
             ckey = rec.get("candidate_key")
@@ -2580,11 +2616,6 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             f"A51_DIFF_MASTER_OUTDATED:last_diffed={bs.get('last_diffed_authority_version')}:live={live_auth_ver}"
         )
 
-    qa_mode = str(bs.get("qa_mode") or "full_mode")
-    review_scope = str(bs.get("review_scope") or "all")
-    spot_mode = qa_mode == "light_mode" and review_scope == "flagged_only"
-    if review_scope == "flagged_only" and qa_mode != "light_mode":
-        violations.append("A51_INVALID_REVIEW_SCOPE:flagged_only_requires_light_mode")
     any_spot_ch = False
     flagged_chs: set[int] = set()
     for (fch, _fid) in blocking_findings:
@@ -2677,10 +2708,16 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         if not (spot_mode and ch in releasable_set and ch_state == "spot_checked"):
             if not ch_in_sha or ch_in_sha not in semantic_done_by_ch.get(ch, set()):
                 violations.append(f"A51_MISSING_SEMANTIC_REVIEWED:{ch}")
-        # If W3_DIRECT batch was flagged CONTAMINATED, require fresh non-translator INDEPENDENT PASS per releasable chapter
+        # If W3_DIRECT batch was flagged CONTAMINATED:
+        # - Independent QA ON: require fresh non-translator INDEPENDENT PASS per releasable chapter.
+        # - Independent QA OFF: require fresh non-translator W4 semantic_reviewed PASS per releasable chapter (never bypass).
         if is_w3_direct_batch and w3_contaminated and ch in releasable_set:
-            if not ch_in_sha or ch_in_sha not in clean_independent_by_ch.get(ch, set()):
-                violations.append(f"A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA:{ch}")
+            if independent_qa_enabled:
+                if not ch_in_sha or ch_in_sha not in clean_independent_by_ch.get(ch, set()):
+                    violations.append(f"A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA:{ch}")
+            else:
+                if not ch_in_sha or ch_in_sha not in fresh_semantic_by_ch.get(ch, set()):
+                    violations.append(f"A51_W3_CONTAMINATED_REQUIRES_FRESH_W4:{ch}")
 
     # Opt-in Light QA (SPOT_CHECKED) floor + 100% flagged/watchlist enforcement
     is_spot_checked_batch = bool(any_spot_ch or bs.get("spot_checked"))
@@ -2734,11 +2771,53 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         for wt in wl_terms:
                             if wt in stxt and rch not in audited_set:
                                 violations.append(f"A51_LIGHT_QA_WATCHLIST_CHAPTER_UNAUDITED:{rch}:{wt}")
-    verification_level = "SPOT_CHECKED" if is_spot_checked_batch else "FULL_SEMANTIC"
+    # P1-4: Only grant INDEPENDENT_VERIFIED when actual live-SHA non-translator INDEPENDENT PASS evidence exists
+    # (and covers any configured negative_space_manifest chapters).
+    live_indep_pass_chs: set[int] = set()
+    for _r in records:
+        if _r.get("review_mode") == "INDEPENDENT" and _r.get("verdict") == "PASS":
+            _rch = _r.get("chapter_id")
+            _rsid = str(_r.get("session_id") or "").strip()
+            _rsha = _r.get("reader_readback_sha") or _r.get("readback_sha")
+            _isha = _r.get("input_sha256")
+            if (
+                is_strict_int(_rch)
+                and int(_rch) in releasable_set
+                and (not is_w3_direct_batch or (_rsid and _rsid not in w3_translator_sessions))
+                and (
+                    (live_reader_sha is not None and (_rsha == live_reader_sha or _isha == live_reader_sha))
+                    or (_rsha is not None and _chapter_unchanged_since_reader_sha(batch_dir, int(_rch), _rsha, live_reader_sha))
+                )
+            ):
+                live_indep_pass_chs.add(int(_rch))
+    neg_space_req_chs: set[int] = set()
+    has_legacy_qa2_manifest = bool(dual_scope_pairs or dual_scope_fids)
+    for _mp in staging_manifests:
+        try:
+            _md = read_json_file(_mp)
+            if isinstance(_md, dict):
+                if is_strict_int(_md.get("expected_reviewers")) and int(_md["expected_reviewers"]) >= 2:
+                    has_legacy_qa2_manifest = True
+                _nsm = _md.get("negative_space_manifest")
+                if isinstance(_nsm, dict) and isinstance(_nsm.get("chapters"), list):
+                    for _nc in _nsm["chapters"]:
+                        if is_strict_int(_nc) and int(_nc) in releasable_set:
+                            neg_space_req_chs.add(int(_nc))
+        except Exception:
+            continue
+    neg_space_covered = (not neg_space_req_chs) or neg_space_req_chs.issubset(live_indep_pass_chs)
+    if is_spot_checked_batch:
+        verification_level = "SPOT_CHECKED"
+    elif independent_qa_enabled and live_indep_pass_chs and neg_space_covered:
+        verification_level = "INDEPENDENT_VERIFIED"
+    else:
+        verification_level = "FULL_SEMANTIC_MAIN_ONLY"
+    has_adjudicated_subjective_exception = False
 
     # Track adjudicated finding keys so QA 2's preserved FAIL record with action_status='open'
     # does not falsely trigger A51_OPEN_WARNING_UNRESOLVED once Q1 adjudication_receipt passes.
     adjudicated_finding_keys: set[tuple[int, str]] = set()
+    verified_unresolved_keys: set[tuple[int, str]] = set()
     open_warning_deferred: list[tuple[int, str]] = []
     # (3) Zero open warnings in releasable_chapters lacking terminal status
     for (ch, wkey), latest in warning_status.items():
@@ -2773,6 +2852,8 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         )
                         if not (ch_ok and fid_ok):
                             violations.append(f"A51_UNRESOLVED_RECEIPT_SCOPE_MISMATCH:{ch}:{wkey}")
+                        else:
+                            verified_unresolved_keys.add((ch, wkey))
 
     # (4) Every Blocking (A/B) finding on releasable_chapters must have order-independent per-session verification:
     # - At least 1 valid INDEPENDENT PASS bound to current candidate (review_package_sha256 + input_sha256 + live_reader_sha)
@@ -2907,15 +2988,20 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             rec_viols.append(f"A51_BLOCKING_STALE_READER_SHA:{ch_n}:{fid_s}")
         return (len(rec_viols) == 0), rec_viols, manifest_candidates, evidence_session_bound
 
+    _Q2_ALLOWED_SUBJECTIVE_CATEGORIES = {"CANON_OR_STYLE_JUDGMENT", "SOURCE_AUTHOR_TYPO"}
+    _Q2_OBJECTIVE_DEFECT_MARKERS = {
+        "untranslated", "leftover_han", "leftover_source_script", "corrupted_text",
+        "missing_chapter", "wrong_number", "dropped_paragraph", "broken_formatting", "objective_defect",
+    }
+
     def _verify_q1_adjudication_receipt(
         ch_n: int,
         fid_s: str,
         receipt_refs: list[str],
         failing_sessions: set[str],
         passing_indep_sessions: set[str],
+        orig_finding_recs: list[dict[str, Any]] | None = None,
     ) -> tuple[bool, str | None, dict[str, Any] | None]:
-        if not passing_indep_sessions:
-            return False, f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch_n}:{fid_s}", None
         last_err: str | None = None
         for rref in reversed(receipt_refs):
             if not isinstance(rref, str) or not rref.strip() or not vs.is_safe_relative_path(rref):
@@ -2937,29 +3023,95 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             disp_set = {str(s).strip() for s in disp_raw if isinstance(s, str) and s.strip()} if isinstance(disp_raw, list) else set()
             ev_sum = rdoc.get("primary_evidence_summary")
             dec_basis = rdoc.get("decision_basis")
-            valid_fields = (
-                rdoc.get("ceo_approved") is True
-                and str(rdoc.get("novel_id", "")).casefold() == bs["novel_id"].casefold()
-                and str(rdoc.get("batch_id", "")).casefold() == bs["batch_id"].casefold()
-                and is_strict_int(rdoc.get("chapter_id")) and rdoc.get("chapter_id") == ch_n
-                and rdoc.get("finding_id") == fid_s
-                and rdoc.get("live_reader_sha") == live_reader_sha
-                and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
-                and isinstance(dec_basis, str) and bool(dec_basis.strip())
-                and len(disp_set) >= 2
-                and failing_sessions.issubset(disp_set)
-                and bool(passing_indep_sessions & disp_set)
-            )
-            if valid_fields:
-                return True, None, {
-                    "chapter_id": ch_n,
-                    "finding_id": fid_s,
-                    "receipt_ref": rref,
-                    "failing_sessions": sorted(failing_sessions),
-                    "passing_independent_sessions": sorted(passing_indep_sessions),
-                    "live_reader_sha": live_reader_sha,
-                }
-            last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:field_or_scope_mismatch"
+            # Astra P1-4: Cross-check original FAIL ledger records for objective defects BEFORE choosing Q1 vs Q2
+            for frec in (orig_finding_recs or []):
+                if str(frec.get("verdict") or "") in {"FAIL", "BLOCKED"}:
+                    ftags = {
+                        str(frec.get(k) or "").strip().lower()
+                        for k in ("category", "issue_type", "root_issue_id", "defect_class", "dispute_category")
+                        if frec.get(k)
+                    }
+                    if ftags & _Q2_OBJECTIVE_DEFECT_MARKERS:
+                        last_err = f"A51_ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN:{ch_n}:{fid_s}:ledger_objective_defect"
+                        break
+            else:
+                # P1-2 + Astra P1-4: Legacy Q1 branch requires verified dual-review scope (or 2+ distinct live sessions
+                # with a live INDEPENDENT PASS); single-QA receipts must always satisfy the strict Q2 firewall.
+                is_legacy_dual_dispute = (
+                    (has_legacy_qa2_manifest or (len(disp_set) >= 2 and bool(passing_indep_sessions & disp_set)))
+                    and bool(passing_indep_sessions)
+                    and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt"
+                    and "dispute_category" not in rdoc
+                )
+                is_single_qa_receipt = not is_legacy_dual_dispute
+                if is_single_qa_receipt:
+                    raw_cat = str(rdoc.get("dispute_category") or "").strip()
+                    if not raw_cat and rdoc.get("receipt_kind") != "single_qa_adjudication_receipt" and not passing_indep_sessions:
+                        last_err = f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch_n}:{fid_s}"
+                        continue
+                    if rdoc.get("receipt_kind") != "single_qa_adjudication_receipt":
+                        last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:invalid_receipt_kind"
+                        continue
+                    if raw_cat == "OBJECTIVE_DEFECT" or raw_cat not in _Q2_ALLOWED_SUBJECTIVE_CATEGORIES:
+                        last_err = f"A51_ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN:{ch_n}:{fid_s}:{raw_cat or 'missing'}"
+                        continue
+                    rounds = rdoc.get("counter_evidence_rounds")
+                    if not is_strict_int(rounds) or not (1 <= int(rounds) <= 2):
+                        last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:invalid_counter_evidence_rounds"
+                        continue
+                    valid_single = (
+                        rdoc.get("ceo_approved") is True
+                        and str(rdoc.get("novel_id", "")).casefold() == bs["novel_id"].casefold()
+                        and str(rdoc.get("batch_id", "")).casefold() == bs["batch_id"].casefold()
+                        and is_strict_int(rdoc.get("chapter_id")) and rdoc.get("chapter_id") == ch_n
+                        and rdoc.get("finding_id") == fid_s
+                        and rdoc.get("live_reader_sha") == live_reader_sha
+                        and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
+                        and isinstance(dec_basis, str) and bool(dec_basis.strip())
+                        and len(disp_set) >= 1
+                        and failing_sessions.issubset(disp_set)
+                    )
+                    if valid_single:
+                        return True, None, {
+                            "chapter_id": ch_n,
+                            "finding_id": fid_s,
+                            "receipt_ref": rref,
+                            "receipt_kind": "single_qa_adjudication_receipt",
+                            "dispute_category": raw_cat,
+                            "counter_evidence_rounds": int(rounds),
+                            "adjudicated_subjective_exception": True,
+                            "failing_sessions": sorted(failing_sessions),
+                            "passing_independent_sessions": sorted(passing_indep_sessions),
+                            "live_reader_sha": live_reader_sha,
+                        }
+                    last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:field_or_scope_mismatch"
+                    continue
+                if not passing_indep_sessions:
+                    return False, f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch_n}:{fid_s}", None
+                valid_fields = (
+                    rdoc.get("ceo_approved") is True
+                    and str(rdoc.get("novel_id", "")).casefold() == bs["novel_id"].casefold()
+                    and str(rdoc.get("batch_id", "")).casefold() == bs["batch_id"].casefold()
+                    and is_strict_int(rdoc.get("chapter_id")) and rdoc.get("chapter_id") == ch_n
+                    and rdoc.get("finding_id") == fid_s
+                    and rdoc.get("live_reader_sha") == live_reader_sha
+                    and isinstance(ev_sum, str) and len(ev_sum.strip()) >= 10
+                    and isinstance(dec_basis, str) and bool(dec_basis.strip())
+                    and len(disp_set) >= 2
+                    and failing_sessions.issubset(disp_set)
+                    and bool(passing_indep_sessions & disp_set)
+                )
+                if valid_fields:
+                    return True, None, {
+                        "chapter_id": ch_n,
+                        "finding_id": fid_s,
+                        "receipt_ref": rref,
+                        "failing_sessions": sorted(failing_sessions),
+                        "passing_independent_sessions": sorted(passing_indep_sessions),
+                        "live_reader_sha": live_reader_sha,
+                    }
+                last_err = f"A51_ADJUDICATION_RECEIPT_INVALID:{ch_n}:{fid_s}:field_or_scope_mismatch"
+            continue
         return False, last_err, None
 
     def _validate_manifest_qa2_waves(mp: Path, mdoc: dict[str, Any], ch_n: int, fid_s: str) -> list[str]:
@@ -3145,8 +3297,11 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
             else chapters_map.get(str(ch), {}).get("input_sha256")
         )
         # Check for forbidden substitution attempts on closing/verified records
+        # (When independent_qa_enabled=False, SELF_REVIEW is allowed as Main-only verification,
+        #  while BLIND_VI_READER and REDTEAM_CHALLENGE substitution remain strictly forbidden!)
+        forbidden_sub_modes = {"BLIND_VI_READER"} if not independent_qa_enabled else {"SELF_REVIEW", "BLIND_VI_READER"}
         for r in recs:
-            if r.get("review_mode") in {"SELF_REVIEW", "BLIND_VI_READER"} and (
+            if r.get("review_mode") in forbidden_sub_modes and (
                 r.get("verdict") == "PASS" or r.get("state") == "verified" or r.get("action_status") in {"applied_verified", "kept"}
             ):
                 violations.append(f"A51_BLOCKING_SUBSTITUTION_FORBIDDEN:{ch}:{fid}:{r.get('review_mode')}")
@@ -3218,28 +3373,74 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         passing_indep_bound_sessions -= failing_sessions
         passing_indep_live_sessions -= failing_sessions
 
-        if not passing_indep_sessions:
-            if pass_candidate_viols:
-                violations.extend(pass_candidate_viols)
-            else:
-                latest = recs[-1]
-                violations.append(
-                    f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:mode={latest.get('review_mode')}:verdict={latest.get('verdict')}"
-                )
-            if failing_sessions and adj_refs:
-                violations.append(f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch}:{fid}")
-            continue
-
         adjudicated_fail_sessions: set[str] = set()
-        if failing_sessions:
+        if not passing_indep_sessions:
+            # Anti-waiver + Q2 single-QA subjective exception:
+            # Even in independent_qa=OFF mode, an unresolved INDEPENDENT FAIL can NEVER be silently cleared;
+            # it requires either a new INDEPENDENT PASS or a valid Q2 CEO-signed subjective adjudication receipt.
+            if failing_sessions and adj_refs:
+                adj_ok, adj_err, adj_info = _verify_q1_adjudication_receipt(
+                    ch, fid, adj_refs, failing_sessions, passing_indep_live_sessions, orig_finding_recs=recs
+                )
+                if adj_ok and adj_info is not None and adj_info.get("adjudicated_subjective_exception") is True:
+                    adjudicated_findings.append(adj_info)
+                    adjudicated_finding_keys.add((ch, fid))
+                    adjudicated_fail_sessions.update(failing_sessions)
+                    has_adjudicated_subjective_exception = True
+                    # Astra P1-6: Do NOT bypass _expected_reviewers_for_finding check after Q2 adjudication!
+                else:
+                    violations.append(adj_err or f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch}:{fid}")
+                    continue
+            elif not independent_qa_enabled:
+                if failing_sessions:
+                    violations.append(
+                        f"A51_UNRESOLVED_INDEPENDENT_QA_FAIL:{ch}:{fid}:failing={','.join(sorted(failing_sessions))}"
+                    )
+                    continue
+                # P1-3: Verify Main/SELF_REVIEW resolved the blocking finding on live SHA from a non-translator session
+                has_main_resolution = False
+                for r in reversed(recs):
+                    rs_m = str(r.get("session_id") or "").strip()
+                    if is_w3_direct_batch and (not rs_m or rs_m in w3_translator_sessions):
+                        continue
+                    if (
+                        r.get("review_mode") in {"SELF_REVIEW", "N/A"}
+                        and r.get("action_status") in {"applied_verified", "kept", "unresolved_receipted"}
+                        and r.get("verdict") == "PASS"
+                        and r.get("input_sha256") == ch_in_sha
+                    ):
+                        r_rsha = r.get("reader_readback_sha") or r.get("readback_sha")
+                        if r_rsha and _chapter_unchanged_since_reader_sha(
+                            batch_dir, ch, r_rsha, live_reader_sha, candidate_line=_extract_candidate_abs_line(r, ch)
+                        ):
+                            if r.get("action_status") != "unresolved_receipted" or (ch, fid) in verified_unresolved_keys:
+                                has_main_resolution = True
+                                break
+                if not has_main_resolution:
+                    violations.append(f"A51_BLOCKING_MAIN_RESOLUTION_REQUIRED:{ch}:{fid}")
+                continue
+            else:
+                if pass_candidate_viols:
+                    violations.extend(pass_candidate_viols)
+                else:
+                    latest = recs[-1]
+                    violations.append(
+                        f"A51_BLOCKING_NOT_INDEPENDENT_PASS:{ch}:{fid}:mode={latest.get('review_mode')}:verdict={latest.get('verdict')}"
+                    )
+                if failing_sessions and adj_refs:
+                    violations.append(f"A51_ADJUDICATION_MISSING_INDEPENDENT_PASS:{ch}:{fid}")
+                continue
+        elif failing_sessions:
             if adj_refs:
                 adj_ok, adj_err, adj_info = _verify_q1_adjudication_receipt(
-                    ch, fid, adj_refs, failing_sessions, passing_indep_live_sessions
+                    ch, fid, adj_refs, failing_sessions, passing_indep_live_sessions, orig_finding_recs=recs
                 )
                 if adj_ok and adj_info is not None:
                     adjudicated_findings.append(adj_info)
                     adjudicated_finding_keys.add((ch, fid))
                     adjudicated_fail_sessions.update(failing_sessions)
+                    if adj_info.get("adjudicated_subjective_exception") is True:
+                        has_adjudicated_subjective_exception = True
                 else:
                     violations.append(adj_err or f"A51_BLOCKING_SESSION_DISAGREEMENT:{ch}:{fid}")
             else:
@@ -3252,12 +3453,18 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         # For distinct multi-reviewer credit (req_reviewers >= 2), require evidence-bound session_id.
         # When require_p2a is True, ONLY sessions with a Phase 2a INDEPENDENT receipt count (never REDTEAM_CHALLENGE-only).
         credited_passing = passing_indep_bound_sessions if req_reviewers >= 2 else passing_indep_sessions
-        credited_adj = (adjudicated_fail_sessions & indep_failing_bound_sessions) if require_p2a else adjudicated_fail_sessions
+        # Astra R2 P1-4: Whenever req_reviewers >= 2 (even with require_p2a=False), require evidence-bound sessions
+        credited_adj = (adjudicated_fail_sessions & indep_failing_bound_sessions) if (require_p2a or req_reviewers >= 2) else adjudicated_fail_sessions
         distinct_covered = credited_passing | credited_adj
         if len(distinct_covered) < req_reviewers:
             violations.append(
                 f"A51_INSUFFICIENT_DISTINCT_REVIEWERS:{ch}:{fid}:required={req_reviewers}:actual={len(distinct_covered)}"
             )
+
+    has_adjudicated_subjective_exception = has_adjudicated_subjective_exception or any(
+        a.get("adjudicated_subjective_exception") is True for a in adjudicated_findings
+    )
+    # Astra P1-7: NEVER elevate batch to INDEPENDENT_VERIFIED from Q2 exceptions alone without actual live INDEPENDENT PASS!
 
     # Also catch order-independent reviewer session disagreements on non-blocking or chapter-level items
     for (rch, rkey), sess_map in reviewer_sessions_by_key.items():
@@ -3268,7 +3475,10 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                 s_id
                 for (s_id, _s_mode), srecs in sess_map.items()
                 if str(srecs[-1].get("verdict") or "") in {"FAIL", "BLOCKED"}
-                and srecs[-1].get("action_status") != "unresolved_receipted"
+                and not (
+                    srecs[-1].get("action_status") == "unresolved_receipted"
+                    and (rch, rkey) in verified_unresolved_keys
+                )
             }
         )
         if nonblock_failing:
@@ -3287,17 +3497,32 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         max_loop = max(int(r.get("fix_loop_count", 0)) for r in recs)
         latest = recs[-1]
         if max_loop >= 2:
-            resolved = (
-                latest.get("review_mode") == "INDEPENDENT"
-                and latest.get("verdict") == "PASS"
-                and _chapter_unchanged_since_reader_sha(
-                    batch_dir,
-                    ch,
-                    latest.get("reader_readback_sha"),
-                    live_reader_sha,
-                    candidate_line=_extract_candidate_abs_line(latest, ch),
+            if (ch, latest.get("finding_id") or "") in adjudicated_finding_keys:
+                resolved = True
+            elif independent_qa_enabled:
+                resolved = (
+                    latest.get("review_mode") == "INDEPENDENT"
+                    and latest.get("verdict") == "PASS"
+                    and _chapter_unchanged_since_reader_sha(
+                        batch_dir,
+                        ch,
+                        latest.get("reader_readback_sha"),
+                        live_reader_sha,
+                        candidate_line=_extract_candidate_abs_line(latest, ch),
+                    )
                 )
-            )
+            else:
+                resolved = (
+                    latest.get("review_mode") in {"INDEPENDENT", "SELF_REVIEW"}
+                    and latest.get("verdict") == "PASS"
+                    and _chapter_unchanged_since_reader_sha(
+                        batch_dir,
+                        ch,
+                        latest.get("reader_readback_sha") or latest.get("readback_sha"),
+                        live_reader_sha,
+                        candidate_line=_extract_candidate_abs_line(latest, ch),
+                    )
+                )
             if not resolved:
                 violations.append(f"A51_FIX_LOOP_CAP_UNRESOLVED:{ch}:{root_id}:{ckey}")
 
@@ -3389,6 +3614,9 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         "releasable_chapters": sorted(releasable_set),
         "qa_mode": qa_mode,
         "review_scope": review_scope,
+        "independent_qa_enabled": independent_qa_enabled,
+        "independent_verified": (verification_level == "INDEPENDENT_VERIFIED"),
+        "adjudicated_subjective_exception": has_adjudicated_subjective_exception,
         "spot_checked": is_spot_checked_batch,
         "audited_chapters": audited_verified if is_spot_checked_batch else sorted(releasable_set),
         "verification_level": verification_level,
@@ -4667,6 +4895,25 @@ def validate_user_preferences(raw: Any) -> dict[str, Any]:
             dt.date.fromisoformat(last_at)
         except ValueError as exc:
             raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid calendar date in last_update_reminder_at: {last_at!r}") from exc
+    if "default_independent_qa" in doc and doc["default_independent_qa"] is not None and not isinstance(doc["default_independent_qa"], bool):
+        raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "default_independent_qa must be boolean or null")
+    for _bk in ("no_ask_lane", "no_ask_qa"):
+        if _bk in doc and not isinstance(doc[_bk], bool):
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"{_bk} must be boolean")
+    nprefs = doc.get("novel_prefs")
+    if nprefs is not None:
+        if not isinstance(nprefs, dict):
+            raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", "novel_prefs must be an object")
+        for n_k, n_v in nprefs.items():
+            if not isinstance(n_k, str) or not n_k.strip() or not isinstance(n_v, dict):
+                raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid novel_prefs entry: {n_k!r}")
+            if "default_w3_lane" in n_v and n_v["default_w3_lane"] not in _VALID_PREF_LANES:
+                raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid novel_prefs[{n_k}].default_w3_lane")
+            if "default_w3_adapter" in n_v and n_v["default_w3_adapter"] not in _VALID_PREF_ADAPTERS:
+                raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid novel_prefs[{n_k}].default_w3_adapter")
+            for _nbk in ("independent_qa", "no_ask_lane", "no_ask_qa"):
+                if _nbk in n_v and n_v[_nbk] is not None and not isinstance(n_v[_nbk], bool):
+                    raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Invalid novel_prefs[{n_k}].{_nbk}")
     return doc
 
 
@@ -4872,6 +5119,168 @@ def resolve_workspace_root(raw_workspace: str | Path) -> Path:
             "Pass --workspace <path> or set NWU_ROOT=<path> pointing to a full NWU workspace.",
         )
     return ws
+
+
+_PLATFORM_FILTER_DISCLAIMER = (
+    "Stylistic ALL-CAPS (uppercase_explicit) is a formatting convention and is NOT guaranteed "
+    "to bypass publishing platform censorship filters. Choose from uppercase_explicit, "
+    "euphemism_or_pun, masked_asterisk, or equivalent_intensity per target platform."
+)
+
+_DEFAULT_VI_PROFANITY_POLICY: dict[str, Any] = {
+    "enabled": True,
+    "matcher_mode": "word_boundary",
+    "strategy": "equivalent_intensity",
+    "uppercase_explicit": False,
+    "explicit_terms": ["cặc", "lồn", "địt", "đụ", "buồi", "dái", "phịch"],
+    "safe_compounds": [
+        "ngồi phịch", "bệt phịch", "rơi phịch", "ngã phịch", "đánh phịch",
+        "béo phịch", "phịch xuống", "phịch một tiếng", "dái tai",
+    ],
+    "polysemy_terms": ["phịch", "dái", "đít"],
+    "style_options": ["uppercase_explicit", "euphemism_or_pun", "masked_asterisk", "equivalent_intensity"],
+    "platform_filter_disclaimer": _PLATFORM_FILTER_DISCLAIMER,
+}
+
+
+def resolve_profanity_policy(profile: dict[str, Any] | None) -> dict[str, Any]:
+    """Merge NWU Vietnamese default profanity policy with optional NOVEL_PROFILE.json#profanity_policy (defensively validated)."""
+    pol = copy.deepcopy(_DEFAULT_VI_PROFANITY_POLICY)
+    warnings: list[str] = []
+    override = profile.get("profanity_policy") if isinstance(profile, dict) else None
+    if override is not None and not isinstance(override, dict):
+        warnings.append("profanity_policy_override_not_object")
+        override = None
+    if isinstance(override, dict):
+        if "enabled" in override and override["enabled"] is not None:
+            if isinstance(override["enabled"], bool):
+                pol["enabled"] = override["enabled"]
+            else:
+                warnings.append("invalid_enabled_type")
+        if "uppercase_explicit" in override and override["uppercase_explicit"] is not None:
+            if isinstance(override["uppercase_explicit"], bool):
+                pol["uppercase_explicit"] = override["uppercase_explicit"]
+            else:
+                warnings.append("invalid_uppercase_explicit_type")
+        if "matcher_mode" in override and override["matcher_mode"] is not None:
+            mm = str(override["matcher_mode"]).strip()
+            if mm in {"word_boundary", "substring_with_exclusions"}:
+                pol["matcher_mode"] = mm
+            else:
+                warnings.append(f"invalid_matcher_mode:{mm}")
+        for k in ("strategy", "platform_filter_disclaimer"):
+            if k in override and override[k] is not None:
+                if isinstance(override[k], str):
+                    pol[k] = override[k]
+                else:
+                    warnings.append(f"invalid_{k}_type")
+        for list_key in ("explicit_terms", "extra_explicit_terms", "safe_compounds", "extra_safe_compounds", "polysemy_terms", "allowlist_terms"):
+            if list_key in override and override[list_key] is not None and not isinstance(override[list_key], list):
+                warnings.append(f"invalid_{list_key}_type")
+        if isinstance(override.get("explicit_terms"), list):
+            pol["explicit_terms"] = [str(x).strip() for x in override["explicit_terms"] if isinstance(x, str) and x.strip()]
+        if isinstance(override.get("extra_explicit_terms"), list):
+            pol["explicit_terms"] = list(dict.fromkeys(pol["explicit_terms"] + [str(x).strip() for x in override["extra_explicit_terms"] if isinstance(x, str) and x.strip()]))
+        if isinstance(override.get("safe_compounds"), list):
+            pol["safe_compounds"] = [str(x).strip() for x in override["safe_compounds"] if isinstance(x, str) and x.strip()]
+        if isinstance(override.get("extra_safe_compounds"), list):
+            pol["safe_compounds"] = list(dict.fromkeys(pol["safe_compounds"] + [str(x).strip() for x in override["extra_safe_compounds"] if isinstance(x, str) and x.strip()]))
+        if isinstance(override.get("polysemy_terms"), list):
+            pol["polysemy_terms"] = [str(x).strip() for x in override["polysemy_terms"] if isinstance(x, str) and x.strip()]
+        if isinstance(override.get("allowlist_terms"), list):
+            allow_set = {str(x).strip().casefold() for x in override["allowlist_terms"] if isinstance(x, str) and x.strip()}
+            if allow_set:
+                pol["explicit_terms"] = [t for t in pol["explicit_terms"] if t.casefold() not in allow_set]
+    pol["policy_warnings"] = warnings
+    return pol
+
+
+def _is_unicode_word_char(ch: str) -> bool:
+    import unicodedata as _ud  # noqa: PLC0415
+
+    return ch.isalnum() or _ud.category(ch) in {"Mn", "Mc"}
+
+
+def scan_explicit_profanity(text: str, policy: dict[str, Any]) -> list[dict[str, Any]]:
+    """Script-aware multilingual profanity scanner (pure stdlib, Unicode NFC, safe-compound masking, polysemy tagging)."""
+    import unicodedata as _ud  # noqa: PLC0415
+
+    if not isinstance(policy, dict) or not policy.get("enabled", True):
+        return []
+    raw_terms = policy.get("explicit_terms")
+    if not isinstance(raw_terms, list):
+        return []
+    terms = sorted(
+        {_ud.normalize("NFC", t.strip()) for t in raw_terms if isinstance(t, str) and t.strip()},
+        key=len,
+        reverse=True,
+    )
+    if not terms:
+        return []
+    matcher_mode = str(policy.get("matcher_mode") or "word_boundary").strip()
+    uppercase_explicit = bool(policy.get("uppercase_explicit", False))
+    raw_sc = policy.get("safe_compounds")
+    safe_compounds = sorted(
+        {_ud.normalize("NFC", s.strip()) for s in (raw_sc if isinstance(raw_sc, list) else []) if isinstance(s, str) and s.strip()},
+        key=len,
+        reverse=True,
+    )
+    raw_poly = policy.get("polysemy_terms")
+    polysemy_cf = {
+        _ud.normalize("NFC", p.strip()).casefold()
+        for p in (raw_poly if isinstance(raw_poly, list) else [])
+        if isinstance(p, str) and p.strip()
+    }
+    norm_text = _ud.normalize("NFC", text)
+    # Mask safe compounds in-place with NUL bytes to preserve exact offsets
+    masked_chars = list(norm_text)
+    if safe_compounds:
+        sc_flags = re.IGNORECASE if matcher_mode == "word_boundary" else 0
+        for sc in safe_compounds:
+            for m in re.finditer(re.escape(sc), norm_text, flags=sc_flags):
+                s_i, e_i = m.start(), m.end()
+                if matcher_mode == "word_boundary":
+                    if s_i > 0 and _is_unicode_word_char(norm_text[s_i - 1]):
+                        continue
+                    if e_i < len(norm_text) and _is_unicode_word_char(norm_text[e_i]):
+                        continue
+                for k in range(s_i, e_i):
+                    masked_chars[k] = "\x00"
+    masked_text = "".join(masked_chars)
+
+    occupied = [False] * len(norm_text)
+    hits: list[dict[str, Any]] = []
+    t_flags = re.IGNORECASE if matcher_mode == "word_boundary" else 0
+    for term in terms:
+        for m in re.finditer(re.escape(term), masked_text, flags=t_flags):
+            s_i, e_i = m.start(), m.end()
+            if any(occupied[s_i:e_i]):
+                continue
+            if matcher_mode == "word_boundary":
+                if s_i > 0 and _is_unicode_word_char(norm_text[s_i - 1]):
+                    continue
+                if e_i < len(norm_text) and _is_unicode_word_char(norm_text[e_i]):
+                    continue
+            matched = norm_text[s_i:e_i]
+            # Skip already ALL-CAPS tokens ONLY when uppercase_explicit policy is enabled
+            if uppercase_explicit and matched == matched.upper() and matched != matched.lower():
+                continue
+            for k in range(s_i, e_i):
+                occupied[k] = True
+            is_poly = term.casefold() in polysemy_cf
+            hit_rec: dict[str, Any] = {
+                "term": term,
+                "matched_text": matched,
+                "start": s_i,
+                "end": e_i,
+                "matcher_mode": matcher_mode,
+            }
+            if is_poly:
+                hit_rec["is_polysemy"] = True
+                hit_rec["advisory_note"] = "polysemous_term_verify_context"
+            hits.append(hit_rec)
+    hits.sort(key=lambda h: h["start"])
+    return hits
 
 
 def add_global_flags(parser: argparse.ArgumentParser, suppress_defaults: bool = False) -> None:

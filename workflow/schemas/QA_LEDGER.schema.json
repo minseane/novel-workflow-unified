@@ -173,7 +173,12 @@
     },
     "adjudication_receipt_ref": {
       "type": ["string", "null"],
-      "description": "Optional batch-relative path to a CEO-approved Q1 adjudication_receipt JSON resolving a 2-reviewer disagreement (requires simultaneous QA 1 INDEPENDENT PASS on live_reader_sha; never waives A51)."
+      "description": "Optional batch-relative path to a CEO-approved Q1/Q2 adjudication_receipt JSON (single_qa_adjudication_receipt allows ONLY CANON_OR_STYLE_JUDGMENT or SOURCE_AUTHOR_TYPO; hard-bans OBJECTIVE_DEFECT; preserves original QA FAIL verbatim)."
+    },
+    "line_anchor": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Optional 1-based absolute Reader line anchor for line-scoped delta preservation across W5 micro-fixes."
     },
     "readback_sha": {
       "type": ["string", "null"],

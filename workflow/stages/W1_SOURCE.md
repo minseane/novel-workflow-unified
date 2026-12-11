@@ -66,8 +66,9 @@ python workflow/helpers/batch.py check-source \
   --source <source_file_path> [--source-encoding <enc>] --build-map [--ceo-exclude-receipt <file>] --json
 ```
 - **Lossless Transcode (`GB18030 -> UTF-8`):** Verifies zero replacement characters (`0 \ufffd`). Any I/O or decode/transcode loss fails closed with **exit `6`**; decoded data failing W1 format/map/`BODY_MISSING` gates fails with **exit `3`**.
+- **Honest Source Volume Stats (`F07`):** Both `batch.py probe-source` and `batch.py check-source` emit `volume_stats` + `chapter_char_stats` (`total_chapters`, `min/median/p90/max` chars/chapter, `length_class`, `mixed_length_warning`, pure-stdlib char counts — never conflating Han/CJK chars with words or tokens) to size subsequent waves without hardcoded chapter-count guesses.
 - **Profile Format Enforcement:** Validates `source_eol`, `trailing_eol`, `blank_line_policy`, `coord_mode`, and `chapter_heading_regex` strictly from `NOVEL_PROFILE.json`.
-- **Staged Chapter Map Delta (No Direct Tier-2 Mutation):** When `--build-map` is set, emits a staged delta (`batches/<batch_id>/staging/chapter_map_delta.jsonl`, keyed by composite **`(edition_id, canonical_chapter)`**) for atomic commit via `guarded_patch.py commit-deltas`, and writes derived clean output to `batches/<batch_id>/SOURCE_CLEAN.txt`. Updates `active_chapters` = `reserved_range` minus any chapters covered by verified `--ceo-exclude-receipt`.
+- **Staged Chapter Map Delta (No Direct Tier-2 Mutation):** When `--build-map` is set, emits a staged delta (`batches/<batch_id>/staging/chapter_map_delta.jsonl`, keyed by composite **`(edition_id, canonical_chapter)`**) for atomic commit via `guarded_patch.py commit-deltas` (use `--check-only` to dry-run validation read-only with `0` disk writes when needed), and writes derived clean output to `batches/<batch_id>/SOURCE_CLEAN.txt`. Updates `active_chapters` = `reserved_range` minus any chapters covered by verified `--ceo-exclude-receipt`.
 
 ### Step 2 — Mandatory `TITLE_ONLY` vs `BODY_MISSING` Classification
 Every low-content or empty chapter detected by `check-source` MUST be classified with witness/source evidence (when multi-witness anomalies trigger `RC-01`, consult [presets/RARE_CASE_INDEX.md](../../presets/RARE_CASE_INDEX.md)):
@@ -100,10 +101,11 @@ For large batches or noisy source scans, Main Orchestrator may dispatch `workflo
 
 ---
 
-## 4. Mandatory `grilling` at W1 CEO Gate
+## 4. Mandatory `grilling` at W1 CEO Gate (`F07` Single-Turn Setup & `F09` Substantive Chat Report)
 
-Before advancing from `W1` to `W2`, Main Orchestrator MUST invoke **`grilling`** with the CEO whenever any anomaly, edition/witness question, `TITLE_ONLY` vs `BODY_MISSING` call, false-heading guard, or chapter-index offset exists (and to confirm the final clean batch scope):
-- Present exact chapter IDs, byte/line counts, `SOURCE/WITNESSES/` comparisons, and `check-source` exit status.
+Before advancing from `W1` to `W2`, Main Orchestrator MUST invoke **`grilling`** with the CEO whenever any anomaly, edition/witness question, `TITLE_ONLY` vs `BODY_MISSING` call, false-heading guard, or chapter-index offset exists (and to confirm the final clean batch scope, W3 lane, and Independent QA toggle in one concise turn):
+- Present exact chapter IDs, `volume_stats` (`min/median/p90/max` chars/chapter, `length_class`, `mixed_length_warning`), byte/line counts, `SOURCE/WITNESSES/` comparisons, and `check-source` exit status directly in chat (`COMMUNICATION_PROTOCOL.md` `F09`).
+- Confirm **W3 lane** (`external_tbl` vs `agent_direct`) and **Independent QA W4+W6 (`--independent-qa on|off|auto`, `ON` default in `full_mode`, forced `OFF` in `light_mode` with fail-closed `LIGHT_MODE_INDEPENDENT_QA_CONFLICT` if paired with `--independent-qa on`)** in the same turn, offering optional scoped defaults via `batch.py prefs-set --scope workspace|novel [--novel <id>] --default-independent-qa on|off --no-ask-lane on|off --no-ask-qa on|off` (`0` `authority_version` bump).
 - For every decision item, adapt explanation depth to `user_config/USER_PREFERENCES.json` (`guidance_level` & `lang_proficiency`, preserving `Language-Mirroring` and `PROJECT QUALITY OVER PLEASING`) and present **concrete options** plus one labeled **`[Recommended Default]` (`[Mặc định khuyến nghị]`)** grounded in reader experience and source fidelity.
 - If a Tier-2 delta commit returns `CONFLICT` (exit `5`) or `LOCK_BUSY` (exit `4`), confirm the `msvcrt` lock is already released before running `grilling`.
 

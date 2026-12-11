@@ -1,10 +1,17 @@
 # Upgrade Guide — Novel Workflow Unified (NWU)
 
-This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.5.0`** *(next patch candidate prepared locally: **`v1.5.1`**)*.
+This guide explains how to upgrade **Novel Workflow Unified (`NWU`)** cleanly with **zero loss of your private novels or personal configuration**. Current release: **`v1.6.0`** *(prepared locally; `releases/v1.5.0/` preserved byte-exact)*.
 
 > **Why upgrades are safe:** Private novel workspaces live in git-ignored `novels/<novel_id>/` (only `novels/_template/` is tracked) and personal settings/overlays/presets live in git-ignored `user_config/` (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, `REJECTED_CORE_PROPOSALS.jsonl`, and `user_config/presets/genres/`).
 
 ---
+
+## Upgrading from `v1.5.x` to `v1.6.0`
+- **Zero forced migration (100% backward compatible with live `v1.5.x` / `v1.4.x` / `v1.3.x` batches):** Archived QA2/redteam `QA_LEDGER.jsonl` records and manifests remain 100% readable in `check-a51`; `releases/v1.5.0/` is preserved byte-exact; zero changes required to existing novels or `QUICK_START_*.pdf`.
+- **What's new in `v1.6.0` (Single Independent QA `ON/OFF`, `Q2` Objective-Defect Firewall, Slang & Profanity Fidelity, Scoped Preferences & Pipeline Efficiency):**
+  - **Single Independent QA (`ON/OFF`) & `Q2` Firewall (`batch.py`, `_common.py`, `integrity.py`, `export.py`):** Retired redundant `QA2` / `redteam` active dispatches (`QA2_RETIRED` in `build-review-pkg`; read-only historical compat preserved), added `--independent-qa on|off|auto` (`light_mode` forces `OFF` with `LIGHT_MODE_INDEPENDENT_QA_CONFLICT`), honest `verification_level` (`INDEPENDENT_VERIFIED | FULL_SEMANTIC_MAIN_ONLY | SPOT_CHECKED`), anti-waiver `A51_UNRESOLVED_INDEPENDENT_QA_FAIL` + `A51_W3_CONTAMINATED_REQUIRES_FRESH_W4`, `Q2` `single_qa_adjudication_receipt` firewall hard-banning `OBJECTIVE_DEFECT` (`A51_ADJUDICATION_OBJECTIVE_DEFECT_FORBIDDEN`), and exact `(patch_id, candidate_bundle_sha256)` binding for Tier-3 `SELF_REVIEW` CEO signoff.
+  - **Slang & Profanity Fidelity (`_common.py`, `radar.py`, `export.py`, `W2`/`W3_DIRECT`/`W4`/`W5`/`W6`):** Added policy-driven script-aware `profanity_policy` scanning (`explicit_profanity` radar advisory + non-blocking `explicit_profanity_hits` pre-export warning + active Main consumer in `W5_CORRECTION_EXPORT.md`, distinguishing stylistic ALL-CAPS from platform filter guarantees).
+  - **Pipeline Efficiency, Scoped Preferences & Volume Stats (`batch.py`, `guarded_patch.py`, `integrity.py`, `validate_schemas.py`, `CLI_INTERFACE.md`):** Fixed `F01` radar unverified-anchor certification, added Compact 1-Record-Per-Line JSON (`W2_SHARED_GLOBAL_TERMS` & `shared_authority_compact.json`), `reduce-staging --stage w4-qa` + `line_anchor` W5 preservation, read-only `commit-deltas --check-only` (`0` disk writes / `0` locks), W2 pipe/slash alias sentinel, `<1%` FP W3 structural advisories, 1-line schema example hints, `CLI_INTERFACE.md` trimmed under `46 KB`, `batch.py close` `w6_signals_summary`, honest source `volume_stats` (`probe-source`/`check-source`), scoped `prefs-set --scope workspace|novel`, Q3 Workload-Aware Warm-Reuse, and `F09` substantive chat reporting.
 
 ## Upgrading from `v1.5.0` to `v1.5.1`
 - **Zero forced migration (100% backward compatible with live `v1.5.0` / `v1.4.x` / `v1.3.x` batches):** Safe to upgrade at clean stage boundaries (e.g., `W4 Layer 2 -> Layer 3`, `0` helper leases, `0` WAL intents) with zero changes to `BATCH_STATE.json`, `QA_LEDGER.jsonl`, `W3_DIRECT` packs, `radar.jsonl`, or `QUICK_START_*.pdf`.
