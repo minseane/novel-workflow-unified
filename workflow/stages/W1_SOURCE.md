@@ -96,7 +96,7 @@ If a superior/missing witness arrives after initial mapping (or during an active
    Only chapters affected by the rebound map/witness/profile change are flagged `stale` for re-check; unaffected chapters remain valid.
 
 ### Step 5 — Optional Subagent Audit (`depth = 1`)
-For large batches or noisy source scans, Main Orchestrator may dispatch `workflow/subagents/w1-source-auditor.md` (`depth = 1`, `Model: "inherit"`) using `workflow/WORK_ORDER_TEMPLATE.md` to inspect anomalies, `TITLE_ONLY` vs `BODY_MISSING` evidence, and false-heading candidates in staging JSONL. Main remains the sole canonical writer.
+For large batches or noisy source scans, Main Orchestrator may dispatch `workflow/subagents/w1-source-auditor.md` (`depth = 1`, `Model: "inherit"`) using `workflow/WORK_ORDER_TEMPLATE.md` to inspect anomalies, `TITLE_ONLY` vs `BODY_MISSING` evidence, and false-heading candidates in staging JSONL. Before reusing an active auditor across multiple source slices, check `python -B nwu.py context-budget --json` (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`, avoiding idle-cache decay or post-compaction thrash on heavy new slices). Main remains the sole canonical writer.
 
 ---
 

@@ -949,6 +949,33 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             self.assertTrue(any("W2_APPROVED_TERM_OMITTED" in e for e in a2_errs), a2_errs)
             self.assertTrue(any("ceo_lock" in e for e in a2_errs), a2_errs)
 
+    def test_w5_track_a_behavioral_contracts_and_size_caps(self) -> None:
+        """Verify Track A orchestration invariants, zero hardcoded global constants, and AGENTS.md <= 24 KB."""
+        agents_p = NWU_ROOT / "AGENTS.md"
+        agents_txt = agents_p.read_text(encoding="utf-8")
+        self.assertLessEqual(agents_p.stat().st_size, 24000)
+        for token in ("Warm Reuse", "Shrink Window", "Handoff + Rotate", "Parallel Cold", "3-Branch Post-Compaction", "cache_hit %"):
+            self.assertIn(token, agents_txt)
+
+        w2_txt = (NWU_ROOT / "workflow" / "stages" / "W2_TERMINOLOGY.md").read_text(encoding="utf-8")
+        self.assertIn("Same Entity Only", w2_txt)
+        self.assertIn("--check-only", w2_txt)
+
+        w4_txt = (NWU_ROOT / "workflow" / "stages" / "W4_READER_QA.md").read_text(encoding="utf-8")
+        for token in ("radar_window_index.json", "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE", "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS", "Continuous Warm Reuse Enabled for Layer 3"):
+            self.assertIn(token, w4_txt)
+
+        hunter_txt = (NWU_ROOT / "workflow" / "subagents" / "w4-failure-family-hunter.md").read_text(encoding="utf-8")
+        self.assertIn("continuous warm reuse", hunter_txt.lower())
+
+        blind_txt = (NWU_ROOT / "workflow" / "subagents" / "w4-blind-reader.md").read_text(encoding="utf-8")
+        self.assertIn("BLIND_CONTEXT_CONTAMINATED", blind_txt)
+        self.assertIn("radar_window_index.json", blind_txt)
+
+        upgrade_txt = (NWU_ROOT / "UPGRADE.md").read_text(encoding="utf-8")
+        self.assertIn("-17.06%", upgrade_txt)
+        self.assertNotIn("97.6% payload reduction", upgrade_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

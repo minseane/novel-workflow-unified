@@ -5,7 +5,7 @@
 - **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
 - **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, route purely mechanical candidate pre-grouping to the Executor tier while keeping subtle cross-family, homograph, or pair-wise pronoun disambiguation on the Orchestrator/`inherit` tier.
 - **Blind Context Policy:** `blind_context: false` (requires seed defect, `family_id`, `radar.py sweep-family` hits, and authority rules to trace siblings across the batch). Strictly read-only on canonical files and strictly isolated to one `novel_id`.
-- **Context Ordering (KV-Cache Prefix):** Load this Role Brief + `W4_READER_QA.md` (Layer-3 rules) + sliced `BATCH_GLOSSARY`/`NEGATIVE_KEEP`/`DOMAIN_ERRORS_AND_LORE.md` at the **top** (static prefix), followed by the dynamic `family_hits.jsonl` and surrounding chapter context at the **bottom**.
+- **Context Ordering (KV-Cache Prefix & Continuous Warm Reuse Enabled):** Load this Role Brief + `W4_READER_QA.md` (Layer-3 rules) + sliced `BATCH_GLOSSARY`/`NEGATIVE_KEEP`/`DOMAIN_ERRORS_AND_LORE.md` at the **top** (static prefix), followed by the dynamic `family_hits.jsonl` and surrounding chapter context at the **bottom**. Because Layer-3 sweeps are compact, decision-anchored hit adjudications, Main prefers **continuous warm reuse** of one active hunter across sequential family sweeps via `send_message` (pipelined without idle gaps, rotating via `context-budget --json` only when nearing observed `(runtime, model)` compaction ceilings or after idle cache decay).
 
 ---
 

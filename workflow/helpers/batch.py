@@ -1969,6 +1969,294 @@ def cmd_pending_terms(workspace: Path, args: argparse.Namespace) -> dict[str, An
 # Subcommand 7: slice-window
 # ---------------------------------------------------------------------------
 
+_RADAR_LINE_ANCHOR_RE = re.compile(r"^L(\d+)$")
+_RADAR_PRIORITY_CRITICAL = frozenset({
+    "MANUAL_ALIGN_REQUIRED",
+    "chapter_boundary_anomaly",
+    "cjk_leak",
+    "broken_placeholder",
+    "paragraph_mismatch",
+    "number_mismatch",
+    "duplicate_paragraph",
+    "cjk_magnitude_yi_ty",
+    "zh_ocr_artifact",
+})
+_RADAR_PRIORITY_WATCHLIST = frozenset({"watchlist_hit"})
+_RADAR_VERBOSE_DETAIL_KEYS = frozenset({
+    "context_sentences",
+    "source_context_sentences",
+    "reader_context_sentences",
+    "line_text",
+})
+
+
+def _truncate_snippet(val: Any, max_len: int = 100) -> str | None:
+    text = ""
+    if isinstance(val, str):
+        text = val
+    elif isinstance(val, list):
+        items = [str(x).strip() for x in val if isinstance(x, str) and str(x).strip()]
+        if len(items) == 3:
+            text = items[1]
+        elif items:
+            text = " ".join(items)
+    norm = " ".join(text.split())
+    if not norm:
+        return None
+    if len(norm) <= max_len:
+        return norm
+    return norm[: max_len - 3].rstrip() + "..."
+
+
+def _radar_kind_priority(kind: str) -> int:
+    if kind in _RADAR_PRIORITY_CRITICAL:
+        return 0
+    if kind in _RADAR_PRIORITY_WATCHLIST:
+        return 2
+    return 1
+
+
+def _build_radar_window_index(
+    *,
+    radar_bytes: bytes,
+    radar_relpath: str,
+    radar_sha: str,
+    novel_id: str,
+    batch_id: str,
+    chapters: list[int],
+    reader_chapter_line_map: dict[int, tuple[int, int, int]],
+    source_chapter_line_map: dict[int, tuple[int, int, int]],
+    live_reader_sha: str,
+    live_source_sha: str,
+    reader_slice_lines: list[str],
+    source_slice_lines: list[str],
+    radar_provenance: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build schema-resilient, lossless-provenance radar_window_index.json for w4-semantic."""
+    reader_sha_verified = False
+    source_sha_verified = False
+    if radar_provenance is not None:
+        p_novel = radar_provenance.get("novel_id")
+        p_batch = radar_provenance.get("batch_id")
+        if p_novel is not None and p_novel != novel_id:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_RADAR_INPUT", f"Radar provenance novel_id {p_novel!r} != {novel_id!r}")
+        if p_batch is not None and p_batch != batch_id:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "STALE_RADAR_INPUT", f"Radar provenance batch_id {p_batch!r} != {batch_id!r}")
+        if radar_provenance.get("radar_sha256") != radar_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_RADAR_INPUT",
+                "Radar provenance radar_sha256 does not match radar JSONL bytes; re-run radar.py scan.",
+            )
+        if radar_provenance.get("reader_sha256") != live_reader_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_RADAR_INPUT",
+                "Radar provenance reader_sha256 does not match live Reader_CURRENT.txt; re-run radar.py scan.",
+            )
+        if radar_provenance.get("source_sha256") != live_source_sha:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "STALE_RADAR_INPUT",
+                "Radar provenance source_sha256 does not match live SOURCE_CLEAN.txt; re-run radar.py scan.",
+            )
+        reader_sha_verified = True
+        source_sha_verified = True
+
+    try:
+        raw_txt = radar_bytes.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_JSONL", f"Radar file is not valid UTF-8 ({radar_relpath}): {exc}") from exc
+
+    ch_set = set(chapters)
+    counts_by_kind: collections.Counter[str] = collections.Counter()
+    watchlist_notes: dict[str, dict[str, Any]] = {}
+    hits: list[dict[str, Any]] = []
+    unverified_anchor_count = 0
+
+    for ln_no, ln in enumerate(raw_txt.splitlines(), start=1):
+        if not ln.strip():
+            continue
+        try:
+            row = cm.strict_json_loads(ln)
+        except Exception as exc:
+            raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_JSONL", f"Corrupt JSONL at {radar_relpath}:{ln_no}: {exc}") from exc
+        if not isinstance(row, dict):
+            raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_JSONL", f"Non-object JSONL row at {radar_relpath}:{ln_no}")
+        row_rsha = row.get("reader_sha256")
+        if row_rsha is not None:
+            if not isinstance(row_rsha, str) or row_rsha != live_reader_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "STALE_RADAR_INPUT",
+                    f"Radar row at {radar_relpath}:{ln_no} reader_sha256 conflicts with live Reader_CURRENT.txt.",
+                )
+            reader_sha_verified = True
+        row_ssha = row.get("source_sha256")
+        if row_ssha is not None:
+            if not isinstance(row_ssha, str) or row_ssha != live_source_sha:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "STALE_RADAR_INPUT",
+                    f"Radar row at {radar_relpath}:{ln_no} source_sha256 conflicts with live SOURCE_CLEAN.txt.",
+                )
+            source_sha_verified = True
+        ch_id = row.get("chapter_id")
+        if not cm.is_strict_int(ch_id) or int(ch_id) not in ch_set:
+            continue
+        ch_int = int(ch_id)
+        kind = str(row.get("kind") or "unknown").strip() or "unknown"
+        counts_by_kind[kind] += 1
+        coord_mode = row.get("coord_mode")
+        anchor = row.get("anchor")
+        detail_in = row.get("detail") if isinstance(row.get("detail"), dict) else {}
+        detail_file = str(detail_in.get("file") or "").strip()
+        is_source_side = detail_file == "SOURCE_CLEAN.txt"
+        is_other_file = bool(detail_file) and detail_file not in {"Reader_CURRENT.txt", "SOURCE_CLEAN.txt"}
+
+        reader_slice_line: int | None = None
+        source_slice_line: int | None = None
+        anchor_unverified = False
+        if coord_mode == "absolute_line" and isinstance(anchor, str) and not is_other_file:
+            m = _RADAR_LINE_ANCHOR_RE.match(anchor.strip())
+            if m:
+                abs_ln = int(m.group(1))
+                line_map = source_chapter_line_map if is_source_side else reader_chapter_line_map
+                slice_lines = source_slice_lines if is_source_side else reader_slice_lines
+                side_sha_verified = source_sha_verified if is_source_side else reader_sha_verified
+                if ch_int in line_map:
+                    s_abs, e_abs, s_slice = line_map[ch_int]
+                    if not (s_abs <= abs_ln <= e_abs):
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "STALE_RADAR_INPUT",
+                            f"Radar anchor {anchor} for chapter {ch_int} is outside live bounds L{s_abs}..L{e_abs}; re-run radar.py scan.",
+                        )
+                    cand_line = s_slice + (abs_ln - s_abs)
+                    if not (1 <= cand_line <= len(slice_lines)):
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "STALE_RADAR_INPUT",
+                            f"Radar anchor {anchor} maps outside live slice lines for chapter {ch_int}; re-run radar.py scan.",
+                        )
+                    actual_norm = " ".join(slice_lines[cand_line - 1].split())
+                    lt_raw = detail_in.get("line_text")
+                    if isinstance(lt_raw, str) and lt_raw.strip():
+                        if " ".join(lt_raw.split()) != actual_norm:
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "STALE_RADAR_INPUT",
+                                f"Radar anchor {anchor} line_text no longer matches live slice line {cand_line} in chapter {ch_int}; re-run radar.py scan.",
+                            )
+                        verified_line = cand_line
+                    elif abs_ln > s_abs:
+                        ctx_raw = row.get("context_sentences")
+                        ctx_list: list[str] = []
+                        if isinstance(ctx_raw, list):
+                            ctx_list.extend(str(s) for s in ctx_raw if isinstance(s, str) and s.strip())
+                        elif isinstance(ctx_raw, str) and ctx_raw.strip():
+                            ctx_list.append(ctx_raw)
+                        side_ctx = detail_in.get("source_context_sentences" if is_source_side else "reader_context_sentences")
+                        if isinstance(side_ctx, list):
+                            ctx_list.extend(str(s) for s in side_ctx if isinstance(s, str) and s.strip())
+                        elif isinstance(side_ctx, str) and side_ctx.strip():
+                            ctx_list.append(side_ctx)
+                        norm_ctx = [" ".join(s.split()) for s in ctx_list if s.strip()]
+                        if norm_ctx:
+                            if not actual_norm or not any((ns in actual_norm or actual_norm in ns) for ns in norm_ctx):
+                                raise cm.NWUError(
+                                    cm.EXIT_CONFLICT,
+                                    "STALE_RADAR_INPUT",
+                                    f"Radar anchor {anchor} context no longer matches live slice line {cand_line} in chapter {ch_int}; re-run radar.py scan.",
+                                )
+                            verified_line = cand_line
+                        elif side_sha_verified:
+                            verified_line = cand_line
+                        else:
+                            verified_line = None
+                            anchor_unverified = True
+                            unverified_anchor_count += 1
+                    else:
+                        verified_line = cand_line
+                    if verified_line is not None:
+                        if is_source_side:
+                            source_slice_line = verified_line
+                        else:
+                            reader_slice_line = verified_line
+
+        if not is_source_side:
+            reader_snippet = (
+                _truncate_snippet(detail_in.get("line_text"))
+                or _truncate_snippet(detail_in.get("reader_context_sentences"))
+                or _truncate_snippet(row.get("context_sentences"))
+            )
+            source_snippet = _truncate_snippet(detail_in.get("source_context_sentences"))
+        else:
+            reader_snippet = _truncate_snippet(detail_in.get("reader_context_sentences"))
+            source_snippet = (
+                _truncate_snippet(detail_in.get("source_context_sentences"))
+                or _truncate_snippet(detail_in.get("line_text"))
+                or _truncate_snippet(row.get("context_sentences"))
+            )
+
+        detail_out: dict[str, Any] = {
+            k: v for k, v in detail_in.items() if k not in _RADAR_VERBOSE_DETAIL_KEYS
+        }
+
+        if kind == "watchlist_hit":
+            term_key = str(detail_in.get("term_cn") or detail_in.get("term_source") or "").strip()
+            if term_key:
+                if term_key not in watchlist_notes:
+                    note_entry: dict[str, Any] = {}
+                    for nk in ("branch", "expected_target", "ordinary_senses_note", "negative_keep", "guard", "exception_note"):
+                        if nk in detail_in and detail_in[nk] is not None:
+                            note_entry[nk] = detail_in[nk]
+                    watchlist_notes[term_key] = note_entry
+                ref_note = watchlist_notes[term_key]
+                for dedup_k in ("branch", "expected_target", "ordinary_senses_note"):
+                    if dedup_k in detail_out and dedup_k in ref_note and detail_out[dedup_k] == ref_note[dedup_k]:
+                        detail_out.pop(dedup_k, None)
+
+        hit: dict[str, Any] = {
+            "candidate_id": row.get("candidate_id"),
+            "kind": kind,
+            "chapter_id": ch_int,
+            "coord_mode": coord_mode,
+            "anchor": anchor,
+            "reader_slice_line": reader_slice_line,
+            "semantic_verdict": row.get("semantic_verdict"),
+            "detail": detail_out,
+        }
+        if anchor_unverified:
+            hit["anchor_unverified"] = True
+        if source_slice_line is not None:
+            hit["source_slice_line"] = source_slice_line
+        if reader_snippet is not None:
+            hit["reader_snippet"] = reader_snippet
+        if source_snippet is not None:
+            hit["source_snippet"] = source_snippet
+        hits.append(hit)
+
+    hits.sort(key=lambda h: (_radar_kind_priority(str(h["kind"])), int(h["chapter_id"]), str(h.get("candidate_id") or "")))
+    return {
+        "schema_version": 1,
+        "semantic_evidence_notice": "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE",
+        "provenance_mode": "sha_and_line_content_verified" if (reader_sha_verified and source_sha_verified) else "line_content_verified_legacy_radar",
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "radar_source_relpath": radar_relpath,
+        "radar_source_sha256": radar_sha,
+        "live_reader_sha256": live_reader_sha,
+        "live_source_sha256": live_source_sha,
+        "unverified_anchor_count": unverified_anchor_count,
+        "window_chapters": list(chapters),
+        "total_hits": len(hits),
+        "counts_by_kind": dict(sorted(counts_by_kind.items())),
+        "watchlist_notes": dict(sorted(watchlist_notes.items())),
+        "hits": hits,
+    }
+
+
 def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
     batch_id = cm.validate_identifier(args.batch, "--batch")
@@ -1984,16 +2272,19 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     )
     provisional_arg = getattr(args, "provisional", None)
     wave_hints_arg = getattr(args, "wave_hints", None)
-    if args.mode == "w4-blind-vi" and (provisional_arg or wave_hints_arg):
+    radar_arg = getattr(args, "radar", None)
+    if args.mode == "w4-blind-vi" and (provisional_arg or wave_hints_arg or radar_arg):
         raise cm.NWUError(
             cm.EXIT_CONFLICT,
             "BLIND_CONTEXT_CONTAMINATED",
-            "Passing --provisional or --wave-hints to w4-blind-vi is strictly forbidden (blind context isolation).",
+            "Passing --provisional, --wave-hints, or --radar to w4-blind-vi is strictly forbidden (blind context isolation).",
         )
     if provisional_arg and args.mode != "w2-source":
         raise cm.NWUError(cm.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--provisional is only valid with --mode w2-source.")
     if wave_hints_arg and args.mode != "w4-semantic":
         raise cm.NWUError(cm.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--wave-hints is only valid with --mode w4-semantic.")
+    if radar_arg and args.mode != "w4-semantic":
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_FLAG_FOR_MODE", "--radar is only valid with --mode w4-semantic.")
 
     chapters = cm.parse_chapter_selection(args.chapters)
     with cm.novel_commit_lock(novel_dir):
@@ -2083,6 +2374,7 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         shared_global_meta: dict[str, Any] | None = None
         provisional_meta: dict[str, Any] | None = None
         wave_hints_meta: dict[str, Any] | None = None
+        radar_index_meta: dict[str, Any] | None = None
         raw0_dedup_meta: dict[str, Any] | None = None
 
         if mode == "w2-source":
@@ -2373,10 +2665,70 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 )
                 validated_wh = (wh_sha, clean_fams, clean_clusters)
 
-            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source")
+            validated_radar: tuple[str, str, bytes, dict[str, Any] | None] | None = None
+            if radar_arg:
+                rad_p = cm.check_input_path(radar_arg, workspace, novel_id=novel_id)
+                cm.assert_no_junction_escape(rad_p, batch_dir / "staging")
+                if not rad_p.is_file():
+                    raise cm.NWUError(cm.EXIT_IO, "MISSING_RADAR_FILE", f"Radar JSONL file not found: {rad_p.name}")
+                slice_inputs.append(rad_p)
+                rad_bytes = cm.read_bytes_strict(rad_p)
+                rad_sha = cm.sha256_bytes(rad_bytes)
+                rad_rel = cm.resolve_real(rad_p).relative_to(cm.resolve_real(batch_dir)).as_posix()
+                rad_prov_doc: dict[str, Any] | None = None
+                rad_prov_p = rad_p.with_name(rad_p.name + ".provenance.json")
+                if rad_prov_p.exists() or rad_prov_p.is_symlink():
+                    cm.assert_no_junction_escape(rad_prov_p, batch_dir / "staging")
+                    if rad_prov_p.is_file():
+                        slice_inputs.append(rad_prov_p)
+                        try:
+                            loaded_prov = cm.strict_json_loads(cm.read_utf8_strict(rad_prov_p))
+                        except Exception as exc:
+                            raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_PROVENANCE", f"Corrupt radar provenance {rad_prov_p.name}: {exc}") from exc
+                        if not isinstance(loaded_prov, dict):
+                            raise cm.NWUError(cm.EXIT_IO, "INVALID_RADAR_PROVENANCE", f"Radar provenance {rad_prov_p.name} must be a JSON object.")
+                        rad_prov_doc = loaded_prov
+                validated_radar = (rad_rel, rad_sha, rad_bytes, rad_prov_doc)
+
+            src_full_bytes = cm.read_bytes_strict(batch_dir / "SOURCE_CLEAN.txt")
+            live_source_sha = cm.sha256_bytes(src_full_bytes)
+            src_bytes, source_offsets = _slice_file(batch_dir / "SOURCE_CLEAN.txt", "source", raw_bytes=src_full_bytes)
             raw0_bytes, _ = _slice_file(batch_dir / "RAW0.txt", "reader")
             reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader", raw_bytes=reader_full_bytes)
             src_text = src_bytes.decode("utf-8")
+
+            radar_index_doc: dict[str, Any] | None = None
+            if validated_radar is not None:
+                rad_rel, rad_sha, rad_bytes, rad_prov_doc = validated_radar
+                reader_line_map: dict[int, tuple[int, int, int]] = {}
+                cur_r_slice = 1
+                for ch in chapters:
+                    off = reader_offsets[str(ch)]
+                    s_abs, e_abs = off["start_abs_line"], off["end_abs_line"]
+                    reader_line_map[ch] = (s_abs, e_abs, cur_r_slice)
+                    cur_r_slice += (e_abs - s_abs + 1)
+                source_line_map: dict[int, tuple[int, int, int]] = {}
+                cur_s_slice = 1
+                for ch in chapters:
+                    off = source_offsets[str(ch)]
+                    s_abs, e_abs = off["start_abs_line"], off["end_abs_line"]
+                    source_line_map[ch] = (s_abs, e_abs, cur_s_slice)
+                    cur_s_slice += (e_abs - s_abs + 1)
+                radar_index_doc = _build_radar_window_index(
+                    radar_bytes=rad_bytes,
+                    radar_relpath=rad_rel,
+                    radar_sha=rad_sha,
+                    novel_id=novel_id,
+                    batch_id=batch_id,
+                    chapters=chapters,
+                    reader_chapter_line_map=reader_line_map,
+                    source_chapter_line_map=source_line_map,
+                    live_reader_sha=live_reader_sha,
+                    live_source_sha=live_source_sha,
+                    reader_slice_lines=reader_bytes.decode("utf-8").splitlines(),
+                    source_slice_lines=src_text.splitlines(),
+                    radar_provenance=rad_prov_doc,
+                )
 
             raw0_identical = raw0_bytes == reader_bytes
             raw0_slice_sha = cm.sha256_bytes(raw0_bytes)
@@ -2467,6 +2819,19 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             else:
                 _safe_unlink_stale("WAVE_DIAGNOSIS_HINTS.json")
 
+            if radar_index_doc is not None:
+                _emit("radar_window_index.json", _dump_compact_json_bytes(radar_index_doc))
+                radar_index_meta = {
+                    "radar_source_relpath": radar_index_doc["radar_source_relpath"],
+                    "radar_source_sha256": radar_index_doc["radar_source_sha256"],
+                    "index_sha256": emitted["radar_window_index.json"]["sha256"],
+                    "total_hits": radar_index_doc["total_hits"],
+                    "counts_by_kind": radar_index_doc["counts_by_kind"],
+                    "semantic_evidence_notice": "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE",
+                }
+            else:
+                _safe_unlink_stale("radar_window_index.json")
+
         else:  # w4-blind-vi
             # Strictly ONLY Reader_CURRENT slice (withholds SOURCE, RAW0, glossary, negative_keep!)
             reader_bytes, reader_offsets = _slice_file(batch_dir / "Reader_CURRENT.txt", "reader")
@@ -2513,6 +2878,8 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             manifest["provisional_handoff"] = provisional_meta
         if wave_hints_meta is not None:
             manifest["wave_hints"] = wave_hints_meta
+        if radar_index_meta is not None:
+            manifest["radar_window_index"] = radar_index_meta
         if raw0_dedup_meta is not None:
             manifest.update(raw0_dedup_meta)
         manifest_path = cm.check_output_path(
@@ -2545,6 +2912,7 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             **(shared_global_meta if shared_global_meta is not None else {}),
             **({"provisional_handoff": provisional_meta} if provisional_meta is not None else {}),
             **({"wave_hints": wave_hints_meta} if wave_hints_meta is not None else {}),
+            **({"radar_window_index": radar_index_meta} if radar_index_meta is not None else {}),
             **(raw0_dedup_meta if raw0_dedup_meta is not None else {}),
             "out_dir": str(out_dir),
             "manifest_sha256": manifest_sha,
@@ -2791,6 +3159,59 @@ def _detect_family_alias_clusters(family_ids: list[str]) -> list[dict[str, Any]]
     return clusters
 
 
+_VALID_TERMINAL_TASK_STATUSES: frozenset[str] = frozenset(
+    {"DONE", "DONE_WITH_CONCERNS", "BLOCKED", "NEEDS_CONTEXT"}
+)
+_SCOPE_SINGLE_CH_RE = re.compile(r"^[Cc]?(\d+)$")
+_SCOPE_RANGE_CH_RE = re.compile(r"^[Cc]?(\d+)(?:\.\.|_|-)[Cc]?(\d+)$")
+
+
+def _parse_scope_chapters(val: Any, *, strict: bool, src_label: str) -> list[int]:
+    if isinstance(val, bool):
+        if strict:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Boolean chapter value in {src_label}")
+        return []
+    if isinstance(val, int):
+        if val <= 0:
+            if strict:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Non-positive chapter {val} in {src_label}")
+            return []
+        return [val]
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            if strict:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Empty chapter scope string in {src_label}")
+            return []
+        m1 = _SCOPE_SINGLE_CH_RE.match(s)
+        if m1:
+            n = int(m1.group(1))
+            if n <= 0:
+                if strict:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Non-positive chapter {s!r} in {src_label}")
+                return []
+            return [n]
+        m2 = _SCOPE_RANGE_CH_RE.match(s)
+        if m2:
+            a, b = int(m2.group(1)), int(m2.group(2))
+            if a <= 0 or b < a or (b - a) > 50000:
+                if strict:
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Invalid chapter range {s!r} in {src_label}")
+                return []
+            return list(range(a, b + 1))
+        if strict:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Unrecognized chapter scope token {s!r} in {src_label}")
+        return []
+    if isinstance(val, list):
+        out: list[int] = []
+        for item in val:
+            out.extend(_parse_scope_chapters(item, strict=strict, src_label=src_label))
+        return out
+    if strict:
+        raise cm.NWUError(cm.EXIT_CONFLICT, "INVALID_COVERED_SCOPE", f"Unsupported covered_scope type in {src_label}: {type(val).__name__}")
+    return []
+
+
 def _is_terminal_task_result_row(row: dict[str, Any]) -> bool:
     if row.get("record_type") == "task_result":
         return True
@@ -2802,10 +3223,14 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
     novel_id = cm.validate_identifier(args.novel, "--novel")
     batch_id = cm.validate_identifier(args.batch, "--batch")
     stage = str(args.stage)
+    check_only = bool(getattr(args, "check_only", False))
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
     staging_root = batch_dir / "staging"
     staging_real = cm.resolve_real(staging_root)
+
+    if not check_only and not getattr(args, "out", None):
+        raise cm.NWUError(cm.EXIT_USAGE, "MISSING_REQUIRED_OUT", "reduce-staging requires --out unless --check-only is set.")
 
     resolved_inputs: list[Path] = []
     seen_input_keys: set[str] = set()
@@ -2829,19 +3254,21 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
             seen_file_ids.add(fid_pair)
         resolved_inputs.append(inp_p)
 
-    out_path = cm.check_output_path(
-        args.out,
-        staging_root,
-        workspace,
-        novel_id=novel_id,
-        input_paths=resolved_inputs,
-    )
-    if out_path.name.lower() == "slice_manifest.json":
-        raise cm.NWUError(cm.EXIT_CONFLICT, "RESERVED_MANIFEST_FILENAME", "reduce-staging --out cannot target reserved 'slice_manifest.json'.")
-    if out_path.exists():
-        for inp_p in resolved_inputs:
-            if inp_p.exists() and os.path.samefile(out_path, inp_p):
-                raise cm.NWUError(cm.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"--out aliases an input file (samefile): {out_path.name}")
+    out_path: Path | None = None
+    if not check_only:
+        out_path = cm.check_output_path(
+            args.out,
+            staging_root,
+            workspace,
+            novel_id=novel_id,
+            input_paths=resolved_inputs,
+        )
+        if out_path.name.lower() == "slice_manifest.json":
+            raise cm.NWUError(cm.EXIT_CONFLICT, "RESERVED_MANIFEST_FILENAME", "reduce-staging --out cannot target reserved 'slice_manifest.json'.")
+        if out_path.exists():
+            for inp_p in resolved_inputs:
+                if inp_p.exists() and os.path.samefile(out_path, inp_p):
+                    raise cm.NWUError(cm.EXIT_CONFLICT, "PATH_ALIAS_CONFLICT", f"--out aliases an input file (samefile): {out_path.name}")
 
     covered_chapters: set[int] = set()
     task_results: list[dict[str, Any]] = []
@@ -2854,15 +3281,21 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
     observed_reader_shas: set[str] = set()
     input_pin_status: list[bool] = []
     unpinned_inputs: list[str] = []
+    input_sha256s: dict[str, str] = {}
 
-    def _collect_chapters(val: Any) -> None:
-        if isinstance(val, int) and not isinstance(val, bool):
-            covered_chapters.add(val)
-        elif isinstance(val, str) and val.strip().isdigit():
-            covered_chapters.add(int(val.strip()))
-        elif isinstance(val, list):
-            for x in val:
-                _collect_chapters(x)
+    active_chapters_set: set[int] | None = None
+    if check_only:
+        bs_doc_chk = cm.load_batch_state(workspace, batch_dir)
+        active_chapters_set = set(bs_doc_chk["active_chapters"])
+
+    def _collect_chapters(val: Any, *, target_set: set[int] | None = None, strict: bool = False, src_label: str = "") -> None:
+        if val is None:
+            return
+        parsed = _parse_scope_chapters(val, strict=strict, src_label=src_label)
+        for ch in parsed:
+            covered_chapters.add(ch)
+            if target_set is not None:
+                target_set.add(ch)
 
     def _record_pin_fields(obj: dict[str, Any], src_label: str, file_pins: dict[str, bool]) -> None:
         av = obj.get("authority_version")
@@ -2904,8 +3337,15 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                     raise cm.NWUError(cm.EXIT_IO, "INVALID_SLICE_MANIFEST", f"Corrupt sibling manifest for {win_label}: {exc}") from exc
                 if isinstance(sm_doc, dict):
                     _record_pin_fields(sm_doc, f"{win_label} (slice_manifest.json)", file_pins)
-        raw_txt = cm.read_utf8_strict(inp_p)
+        raw_bytes = cm.read_bytes_strict(inp_p)
+        input_sha256s[win_label] = cm.sha256_bytes(raw_bytes)
+        try:
+            raw_txt = raw_bytes.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise cm.NWUError(cm.EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in staging input {win_label}: {exc}") from exc
         saw_terminal = False
+        file_chapters: set[int] = set()
+        file_terminal_statuses: list[str] = []
         for ln_no, ln in enumerate(raw_txt.splitlines(), start=1):
             if not ln.strip():
                 continue
@@ -2926,8 +3366,45 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
             _record_pin_fields(row, f"{win_label}:{ln_no}", file_pins)
             rec_type = str(row.get("record_type") or "").strip()
             if _is_terminal_task_result_row(row):
+                if check_only:
+                    tr_status = row.get("status")
+                    if not isinstance(tr_status, str) or tr_status.strip() not in _VALID_TERMINAL_TASK_STATUSES:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "INVALID_TASK_RESULT",
+                            f"TASK_RESULT at {win_label}:{ln_no} has non-terminal or missing status {tr_status!r}; expected one of {sorted(_VALID_TERMINAL_TASK_STATUSES)}.",
+                        )
+                    tr_role = row.get("role")
+                    if not isinstance(tr_role, str) or not tr_role.strip():
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "INVALID_TASK_RESULT",
+                            f"TASK_RESULT at {win_label}:{ln_no} is missing non-empty 'role'.",
+                        )
+                    tr_wo = row.get("work_order_id")
+                    if not isinstance(tr_wo, str) or not tr_wo.strip():
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "INVALID_TASK_RESULT",
+                            f"TASK_RESULT at {win_label}:{ln_no} is missing non-empty 'work_order_id'.",
+                        )
+                    raw_cs = row.get("covered_scope")
+                    if raw_cs is not None:
+                        parsed_cs = _parse_scope_chapters(raw_cs, strict=True, src_label=f"{win_label}:{ln_no} covered_scope")
+                        if not parsed_cs:
+                            raise cm.NWUError(
+                                cm.EXIT_CONFLICT,
+                                "INVALID_COVERED_SCOPE",
+                                f"TASK_RESULT at {win_label}:{ln_no} has empty covered_scope.",
+                            )
+                    file_terminal_statuses.append(tr_status.strip())
                 saw_terminal = True
-                _collect_chapters(row.get("covered_scope"))
+                _collect_chapters(
+                    row.get("covered_scope"),
+                    target_set=file_chapters,
+                    strict=check_only,
+                    src_label=f"{win_label}:{ln_no} covered_scope",
+                )
                 tr_entry: dict[str, Any] = {
                     "file": win_label,
                     "window_id": logical_win,
@@ -2943,7 +3420,13 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                         tr_entry[_tk] = row.get(_tk)
                 task_results.append(tr_entry)
             elif rec_type == "chapter_done":
-                _collect_chapters(row.get("chapter_id"))
+                if check_only and not (cm.is_strict_int(row.get("chapter_id")) and int(row["chapter_id"]) > 0):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_COVERED_SCOPE",
+                        f"chapter_done row at {win_label}:{ln_no} has invalid chapter_id {row.get('chapter_id')!r}.",
+                    )
+                _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 chapter_done_records.append(
                     {
                         "window": logical_win,
@@ -2959,14 +3442,30 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                     }
                 )
             elif rec_type == "radar_keep":
-                _collect_chapters(row.get("chapter_id"))
+                _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
             else:
-                _collect_chapters(row.get("chapters"))
-                _collect_chapters(row.get("chapter_id"))
+                _collect_chapters(row.get("chapters"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapters")
+                _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 parsed_findings.append((logical_win, win_label, ln_no, row))
         if not saw_terminal:
             missing_terminal_files.append(win_label)
+        elif check_only:
+            if active_chapters_set is not None:
+                out_of_active = sorted(ch for ch in file_chapters if ch not in active_chapters_set)
+                if out_of_active:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_COVERED_SCOPE",
+                        f"Staging input {win_label} references chapters outside active_chapters: {out_of_active}",
+                        {"outside_active_chapters": out_of_active},
+                    )
+            if any(st in {"DONE", "DONE_WITH_CONCERNS"} for st in file_terminal_statuses) and not file_chapters:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_COVERED_SCOPE",
+                    f"Staging input {win_label} reports terminal DONE with empty covered chapter scope.",
+                )
         req_ok = (file_pins["auth_ver"] and file_pins["auth_sha"]) if stage == "w2" else (file_pins["auth_ver"] and file_pins["reader_sha"])
         input_pin_status.append(req_ok)
         if not req_ok:
@@ -3298,30 +3797,125 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
             "generated_at": cm.utc_now_iso(),
         }
 
-    with cm.novel_commit_lock(novel_dir):
-        _assert_dir_not_blind_or_corrupt_manifest(out_path.parent, staging_root, "reduce-staging")
-        live_auth_ver = cm.get_live_authority_version(novel_dir)
-        mg_sha = cm.sha256_file(novel_dir / "MASTER_GLOSSARY.json") if (novel_dir / "MASTER_GLOSSARY.json").is_file() else None
-        rdr_p = batch_dir / "Reader_CURRENT.txt"
-        rdr_sha = cm.sha256_file(rdr_p) if rdr_p.is_file() else None
-        if len(observed_auth_versions) > 1 or (observed_auth_versions and next(iter(observed_auth_versions)) != int(live_auth_ver)):
+    # Validate tool_obligations on any TASK_RESULT row declaring tool obligation fields (fail-closed!)
+    tool_obligations_checked = 0
+    _tool_keys = ("selected_tools", "tool_omission_rationale", "tool_receipts")
+    if any(any(k in tr for k in _tool_keys) for tr in task_results):
+        from workflow.helpers import tool_obligations as _to  # noqa: PLC0415
+
+        def _verify_staging_artifact(locator: str, expected_sha: str, _rec: dict[str, Any]) -> tuple[bool, str | None]:
+            ok_ws, err_ws = _to._verify_local_artifact_sha(workspace, locator, expected_sha)
+            if ok_ws:
+                return True, None
+            ok_bd, err_bd = _to._verify_local_artifact_sha(batch_dir, locator, expected_sha)
+            if ok_bd:
+                return True, None
+            return False, err_ws or err_bd
+
+        for tr in task_results:
+            if not any(k in tr for k in _tool_keys):
+                continue
+            for k in _tool_keys:
+                if k in tr and tr[k] is not None and not isinstance(tr[k], list):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_TOOL_OBLIGATIONS",
+                        f"TASK_RESULT in {tr['file']}:{tr['source_line']} has non-list {k}.",
+                    )
+            sel = tr.get("selected_tools") or []
+            om = tr.get("tool_omission_rationale") or []
+            rec = tr.get("tool_receipts") or []
+            if not (sel or om or rec):
+                continue
+            tool_obligations_checked += 1
+            to_res = _to.validate_tool_obligations(
+                selected_tools=sel,
+                tool_omission_rationale=om,
+                tool_receipts=rec,
+                workspace_root=workspace,
+                artifact_verifier=_verify_staging_artifact,
+                require_verified_artifacts=True,
+                require_verified_egress=True,
+            )
+            if not to_res["ok"]:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_TOOL_OBLIGATIONS",
+                    f"TASK_RESULT tool_obligations failed in {tr['file']}:{tr['source_line']}: {'; '.join(to_res['errors'])}",
+                    {"errors": to_res["errors"]},
+                )
+
+    def _verify_live_pins() -> tuple[int, str | None, str | None]:
+        lv = cm.get_live_authority_version(novel_dir)
+        ms = cm.sha256_file(novel_dir / "MASTER_GLOSSARY.json") if (novel_dir / "MASTER_GLOSSARY.json").is_file() else None
+        rp = batch_dir / "Reader_CURRENT.txt"
+        rs = cm.sha256_file(rp) if rp.is_file() else None
+        if len(observed_auth_versions) > 1 or (observed_auth_versions and next(iter(observed_auth_versions)) != int(lv)):
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
                 "STAGING_AUTHORITY_STALE",
-                f"Staging input authority_version pin(s) {sorted(observed_auth_versions)} conflict with live {live_auth_ver}.",
+                f"Staging input authority_version pin(s) {sorted(observed_auth_versions)} conflict with live {lv}.",
             )
-        if len(observed_auth_shas) > 1 or (observed_auth_shas and next(iter(observed_auth_shas)) != mg_sha):
+        if len(observed_auth_shas) > 1 or (observed_auth_shas and next(iter(observed_auth_shas)) != ms):
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
                 "STAGING_AUTHORITY_STALE",
                 "Staging input authority_sha256 pin(s) conflict with live MASTER_GLOSSARY.json.",
             )
-        if stage == "w4" and (len(observed_reader_shas) > 1 or (observed_reader_shas and next(iter(observed_reader_shas)) != rdr_sha)):
+        if stage == "w4" and (len(observed_reader_shas) > 1 or (observed_reader_shas and next(iter(observed_reader_shas)) != rs)):
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
                 "STAGING_READER_STALE",
                 "Staging input reader_sha256 pin(s) conflict with live Reader_CURRENT.txt.",
             )
+        return lv, ms, rs
+
+    if check_only:
+        if missing_terminal_files:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "MISSING_TASK_RESULT",
+                f"Staging input(s) missing terminal TASK_RESULT row: {missing_terminal_files}",
+                {"missing_terminal_files": missing_terminal_files},
+            )
+        live_auth_ver, mg_sha, rdr_sha = _verify_live_pins()
+        live_active_after = set(cm.load_batch_state(workspace, batch_dir)["active_chapters"])
+        out_of_active_after = sorted(ch for ch in covered_chapters if ch not in live_active_after)
+        if out_of_active_after:
+            raise cm.NWUError(
+                cm.EXIT_CONFLICT,
+                "INVALID_COVERED_SCOPE",
+                f"Staging inputs reference chapters outside live active_chapters: {out_of_active_after}",
+                {"outside_active_chapters": out_of_active_after},
+            )
+        return {
+            "status": "OK",
+            "operation": "batch.reduce-staging",
+            "check_only": True,
+            "verification_level": "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS",
+            "stage": stage,
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "authority_version": live_auth_ver,
+            "pin_provenance": pin_provenance,
+            "unpinned_inputs": unpinned_inputs,
+            "input_files": input_rel_labels,
+            "input_sha256s": input_sha256s,
+            "covered_scope": out_doc["covered_scope"],
+            "covered_scope_count": len(out_doc["covered_scope"]),
+            "findings_count": len(parsed_findings),
+            "chapter_done_count": len(chapter_done_records),
+            "radar_keep_count": len(radar_keep_records),
+            "task_result_count": len(task_results),
+            "missing_terminal_files": missing_terminal_files,
+            "tool_obligations_checked": tool_obligations_checked,
+            "summary": out_doc["summary"],
+        }
+
+    assert out_path is not None
+    with cm.novel_commit_lock(novel_dir):
+        _assert_dir_not_blind_or_corrupt_manifest(out_path.parent, staging_root, "reduce-staging")
+        live_auth_ver, mg_sha, rdr_sha = _verify_live_pins()
         out_doc["authority_version"] = live_auth_ver
         out_doc["unpinned_inputs"] = unpinned_inputs
         if stage == "w2":
@@ -8529,6 +9123,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--shared-global", action="store_true")
     sp.add_argument("--provisional", default=None, help="Read-only prior-wave provisional JSON (w2-source only; forbidden in blind modes)")
     sp.add_argument("--wave-hints", default=None, help="Read-only prior-wave family hints JSON (w4-semantic only; forbidden in blind modes)")
+    sp.add_argument("--radar", default=None, help="Read-only canonical radar.jsonl to emit radar_window_index.json (w4-semantic only; forbidden in blind modes)")
 
     sp = sub.add_parser("reduce-staging")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -8536,7 +9131,8 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--batch", required=True)
     sp.add_argument("--stage", required=True, choices=["w2", "w4"])
     sp.add_argument("--inputs", nargs="+", required=True)
-    sp.add_argument("--out", required=True)
+    sp.add_argument("--out", default=None)
+    sp.add_argument("--check-only", action="store_true", help="Read-only schema/pin/scope/TASK_RESULT/tool_obligations verification (0 disk writes; --out optional and never written)")
 
     sp = sub.add_parser("diff-master")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -8766,6 +9362,8 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         args.subcommand == "init-novel" and bool(getattr(args, "check_only", False))
     ) or (
         args.subcommand == "clean-source" and not bool(getattr(args, "apply", False))
+    ) or (
+        args.subcommand == "reduce-staging" and bool(getattr(args, "check_only", False))
     )
     if is_readonly_probe:
         if cm.tier3_swap_journal_path(workspace).exists():

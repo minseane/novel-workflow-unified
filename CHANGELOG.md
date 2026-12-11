@@ -8,6 +8,16 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.5.1] - 2026-12-11 — Two-Way Context/Cache Orchestration, Historical Compaction Observability, Opt-In `radar_window_index.json` & Read-Only `reduce-staging --check-only`
+### Added & Upgraded
+- **Historical Compaction & Idle Observability (`workflow/helpers/context_budget.py`):** Added streaming bounded compaction scan (`--max-scan-bytes`, default `32 MiB`) preserving 100% legacy field semantics while adding 4-way state separation (`compactions_observed` / `historical_compaction_detected`, `latest_compaction_*` / `pre_compaction_peak_tokens`, live `idle_seconds` / `projected_total_tokens` / `payload_to_context_ratio`, `compaction_scan_scope: FULL_FILE | BOUNDED_TAIL` + `PARTIAL_SCAN_EARLIER_COMPACTION_UNKNOWN`), plus strict `(runtime, model)` grouping in `observed_compaction_ceilings_by_model` (excluding `model=None` and `MODEL_SWITCHED` ambiguity).
+- **Opt-In Window Radar Index (`workflow/helpers/batch.py`):** Added `slice-window --mode w4-semantic --radar <radar.jsonl>` emitting schema-resilient `radar_window_index.json` (`INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE`, `radar_source_sha256`, deduped `watchlist_notes`, safe `reader_slice_line` `int | null` across contiguous and non-contiguous windows and all `coord_mode`s, snippets `<= 100` chars, priority triage order). Preserves canonical `radar.jsonl` and lossless `radar.py compact-view` untouched; fails closed `BLIND_CONTEXT_CONTAMINATED` on `w4-blind-vi`.
+- **Read-Only Staging Validator (`workflow/helpers/batch.py`):** Added `reduce-staging --stage w2|w4 --check-only` reusing existing parser/pin/scope/`TASK_RESULT` validation plus fail-closed `tool_obligations` verification with `0` disk writes (`--out` optional and never written), returning `verification_level: "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS"` and `input_sha256s`.
+- **Two-Way Context/Cache Orchestration Contracts (`AGENTS.md`, `W1`/`W2`/`W3_DIRECT`/`W4`, 6 subagents, `WORK_ORDER_TEMPLATE.md`, 3 `SKILL.md`s, `CLI_INTERFACE.md`):** Codified 4-action dispatch (`Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`), pipelined scheduling, 3-Branch Post-Compaction Rule, distinct-metrics discipline, continuous warm reuse for `W4 L3` (`w4-failure-family-hunter`), and W2 `|` same-entity-only pipe hygiene without hardcoding runtime TTL/compaction/window/worker constants.
+
+### Fixed
+- **Quantitative Errata (`UPGRADE.md`):** Corrected the `v1.5.0` `radar compact-view` payload reduction claim to apples-to-apples `-17.06%` on 300 chapters (`2,938,090 B -> 2,436,930 B`, clarifying `70,165 B` was a 10-chapter `--chapters 701-710` slice).
+
 ## [1.5.0] - 2026-12-11 — P0–P5 Pre-W4 Upgrade: `context-budget`, Tool Obligations, Adaptive `QA2` v2, Lossless `radar compact-view`, No-Loss Slimming & Surgical `/wiki`+`/compare` Removal
 ### Added & Upgraded
 - **One-Call `context-budget` CLI (`workflow/helpers/context_budget.py`, `nwu.py`):** Pure-stdlib read-only occupancy & workload estimator (`python -B nwu.py context-budget`) supporting Main + subagents in one call via bounded tail reads (clamped strictly at `max_tail_bytes`), explicit `disjoint`/`subset` cache semantics, honest `effective_cap: null` (`OBSERVED_PROXY`), and zero mtime guessing or network calls.

@@ -1290,7 +1290,26 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     },
                 )
 
+    prov_path = out_path.with_name(out_path.name + ".provenance.json")
+    cm.assert_no_junction_escape(prov_path, batch_dir / "staging")
+    if prov_path.is_file():
+        prov_path.unlink()
     out_sha = cm.atomic_write_bytes(out_path, cm.dump_jsonl_bytes(candidates), verify_readback=True)
+    prov_doc = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "batch_id": batch_id,
+        "radar_file": out_path.name,
+        "radar_sha256": out_sha,
+        "reader_sha256": cm.sha256_bytes(rdr_bytes),
+        "source_sha256": cm.sha256_bytes(src_bytes),
+        "generated_at": cm.utc_now_iso(),
+    }
+    prov_sha = cm.atomic_write_bytes(
+        prov_path,
+        (json.dumps(prov_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        verify_readback=True,
+    )
     counts_by_kind = dict(sorted(Counter(c["kind"] for c in candidates).items()))
 
     return {
@@ -1301,6 +1320,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         "coord_mode": coord_mode,
         "out": str(out_path),
         "out_sha256": out_sha,
+        "provenance_out": str(prov_path),
+        "provenance_sha256": prov_sha,
         "chapters_scanned": all_chapters,
         "total_candidates": len(candidates),
         "counts_by_kind": counts_by_kind,

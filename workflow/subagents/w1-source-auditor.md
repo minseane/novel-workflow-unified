@@ -5,7 +5,7 @@
 - **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
 - **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, route routine boundary/line scanning to the Executor tier rather than burning the Orchestrator via `inherit`, and reserve the Orchestrator for complex multi-edition witness reconciliation.
 - **Blind Context Policy:** `blind_context: false` (requires `NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, and edition/witness excerpts for cross-comparison). MUST remain strictly isolated to the single assigned `novel_id` and MUST NOT read translated prose or another novel's files.
-- **Context Ordering (KV-Cache Prefix):** Load this Role Brief + `W1_SOURCE.md` rules at the **top**, followed by `NOVEL_PROFILE.json` and assigned chapter/witness excerpts at the **bottom**.
+- **Context Ordering (KV-Cache Prefix & Rotate Guard):** Load this Role Brief + `W1_SOURCE.md` rules at the **top**, followed by `NOVEL_PROFILE.json` and assigned chapter/witness excerpts at the **bottom**. Avoid fragmented tiny reads; when Main checks `context-budget --json`, rotate to a fresh auditor before a heavy new source slice if cache went cold/idle or context compacted (3-Branch Post-Compaction Rule: finish in-progress via `RESUME FIRST`, rotate before heavy new slice, reuse only on lightweight follow-ups).
 
 ---
 

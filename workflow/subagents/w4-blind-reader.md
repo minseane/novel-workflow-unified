@@ -2,7 +2,7 @@
 
 > Đọc `Reader_CURRENT` **hoàn toàn mù** (không xem `SOURCE_CLEAN` hay `RAW0`) đứng trên góc độ **độc giả tiếng Việt bình thường** chưa từng đọc nguyên tác tiếng Trung, để phát hiện câu văn gượng, đứt nhịp, trượt xưng hô, cụm Hán-Việt khó hiểu và cụm từ ghép tự mâu thuẫn.
 
-- **Allowed Reads:** CHỈ `Reader_CURRENT_slice.txt` (`batch.py slice-window --mode w4-blind-vi`, xuất duy nhất lát cắt tiếng Việt đích). Tuyệt đối **không** đọc `SOURCE_CLEAN.txt`, `RAW0.txt`, `CANON_STYLE.md`, hay `NEGATIVE_KEEP.jsonl` (thuần đích mù tuyệt đối; Main song ngữ sẽ đối chiếu `CANON_STYLE.md` / `NEGATIVE_KEEP.jsonl` khi duyệt phát hiện).
+- **Allowed Reads:** CHỈ `Reader_CURRENT_slice.txt` (`batch.py slice-window --mode w4-blind-vi`, xuất duy nhất lát cắt tiếng Việt đích; `--radar` và `--wave-hints` bị chặn cứng `BLIND_CONTEXT_CONTAMINATED`). Tuyệt đối **không** đọc `SOURCE_CLEAN.txt`, `RAW0.txt`, `CANON_STYLE.md`, `radar_window_index.json`, hay `NEGATIVE_KEEP.jsonl` (thuần đích mù tuyệt đối; Main song ngữ sẽ đối chiếu `CANON_STYLE.md` / `NEGATIVE_KEEP.jsonl` khi duyệt phát hiện). Khi chạy nhiều cửa sổ mù, kiểm tra `context-budget --json` để quyết định `Warm Reuse | Handoff + Rotate` (tránh ép phiên đã compaction đọc tiếp cửa sổ nặng mới).
 - **Allowed Writes:** File staging JSONL rời rạc được giao DUY NHẤT (`batches/<id>/staging/`). Không sửa `Reader_CURRENT.txt` hay `MASTER_GLOSSARY.json`.
 - **Danh mục soát góc độ độc giả (100% trung lập truyện):**
   1. **Độ tự nhiên & nhịp văn:** Văn dịch cứng (khẩu khí convert/word-by-word), câu quá dài thiếu ngắt nhịp, lặp cấu trúc mở câu, hoặc chuyển tông đột ngột không hợp cảnh.
