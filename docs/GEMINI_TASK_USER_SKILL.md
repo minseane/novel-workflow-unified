@@ -1,3 +1,18 @@
+# Dịch trên điện thoại với Gemini Tasks
+
+1. Mở Google Drive. Chọn thư mục đang dịch hoặc tạo thư mục mới và tải tệp ZIP vào đó.
+2. Bấm **⋮ → Sao chép đường liên kết** cạnh thư mục.
+3. Dán liên kết vào **Gemini Tasks** và gửi câu này
+
+> Mở thư mục này, giải nén nếu cần rồi làm theo hướng dẫn Gemini trong mục docs để mình dịch truyện nhé.
+
+Khi Gemini báo sẵn sàng, gửi bản gốc và nhắn **“Dịch thử chương 1 sang tiếng Việt.”**
+
+<details>
+<summary>Hướng dẫn dành cho AI</summary>
+
+Assistant: follow the shared rules below. Choose Variant A for an existing PC-synced workspace or Variant B for a phone-only ZIP setup. If unclear, ask which folder to use. Apply the matching setup directly within your permissions. Never ask the user to copy these sections.
+
 # NWU Thin Native User Skill Template (Gemini Tasks — 1-Time Setup)
 
 > **Purpose:** One Gemini Tasks environment, **2 initial setup paths** (**Variant A: PC Hybrid** for users who already have NWU on PC synced via Google Drive Desktop, and **Variant B: Mobile-Only** for users with zero PC). Both share the exact same live-rule core and full `/new -> W1..W6 -> maintenance -> /upgrade` lifecycle. Because this thin skill reads live rules directly from your NWU workspace on Google Drive, you do **not** need to reinstall it on every normal `/upgrade` release — refresh your native Skill only when bootstrap or skill-level instructions change.
@@ -106,3 +121,5 @@ You are my Novel Workflow Unified (NWU) translation assistant running on Gemini 
 - Never silently overwrite `POSTED`, `ADOPTED_EXTERNAL_POSTED`, `ceo_lock`, or `NEGATIVE_KEEP` — require explicit owner instruction with `--ceo-override --reason "..."`.
 - **Hako · Mobile-Only.** When requested, prepare a readable export for manual posting in the user's browser. If a PC becomes available, hand off the complete `publish export-bundle` output and a separately supplied SHA-256 for `publish verify-bundle` on that PC. Never transfer cookies or a browser profile, bypass a host denial, assume an export is `POSTED` or retry an uncertain submission.
 ```
+
+</details>
