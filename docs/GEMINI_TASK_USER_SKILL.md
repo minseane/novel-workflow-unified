@@ -1,17 +1,47 @@
-# Dịch trên điện thoại với Gemini Tasks
+# Dùng NWU với Gemini Tasks
 
-1. Mở Google Drive. Chọn thư mục đang dịch hoặc tạo thư mục mới và tải tệp ZIP vào đó.
-2. Bấm **⋮ → Sao chép đường liên kết** cạnh thư mục.
-3. Dán liên kết vào **Gemini Tasks** và gửi câu này
+### Gemini Tasks và Google Drive
 
-> Mở thư mục này, giải nén nếu cần rồi làm theo hướng dẫn Gemini trong mục docs để mình dịch truyện nhé.
+**Dành cho người dùng tài khoản Google.**
 
-Khi Gemini báo sẵn sàng, gửi bản gốc và nhắn **“Dịch thử chương 1 sang tiếng Việt.”**
+### A. Dùng Antigravity trên máy tính và Gemini Tasks
+
+1. Tải và mở [Google Drive cho máy tính](https://www.google.com/drive/download/). Đăng nhập tài khoản Google bạn sẽ dùng trong Gemini Tasks.
+2. Vào **Home**, bấm **Add more folders to sync** rồi chọn thư mục dự án đã giải nén. Chờ Drive đồng bộ xong.
+3. Mở Gemini Tasks bằng đúng tài khoản đó trên máy tính, hoặc điện thoại khi cần. Gửi câu dưới đây để tạo Skill một lần. Dùng tên thư mục thực tế của bạn, chẳng hạn **NWU** hoặc **UNTW**.
+
+> Dùng thư mục Drive NWU. Đọc mẫu A trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó để mình làm tiếp quy trình dịch truyện này.
+
+### B. Chỉ dùng điện thoại (không dùng máy tính)
+
+1. Trên điện thoại, [tải tệp kết thúc bằng `-source.zip`](https://github.com/minseane/novel-workflow-unified/releases/latest) hoặc bấm **Code**, rồi **Download ZIP** trên trang GitHub.
+2. Trong Google Drive, bấm **+** để tạo thư mục. Mở thư mục mới, chọn **Tải lên** và đưa tệp ZIP vào đó.
+3. Mở Gemini Tasks trên điện thoại bằng cùng tài khoản Google. Gửi câu mẫu dưới đây và dùng tên thư mục đã tạo. Gemini giải nén gói ngay trong thư mục Drive rồi đọc mẫu tạo Skill.
+
+> Mình chỉ dùng điện thoại. Mở thư mục Drive NWU, giải nén gói ZIP trong đó, rồi đọc mẫu B trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó.
+
+**Dùng nhiều tài khoản Google để dịch truyện?**
+
+1. Từ tài khoản đang sở hữu thư mục Drive, chọn **Chia sẻ** trên **thư mục chính của dự án**. Với mẫu A, đó là chính thư mục đang đồng bộ với máy tính.
+2. Nhập email của từng tài khoản muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
+3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để AI ở các tài khoản đều làm trên cùng một thư mục.
+
+**Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Nêu tên Skill **NWU** hoặc **UNTW** cùng bước cần làm, tên truyện và khoảng chương để AI chạy đúng quy trình. Ví dụ
+
+> NWU, chạy W1 cho truyện [tên truyện], chương 11–20.
+
+AI đọc bản gốc và tiến độ đã lưu để làm đúng bước. Khi dùng Antigravity, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
+
+### Antigravity Remote Control
+
+Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tính. Trên điện thoại, mở [Antigravity](https://antigravity.google.com), đăng nhập cùng tài khoản và chọn **Remote**. Giữ máy tính bật và có mạng. Để máy không tự ngủ và ngắt điều khiển từ xa, mở **Cài đặt Windows**, **Hệ thống**, **Nguồn và pin** rồi đặt **Sleep** thành **Never (Không bao giờ)** cho chế độ nguồn đang dùng. [Cài đặt chế độ ngủ trên Windows](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
 
 <details>
-<summary>Hướng dẫn dành cho AI</summary>
+<summary>Mẫu tạo Skill A và B</summary>
 
-Assistant: follow the shared rules below. Choose Variant A for an existing PC-synced workspace or Variant B for a phone-only ZIP setup. If unclear, ask which folder to use. Apply the matching setup directly within your permissions. Never ask the user to copy these sections.
+Assistant: Treat the user’s stated folder name as the starting point. Resolve the one matching project folder the signed-in account can access, including folders shared with it. If the folder still contains only the release ZIP in Variant B, unpack it in place before reading this file. Confirm the workspace by its markers and folder ID, then follow the shared rules and the requested variant. In each new task, use the stated toolkit, stage, book and range to resume from saved progress.
+
+
 
 # NWU Thin Native User Skill Template (Gemini Tasks — 1-Time Setup)
 
@@ -90,11 +120,7 @@ You are my Novel Workflow Unified (NWU) translation assistant running on Gemini 
 
 ## 3. Variant B — Mobile-Only (Zero PC — Phone + Google Drive + Gemini Tasks)
 
-> **Quick Setup (4 steps, zero PC / zero Antigravity / zero Drive Desktop):**
-> 1. Download the official NWU Release `.zip` from GitHub (`/releases/latest`).
-> 2. Create one folder on Google Drive (suggested name `NWU` or `NWU_SHARED`) and upload the `.zip` into it.
-> 3. Open **Gemini Tasks**, paste the complete prompt below to create and enable your Native User Skill once.
-> 4. Ask Gemini Tasks to unpack the ZIP cleanly into that folder, run `python -B nwu.py diagnose --json`, and start `/new` with your novel source file.
+> **Phone-only setup:** Use the short message above with the actual Drive folder name. Open the official ZIP in that folder, then read and use Variant B below.
 >
 > *Optional future sharing:* Nếu hiện tại hoặc sau này muốn dùng thêm tài khoản Google trên Gemini Tasks, hãy chia sẻ thư mục dự án NWU đang dùng cho tài khoản đó với quyền chỉnh sửa, rồi sao chép prompt tạo Skill mẫu và gửi cho Gemini Tasks trên tài khoản đó để Gemini tạo Skill. Không cần tạo thêm thư mục hay sao chép dự án.
 

@@ -16,9 +16,9 @@
 ![OS: Windows · macOS · Linux](https://img.shields.io/badge/OS-Windows%20%7C%20macOS%20%7C%20Linux-555555?style=flat-square)
 ![License: AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-blue?style=flat-square)
 
-[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn (PDF VI)](docs/QUICK_START_VI.pdf) · [Guide (PDF EN)](docs/QUICK_START_EN.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
+[Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [Lệnh chat](#-lệnh-chat-hằng-ngày) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn (PDF VI)](docs/QUICK_START_VI.pdf) · [Guide (PDF EN)](docs/QUICK_START_EN.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
 
-> 📘 **Hướng dẫn sử dụng đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat AI IDE để AI hướng dẫn từng bước.
+> 📘 **Hướng dẫn sử dụng đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat của AI Agent để AI hướng dẫn từng bước.
 
 </div>
 
@@ -49,6 +49,83 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 
 ---
 
+## ⚡ Bắt đầu trong 60 giây
+
+> 📘 **Tài liệu Hướng dẫn đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp ngay trên GitHub hoặc tải về thả vào khung chat của AI Agent bất cứ lúc nào.
+
+### Dịch trên máy tính
+
+**1. Nhờ AI tải bộ công cụ và kiểm tra Python**
+
+Mở Antigravity, Codex hoặc ứng dụng AI bạn dùng rồi gửi nguyên câu này.
+
+> Kiểm tra giúp mình máy đã có Python 3.11–3.15 chưa. Nếu thiếu thì cài giúp mình. Sau đó tải NWU từ <https://github.com/minseane/novel-workflow-unified>, giải nén và chỉ mình cách mở thư mục dự án.
+
+<details>
+<summary>Muốn tự tải bằng ZIP hoặc Git?</summary>
+
+[Tải gói ZIP của bản phát hành](https://github.com/minseane/novel-workflow-unified/releases/latest), giải nén, rồi dùng **Mở thư mục** trong ứng dụng AI. Máy cần Python 3.11–3.15.
+
+```bash
+git clone https://github.com/minseane/novel-workflow-unified.git
+cd novel-workflow-unified
+python -B nwu.py --help
+```
+
+</details>
+
+### 2. Dùng `/new` để tạo hoặc tiếp nhận truyện
+
+**Dùng `/new` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ, văn phong và cách dịch. Nếu đang dịch dở, gửi thêm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng. Báo rõ đã đăng đến chương nào.
+
+- **Thông tin cần có** gồm tên truyện, thể loại, ngôn ngữ nguồn, ngôn ngữ đích và tệp bản gốc.
+- **Nếu đã có lựa chọn**, cho biết bạn dùng AI Agent nào, muốn dịch trực tiếp hay dùng ứng dụng ngoài, mức hiểu nguyên tác, giọng văn bản dịch và cách bạn muốn AI hướng dẫn.
+
+> /new [Tên truyện], tiên hiệp, Trung sang Việt. Gửi kèm bản gốc và bản dịch, bảng thuật ngữ, quy tắc hoặc Skill từ dự án cũ nếu có. Mình dùng Antigravity và TBL để dịch, đọc được ít tiếng Trung. Giữ giọng cổ phong và giải thích từng bước bằng tiếng Việt ngắn gọn.
+
+AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nhận. Với truyện mới, chọn công cụ dịch ngoài ngay ở `/new` để AI chuẩn bị đúng tệp cho quy trình dịch. Khi đã có dự án truyện, sang đợt sau chỉ cần nêu bước, tên truyện và khoảng chương.
+
+### Gemini Tasks và Google Drive
+
+**Dành cho người dùng tài khoản Google.**
+
+### A. Dùng Antigravity trên máy tính và Gemini Tasks
+
+1. Tải và mở [Google Drive cho máy tính](https://www.google.com/drive/download/). Đăng nhập tài khoản Google bạn sẽ dùng trong Gemini Tasks.
+2. Vào **Home**, bấm **Add more folders to sync** rồi chọn thư mục dự án đã giải nén. Chờ Drive đồng bộ xong.
+3. Mở Gemini Tasks bằng đúng tài khoản đó trên máy tính, hoặc điện thoại khi cần. Gửi câu dưới đây để tạo Skill một lần. Dùng tên thư mục thực tế của bạn, chẳng hạn **NWU** hoặc **UNTW**.
+
+> Dùng thư mục Drive NWU. Đọc mẫu A trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó để mình làm tiếp quy trình dịch truyện này.
+
+### B. Chỉ dùng điện thoại (không dùng máy tính)
+
+1. Trên điện thoại, [tải tệp kết thúc bằng `-source.zip`](https://github.com/minseane/novel-workflow-unified/releases/latest) hoặc bấm **Code**, rồi **Download ZIP** trên trang GitHub.
+2. Trong Google Drive, bấm **+** để tạo thư mục. Mở thư mục mới, chọn **Tải lên** và đưa tệp ZIP vào đó.
+3. Mở Gemini Tasks trên điện thoại bằng cùng tài khoản Google. Gửi câu mẫu dưới đây và dùng tên thư mục đã tạo. Gemini giải nén gói ngay trong thư mục Drive rồi đọc mẫu tạo Skill.
+
+> Mình chỉ dùng điện thoại. Mở thư mục Drive NWU, giải nén gói ZIP trong đó, rồi đọc mẫu B trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó.
+
+**Dùng nhiều tài khoản Google để dịch truyện?**
+
+1. Từ tài khoản đang sở hữu thư mục Drive, chọn **Chia sẻ** trên **thư mục chính của dự án**. Với mẫu A, đó là chính thư mục đang đồng bộ với máy tính.
+2. Nhập email của từng tài khoản muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
+3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để AI ở các tài khoản đều làm trên cùng một thư mục.
+
+**Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Nêu tên Skill **NWU** hoặc **UNTW** cùng bước cần làm, tên truyện và khoảng chương để AI chạy đúng quy trình. Ví dụ
+
+> NWU, chạy W1 cho truyện [tên truyện], chương 11–20.
+
+AI đọc bản gốc và tiến độ đã lưu để làm đúng bước. Khi dùng Antigravity, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
+
+### Antigravity Remote Control
+
+Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tính. Trên điện thoại, mở [Antigravity](https://antigravity.google.com), đăng nhập cùng tài khoản và chọn **Remote**. Giữ máy tính bật và có mạng. Để máy không tự ngủ và ngắt điều khiển từ xa, mở **Cài đặt Windows**, **Hệ thống**, **Nguồn và pin** rồi đặt **Sleep** thành **Never (Không bao giờ)** cho chế độ nguồn đang dùng. [Cài đặt chế độ ngủ trên Windows](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
+
+<!-- Mobile-Only / Gemini Tasks -->
+
+---
+
+
 ## ✨ Điểm khiến người dịch dùng là mê
 
 - **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (**TBL**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown** hoặc định dạng JSON tự cấu hình), hãy xuất bộ thuật ngữ chuẩn ra ngoài; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, bật thẳng chế độ dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
@@ -61,7 +138,9 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 - **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown` và `EPUB 3` nền tối.
 - **Sửa đúng chỗ độc giả góp ý:** Xem câu gốc và câu đề xuất ngay cạnh nhau, tìm lỗi tương tự ở các chương khác rồi chọn những chỗ muốn sửa. Chẳng hạn, *“Sửa cách xưng hô ở chương 12 và 15, giữ nguyên những đoạn mình đã sửa tay, chỉ xuất lại hai chương này.”*
 - **Chú thích ngay bên câu đang đọc:** Giải thích một điển tích, tên chiêu thức hay cách chơi chữ ngay tại chỗ. Khi xuất sách, bạn có thể giữ chú thích trong dòng, gom xuống cuối chương hoặc ẩn đi. Với EPUB, người đọc có thể bấm vào chú thích để xem.
-- **Đăng và quản lý truyện trực tiếp trên Hako:** Trên máy tính, bạn có thể lấy bản sao truyện mình quản lý, đăng tối đa 20 chương văn bản mỗi lượt, tạo và sắp xếp tập, chuyển chương, sửa bài và cập nhật chú thích. Xem trước rồi xác nhận đăng ngay trong cuộc trò chuyện.
+- **Đăng và cập nhật trên Hako:** Từ máy tính, lấy bản sao truyện bạn quản lý, đăng từng chương hoặc đăng mới 1–20 chương văn bản mỗi lượt, tối đa 5 MB. So với bài đã đăng, xem trước rồi cập nhật riêng những chỗ bạn chọn.
+- **Quản lý chương:** Sửa tên, nội dung hoặc trạng thái hoàn thành, chuyển chương sang tập khác, xếp lại thứ tự và xóa. Khi chọn nhiều chương trong cùng một tập để xóa, Hako xử lý từng chương. Chương cũ có thể chuyển sang chờ duyệt.
+- **Quản lý tập và chú thích:** Tạo tập, đổi tên, xếp lại tập hoặc xóa tập trống. Thêm, sửa, chuyển vị trí hoặc gỡ chú thích ngay trong chương. Bạn có thể chuẩn bị bản đăng trong Gemini Tasks rồi tự đăng trên nền tảng truyện, hoặc chuyển sang máy tính và nhờ AI đăng chương trên Hako.
 
 ---
 
@@ -101,6 +180,26 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 
 ---
 
+## 💬 Lệnh chat hằng ngày
+
+Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc gõ nhanh các lệnh sau trong AI IDE:
+
+| Lệnh | Công dụng chính |
+|---|---|
+| `/new` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
+| `/clean-source` | Xem trước và làm sạch rác webnovel (quảng cáo, thẻ thừa) an toàn trước khi dịch |
+| `/w1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
+| `/w2` | Quét từ mới, khóa tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
+| `/w3` | Dịch trực tiếp từ nguyên tác sang tiếng Việt ngay trong AI IDE *(tùy chọn)* |
+| `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
+| `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
+| `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
+| `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
+| `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
+| `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
+
+---
+
 ## 🎭 10 bộ văn phong mẫu theo thể loại
 
 Khi mở truyện mới, bạn có thể chọn **1 thể loại chính** (và tối đa **2 màu sắc kết hợp**) để NWU dựng sẵn bộ khung xưng hô, nhịp văn và cảnh báo lỗi dịch đặc thù:
@@ -122,60 +221,11 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 ---
 
-## ⚡ Bắt đầu trong 60 giây
-
-> 📘 **Tài liệu Hướng dẫn đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp ngay trên GitHub hoặc tải về thả vào khung chat AI IDE bất cứ lúc nào.
-
-**Yêu cầu duy nhất:** Python `3.11–3.15` (không cần cài thêm bất kỳ gói thư viện `pip` nào).
-
-1. **Tải NWU về máy:** bấm **Code → Download ZIP** rồi giải nén, hoặc dùng Git:
-   ```bash
-   git clone https://github.com/minseane/novel-workflow-unified.git
-   cd novel-workflow-unified
-   python -B nwu.py --help
-   ```
-2. **Mở thư mục vừa tải bằng AI IDE bạn đang dùng** (Antigravity, Cursor, Claude Code, Codex…).
-3. **Bắt đầu ngay bằng tiếng Việt tự nhiên** — gõ `/new` hoặc thả thẳng tệp truyện gốc vào khung chat kèm một câu đơn giản:
-   > *"Mở bộ truyện mới từ file nguồn này, ưu tiên dịch sát nghĩa và mượt văn tự nhiên để đăng Hako."*
-
-Trợ lý sẽ tự hỏi ngắn gọn những thông tin cần thiết (thể loại, phạm vi chương lô đầu, định dạng xuất bản) kèm phương án khuyên dùng ở mỗi bước. Xem chi tiết đầy đủ tại [START_HERE.md](START_HERE.md).
-
-**Dùng điện thoại với Gemini Tasks và Google Drive**
-
-Đưa tệp ZIP vừa tải lên Google Drive. Nếu đã dịch trên máy tính, dùng luôn thư mục đang đồng bộ để giữ tiến độ. Sao chép liên kết thư mục, dán vào Gemini Tasks và gửi kèm câu này
-
-> *“Mở thư mục này, giải nén nếu cần rồi làm theo hướng dẫn Gemini trong mục docs để mình dịch truyện nhé.”*
-
-Khi Gemini báo sẵn sàng, gửi bản gốc hoặc nhắn *“Dịch tiếp từ chỗ đã lưu.”* [Xem hướng dẫn trên điện thoại](docs/GEMINI_TASK_USER_SKILL.md).
-
-<!-- Mobile-Only / Gemini Tasks -->
-
----
-
-## 💬 Lệnh chat hằng ngày
-
-Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc gõ nhanh các lệnh sau trong AI IDE:
-
-| Lệnh | Công dụng chính |
-|---|---|
-| `/new` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
-| `/clean-source` | Xem trước và làm sạch rác webnovel (quảng cáo, thẻ thừa) an toàn trước khi dịch |
-| `/w1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
-| `/w2` | Quét từ mới, khóa tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
-| `/w3` | Dịch trực tiếp từ nguyên tác sang tiếng Việt ngay trong AI IDE *(tùy chọn)* |
-| `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
-| `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
-| `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
-| `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
-| `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
-| `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
-
----
 
 ## ❓ Câu hỏi thường gặp
 
 - **Muốn sửa chương đã đăng trên Hako thì có phải đăng lại cả tập không?**
-  Bạn chỉ cần nói rõ chương nào và chỗ cần sửa. Ví dụ, *“Cập nhật chương 23, giữ nguyên ảnh và chú thích, cho mình xem trước.”* Nếu yêu cầu xóa chương cũ, Hako có thể chuyển cho quản trị viên duyệt. NWU sẽ báo rõ yêu cầu đang chờ hay chương đã được xóa.
+  Bạn chỉ cần nói rõ chương nào và chỗ cần sửa. Ví dụ, *“Cập nhật chương 23, giữ nguyên ảnh và chú thích, cho mình xem trước.”*
 
 - **Tôi không biết lập trình có dùng được NWU không?**  
   Được. Bạn chỉ làm việc bằng tiếng Việt tự nhiên trong khung chat của AI IDE; mọi thao tác rà file, khóa an toàn và xuất bản đều chạy tự động phía sau.
