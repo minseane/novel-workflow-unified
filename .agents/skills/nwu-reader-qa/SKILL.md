@@ -15,3 +15,5 @@ Follow canonical contracts [workflow/stages/W4_READER_QA.md](../../../workflow/s
 3. **W5 Narrowed Mode:** Read full reported chapter + related family sweep; apply Export-only or 3-Tier Maintenance (`micro_fix`, `batch_patch`, `canon_revision` with `freeze-exports`), handle non-blocking `explicit_profanity_hits` pre-export advisories explicitly before delivery, surgical `POSTED` errata (`--ceo-override-posted`), and non-blocking `W6` feedback capture (`w6_signals_summary`).
 
 Severity rubrics, `NEGATIVE_KEEP`, Independent QA checklists, and `BEFORE/AFTER` templates: [qa-evidence-negative-keep.md](./references/qa-evidence-negative-keep.md).
+
+**Inline notes.** Check each `[[note: explanation]]` against the source and its anchor in context. Flag missing, ambiguous or duplicated references and malformed delimiters. Preserve intentional source-language quotations inside notes. Send approved corrections to `nwu-file-integrity`. Reader QA never submits a remote change.

@@ -6317,8 +6317,17 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
         self.assertEqual(rc_a51_bad, cm.EXIT_GATE_BLOCKED, out_a51_bad)
         self.assertTrue(any("A51_W3_TRANSLATOR_SESSION_CONTAMINATED_QA" in v for v in out_a51_bad["details"]["violations"]), out_a51_bad)
         self.assertTrue(any("A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA" in v for v in out_a51_bad["details"]["violations"]), out_a51_bad)
-        # Ledger with FRESH non-translator session + INDEPENDENT PASS per releasable chapter -> PASSES A51!
+        # Ledger with FRESH non-translator session + verified artifact-backed INDEPENDENT PASS per releasable chapter -> PASSES A51!
         self._make_w4_a51_ready("SYNTH_W3", bid, [1, 2], raw0_sha, reader_sha, session_id="S_W4_FRESH_CLEAN")
+        fresh_art_p = bdir / "staging" / "fresh_ind_qa.jsonl"
+        fresh_art_rows = [
+            {
+                "chapter_id": ch_i, "review_mode": "INDEPENDENT", "verdict": "PASS",
+                "input_sha256": raw0_sha, "reader_readback_sha": reader_sha, "session_id": "S_W4_FRESH_CLEAN",
+            }
+            for ch_i in (1, 2)
+        ]
+        fresh_art_sha = _write_bytes(fresh_art_p, cm.dump_jsonl_bytes(fresh_art_rows))
         extra_ind = []
         for ch_i in (1, 2):
             extra_ind.append(
@@ -6328,9 +6337,9 @@ class TestV110W3DirectAdoptionAndPresetLifecycle(HelperTestBase):
                     "action": "KEEP", "family_id": None, "finding_id": None, "root_issue_id": None,
                     "candidate_key": None, "owner_job": "JOB3_REVIEW_ONLY", "consumer": "Reader_CURRENT.txt",
                     "action_status": "kept", "review_mode": "INDEPENDENT", "verdict": "PASS",
-                    "review_package_sha256": raw0_sha, "reader_readback_sha": reader_sha,
+                    "review_package_sha256": fresh_art_sha, "reader_readback_sha": reader_sha,
                     "blocking_level": "NONE", "fix_loop_count": 0, "scope_expansion_reason": None,
-                    "evidence_ref": None, "readback_sha": reader_sha, "session_id": "S_W4_FRESH_CLEAN",
+                    "evidence_ref": "staging/fresh_ind_qa.jsonl", "readback_sha": reader_sha, "session_id": "S_W4_FRESH_CLEAN",
                     "timestamp": "2026-12-07T00:00:00Z",
                 }
             )
@@ -7154,8 +7163,16 @@ class TestV111R15Fixes(HelperTestBase):
         recs.append(_make_ledger_record("OP_IND_1P", 1, "verified", input_sha=in_sha, review_mode="INDEPENDENT", verdict="PASS", reader_readback_sha=rsha, readback_sha=rsha))
         recs.append(_make_ledger_record("OP_IND_1F", 1, "semantic_reviewed", input_sha=in_sha, action="FIX", action_status="open", finding_id="F1", blocking_level="C", review_mode="INDEPENDENT", verdict="FAIL", reader_readback_sha=rsha, evidence_ref="staging/radar.jsonl"))
         recs.append(_make_ledger_record("OP_IND_1P2", 1, "verified", input_sha=in_sha, finding_id="F2", review_mode="INDEPENDENT", verdict="PASS", reader_readback_sha=rsha, readback_sha=rsha))
+        clean_pkg_p = bdir / "staging" / "pkg_clean_ch23.jsonl"
+        clean_pkg_sha = _write_bytes(
+            clean_pkg_p,
+            cm.dump_jsonl_bytes([
+                {"chapter_id": ch_clean, "review_mode": "INDEPENDENT", "verdict": "PASS", "input_sha256": in_sha, "reader_readback_sha": rsha, "session_id": "S_QA"}
+                for ch_clean in (2, 3)
+            ]),
+        )
         for ch_clean in (2, 3):
-            recs.append(_make_ledger_record(f"OP_IND_{ch_clean}", ch_clean, "verified", input_sha=in_sha, review_mode="INDEPENDENT", verdict="PASS", reader_readback_sha=rsha, readback_sha=rsha))
+            recs.append(_make_ledger_record(f"OP_IND_{ch_clean}", ch_clean, "verified", input_sha=in_sha, review_mode="INDEPENDENT", verdict="PASS", review_package_sha=clean_pkg_sha, reader_readback_sha=rsha, readback_sha=rsha, evidence_ref="staging/pkg_clean_ch23.jsonl"))
         recs.append(_make_ledger_record("OP_SUM", None, "summary", action="SUMMARY", action_status="summary_recorded"))
         for rec_s in recs:
             if rec_s.get("review_mode") == "INDEPENDENT":

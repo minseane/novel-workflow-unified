@@ -12,3 +12,5 @@ Follow canonical contract [workflow/stages/W1_SOURCE.md](../../../workflow/stage
 4. **Closeout:** Run mandatory W1 CEO Gate via `grilling` (with `[Recommended Default]`), queue any mid-run notes in `staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W4"`), verify `SOURCE_CLEAN.txt` SHA-256, and hand off to `nwu-terminology`.
 
 Detailed transcode, `TITLE_ONLY`/`BODY_MISSING`, guard, and late-witness rules: [source-integrity.md](./references/source-integrity.md).
+
+**Optional Hako retrieval.** Only on request, preview the authorized series with `--plan` and choose volumes, a range or individual chapters. Keep the saved crawl separate from canonical source files. Reuse the matching crawl directory for resume, `--update` or offline `--rebuild`. Treat `--for-adoption` output as a candidate mapping. Verify IDs and chapter coverage before adoption. Respect access denials and stop on rate limits.

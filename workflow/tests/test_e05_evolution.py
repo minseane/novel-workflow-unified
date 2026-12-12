@@ -2840,8 +2840,23 @@ class TestW5PipelineOptF08ProfanityNWU(unittest.TestCase):
             self.assertEqual(res_q2_only["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
             self.assertFalse(res_q2_only["independent_verified"])
             self.assertTrue(res_q2_only["adjudicated_subjective_exception"])
-            # Adding an actual live-SHA INDEPENDENT PASS elevates to INDEPENDENT_VERIFIED cleanly
-            pass_q2_ch2 = dict(fail_q2, operation_id="OP_Q2_PASS_CH2", chapter_id=2, finding_id="F_CH2_OK", state="verified", action="KEEP", action_status="kept", verdict="PASS", blocking_level="C", evidence_ref=None, adjudication_receipt_ref=None)
+            # Adding an actual artifact-backed live-SHA INDEPENDENT PASS elevates to INDEPENDENT_VERIFIED cleanly
+            ch2_art_p = bd2 / "staging" / "indep_ch2_verdicts.jsonl"
+            ch2_art_sha = cm.atomic_write_bytes(
+                ch2_art_p,
+                cm.dump_jsonl_bytes([
+                    {
+                        "chapter_id": 2, "finding_id": "F_CH2_OK", "review_mode": "INDEPENDENT",
+                        "verdict": "PASS", "input_sha256": sha2, "reader_readback_sha": sha2, "session_id": "s_qa1",
+                    }
+                ]),
+            )
+            pass_q2_ch2 = dict(
+                fail_q2, operation_id="OP_Q2_PASS_CH2", chapter_id=2, finding_id="F_CH2_OK",
+                state="verified", action="KEEP", action_status="kept", verdict="PASS", blocking_level="C",
+                review_package_sha256=ch2_art_sha, evidence_ref="staging/indep_ch2_verdicts.jsonl",
+                adjudication_receipt_ref=None,
+            )
             (bd2 / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha2) + [dict(fail_q2, evidence_ref="staging/adj_subj.json", adjudication_receipt_ref="staging/adj_subj.json"), pass_q2_ch2]))
             res_q2 = cm.check_a51_gate(ws, nd2, bd2)
             self.assertEqual(res_q2["verification_level"], "INDEPENDENT_VERIFIED")
@@ -3015,6 +3030,186 @@ class TestW5PipelineOptF08ProfanityNWU(unittest.TestCase):
             self.assertGreaterEqual(int(eph.get("total_hits", 0)), 1)
             self.assertIn("platform_filter_disclaimer", eph)
             self.assertIn("main_consumer_action", eph)
+
+    def test_a51_evidence_integrity_false_pass_and_tclt_r4_scoped_pattern(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            ws = _copy_ws(Path(td))
+            nd, bd, bid, sha = self._seed_a51_batch(ws, "SYNTH_A51_INT", independent_qa="on")
+
+            # 1. Reproduce Hydrogen false-PASS: Main self-labels INDEPENDENT PASS with different string session_id,
+            #    no evidence_ref, no review_package_sha256 -> MUST stay FULL_SEMANTIC_MAIN_ONLY!
+            bare_ind = [
+                {
+                    "operation_id": f"OP_FAKE_IND_{ch}", "pass_id": "L4", "chapter_id": ch,
+                    "state": "verified", "input_sha256": sha, "coord_mode": "absolute_line",
+                    "action": "KEEP", "family_id": None, "finding_id": None,
+                    "root_issue_id": None, "candidate_key": None,
+                    "owner_job": "JOB3_REVIEW_ONLY", "consumer": "W4_A51",
+                    "action_status": "kept", "review_mode": "INDEPENDENT", "verdict": "PASS",
+                    "review_package_sha256": None, "reader_readback_sha": sha,
+                    "blocking_level": "NONE", "fix_loop_count": 0,
+                    "scope_expansion_reason": None, "evidence_ref": None,
+                    "readback_sha": sha, "session_id": "fake_indep_string_id",
+                    "timestamp": "2026-12-12T00:00:01Z",
+                }
+                for ch in (1, 2)
+            ]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha) + bare_ind))
+            res_fake = cm.check_a51_gate(ws, nd, bd)
+            self.assertEqual(res_fake["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertFalse(res_fake["independent_verified"])
+            self.assertEqual(res_fake["independent_qa_unverified_claims"], 2)
+
+            # 2. Manifest-only cheat (evidence_ref points to review_pkg_manifest.json with matching SHA) -> rejected!
+            mf_dir = bd / "staging" / "rpkg_cheat"
+            mf_dir.mkdir(parents=True, exist_ok=True)
+            mf_p = mf_dir / "review_pkg_manifest.json"
+            mf_sha = cm.atomic_write_json(mf_p, {"schema_version": 1, "waves": [{"wave_id": "w1", "chapters": [1, 2]}]})
+            mf_cheat = [dict(r, evidence_ref="staging/rpkg_cheat/review_pkg_manifest.json", review_package_sha256=mf_sha) for r in bare_ind]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha) + mf_cheat))
+            res_mf = cm.check_a51_gate(ws, nd, bd)
+            self.assertEqual(res_mf["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertFalse(res_mf["independent_verified"])
+            shutil.rmtree(mf_dir)
+
+            # 3. Partial 1-of-2 coverage without manifest scope -> MUST NOT inflate whole batch to INDEPENDENT_VERIFIED!
+            part_p = bd / "staging" / "indep_ch1_only.jsonl"
+            part_sha = cm.atomic_write_bytes(
+                part_p,
+                cm.dump_jsonl_bytes([
+                    {"chapter_id": 1, "review_mode": "INDEPENDENT", "verdict": "PASS", "input_sha256": sha, "reader_readback_sha": sha, "session_id": "codex_ext_01"}
+                ]),
+            )
+            part_rec = dict(bare_ind[0], session_id="codex_ext_01", evidence_ref="staging/indep_ch1_only.jsonl", review_package_sha256=part_sha)
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha) + [part_rec]))
+            res_part = cm.check_a51_gate(ws, nd, bd)
+            self.assertEqual(res_part["verification_level"], "FULL_SEMANTIC_MAIN_ONLY")
+            self.assertFalse(res_part["independent_verified"])
+            self.assertEqual(res_part["independent_qa_verified_chapters"], [1])
+            self.assertEqual(res_part["independent_qa_required_scope"], [1, 2])
+
+            # 4. Valid TCLT-r4-style scoped maintenance + external reviewer verdict artifact (scope_chapters={1}) -> INDEPENDENT_VERIFIED!
+            res_scoped = cm.check_a51_gate(ws, nd, bd, scope_chapters={1})
+            self.assertEqual(res_scoped["verification_level"], "INDEPENDENT_VERIFIED")
+            self.assertTrue(res_scoped["independent_verified"])
+
+            # 5. Valid full-scope clean batch with separate reviewer verdict artifact covering all releasable chapters -> INDEPENDENT_VERIFIED!
+            full_p = bd / "staging" / "indep_full_verdicts.jsonl"
+            full_sha = cm.atomic_write_bytes(
+                full_p,
+                cm.dump_jsonl_bytes([
+                    {"chapter_id": ch, "review_mode": "INDEPENDENT", "verdict": "PASS", "input_sha256": sha, "reader_readback_sha": sha, "session_id": "codex_ext_01"}
+                    for ch in (1, 2)
+                ]),
+            )
+            full_recs = [dict(r, session_id="codex_ext_01", evidence_ref="staging/indep_full_verdicts.jsonl", review_package_sha256=full_sha) for r in bare_ind]
+            (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha) + full_recs))
+            res_full = cm.check_a51_gate(ws, nd, bd)
+            self.assertEqual(res_full["verification_level"], "INDEPENDENT_VERIFIED")
+            self.assertTrue(res_full["independent_verified"])
+
+            # A result must bind the exact review scope, identity and Reader bytes.
+            for change in ({"finding_id": "other"}, {"finding_id": False}, {"session_id": None},
+                           {"reader_readback_sha": None}, {"stale_claim": True}):
+                with self.subTest(change=change):
+                    rows = [dict(chapter_id=ch, review_mode="INDEPENDENT", verdict="PASS",
+                                 reader_readback_sha=sha, session_id="codex_ext_01") for ch in (1, 2)]
+                    stale = change.get("stale_claim")
+                    if not stale:
+                        rows[0].update(change)
+                    proof = bd / "staging/indep_full_verdicts.jsonl"
+                    proof.write_bytes("".join(json.dumps(row) + "\n" for row in rows).encode())
+                    claims = [dict(r, session_id="codex_ext_01", evidence_ref="staging/indep_full_verdicts.jsonl",
+                                   review_package_sha256=cm.sha256_file(proof)) for r in bare_ind]
+                    if stale:
+                        claims[0]["reader_readback_sha"] = "a" * 64
+                    (bd / "QA_LEDGER.jsonl").write_bytes(cm.dump_jsonl_bytes(self._base_ledger(sha) + claims))
+                    result = cm.check_a51_gate(ws, nd, bd)
+                    self.assertFalse(result["independent_verified"])
+
+
+    def test_radar_approved_master_stray_allowlist_precision(self) -> None:
+        from workflow.helpers import radar as _radar  # noqa: PLC0415
+        with tempfile.TemporaryDirectory() as td:
+            ws = _copy_ws(Path(td))
+            nd, bd, bid, _ = self._seed_a51_batch(ws, "SYNTH_RAD_MG", independent_qa="off")
+            # Remove BATCH_GLOSSARY.json so only MASTER_GLOSSARY.json authority is tested
+            bg_p = bd / "BATCH_GLOSSARY.json"
+            if bg_p.is_file():
+                bg_p.unlink()
+            (bd / "SOURCE_CLEAN.txt").write_text(
+                "第1章 初入仙舟\n\n仙舟罗浮的云骑军出发了。\n\n他在酒吧街边停下。\n\n"
+                "第2章 异界测试\n\n普通的中文句子没有英文。\n\n最后一行结束。\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (bd / "Reader_CURRENT.txt").write_text(
+                "Chương 1: Bước vào Xianzhou\n\n"
+                "Vân Kỵ của Xianzhou Luofu xuất phát tới Jarilo-VI.\n\n"
+                "Hắn gõ sai luofu và nói hello Luofu trước quán bar cùng với feathers và PendingTerm và DeprecatedTerm và ProtectedToken.\n\n"
+                "Chương 2: Kiểm thử dị giới\n\n"
+                "Câu này giữ Jarilo-VI đúng chuẩn nhưng bị lọt Luofu ngoài ngữ cảnh? Không, Luofu là proper noun được duyệt, còn with và bar thì bị bắt!\n\n"
+                "Dòng cuối kết thúc với jarilo-vi viết thường sai hoa thường.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (nd / "NEGATIVE_KEEP.jsonl").write_text(
+                json.dumps({
+                    "keep_id": "NK_RAD_01",
+                    "type": "usage_correct",
+                    "chapter_id": 1,
+                    "source_exact": "ProtectedToken",
+                    "coord_mode": "absolute_line",
+                    "anchor_ref": "L5",
+                    "verdict_tag": "canon_keep",
+                    "reason": "canon keep",
+                    "scope": "line",
+                    "provenance": "test_radar_approved_master",
+                    "unchanged_verified": True,
+                }) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            mg_doc = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+            base_term = {
+                "senses": [{"sense_id": "S1", "meaning": "test", "usage_type": "proper"}],
+                "category": "lore.place", "subcategory": "PLACE", "gender": "unknown", "scope": "global",
+                "authority_tier": "batch_derived", "target_lock": "open", "first_use": "C1",
+                "occurrences_by_batch": {}, "witness": None, "source_context_short": "test",
+                "negative_guards": [], "source_version": "v1", "owner": "JOB2_TERMINOLOGY",
+                "provenance": "test", "version": 1, "change_history": [], "remark": "",
+            }
+            mg_doc["terms"] = [
+                dict(base_term, canonical_id="T1", source="仙舟罗浮", source_variants=["仙舟罗浮"], target="Xianzhou Luofu", decision_status="approved"),
+                dict(base_term, canonical_id="T2", source="雅利洛-VI", source_variants=["雅利洛-VI"], target="Jarilo-VI", decision_status="approved"),
+                dict(base_term, canonical_id="T3", source="希望有羽毛", source_variants=["希望有羽毛"], target="Hope Is the Thing With Feathers", decision_status="approved"),
+                dict(base_term, canonical_id="T4", source="酒吧", source_variants=["酒吧"], target="bar", decision_status="approved"),
+                dict(base_term, canonical_id="T5", source="待定", source_variants=["待定"], target="PendingTerm", decision_status="pending"),
+                dict(base_term, canonical_id="T6", source="废弃", source_variants=["废弃"], target="DeprecatedTerm", decision_status="deprecated"),
+            ]
+            # Compare BEFORE (empty MASTER) vs AFTER (populated MASTER)
+            mg_empty = dict(mg_doc, terms=[])
+            _write_json(nd / "MASTER_GLOSSARY.json", mg_empty)
+            out_before = bd / "staging" / "rad_before.jsonl"
+            _radar._dispatch(["--workspace", str(ws), "scan", "--novel", "SYNTH_RAD_MG", "--batch", bid, "--out", str(out_before)])
+            toks_before = [it["token"] for ln in out_before.read_text(encoding="utf-8").splitlines() if ln.strip() for r in [json.loads(ln)] if r.get("kind") == "strays" for it in r["detail"]["stray_tokens"]]
+
+            _write_json(nd / "MASTER_GLOSSARY.json", mg_doc)
+            out_after = bd / "staging" / "rad_after.jsonl"
+            _radar._dispatch(["--workspace", str(ws), "scan", "--novel", "SYNTH_RAD_MG", "--batch", bid, "--out", str(out_after)])
+            toks_after = [it["token"] for ln in out_after.read_text(encoding="utf-8").splitlines() if ln.strip() for r in [json.loads(ln)] if r.get("kind") == "strays" for it in r["detail"]["stray_tokens"]]
+
+            # Approved targets suppressed cleanly
+            self.assertIn("Xianzhou", toks_before)
+            self.assertIn("Jarilo", toks_before)
+            self.assertEqual(toks_after.count("Luofu"), toks_before.count("Luofu") - 1)
+            self.assertEqual(toks_after.count("Xianzhou"), 1)
+            self.assertNotIn("Jarilo", toks_after)
+            # True positives, case-sensitive errors, non-approved terms, out-of-context common words MUST remain flagged!
+            for must_flag in ("luofu", "hello", "bar", "feathers", "with", "PendingTerm", "DeprecatedTerm", "jarilo"):
+                self.assertIn(must_flag, toks_after, f"Expected true positive {must_flag!r} to remain flagged: {toks_after}")
+            # Protected NEGATIVE_KEEP span MUST remain unflagged!
+            self.assertNotIn("ProtectedToken", toks_after)
 
 
 if __name__ == "__main__":

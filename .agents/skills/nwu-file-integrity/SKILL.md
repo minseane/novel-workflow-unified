@@ -12,3 +12,5 @@ Follow canonical [workflow/helpers/CLI_INTERFACE.md](../../../workflow/helpers/C
 4. **Gate `A51` & W5 Export:** Enforce `integrity.py check-a51` (`0` stale/open warnings, per-session `INDEPENDENT PASS` + Q2 Phase 2a credit on new `redteam` manifests, `0 PENDING` `W4` feedback across batch & novel queues), `batch.py mark-posted`, and `export.py w5-export` (proving 100% `POSTED` byte parity, filtering `HOLD`, loose 2-file export + optional `--out-zip`).
 
 Exit codes, WAL schemas, Tier-2 merge matrices, and rollback procedures: [patch-regression.md](./references/patch-regression.md).
+
+**Optional Hako handoff.** Preserve approved note placement and check export mode. Keep `publish export-bundle` and `publish verify-bundle` separate from remote submission. Follow the Hako section of [AGENTS.md](../../../AGENTS.md) for ID checks, `publish manage` preview and the separate `publish sync --packet` path. Require exact consent before `--apply`. Stop on drift or an uncertain response and reconcile with server readback before any further submission. Never infer `POSTED` from a prepared file.

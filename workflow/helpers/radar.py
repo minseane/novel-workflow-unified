@@ -473,6 +473,40 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             )
         glossary_terms = list(bg_doc.get("terms", []))
 
+    # Optional approved MASTER_GLOSSARY.json (chapter-grounded & exact-case allowlist supplement for strays)
+    master_glossary_path = novel_dir / "MASTER_GLOSSARY.json"
+    approved_master_ascii_entries: list[tuple[list[str], str, list[str], re.Pattern[str] | None]] = []
+    if master_glossary_path.is_file():
+        try:
+            mg_doc = cm.read_json_file(master_glossary_path, exit_on_bad_json=cm.EXIT_USAGE)
+        except cm.NWUError:
+            mg_doc = None
+        if isinstance(mg_doc, dict) and isinstance(mg_doc.get("terms"), list):
+            for mterm in mg_doc["terms"]:
+                if not isinstance(mterm, dict) or mterm.get("decision_status") != "approved":
+                    continue
+                mtgt = str(mterm.get("target") or "").strip()
+                if not mtgt:
+                    continue
+                m_ascii_toks = [w for w in _WORD_TOKEN_RE.findall(mtgt) if w.isascii()]
+                if not m_ascii_toks:
+                    continue
+                m_variants: list[str] = []
+                raw_msrc = str(mterm.get("source") or "").strip()
+                if raw_msrc:
+                    m_variants.extend(v.strip() for v in raw_msrc.split("|") if v.strip())
+                for sv in mterm.get("source_variants") or []:
+                    sv_s = str(sv or "").strip()
+                    if sv_s:
+                        m_variants.append(sv_s)
+                m_variants = list(dict.fromkeys(m_variants))
+                # Only proper-noun / acronym / capitalized approved targets qualify for verbatim exact-case line span matching;
+                # bare all-lowercase common words never match out-of-context without chapter source grounding.
+                exact_line_rx: re.Pattern[str] | None = None
+                if any(ch_c.isupper() for ch_c in mtgt):
+                    exact_line_rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(mtgt) + r"(?![A-Za-z0-9_])")
+                approved_master_ascii_entries.append((m_variants, mtgt, m_ascii_toks, exact_line_rx))
+
     # Optional NEGATIVE_KEEP.jsonl
     nk_records = cm.read_negative_keep(workspace, novel_dir)
 
@@ -767,6 +801,12 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             for sp in protected_spans:
                 for w in _WORD_TOKEN_RE.findall(sp):
                     allowed_tokens.add(w.casefold())
+            # Multi-word targets protect only their exact spans, never isolated components.
+            chapter_master_exact_tokens: set[str] = set()
+            if src_full_for_ch and approved_master_ascii_entries:
+                for m_variants, _mtgt, m_ascii_toks, _mrx in approved_master_ascii_entries:
+                    if _mtgt.isascii() and _WORD_TOKEN_RE.fullmatch(_mtgt) and any(mv in src_full_for_ch for mv in m_variants):
+                        chapter_master_exact_tokens.update(m_ascii_toks)
 
             # Check 2 (leftover_cjk), Check 4 (broken_placeholder),
             # Check 9a (inconsistent mixed CJK+VI), Check 11 (strays)
@@ -851,6 +891,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             protected_spans, ltxt, tok, match_span=(sm.start(), sm.end())
                         ):
                             stray_items.append({"token": tok, "reason": script_name})
+                line_master_spans: list[tuple[int, int]] | None = None
                 for wm in _WORD_TOKEN_RE.finditer(ltxt):
                     tok = wm.group(0)
                     # Only inspect ASCII-only words (words containing Vietnamese diacritics are native VI)
@@ -858,10 +899,21 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         continue
                     if tok.casefold() in allowed_tokens:
                         continue
+                    if tok in chapter_master_exact_tokens:
+                        continue
                     if _is_protected(protected_spans, ltxt, tok, match_span=(wm.start(), wm.end())):
                         continue
                     reason = _is_stray_ascii_token(tok)
                     if reason is not None:
+                        if approved_master_ascii_entries:
+                            if line_master_spans is None:
+                                line_master_spans = []
+                                for _mv, _mtgt, _mtoks, _mrx in approved_master_ascii_entries:
+                                    if _mrx is not None and _mtgt in ltxt:
+                                        for mm in _mrx.finditer(ltxt):
+                                            line_master_spans.append((mm.start(), mm.end()))
+                            if any(ms <= wm.start() and wm.end() <= me for ms, me in line_master_spans):
+                                continue
                         stray_items.append({"token": tok, "reason": reason})
                 if stray_items:
                     emit(

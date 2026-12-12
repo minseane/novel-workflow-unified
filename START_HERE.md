@@ -57,6 +57,34 @@ NWU là dây chuyền **dịch truyện Trung → Việt (`zh -> vi`)** chạy b
 
 ---
 
+<a id="hako"></a>
+
+### Dùng Hako khi bạn cần
+
+> “Xem trước việc đăng chương 21–24 vào tập 2. Chương 22 có chú thích, giữ đúng vị trí. Chưa gửi gì lên Hako.”
+
+Bạn chỉ cần nói rõ truyện và việc cần làm. Trợ lý tự chuẩn bị tệp, đối chiếu đúng tập và ID chương rồi báo phần sẽ thay đổi. Nếu một chương cần giữ định dạng hoặc chú thích, hãy tách chương đó khỏi lô TXT.
+
+| Bạn cần | Trợ lý thực hiện |
+| --- | --- |
+| Lấy bản được phép sử dụng | Xem mục lục trước, chọn tập, khoảng hoặc từng chương. Tiếp tục từ thư mục đã lưu, lấy bản cập nhật hoặc dựng lại TXT, Markdown và EPUB 3 ngoại tuyến. |
+| Giữ chú thích | Ghi `[[note: lời giải thích]]` ngay sau cụm từ. Khi xuất, giữ trong dòng, chuyển xuống cuối chương hoặc bỏ khỏi bản xuất theo yêu cầu. EPUB 3 hỗ trợ liên kết chú thích. |
+| Đăng và sửa | Tạo một chương hoặc một lô TXT từ 1 đến 20 chương, tối đa 5 MB. Sửa nhiều chương đã có theo ID, di chuyển và sắp lại thứ tự. Tạo, sửa, dời điểm neo hoặc gỡ chú thích. |
+| Quản lý tập và xóa | Tạo, đổi tên hoặc sắp lại tập. Chỉ xóa tập rỗng. Mỗi ID chương có một yêu cầu riêng. Phân biệt đã xóa với đang chờ điều hành viên xử lý. Không tự xóa bình luận. |
+
+**Trên điện thoại**, bạn có thể chuẩn bị bản xuất và tự đăng bằng trình duyệt. Với **Hybrid**, chuyển gói đã xuất sang PC và kiểm tra mã SHA-256 trước khi dùng. **Trên PC**, thao tác cần đăng nhập dùng Playwright và hồ sơ trình duyệt riêng bên ngoài thư mục đồng bộ. Không gửi cookie hoặc mật khẩu qua chat.
+
+**Trước khi gửi**, trợ lý kiểm tra đúng nơi đăng và trình bày thay đổi. Nếu kết quả chưa rõ, trợ lý dừng để đối chiếu, không gửi lại. Xuất tệp không tự đánh dấu chương đã đăng.
+
+<details>
+<summary>Lệnh xem trước dành cho người muốn kiểm tra</summary>
+
+Trước hết, kiểm tra `publish --help`. Nếu chưa có `manage`, dừng ở bước xuất tệp. Với mã truyện `N` và mã lượt mới `RUN`, trợ lý soạn `novels/<novel_id>/staging/RUN/request.json`, rồi chạy `python -B nwu.py publish manage --novel N --packet RUN` để tạo `prepared.json`. Chỉ thêm `--apply` khi đã có quyền gửi đúng dữ liệu và thao tác đó. Sửa hàng loạt theo ID dùng gói `update.json` riêng với `publish sync --novel N --batch B --packet RUN`.
+
+</details>
+
+---
+
 ## 3.5. Dùng Trên Điện Thoại: Antigravity Remote Control & Cloud-Only (Gemini Tasks + Google Drive)
 
 Bạn có 2 cách điều khiển hoặc chạy trọn vòng đời NWU từ điện thoại:
@@ -69,7 +97,7 @@ Bạn có 2 cách điều khiển hoặc chạy trọn vòng đời NWU từ đi
 2. **Hybrid (PC + Google Drive Desktop + Gemini Tasks) & Mobile-Only (Điện thoại + Google Drive + Gemini Tasks, không cần PC):**
    - **Mobile-Only (không có PC):** Tải Release ZIP từ GitHub (`/releases/latest`) vào 1 thư mục Drive (`NWU` hoặc `NWU_SHARED`) -> dán 1 lần **Variant B (Mobile-Only)** tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md) vào Gemini Tasks -> để AI giải nén và chạy trọn vòng đời `/new -> W1..W6 -> /upgrade` (dùng `python -B nwu.py upgrade --zip <release.zip>` có journal chống crash, nâng cấp Core tại chỗ không copy `novels/`).
    - **Hybrid PC ↔ Cloud:** Đồng bộ trực tiếp 2 chiều toàn thư mục NWU hiện có bằng Google Drive Desktop (giữ nguyên đường dẫn PC; khóa `.lock` ở OS-local `%TEMP%` ngoài Drive; tùy chọn `--separate-git-dir` nếu PC dùng Git; giữ bí mật/profile trình duyệt ngoài Drive) và dùng **Variant A (PC Hybrid)** tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). Điện thoại trong luồng này là Hybrid gắn với PC đã có, không phải Mobile-only.
-   - **Tải chọn lọc theo nhu cầu (`Selective Download / On-Demand Loading`):** Cả PC Hybrid lẫn Mobile-Only (Main và Subagent) giữ nguyên bộ mã lõi/workflow nhẹ (tải song song có giới hạn, tự tạo file 0-byte khi Drive xác nhận kích thước 0, bảo toàn đường dẫn tương đối), còn phần dữ liệu truyện nặng (`novels/`, có thể `600+ MiB`) chỉ tải đúng truyện và lô đang làm (tái dùng tệp hợp lệ trong phiên, tải nguồn/lịch sử khi cần; loại trừ truyện khác, `.git/`, cache, lịch sử và exports cũ). *Lưu ý runtime:* Gemini Tasks chặn kết nối mạng trực tiếp tới Hako (`POLICY_DECISION_DENY`) — không bypass policy; hãy chạy `crawl/publish hako` trên PC hoặc xuất gói `publish_bundle.json` từ Cloud về PC để đăng.
+   - **Tải đầy đủ hệ thống làm việc nhẹ, sau đó tải chọn lọc dữ liệu truyện nặng:** Đầu mỗi phiên trên Gemini Tasks (cả PC Hybrid lẫn Mobile-Only, Main và Subagent), AI **bắt buộc tải đầy đủ toàn bộ hệ thống/công cụ làm việc nhẹ hiện hành** (bảo toàn đúng cấu trúc đường dẫn tương đối, thư mục chấm `.agents/`, file 0-byte khi Drive xác nhận kích thước 0, kiểm chứng `diagnose OK` `9/9`) và toàn bộ tệp thẩm quyền nhẹ của truyện đang làm (tải vào sandbox không đồng nghĩa đọc hết vào prompt context; lệnh nói tự nhiên áp dụng đúng quy tắc stage như slash command). Sau khi xác định `NOVEL_PROFILE.json`, chỉ tải chọn lọc dữ liệu truyện nặng (`novels/` có thể `600+ MiB`, `PINNED_PRIMARY` chỉ tải nguồn chuẩn đã chốt + phân đoạn cần dùng; loại trừ truyện khác, `.git/`, cache, `_drive_superseded/`, lịch sử và exports cũ). *Lưu ý runtime:* Gemini Tasks chặn kết nối mạng trực tiếp tới Hako (`POLICY_DECISION_DENY`) — không bypass policy; hãy chạy `crawl/publish hako` trên PC hoặc xuất gói `publish_bundle.json` từ Cloud về PC để đăng.
    - **Dùng thêm tài khoản Google (tùy chọn chung cho mọi người thiết lập Tasks):** Nếu hiện tại hoặc sau này muốn dùng thêm tài khoản Google trên Gemini Tasks, hãy chia sẻ thư mục dự án NWU đang dùng cho tài khoản đó với quyền chỉnh sửa, rồi sao chép prompt tạo Skill mẫu và gửi cho Gemini Tasks trên tài khoản đó để Gemini tạo Skill. Không cần tạo thêm thư mục hay sao chép dự án.
 
 ---

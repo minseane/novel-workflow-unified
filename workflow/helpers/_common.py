@@ -2786,26 +2786,9 @@ def check_a51_gate(
                         for wt in wl_terms:
                             if wt in stxt and rch not in audited_set:
                                 violations.append(f"A51_LIGHT_QA_WATCHLIST_CHAPTER_UNAUDITED:{rch}:{wt}")
-    # P1-4: Only grant INDEPENDENT_VERIFIED when actual live-SHA non-translator INDEPENDENT PASS evidence exists
-    # (and covers any configured negative_space_manifest chapters).
-    live_indep_pass_chs: set[int] = set()
-    for _r in records:
-        if _r.get("review_mode") == "INDEPENDENT" and _r.get("verdict") == "PASS":
-            _rch = _r.get("chapter_id")
-            _rsid = str(_r.get("session_id") or "").strip()
-            _rsha = _r.get("reader_readback_sha") or _r.get("readback_sha")
-            _isha = _r.get("input_sha256")
-            if (
-                is_strict_int(_rch)
-                and int(_rch) in releasable_set
-                and (not is_w3_direct_batch or (_rsid and _rsid not in w3_translator_sessions))
-                and (
-                    (live_reader_sha is not None and (_rsha == live_reader_sha or _isha == live_reader_sha))
-                    or (_rsha is not None and _chapter_unchanged_since_reader_sha(batch_dir, int(_rch), _rsha, live_reader_sha))
-                )
-            ):
-                live_indep_pass_chs.add(int(_rch))
+    # Collect review_pkg_manifest.json scope metadata (used by Q1/Q2 adjudication & honest verification_level)
     neg_space_req_chs: set[int] = set()
+    manifest_wave_chs: set[int] = set()
     has_legacy_qa2_manifest = bool(dual_scope_pairs or dual_scope_fids)
     for _mp in staging_manifests:
         try:
@@ -2818,15 +2801,15 @@ def check_a51_gate(
                     for _nc in _nsm["chapters"]:
                         if is_strict_int(_nc) and int(_nc) in releasable_set:
                             neg_space_req_chs.add(int(_nc))
+                _waves = _md.get("waves")
+                if isinstance(_waves, list):
+                    for _we in _waves:
+                        if isinstance(_we, dict) and isinstance(_we.get("chapters"), list):
+                            for _wc in _we["chapters"]:
+                                if is_strict_int(_wc) and int(_wc) in releasable_set:
+                                    manifest_wave_chs.add(int(_wc))
         except Exception:
             continue
-    neg_space_covered = (not neg_space_req_chs) or neg_space_req_chs.issubset(live_indep_pass_chs)
-    if is_spot_checked_batch:
-        verification_level = "SPOT_CHECKED"
-    elif independent_qa_enabled and live_indep_pass_chs and neg_space_covered:
-        verification_level = "INDEPENDENT_VERIFIED"
-    else:
-        verification_level = "FULL_SEMANTIC_MAIN_ONLY"
     has_adjudicated_subjective_exception = False
 
     # Track adjudicated finding keys so QA 2's preserved FAIL record with action_status='open'
@@ -3479,7 +3462,163 @@ def check_a51_gate(
     has_adjudicated_subjective_exception = has_adjudicated_subjective_exception or any(
         a.get("adjudicated_subjective_exception") is True for a in adjudicated_findings
     )
+    # A51 Evidence Integrity: Only grant INDEPENDENT_VERIFIED when verified, SHA-bound reviewer verdict
+    # artifacts back live-SHA non-translator/non-SELF_REVIEW INDEPENDENT PASS records covering the actual
+    # required independent scope (never vacuous when negative_space_manifest is empty; manifest alone != verdict).
+    self_review_sessions: set[str] = {
+        str(_sr.get("session_id") or "").strip()
+        for _sr in records
+        if _sr.get("review_mode") == "SELF_REVIEW" and str(_sr.get("session_id") or "").strip()
+    }
+    _ev_artifact_cache: dict[tuple[str, str], list[dict[str, Any]] | None] = {}
+
+    def _load_verified_indep_artifact(ev_ref_val: Any, pkg_sha_val: Any) -> list[dict[str, Any]] | None:
+        if not isinstance(pkg_sha_val, str) or not HEX64_RE.match(pkg_sha_val):
+            return None
+        if not isinstance(ev_ref_val, str) or not ev_ref_val.strip() or not vs.is_safe_relative_path(ev_ref_val):
+            return None
+        cache_key = (ev_ref_val.strip(), pkg_sha_val)
+        if cache_key in _ev_artifact_cache:
+            return _ev_artifact_cache[cache_key]
+        raw_p = batch_dir / ev_ref_val.strip()
+        ev_p = resolve_real(raw_p)
+        if (
+            raw_p.is_symlink()
+            or not is_within(ev_p, batch_dir)
+            or not ev_p.is_file()
+            or ev_p.name == "review_pkg_manifest.json"
+
+        ):
+            _ev_artifact_cache[cache_key] = None
+            return None
+        parsed_rows: list[dict[str, Any]] = []
+        try:
+            raw_result = ev_p.read_bytes()
+            if sha256_bytes(raw_result) != pkg_sha_val:
+                return None
+            stripped_a = raw_result.decode("utf-8-sig").strip()
+            if not stripped_a:
+                _ev_artifact_cache[cache_key] = None
+                return None
+            if stripped_a.startswith("["):
+                arr_a = strict_json_loads(stripped_a)
+                if not isinstance(arr_a, list) or not all(isinstance(x, dict) for x in arr_a):
+                    _ev_artifact_cache[cache_key] = None
+                    return None
+                parsed_rows = arr_a
+            elif stripped_a.startswith("{") and "\n" not in stripped_a:
+                obj_a = strict_json_loads(stripped_a)
+                if not isinstance(obj_a, dict):
+                    _ev_artifact_cache[cache_key] = None
+                    return None
+                parsed_rows = [obj_a]
+            else:
+                for ln_a in stripped_a.splitlines():
+                    if ln_a.strip():
+                        it_a = strict_json_loads(ln_a)
+                        if not isinstance(it_a, dict):
+                            _ev_artifact_cache[cache_key] = None
+                            return None
+                        parsed_rows.append(it_a)
+        except (NWUError, json.JSONDecodeError, ValueError):
+            _ev_artifact_cache[cache_key] = None
+            return None
+        _ev_artifact_cache[cache_key] = parsed_rows if parsed_rows else None
+        return _ev_artifact_cache[cache_key]
+
+    verified_findings: set[tuple[int, str]] = set()
+    verified_indep_pass_chs: set[int] = set()
+    unverified_indep_pass_ops: list[str] = []
+    for _r in records:
+        if _r.get("review_mode") != "INDEPENDENT" or _r.get("verdict") != "PASS":
+            continue
+        _rch = _r.get("chapter_id")
+        if not is_strict_int(_rch) or int(_rch) not in releasable_set:
+            continue
+        _ch_i = int(_rch)
+        _rsid = str(_r.get("session_id") or "").strip()
+        _rsha = _r.get("reader_readback_sha") or _r.get("readback_sha")
+        _isha = _r.get("input_sha256")
+        _on_live = (
+            (live_reader_sha is not None and (_rsha or _isha) == live_reader_sha)
+            or (_rsha is not None and _chapter_unchanged_since_reader_sha(batch_dir, _ch_i, _rsha, live_reader_sha, candidate_line=_extract_candidate_abs_line(_r, _ch_i)))
+        )
+        if not _on_live:
+            continue
+        if not _rsid or _rsid in w3_translator_sessions or _rsid in self_review_sessions:
+            unverified_indep_pass_ops.append(str(_r.get("operation_id") or f"ch{_ch_i}"))
+            continue
+        _art_recs = _load_verified_indep_artifact(_r.get("evidence_ref"), _r.get("review_package_sha256"))
+        if not _art_recs:
+            unverified_indep_pass_ops.append(str(_r.get("operation_id") or f"ch{_ch_i}"))
+            continue
+        _rfid = str(_r.get("finding_id") or "").strip()
+        _art_contam = any(
+            (d.get("verdict") == "BLIND_CONTEXT_CONTAMINATED")
+            and (
+                (is_strict_int(d.get("chapter_id")) and int(d["chapter_id"]) == _ch_i)
+                or (_rfid and d.get("finding_id") == _rfid)
+            )
+            for d in _art_recs
+        )
+        if _art_contam:
+            unverified_indep_pass_ops.append(str(_r.get("operation_id") or f"ch{_ch_i}"))
+            continue
+        _matched_art = False
+        for _d in _art_recs:
+            if _d.get("review_mode") != "INDEPENDENT" or _d.get("verdict") != "PASS":
+                continue
+            _dch = _d.get("chapter_id")
+            # Legacy finding-only results require a unique ledger chapter.
+            if _dch is None:
+                if not _rfid or {r.get("chapter_id") for r in records
+                                 if r.get("finding_id") == _rfid} != {_ch_i}:
+                    continue
+            elif not is_strict_int(_dch) or _dch != _ch_i:
+                continue
+            if _d.get("finding_id") != (_rfid or None):
+                continue
+            if _d.get("session_id") != _rsid:
+                continue
+            _drsha = _d.get("reader_readback_sha") or _d.get("readback_sha")
+            if not _drsha or _drsha != (_rsha or _isha):
+                continue
+            _matched_art = True
+            break
+        if _matched_art:
+            verified_indep_pass_chs.add(_ch_i)
+            verified_findings.add((_ch_i, _rfid))
+        else:
+            unverified_indep_pass_ops.append(str(_r.get("operation_id") or f"ch{_ch_i}"))
+
+    blocking_non_adj_chs: set[int] = {
+        bch for (bch, bfid) in blocking_findings if bch in releasable_set and (bch, bfid) not in adjudicated_finding_keys
+    }
+    for key in blocking_findings:
+        if key not in adjudicated_finding_keys and key not in verified_findings:
+            verified_indep_pass_chs.discard(key[0])
+    adj_only_chs: set[int] = {
+        bch for (bch, _bfid) in adjudicated_finding_keys if bch in releasable_set
+    } - blocking_non_adj_chs
+    scoped_indep_req_chs: set[int] = blocking_non_adj_chs | (manifest_wave_chs - adj_only_chs) | neg_space_req_chs
+    required_indep_chs: set[int] = scoped_indep_req_chs if scoped_indep_req_chs else (set(releasable_set) - adj_only_chs)
+    indep_scope_covered = bool(required_indep_chs) and required_indep_chs.issubset(verified_indep_pass_chs)
+    if independent_qa_enabled and neg_space_req_chs and not neg_space_req_chs.issubset(verified_indep_pass_chs):
+        _miss_ns = sorted(neg_space_req_chs - verified_indep_pass_chs)
+        violations.append(f"A51_NEGATIVE_SPACE_UNVERIFIED:{','.join(str(x) for x in _miss_ns)}")
+    if is_w3_direct_batch and w3_contaminated and independent_qa_enabled:
+        for _w3ch in sorted(releasable_set):
+            if _w3ch not in verified_indep_pass_chs:
+                _w3v = f"A51_W3_CONTAMINATED_MISSING_FRESH_INDEPENDENT_QA:{_w3ch}"
+                if _w3v not in violations:
+                    violations.append(_w3v)
     # Astra P1-7: NEVER elevate batch to INDEPENDENT_VERIFIED from Q2 exceptions alone without actual live INDEPENDENT PASS!
+    if is_spot_checked_batch:
+        verification_level = "SPOT_CHECKED"
+    elif independent_qa_enabled and bool(verified_indep_pass_chs) and indep_scope_covered:
+        verification_level = "INDEPENDENT_VERIFIED"
+    else:
+        verification_level = "FULL_SEMANTIC_MAIN_ONLY"
 
     # Also catch order-independent reviewer session disagreements on non-blocking or chapter-level items
     for (rch, rkey), sess_map in reviewer_sessions_by_key.items():
@@ -3674,6 +3813,9 @@ def check_a51_gate(
         "review_scope": review_scope,
         "independent_qa_enabled": independent_qa_enabled,
         "independent_verified": (verification_level == "INDEPENDENT_VERIFIED"),
+        "independent_qa_verified_chapters": sorted(verified_indep_pass_chs),
+        "independent_qa_required_scope": sorted(required_indep_chs) if independent_qa_enabled else [],
+        "independent_qa_unverified_claims": len(unverified_indep_pass_ops),
         "adjudicated_subjective_exception": has_adjudicated_subjective_exception,
         "spot_checked": is_spot_checked_batch,
         "audited_chapters": audited_verified if is_spot_checked_batch else sorted(releasable_set),
