@@ -268,8 +268,8 @@
       "bytes": 3577
     },
     "workflow/publishers/hako.py": {
-      "sha256": "ad7761b82608898759339080b91a85094d1b9e3b2c3530aa5994b3f71f21ec2d",
-      "bytes": 78432
+      "sha256": "cc84ba50ab24c08c8da1beb84f51bdab29120c66a6ff3542ec77d23d8939c335",
+      "bytes": 78566
     },
     "workflow/schemas/ACTIVE_BATCHES.schema.json": {
       "sha256": "66db67bfb23ae7ecc33fcf7e42e10abe183caa3dfc2725ef053dfa311d9845d5",

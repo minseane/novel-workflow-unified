@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "version": "v1.6.0",
-  "candidate_commit": "178d2dbb6b823a3620a54db83005a44b72cefc3f",
-  "generated_at": "2026-12-12T12:27:41Z",
+  "candidate_commit": "0524c840d8b0605a18b6c56952b74e06cf6cc993",
+  "generated_at": "2026-12-12T12:31:09Z",
   "core_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "66432dd7993bb711508ff5bd7817fb110ab5600c306fa44c93f7463ffd9731c4",
@@ -269,8 +269,8 @@
       "bytes": 3577
     },
     "workflow/publishers/hako.py": {
-      "sha256": "ad7761b82608898759339080b91a85094d1b9e3b2c3530aa5994b3f71f21ec2d",
-      "bytes": 78432
+      "sha256": "cc84ba50ab24c08c8da1beb84f51bdab29120c66a6ff3542ec77d23d8939c335",
+      "bytes": 78566
     },
     "workflow/schemas/ACTIVE_BATCHES.schema.json": {
       "sha256": "66db67bfb23ae7ecc33fcf7e42e10abe183caa3dfc2725ef053dfa311d9845d5",
