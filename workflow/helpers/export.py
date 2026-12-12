@@ -27,6 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from workflow.helpers import _common as cm  # noqa: E402
+from workflow.helpers import inline_notes  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -216,8 +217,14 @@ _EPUB_STYLE_CSS = (
 )
 
 
-def _build_epub_bytes(title: str, novel_id: str, chapter_payloads: list[tuple[int, bytes]]) -> bytes:
-    """Build deterministic valid EPUB 3 (+ NCX fallback) archive with reader-friendly CSS & scene breaks using stdlib zipfile only."""
+def _build_epub_bytes(
+    title: str,
+    novel_id: str,
+    chapter_payloads: list[tuple[int, bytes]],
+    *,
+    note_mode: str = "keep",
+) -> bytes:
+    """Build deterministic valid EPUB 3 (+ NCX fallback) archive with reader-friendly CSS, EPUB 3 footnotes & scene breaks using stdlib zipfile only."""
     buf = io.BytesIO()
     zip_dt = (2026, 1, 1, 0, 0, 0)
     modified_iso = "2026-01-01T00:00:00Z"
@@ -253,7 +260,12 @@ def _build_epub_bytes(title: str, novel_id: str, chapter_payloads: list[tuple[in
         nav_links: list[str] = []
         ncx_points: list[str] = []
         for idx, (_ch, raw) in enumerate(chapter_payloads, 1):
-            lines = raw.decode("utf-8", errors="strict").splitlines()
+            raw_text = raw.decode("utf-8", errors="strict")
+            if note_mode == "strip":
+                raw_text, _ = inline_notes.render_notes_for_text(raw_text, mode="strip")
+            else:
+                raw_text = inline_notes.normalize_multiline_inline_notes(raw_text)
+            lines = raw_text.splitlines()
             if _ch == 0:
                 heading = "Front Matter"
                 body_paras = [_xml_safe(ln.strip()) for ln in lines if _xml_safe(ln.strip())]
@@ -270,15 +282,30 @@ def _build_epub_bytes(title: str, novel_id: str, chapter_payloads: list[tuple[in
                 f'<navLabel><text>{html.escape(heading)}</text></navLabel>'
                 f'<content src="{fname}"/></navPoint>'
             )
-            body_nodes = [
-                '  <hr class="scene-break" />' if _EPUB_SCENE_BREAK_RE.match(p) else f"  <p>{html.escape(p)}</p>"
-                for p in body_paras
-            ]
+            body_nodes: list[str] = []
+            ch_asides: list[tuple[int, str]] = []
+            fn_cursor = 1
+            for p in body_paras:
+                if _EPUB_SCENE_BREAK_RE.match(p):
+                    body_nodes.append('  <hr class="scene-break" />')
+                elif inline_notes.OPEN_MARKER in p and note_mode != "strip":
+                    p_xhtml, p_asides, fn_cursor = inline_notes.render_paragraph_for_epub_xhtml(
+                        p,
+                        chapter_num=_ch if _ch > 0 else idx,
+                        start_index=fn_cursor,
+                    )
+                    ch_asides.extend(p_asides)
+                    body_nodes.append(f"  <p>{p_xhtml}</p>")
+                else:
+                    body_nodes.append(f"  <p>{html.escape(p)}</p>")
+            footnotes_block = inline_notes.build_epub_footnotes_section(_ch if _ch > 0 else idx, ch_asides)
+            if footnotes_block:
+                body_nodes.append(footnotes_block)
             p_html = "\n".join(body_nodes)
             xhtml = (
                 '<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE html>\n'
-                '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="vi" lang="vi">\n'
+                '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="vi" lang="vi">\n'
                 f'<head><title>{html.escape(heading)}</title><link rel="stylesheet" type="text/css" href="style.css" /></head>\n'
                 '<body>\n'
                 f'  <h1>{html.escape(heading)}</h1>\n'
@@ -695,7 +722,14 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         requested_hako_chapters = hako_rng["chapters"]
         hako_canonical = hako_rng["canonical"]
     publish_only = bool(getattr(args, "publish_only", False))
+    ceo_override_flag = bool(getattr(args, "ceo_override", False) or getattr(args, "ceo_override_posted", False))
     override_reason = str(getattr(args, "reason", None) or "").strip()
+    if bool(getattr(args, "ceo_override", False)) and not override_reason:
+        raise cm.NWUError(
+            cm.EXIT_USAGE,
+            "CEO_OVERRIDE_REASON_REQUIRED",
+            "--ceo-override requires a non-empty --reason explaining explicit owner approval.",
+        )
 
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
@@ -705,10 +739,6 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
     reader_path = batch_dir / "Reader_CURRENT.txt"
 
     input_paths: list[Path] = [reader_path, batch_dir / "BATCH_STATE.json", novel_dir / "CHAPTER_MAP.csv"]
-    republish_rpath: Path | None = None
-    if args.ceo_republish_receipt:
-        republish_rpath = cm.check_input_path(args.ceo_republish_receipt, workspace, novel_id=novel_id)
-        input_paths.append(republish_rpath)
 
     out_dir_path: Path | None = None
     out_zip_path: Path | None = None
@@ -874,14 +904,6 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 {"missing_chapters": missing_hako},
             )
 
-        # Load and validate optional --ceo-republish-receipt using shared strict verifier
-        republish_chapter_map: dict[int, str] = {}
-        republish_receipt_sha: str | None = None
-        if args.ceo_republish_receipt:
-            _, republish_chapter_map, _, republish_receipt_sha = cm.verify_republish_receipt_shared(
-                workspace, novel_id, edition_id, args.ceo_republish_receipt
-            )
-
         # Index POSTED CHAPTER_MAP.csv rows strictly for this batch's edition_id
         posted_rows: dict[int, dict[str, str]] = {}
         for row in cm_rows:
@@ -922,25 +944,53 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 {"edition_id": edition_id, "missing_posted_chapters": missing_posted},
             )
         # Verify EVERY releasable non-HOLD/non-excluded chapter required in FULL Reader exists in Reader_CURRENT.txt
+        # (For scoped --publish-only, only the requested publish chapters are required; unrelated missing/unverified chapters are warned.)
         required_full_chs = sorted(releasable_set - hold_set - excluded_set)
-        missing_full = [ch for ch in required_full_chs if ch not in by_ch]
-        if missing_full:
-            raise cm.NWUError(
-                cm.EXIT_GATE_BLOCKED,
-                "FULL_READER_MISSING_CHAPTERS",
-                f"Releasable chapter(s) {missing_full} are missing from Reader_CURRENT.txt for FULL Reader export",
-                {"missing_full_chapters": missing_full},
-            )
+        scope_chs_set = set(requested_hako_chapters)
+        unrelated_batch_warnings: list[dict[str, Any]] = []
+        if publish_only:
+            export_scope = "SCOPED_PUBLISH_ONLY"
+            for ch in required_full_chs:
+                if ch in scope_chs_set:
+                    continue
+                if ch not in by_ch:
+                    unrelated_batch_warnings.append(
+                        {"chapter": ch, "code": "MISSING_IN_READER", "note": "outside publish-only scope"}
+                    )
+        else:
+            export_scope = "FULL_BATCH"
+            missing_full = [ch for ch in required_full_chs if ch not in by_ch]
+            if missing_full:
+                raise cm.NWUError(
+                    cm.EXIT_GATE_BLOCKED,
+                    "FULL_READER_MISSING_CHAPTERS",
+                    f"Releasable chapter(s) {missing_full} are missing from Reader_CURRENT.txt for FULL Reader export",
+                    {"missing_full_chapters": missing_full},
+                )
 
-        # Verify W5 entry criteria: ALL releasable non-HOLD/non-excluded chapters (FULL Reader + Hako) must be 'verified' and Gate A51 must PASS
+        # Verify W5 entry criteria: chapters in export scope must be 'verified' and Gate A51 must PASS
         allowed_w5_states = (
             {"verified", "spot_checked"}
             if (bs_doc.get("qa_mode") == "light_mode" and bs_doc.get("review_scope") == "flagged_only")
             else {"verified"}
         )
+        verify_target_chs = (
+            sorted(scope_chs_set)
+            if publish_only
+            else sorted(scope_chs_set | set(required_full_chs))
+        )
+        if publish_only:
+            for ch in required_full_chs:
+                if ch in scope_chs_set:
+                    continue
+                st = (chapters_meta.get(str(ch)) or {}).get("state")
+                if st not in allowed_w5_states:
+                    unrelated_batch_warnings.append(
+                        {"chapter": ch, "code": "UNVERIFIED_OUTSIDE_SCOPE", "state": st, "note": "outside publish-only scope"}
+                    )
         unverified_reqs = {
             ch: (chapters_meta.get(str(ch)) or {}).get("state")
-            for ch in sorted(set(requested_hako_chapters) | set(required_full_chs))
+            for ch in verify_target_chs
             if (chapters_meta.get(str(ch)) or {}).get("state") not in allowed_w5_states
         }
         if unverified_reqs:
@@ -950,13 +1000,18 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 f"Cannot export unverified chapter(s) {unverified_reqs}; W5 export requires state=='verified' and Gate A51 PASS",
                 {"unverified_chapters": {str(k): v for k, v in unverified_reqs.items()}},
             )
-        a51_exp = cm.check_a51_gate(workspace, novel_dir, batch_dir)
+        if publish_only:
+            a51_exp = cm.check_a51_gate(workspace, novel_dir, batch_dir, scope_chapters=scope_chs_set)
+        else:
+            a51_exp = cm.check_a51_gate(workspace, novel_dir, batch_dir)
 
         posted_chapters_verified: list[dict[str, Any]] = []
         drifted_posted: list[dict[str, Any]] = []
         for sl in slices:
             ch = sl.chapter_num
             if ch not in posted_rows:
+                continue
+            if publish_only and ch not in scope_chs_set:
                 continue
             expected_posted_sha = posted_rows[ch]["chapter_byte_sha256"]
             if sl.sha256 == expected_posted_sha:
@@ -968,17 +1023,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     }
                 )
             else:
-                receipt_exp = republish_chapter_map.get(ch)
-                if bool(args.ceo_override_posted) and receipt_exp is not None and receipt_exp == sl.sha256:
-                    posted_chapters_verified.append(
-                        {
-                            "chapter": ch,
-                            "status": "REPUBLISH_RECEIPT_APPROVED",
-                            "prior_sha256": expected_posted_sha,
-                            "chapter_byte_sha256": sl.sha256,
-                        }
-                    )
-                elif bool(args.ceo_override_posted) and override_reason:
+                if ceo_override_flag and override_reason:
                     posted_chapters_verified.append(
                         {
                             "chapter": ch,
@@ -995,8 +1040,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                             "chapter": ch,
                             "expected_posted_sha256": expected_posted_sha,
                             "actual_reader_sha256": sl.sha256,
-                            "receipt_expected_sha256": receipt_exp,
-                            "ceo_override_posted": bool(args.ceo_override_posted),
+                            "ceo_override_posted": ceo_override_flag,
                         }
                     )
 
@@ -1007,19 +1051,16 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 (
                     f"FULL Reader POSTED byte preservation failed for chapter(s) "
                     f"{[d['chapter'] for d in drifted_posted]} in edition {edition_id!r}; "
-                    "modified POSTED bytes require --ceo-override-posted with either --reason \"...\" or matching --ceo-republish-receipt"
+                    "modified POSTED bytes require --ceo-override --reason \"...\""
                 ),
                 {"drifted_chapters": drifted_posted},
             )
 
-        # Gate 2: Hako POSTED re-export gate (exit 5 unless explicit --ceo-override-posted + --reason or matching republish receipt)
+        # Gate 2: Hako POSTED re-export gate (exit 5 unless explicit --ceo-override --reason)
         posted_in_hako = [ch for ch in requested_hako_chapters if ch in posted_rows]
         blocked_hako_posted: list[int] = []
         for ch in posted_in_hako:
-            if bool(args.ceo_override_posted) and (
-                bool(override_reason)
-                or (ch in republish_chapter_map and ch in by_ch and republish_chapter_map[ch] == by_ch[ch].sha256)
-            ):
+            if ceo_override_flag and bool(override_reason):
                 continue
             blocked_hako_posted.append(ch)
 
@@ -1029,7 +1070,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 "HAKO_POSTED_REEXPORT_BLOCKED",
                 (
                     f"Cannot re-export POSTED chapter(s) {blocked_hako_posted} in Hako "
-                    "without explicit --ceo-override-posted paired with --reason \"...\" or matching --ceo-republish-receipt"
+                    "without explicit --ceo-override --reason \"...\""
                 ),
                 {"edition_id": edition_id, "blocked_chapters": blocked_hako_posted},
             )
@@ -1111,6 +1152,11 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             req_rdr_fmt = getattr(args, "reader_format", None)
             reader_format = str(req_rdr_fmt or export_prof.get("full_reader_format", "txt"))
 
+        # Resolve inline note mode & validate all requested chapters fail-closed before rendering
+        note_mode = str(getattr(args, "note_mode", None) or "keep").strip() or "keep"
+        if note_mode not in {"keep", "endnotes", "strip"}:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_NOTE_MODE", f"--note-mode must be keep|endnotes|strip, got {note_mode!r}")
+
         # Always emit verified canonical FULL_Reader.txt; optionally emit companion .md/.epub alongside
         full_member_name = f"{novel_id}_{batch_id}_FULL_Reader.txt"
         full_out_bytes = full_reader_bytes
@@ -1119,16 +1165,34 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         companion_member_name: str | None = None
         companion_bytes: bytes | None = None
         companion_sha: str | None = None
-        if not require_zip and reader_format in {"markdown", "epub"}:
+        if not require_zip and not publish_only and reader_format in {"markdown", "epub"}:
             full_payloads = ([(0, preamble)] if preamble.strip() else []) + [
                 (sl.chapter_num, sl.raw_bytes) for sl in included_full_slices
             ]
             if reader_format == "markdown":
                 companion_member_name = f"{novel_id}_{batch_id}_FULL_Reader.md"
-                companion_bytes = _render_markdown_bytes(full_payloads)
+                if note_mode != "keep":
+                    full_md_payloads: list[tuple[int, bytes]] = []
+                    for c_num, raw_b in full_payloads:
+                        try:
+                            r_txt, _ = inline_notes.render_notes_for_text(raw_b.decode("utf-8", errors="strict"), mode=note_mode)
+                        except inline_notes.InlineNoteError as exc:
+                            raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
+                        full_md_payloads.append((c_num, r_txt.encode("utf-8")))
+                    companion_bytes = _render_markdown_bytes(full_md_payloads)
+                else:
+                    companion_bytes = _render_markdown_bytes(full_payloads)
             else:
                 companion_member_name = f"{novel_id}_{batch_id}_FULL_Reader.epub"
-                companion_bytes = _build_epub_bytes(f"{profile.get('display_title') or novel_id} ({batch_id} FULL)", novel_id, full_payloads)
+                try:
+                    companion_bytes = _build_epub_bytes(
+                        f"{profile.get('display_title') or novel_id} ({batch_id} FULL)",
+                        novel_id,
+                        full_payloads,
+                        note_mode=note_mode,
+                    )
+                except inline_notes.InlineNoteError as exc:
+                    raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
             companion_sha = cm.sha256_bytes(companion_bytes)
 
         # Assemble Publish output in requested format (single file or split into N-chapter parts)
@@ -1141,17 +1205,52 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
 
         hako_item_map: dict[int, bytes] = {}
         plain_item_map: dict[int, bytes] = {}
+        raw_note_chapters: list[dict[str, Any]] = []
         author_notes_stripped_chapters: list[int] = []
         for ch in requested_hako_chapters:
             if publish_format == "hako_txt":
                 chunk, stripped = _format_hako_chapter(by_ch[ch], profile, sep_regexes)
-                hako_item_map[ch] = chunk
+                raw_txt = chunk.decode("utf-8", errors="strict")
+                heading_line = raw_txt.splitlines()[0] if raw_txt.splitlines() else f"Chương {ch}"
+                try:
+                    raw_note_chapters.append(
+                        inline_notes.extract_chapter_note_manifest(ch, heading_line, raw_txt, max_note_chars=None)
+                    )
+                    rendered_txt, _ = inline_notes.render_notes_for_text(raw_txt, mode=note_mode)
+                except inline_notes.InlineNoteError as exc:
+                    raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
+                hako_item_map[ch] = rendered_txt.encode("utf-8")
             else:
                 chunk, stripped = _format_publish_chapter_plain(by_ch[ch], profile, sep_regexes)
-                hako_item_map[ch] = chunk
-                plain_item_map[ch] = chunk
+                raw_txt = chunk.decode("utf-8", errors="strict")
+                heading_line = raw_txt.splitlines()[0] if raw_txt.splitlines() else f"Chương {ch}"
+                try:
+                    raw_note_chapters.append(
+                        inline_notes.extract_chapter_note_manifest(ch, heading_line, raw_txt, max_note_chars=None)
+                    )
+                    rendered_txt, _ = inline_notes.render_notes_for_text(
+                        raw_txt,
+                        mode=("keep" if publish_format == "epub" else note_mode),
+                    )
+                except inline_notes.InlineNoteError as exc:
+                    raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
+                rendered_bytes = rendered_txt.encode("utf-8")
+                hako_item_map[ch] = rendered_bytes
+                plain_item_map[ch] = rendered_bytes
             if stripped:
                 author_notes_stripped_chapters.append(ch)
+
+        total_inline_notes = sum(item["note_count"] for item in raw_note_chapters)
+        export_manifest_doc: dict[str, Any] = {
+            "schema_version": 1,
+            "novel_id": novel_id,
+            "batch_id": batch_id,
+            "edition_id": edition_id,
+            "publish_format": publish_format,
+            "note_mode": note_mode,
+            "total_notes": total_inline_notes,
+            "chapters": raw_note_chapters,
+        }
 
         def _render_publish_part(part_chs: list[int], part_canon: str) -> tuple[str, bytes]:
             part_chunks = [hako_item_map[c] for c in part_chs]
@@ -1165,6 +1264,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     f"{profile.get('display_title') or novel_id} ({part_canon})",
                     novel_id,
                     part_plain,
+                    note_mode=note_mode,
                 )
             return f"{novel_id}_{batch_id}_Hako_{part_canon}.txt", b"".join(part_chunks)
 
@@ -1208,7 +1308,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 )
                 body_ls = [sb_repl if _SCENE_BREAK_EXPORT_RE.match(ln) else ln.strip() for ln in ch_lines[1:] if ln.strip()]
                 rendered_custom.append((ch, h_line + p_sep + p_sep.join(body_ls) + "\n"))
-            seen_names: set[str] = {full_member_name.casefold(), "export_receipt.json", receipt_path.name.casefold()}
+            seen_names: set[str] = {full_member_name.casefold(), "export_receipt.json", "export_manifest.json", receipt_path.name.casefold()}
             if companion_member_name:
                 seen_names.add(companion_member_name.casefold())
             if c_split == "per_chapter":
@@ -1396,9 +1496,13 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "reader_current_sha": reader_current_sha,
             "source_reader_relpath": f"batches/{batch_id}/Reader_CURRENT.txt",
             "publish_only": publish_only,
+            "export_scope": export_scope,
+            "unrelated_batch_warnings": unrelated_batch_warnings,
             "full_reader_omitted": publish_only,
             "reader_format": reader_format,
             "publish_format": publish_format,
+            "note_mode": note_mode,
+            "total_inline_notes": total_inline_notes,
             "full_reader_member": None if publish_only else full_member_name,
             "full_reader_sha256": None if publish_only else full_out_sha,
             "full_reader_txt_sha256": full_reader_sha,
@@ -1414,9 +1518,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "author_notes_stripped_chapters": author_notes_stripped_chapters,
             "posted_chapters_verified": posted_chapters_verified,
             "posted_chapters_in_hako": posted_in_hako,
-            "ceo_override_posted": bool(args.ceo_override_posted),
+            "ceo_override_posted": ceo_override_flag,
             "ceo_override_reason": override_reason or None,
-            "ceo_republish_receipt_sha256": republish_receipt_sha,
         }
         if maintenance_tier:
             receipt_doc["maintenance_tier"] = maintenance_tier
@@ -1583,6 +1686,23 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                             "READBACK_SHA_MISMATCH",
                             f"Readback SHA mismatch for {staged_target}: expected {fsha}, got {written_sha}",
                         )
+                staged_manifest = cm.check_output_path(
+                    stage_dir / "export_manifest.json",
+                    stage_dir,
+                    workspace,
+                    novel_id=novel_id,
+                    input_paths=input_paths,
+                )
+                staged_manifest_sha = cm.atomic_write_json(staged_manifest, export_manifest_doc)
+                manifest_out_path = str(out_dir_path / "export_manifest.json")
+                receipt_doc["export_manifest_path"] = manifest_out_path
+                receipt_doc["export_manifest_sha256"] = staged_manifest_sha
+                exported_files["export_manifest.json"] = {
+                    "role": "export_manifest",
+                    "path": manifest_out_path,
+                    "sha256": staged_manifest_sha,
+                    "bytes": staged_manifest.stat().st_size,
+                }
                 staged_receipt = cm.check_output_path(
                     stage_dir / receipt_path.name,
                     stage_dir,
@@ -1669,9 +1789,15 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "review_scope": review_scope_eff,
             "reader_current_sha": reader_current_sha,
             "publish_only": publish_only,
+            "export_scope": export_scope,
+            "unrelated_batch_warnings": unrelated_batch_warnings,
             "full_reader_omitted": publish_only,
             "reader_format": reader_format,
             "publish_format": publish_format,
+            "note_mode": note_mode,
+            "total_inline_notes": total_inline_notes,
+            "export_manifest_path": receipt_doc.get("export_manifest_path"),
+            "export_manifest_sha256": receipt_doc.get("export_manifest_sha256"),
             "receipt_path": str(receipt_path),
             "receipt_sha256": receipt_sha,
             "full_reader_chapters": full_reader_chapters,
@@ -1736,10 +1862,11 @@ def build_parser() -> cm.NWUArgumentParser:
     sp_dir.add_argument("--publish-format", choices=["hako_txt", "plain_txt", "markdown", "epub", "custom"], default=None)
     sp_dir.add_argument("--custom-template", default=None)
     sp_dir.add_argument("--reader-format", choices=["txt", "markdown", "epub"], default=None)
+    sp_dir.add_argument("--note-mode", choices=["keep", "endnotes", "strip"], default="keep", help="How to render [[note: ...]] in publish outputs (default: keep)")
     sp_dir.add_argument("--maintenance-tier", choices=["micro_fix", "batch_patch", "canon_revision"], default=None)
+    sp_dir.add_argument("--ceo-override", action="store_true", help="Unified owner override to re-export or update POSTED chapters (requires --reason)")
     sp_dir.add_argument("--ceo-override-posted", action="store_true")
-    sp_dir.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
-    sp_dir.add_argument("--ceo-republish-receipt", default=None)
+    sp_dir.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (required with --ceo-override)")
 
     sp = sub.add_parser("w5-zip")
     cm.add_global_flags(sp, suppress_defaults=True)
@@ -1750,10 +1877,11 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--publish-only", action="store_true", help="Omit FULL_Reader copy inside ZIP")
     sp.add_argument("--hako-split-chapters", type=int, default=None)
     sp.add_argument("--out-zip", required=True)
+    sp.add_argument("--note-mode", choices=["keep", "endnotes", "strip"], default="keep", help="How to render [[note: ...]] in publish outputs (default: keep)")
     sp.add_argument("--maintenance-tier", choices=["micro_fix", "batch_patch", "canon_revision"], default=None)
+    sp.add_argument("--ceo-override", action="store_true", help="Unified owner override to re-export or update POSTED chapters (requires --reason)")
     sp.add_argument("--ceo-override-posted", action="store_true")
-    sp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (no manual JSON receipt required)")
-    sp.add_argument("--ceo-republish-receipt", default=None)
+    sp.add_argument("--reason", default=None, help="Explicit CEO/user errata reason (required with --ceo-override)")
 
     sp_frz = sub.add_parser("freeze-exports")
     cm.add_global_flags(sp_frz, suppress_defaults=True)

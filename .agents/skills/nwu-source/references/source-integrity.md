@@ -12,7 +12,7 @@ Detailed protocols, verification checklists, and edge-case rules for NWU Stage W
    - `PINNED_PRIMARY`: `primary_edition_id` points to a verified entry in `editions[]` with `status == "PRIMARY"`. `integrity.py bridge-guard` exits `0`.
    - `UNRESOLVED`: Missing provenance, conflicting chapter numbering across witnesses, or unverified primary edition. `integrity.py bridge-guard` exits `3` (`GATE_BLOCKED`) until either:
      - Edition authority is pinned and committed via Tier-2 `NOVEL_PROFILE.json` delta, or
-     - CEO signs a scoped `--bridge-receipt <file>` specifying temporary authority, scope, and expiration batch.
+     - Owner explicitly authorizes proceeding via `--allow-unresolved-source --reason "<reason>"` (or pins primary source via `init-novel --pin-primary-source --primary-source-file <path>`).
 3. **Multi-Edition Batch ID Rule:**
    - Single edition: canonical `batch_id` is `C<start>_<end>` (e.g., `C201_400`).
    - Multiple active editions in `NOVEL_PROFILE.json`: `batch.py start` namespaces canonical `batch_id` as `<edition_id>__C<start>_<end>` so two editions cannot collide in `ACTIVE_BATCHES.json` or `batches/`.
@@ -47,7 +47,7 @@ False headings happen when in-body text matches `chapter_heading_regex` (for exa
 | Signal | Classification | Required Action to Pass Gate W1->W2 |
 |---|---|---|
 | Volume divider, author leave-of-absence notice, or intentional stub verified identical in >= 2 witnesses (or confirmed by CEO). | `TITLE_ONLY` | Record `status=TITLE_ONLY` and evidence in `CHAPTER_MAP.csv` `notes`; present at W1 CEO Gate. |
-| Heading exists but body is empty, truncated mid-sentence, or replaced by anti-scrape placeholder (`VIP`, `防盗`, garbled filler) compared to witness/typical chapter length. | `BODY_MISSING` | **BLOCKED (exit `3`)** until restored from verified witness into `SOURCE/CORRECTED/` -> `SOURCE_CLEAN.txt` (matching pinned edition) OR excluded via signed `--ceo-exclude-receipt <file>`. |
+| Heading exists but body is empty, truncated mid-sentence, or replaced by anti-scrape placeholder (`VIP`, `防盗`, garbled filler) compared to witness/typical chapter length. | `BODY_MISSING` | **BLOCKED (exit `3`)** until restored from verified witness into `SOURCE/CORRECTED/` -> `SOURCE_CLEAN.txt` (matching pinned edition) OR excluded via `--exclude-chapters "<expr>" --reason "<reason>"`. |
 | Chapter body length below heuristic threshold (e.g., < 300 CJK chars) without witness confirmation. | `UNCLASSIFIED` | **BLOCKED (exit `3`)** until manually inspected and classified as `OK`, `TITLE_ONLY`, or `BODY_MISSING`. |
 
 ## 5. Late-Witness Proof Rebinding Protocol

@@ -263,44 +263,55 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         self.assertTrue((REPO_ROOT / "novels" / "_template").is_dir())
         if (REPO_ROOT / ".git").exists():
             git_env = cm.build_clean_subprocess_env()
-            tracked_novels = subprocess.check_output(
-                ["git", "-C", str(REPO_ROOT), "ls-files", "novels/"],
+            git_probe = subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "rev-parse", "--is-inside-work-tree"],
+                capture_output=True,
                 text=True,
-                env=git_env,
-                stdin=subprocess.DEVNULL,
-            ).splitlines()
-            bad_novel_paths = [p for p in tracked_novels if p.strip() and not p.startswith("novels/_template/")]
-            self.assertEqual(len(bad_novel_paths), 0, f"Tracked non-template novel file count={len(bad_novel_paths)}")
-
-            tracked_user_cfg = subprocess.check_output(
-                ["git", "-C", str(REPO_ROOT), "ls-files", "user_config/"],
-                text=True,
-                env=git_env,
-                stdin=subprocess.DEVNULL,
-            ).strip()
-            self.assertEqual(tracked_user_cfg, "", "user_config/ must NEVER be tracked in Git")
-
-            # Verify .gitignore rules on synthetic non-existent probes (never reading live novel IDs)
-            for ignored_probe in (
-                "novels/__synthetic_isolation_probe__/NOVEL_PROFILE.json",
-                "user_config/__synthetic_probe__.json",
-                ".env",
-                ".env.local",
-            ):
-                ig = subprocess.run(
-                    ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", ignored_probe],
-                    env=git_env,
-                    stdin=subprocess.DEVNULL,
-                    check=False,
-                )
-                self.assertEqual(ig.returncode, 0, f"Synthetic probe MUST be git-ignored: {ignored_probe}")
-            tpl_ig = subprocess.run(
-                ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", "--no-index", "novels/_template/NOVEL_PROFILE.json"],
                 env=git_env,
                 stdin=subprocess.DEVNULL,
                 check=False,
             )
-            self.assertEqual(tpl_ig.returncode, 1, "novels/_template/ must NOT be git-ignored")
+            if git_probe.returncode == 0:
+                tracked_novels = subprocess.check_output(
+                    ["git", "-C", str(REPO_ROOT), "ls-files", "novels/"],
+                    text=True,
+                    env=git_env,
+                    stdin=subprocess.DEVNULL,
+                ).splitlines()
+                bad_novel_paths = [p for p in tracked_novels if p.strip() and not p.startswith("novels/_template/")]
+                self.assertEqual(len(bad_novel_paths), 0, f"Tracked non-template novel file count={len(bad_novel_paths)}")
+
+                tracked_user_cfg = subprocess.check_output(
+                    ["git", "-C", str(REPO_ROOT), "ls-files", "user_config/"],
+                    text=True,
+                    env=git_env,
+                    stdin=subprocess.DEVNULL,
+                ).strip()
+                self.assertEqual(tracked_user_cfg, "", "user_config/ must NEVER be tracked in Git")
+
+                # Verify .gitignore rules on synthetic non-existent probes (never reading live novel IDs)
+                for ignored_probe in (
+                    "novels/__synthetic_isolation_probe__/NOVEL_PROFILE.json",
+                    "user_config/__synthetic_probe__.json",
+                    ".tmp.driveupload/probe.tmp",
+                    ".tmp.drivedownload/probe.tmp",
+                    ".env",
+                    ".env.local",
+                ):
+                    ig = subprocess.run(
+                        ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", ignored_probe],
+                        env=git_env,
+                        stdin=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    self.assertEqual(ig.returncode, 0, f"Synthetic probe MUST be git-ignored: {ignored_probe}")
+                tpl_ig = subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "check-ignore", "-q", "--no-index", "novels/_template/NOVEL_PROFILE.json"],
+                    env=git_env,
+                    stdin=subprocess.DEVNULL,
+                    check=False,
+                )
+                self.assertEqual(tpl_ig.returncode, 1, "novels/_template/ must NOT be git-ignored")
 
     def test_zero_dead_links_cli_parity_and_doc_schema_alignment(self) -> None:
         # Build real parser CLI contract by introspecting all 5 helpers' build_parser()
@@ -1004,23 +1015,19 @@ class TestFullSyntheticE2EW1ToW6AndDiskResume(_SandboxE2EBase):
         self.assertEqual(out_res["remaining_chapters"], [3, 4])
 
         # Complete Ch.3 review + put Ch.4 on HOLD -> Gate A51 PASS
-        hold_rcpt = bdir / "deliveries" / "hold_ch4.json"
-        _write_json(
-            hold_rcpt,
-            {"ceo_approved": True, "novel_id": novel_id, "batch_id": bid, "chapters": [4], "blocking_finding_ids": ["FND_HOLD_4"]},
-        )
-        rc, _, err_mh = self.run_cli(
+        rc, out_mh, err_mh = self.run_cli(
             "batch.py",
-            ["mark-hold", "--novel", novel_id, "--batch", bid, "--chapters", "4", "--ceo-hold-receipt", str(hold_rcpt)],
+            ["mark-hold", "--novel", novel_id, "--batch", bid, "--chapters", "4", "--reason", "Hold Ch 4 for owner rewrite", "--blocking-findings", "FND_HOLD_4"],
         )
         self.assertEqual(rc, 0, err_mh)
+        hold_ref_ch4 = out_mh["hold_receipt_ref"]
 
         full_ledger = partial_ledger + [
             _make_ledger("OP_R3", 3, "radar_done", input_sha=raw0_sha),
             _make_ledger("OP_S3", 3, "semantic_reviewed", input_sha=raw0_sha),
             _make_ledger(
                 "OP_H4", 4, "hold", input_sha=raw0_sha, action="UNRESOLVED", action_status="hold_receipted",
-                finding_id="FND_HOLD_4", blocking_level="B", evidence_ref="deliveries/hold_ch4.json",
+                finding_id="FND_HOLD_4", blocking_level="B", evidence_ref=hold_ref_ch4,
             ),
             _make_ledger("OP_SUM", None, "summary", action="SUMMARY", action_status="summary_recorded"),
         ]

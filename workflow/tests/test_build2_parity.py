@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -803,7 +805,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertTrue(diag_doc["workspace_valid"])
         self.assertEqual(
             set(diag_doc["helper_imports"].keys()),
-            {"batch", "integrity", "patch", "export", "radar", "context_budget", "tool_obligations"},
+            {"batch", "integrity", "patch", "export", "radar", "crawl", "publish", "context_budget", "tool_obligations"},
         )
         self.assertTrue(all(v == "ok" for v in diag_doc["helper_imports"].values()))
 
@@ -827,10 +829,14 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             self.assertEqual(ctx_sp.exception.code, "SITE_PACKAGES_WORKSPACE_FORBIDDEN")
 
     def test_preset_list_fail_closed_missing_or_empty(self) -> None:
+        def _rm_readonly(func, path, _exc_info) -> None:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_isolated_workspace(Path(tmp))
             genres_dir = ws / "presets" / "genres"
-            shutil.rmtree(genres_dir)
+            shutil.rmtree(genres_dir, onerror=_rm_readonly)
             with self.assertRaises(cm.NWUError) as ctx_miss:
                 batch._dispatch(["--workspace", str(ws), "preset-list", "--json"])
             self.assertEqual(ctx_miss.exception.exit_code, 2)

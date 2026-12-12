@@ -770,16 +770,35 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
             # Check 2 (leftover_cjk), Check 4 (broken_placeholder),
             # Check 9a (inconsistent mixed CJK+VI), Check 11 (strays)
-            for entry in rdr_lines:
+            # Parse & mask valid short original-script glosses ONCE at chapter level (preserves newlines & supports multiline notes)
+            from workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
+
+            ch_joined = "\n".join(e["text"] for e in rdr_lines)
+            masked_ch_joined, ch_note_syntax_errs = _inotes.mask_inline_notes_for_radar(ch_joined, source_script_re=_CJK_SPAN_RE)
+            masked_ch_lines = masked_ch_joined.split("\n") if rdr_lines else []
+            for nerr in ch_note_syntax_errs:
+                err_rel_idx = max(0, min(len(rdr_lines) - 1, int(nerr.get("line") or 1) - 1)) if rdr_lines else 0
+                err_entry = rdr_lines[err_rel_idx] if rdr_lines else {"abs_line": 1, "nonempty_idx": 1, "text": "", "rel_idx": 0}
+                emit(
+                    "broken_placeholder",
+                    ch,
+                    _format_anchor(coord_mode, err_entry["abs_line"], err_entry["nonempty_idx"], err_entry["text"]),
+                    _extract_context_sentences(rdr_full, needle="[[note:", target_line_idx=err_entry["rel_idx"]),
+                    {"markers": [f"{nerr['code']}:{nerr['message']}"], "line_text": err_entry["text"]},
+                )
+
+            for line_pos, entry in enumerate(rdr_lines):
                 ltxt = entry["text"]
                 if not ltxt.strip():
                     continue
                 anchor = _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt)
 
-                # Check 2: leftover_cjk
+                # Check 2: leftover_cjk (short glosses inside [[note: ...]] masked at chapter level;
+                # predominantly untranslated notes & story prose remain unmasked!)
+                masked_ltxt = masked_ch_lines[line_pos] if line_pos < len(masked_ch_lines) else ltxt
                 cjk_hits = [
                     m.group(0)
-                    for m in _CJK_SPAN_RE.finditer(ltxt)
+                    for m in _CJK_SPAN_RE.finditer(masked_ltxt)
                     if not _is_protected(protected_spans, ltxt, m.group(0), match_span=(m.start(), m.end()))
                 ]
                 if cjk_hits:

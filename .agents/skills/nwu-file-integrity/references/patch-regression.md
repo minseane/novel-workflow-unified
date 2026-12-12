@@ -66,13 +66,13 @@ When parallel disjoint batches (e.g., `C201_400` and `C401_600`) run concurrentl
 2. **W5 Loose 2-TXT Export Contract (`export.py w5-export`; optional `w5-zip`):**
    - Reads `Reader_CURRENT.txt` once under shared novel commit lock and pins `reader_current_sha`.
    - Validates every requested `Hako` chapter is in `releasable_chapters` (exit `3` on any `HOLD` or W1-excluded chapter); records explicit `FULL Reader` representation of excluded/`HOLD` chapters in the export receipt.
-   - Uses the shared canonical chapter-slice byte boundary to verify exact `chapter_byte_sha256` equality for every `posted=true` `(edition_id, canonical_chapter)` inside `FULL Reader` (exit `5` on any byte drift; modified `POSTED` bytes in `FULL Reader` require **BOTH** explicit `--ceo-override-posted` **AND** a scoped `--ceo-republish-receipt <file>` naming the overridden chapter + expected new SHA, while still guarding all other `POSTED` chapters).
+   - Uses the shared canonical chapter-slice byte boundary to verify exact `chapter_byte_sha256` equality for every `posted=true` `(edition_id, canonical_chapter)` inside `FULL Reader` (exit `5` on any byte drift; modified `POSTED` bytes require explicit `--ceo-override --reason "..."`, while still guarding all other `POSTED` chapters).
    - Blocks exporting any `posted=true` chapter inside the `Hako` range file (exit `5`) unless explicit `--ceo-override-posted` is passed.
    - Strips author notes/separators for `Hako` strictly according to `NOVEL_PROFILE.json` (`author_note_policy`); never uses `***` prefix alone to tell `Reader` vs `Hako` apart.
    - Writes 2 loose TXT files directly into `batches/<id>/exports/<export_id>/` with readback SHA-256 verification (or CRC-verified 2-member ZIP when `--out-zip` / `w5-zip` is requested) before writing the export receipt.
 
 ## 6. Gate `A51` Pre-Close Checklist (`integrity.py check-a51`)
-- [ ] Every chapter in `active_chapters` has both `radar_done` AND `semantic_reviewed` for current `input_sha256` (or is marked `hold` via `batch.py mark-hold --ceo-hold-receipt` binding any unresolved `Blocking` finding IDs, excluded from `releasable_chapters`).
+- [ ] Every chapter in `active_chapters` has both `radar_done` AND `semantic_reviewed` for current `input_sha256` (or is marked `hold` via `batch.py mark-hold --chapters <expr> --reason "..."`, automatically binding unresolved `Blocking` finding IDs and excluding that chapter from `releasable_chapters`).
 - [ ] Zero `stale` chapters remain in `releasable_chapters`, `last_diffed_authority_version == live_authority_version`, and every chapter in `releasable_chapters` has `reviewed_authority_version == live_authority_version`.
 - [ ] Zero open radar/QA warnings on `releasable_chapters` without terminal status (`FIX` / `KEEP` / `UNRESOLVED` + receipt).
 - [ ] Every `Blocking` (Level A/B) finding on `releasable_chapters` has `review_mode == "INDEPENDENT"` **AND `verdict == "PASS"`** bound to the current candidate (`finding_id`, `review_package_sha256`, `input_sha256`, `reader_readback_sha`) — zero `FAIL`/`BLOCKED`/contamination/`SELF_REVIEW`/`BLIND_VI_READER` bypasses.

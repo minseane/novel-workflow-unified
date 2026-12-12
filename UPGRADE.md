@@ -126,9 +126,30 @@ All existing pre-`v1.1.0` novels and batches continue working **out of the box w
 
 ---
 
-## Path B — `.zip` Archive Users (No Git)
+## Path B — `.zip` Archive Users (No Git — PC & Cloud-Only Google Drive)
 
-1. **Extract the new `.zip` into a NEW sibling folder** (for example `Novel_Workflow_Unified_new` alongside your existing folder). **Do NOT extract on top of your existing folder** — overwriting in place can leave stale deleted Core files behind.
+### B1. Recommended: In-Place Zero-Novel-Copy Upgrade (`nwu.py upgrade --zip`)
+Works identically on **PC (no Git)** and **Cloud-Only (Phone + Google Drive + Gemini Tasks, Zero PC)** without copying your `novels/` directory:
+
+1. Download the official NWU Release `.zip` from GitHub Releases (on Cloud-only, upload it to your Google Drive).
+2. Preview changes read-only (`0` disk writes):
+   ```powershell
+   python -B nwu.py upgrade --zip <path/to/NWU_release.zip> --check-only --json
+   ```
+3. Apply the verified crash-safe in-place Core upgrade (checks `in_progress` batches, `live_helpers` leases, and pending WAL intents; verifies `SYSTEM_VERSIONS.json` SHA-256 of every tracked Core file; backs up replaced/removed Core files, `docs/*`/root Core docs, and `SYSTEM_VERSIONS.json` under `shared/system_patches/backups/upgrade_*/`; writes `.tier3_swap_journal.json` before the first live write so any mid-upgrade crash recovers byte-exact via `python -B nwu.py integrity system-recover --patch-id <id>`; removes obsolete tracked Core files; and copies **`0` bytes** of `novels/<novel_id>/`, `user_config/`, or `local_overrides/`):
+   ```powershell
+   python -B nwu.py upgrade --zip <path/to/NWU_release.zip> --json
+   ```
+4. Verify health & reset the offline update reminder:
+   ```powershell
+   python -B nwu.py diagnose --json
+   python -B nwu.py batch prefs-set --mark-update-checked --json
+   ```
+   *(On Cloud-Only Gemini Tasks: because your 1-time thin Native User Skill in [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md) reads live workspace rules directly from Drive, you do **not** need to reinstall the skill after normal `/upgrade` releases.)*
+
+### B2. Manual Fallback (Sibling Folder Extraction — Class 0 Bootstrap)
+If Python cannot execute `nwu.py upgrade --zip` (e.g., corrupted Core script):
+1. **Extract the new `.zip` into a NEW sibling folder** (for example `Novel_Workflow_Unified_new` alongside your existing folder). **Do NOT extract blindly on top of your existing folder** without `nwu.py upgrade --zip`, because manual extraction can leave stale deleted Core files behind.
 2. Copy ONLY your personal data from the old folder into the new folder:
    - **`novels/<novel_id>/`** — copy each of your novel folders under `novels/` (**do NOT copy `novels/_template/`** so you keep the upgraded template from the new release).
    - **`user_config/`** — copy the entire folder (`USER_PREFERENCES.json`, `LOCAL_RULES.md`, `registered_novels.json`, and `REJECTED_CORE_PROPOSALS.jsonl` if present).
@@ -137,10 +158,7 @@ All existing pre-`v1.1.0` novels and batches continue working **out of the box w
    $env:PYTHONDONTWRITEBYTECODE='1'
    python -B -m unittest discover -s workflow/tests -v
    ```
-4. Before retiring the old folder, verify parity between old and new folders:
-   - Confirm every `novels/<novel_id>/` directory (including `NOVEL_PROFILE.json`, `MASTER_GLOSSARY.json`, `CHAPTER_MAP.csv`, `SOURCE/`, and `batches/`) and every file under `user_config/` was copied intact with matching counts/sizes.
-   - Check `shared/system_patches/{pending,backups,applied}/` in the old folder for any queued Tier-3 proposals or local audit history you want to preserve (**never overwrite the new folder's `SYSTEM_VERSIONS.json`**).
-   - Once all tests pass (`exit 0`) and parity is confirmed, archive (or rename as backup before deleting) the old folder and open the new folder in your IDE.
+4. Before retiring the old folder, verify parity between old and new folders (`novels/<novel_id>/`, `user_config/`, and `shared/system_patches/{pending,backups,applied}/` without overwriting the new `SYSTEM_VERSIONS.json`).
 
 ---
 

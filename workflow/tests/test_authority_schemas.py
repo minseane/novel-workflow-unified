@@ -243,7 +243,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
             "chapter_map_posted_bad_sha.csv": "CHAPTER_MAP_POSTED_INVALID_SHA",
             "negative_keep_bad_coord.jsonl": "ENUM_MISMATCH",
         }
-        actual_files = {p.name for p in NEG_DIR.iterdir() if p.is_file()}
+        actual_files = {p.name for p in NEG_DIR.iterdir() if p.is_file() and p.name.lower() not in {"desktop.ini", "thumbs.db", ".ds_store"}}
         self.assertEqual(actual_files, set(expected_codes.keys()))
         for fname, code in expected_codes.items():
             with self.subTest(fixture=fname):

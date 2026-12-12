@@ -285,6 +285,15 @@ def _check_type(value: Any, expected: str | list[str]) -> bool:
     return False
 
 
+def _safe_repr(val: Any, max_chars: int = 160) -> str:
+    """Return a bounded repr() string so oversized enum/pattern values never blow up diagnostics."""
+    s = repr(val)
+    if len(s) <= max_chars:
+        return s
+    omitted = len(s) - max_chars
+    return f"{s[:max_chars]}...<truncated {omitted} chars>"
+
+
 def validate_json_schema(instance: Any, schema: dict[str, Any], path: str = "$") -> list[str]:
     """Validate an instance against a Draft 2020-12 JSON Schema core subset."""
     errors: list[str] = []
@@ -294,16 +303,16 @@ def validate_json_schema(instance: Any, schema: dict[str, Any], path: str = "$")
         return errors
 
     if "const" in schema and not _json_equal(instance, schema["const"]):
-        errors.append(f"{path}: CONST_MISMATCH expected {schema['const']!r}, got {instance!r}")
+        errors.append(f"{path}: CONST_MISMATCH expected {_safe_repr(schema['const'])}, got {_safe_repr(instance)}")
 
     if "enum" in schema and not any(_json_equal(instance, opt) for opt in schema["enum"]):
-        errors.append(f"{path}: ENUM_MISMATCH value {instance!r} not in {schema['enum']!r}")
+        errors.append(f"{path}: ENUM_MISMATCH value {_safe_repr(instance)} not in {_safe_repr(schema['enum'], 240)}")
 
     if isinstance(instance, str):
         if "minLength" in schema and len(instance) < schema["minLength"]:
             errors.append(f"{path}: MIN_LENGTH expected >= {schema['minLength']}, got {len(instance)}")
         if "pattern" in schema and not _match_strict_pattern(schema["pattern"], instance):
-            errors.append(f"{path}: PATTERN_MISMATCH {instance!r} does not match {schema['pattern']!r}")
+            errors.append(f"{path}: PATTERN_MISMATCH {_safe_repr(instance)} does not match {_safe_repr(schema['pattern'])}")
 
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         if "minimum" in schema and instance < schema["minimum"]:
@@ -320,7 +329,7 @@ def validate_json_schema(instance: Any, schema: dict[str, Any], path: str = "$")
             seen: list[Any] = []
             for item in instance:
                 if any(_json_equal(item, prev) for prev in seen):
-                    errors.append(f"{path}: UNIQUE_ITEMS duplicate element {item!r}")
+                    errors.append(f"{path}: UNIQUE_ITEMS duplicate element {_safe_repr(item)}")
                     break
                 seen.append(item)
         if "items" in schema and isinstance(schema["items"], dict):

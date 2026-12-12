@@ -6,9 +6,13 @@ novels/*
 user_config/
 
 # Runtime locks, temp files, staging scratch, Tier-3 queues, and local caches
+# Note: .gitignore does NOT exclude files from Google Drive Desktop sync.
 *.lock
 *.tmp
 .tmp_*
+.tmp.driveupload/
+.tmp.drivedownload/
+_drive_superseded/
 .stage_*
 .nwu_export_manifest.json
 shared/system_patches/.active_helpers.json
@@ -24,6 +28,8 @@ shared/system_patches/applied/*
 .pytest_cache/
 .DS_Store
 Thumbs.db
+desktop.ini
+Desktop.ini
 
 # Defense-in-depth against stray novel source/translation files outside novels/
 **/RAW0*.txt

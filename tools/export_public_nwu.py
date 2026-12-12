@@ -69,7 +69,7 @@ SHARED_PATCH_KEEP_FILES: tuple[str, ...] = (
     "shared/system_patches/pending/.gitkeep",
 )
 
-_SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", "dist", "build"})
+_SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", "dist", "build", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"})
 EXPORT_MANIFEST_FILENAME = ".nwu_export_manifest.json"
 _BINARY_SUFFIXES = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2",
@@ -177,7 +177,7 @@ def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
             for dname in dirnames:
                 _assert_safe_tree_no_links(src, dp / dname)
             for fname in sorted(filenames):
-                if fname.endswith(".pyc") or fname == ".DS_Store" or (fname.startswith(".") and ".tmp." in fname):
+                if fname.endswith(".pyc") or fname.lower() in {".ds_store", "desktop.ini", "thumbs.db"} or (fname.startswith(".") and ".tmp." in fname):
                     continue
                 fp = dp / fname
                 _assert_safe_tree_no_links(src, fp)

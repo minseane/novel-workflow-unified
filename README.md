@@ -18,9 +18,22 @@
 
 [Vì sao dùng NWU?](#-vì-sao-người-dịch-cần-nwu) · [Trước & Sau khi dùng](#-khác-biệt-nhìn-thấy-ngay-trên-câu-chữ) · [Điểm nổi bật](#-điểm-khiến-người-dịch-dùng-là-mê) · [6 quy trình dịch thuật chuyên nghiệp](#-6-quy-trình-dịch-thuật-chuyên-nghiệp) · [10 bộ văn phong](#-10-bộ-văn-phong-mẫu-theo-thể-loại) · [Bắt đầu 60s](#-bắt-đầu-trong-60-giây) · [FAQ](#-câu-hỏi-thường-gặp) · [Hướng dẫn (PDF VI)](docs/QUICK_START_VI.pdf) · [Guide (PDF EN)](docs/QUICK_START_EN.pdf) · [Hướng dẫn](START_HERE.md) · [Nâng cấp](UPGRADE.md)
 
-> 📘 **Hướng dẫn sử dụng đầy đủ (PDF):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — đọc trực tiếp trên GitHub hoặc tải về thả thẳng vào khung chat AI IDE để AI hướng dẫn từng bước.
+> 📘 **Hướng dẫn sử dụng đầy đủ (PDF độc lập VI/EN):** [Tiếng Việt (`docs/QUICK_START_VI.pdf`)](docs/QUICK_START_VI.pdf) · [English (`docs/QUICK_START_EN.pdf`)](docs/QUICK_START_EN.pdf) — tự đứng độc lập, dễ đọc trên điện thoại lẫn máy tính, tải về chia sẻ hoặc thả thẳng vào khung chat AI để bắt đầu ngay.
 
 </div>
+
+---
+
+## 📱 Không có máy tính? Dùng ngay trên Điện thoại (Mobile-Only · Gemini Tasks + Google Drive)
+
+Bạn **không cần PC, không cần cài Antigravity, Google Drive Desktop hay Python trên máy** để chạy trọn quy trình `/new → W1..W6 → /upgrade`:
+
+1. Tải gói **Release ZIP** mới nhất tại [`/releases/latest`](https://github.com/minseane/novel-workflow-unified/releases/latest).
+2. Tạo 1 thư mục trên **Google Drive** (gợi ý tên `NWU` hoặc `NWU_SHARED`) và tải file ZIP vừa tải lên đó.
+3. Mở **Gemini Tasks**, sao chép **Variant B (Mobile-Only)** trong [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md) (hoặc ngay trong [PDF Hướng dẫn VI](docs/QUICK_START_VI.pdf)) để tạo & bật Native User Skill 1 lần duy nhất, rồi nhờ Gemini giải nén và kiểm tra workspace.
+4. Gửi file truyện nguồn và gõ `/new` để bắt đầu dịch!
+
+*(Đã có NWU trên PC và muốn chạy song song trên đám mây? Chỉ cần đồng bộ cả thư mục hiện có bằng Google Drive Desktop giữ nguyên đường dẫn PC rồi dùng **Variant A: PC Hybrid** trong [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). Trên Gemini Tasks, AI luôn dùng **Tải chọn lọc theo nhu cầu (`Selective Download`)** — chỉ tải đúng lõi + bộ truyện/lô đang làm và tái dùng trong phiên, không tải cả workspace hàng trăm MB hay truyện khác. Nếu hiện tại hoặc sau này muốn dùng thêm tài khoản Google trên Gemini Tasks, hãy chia sẻ thư mục dự án NWU đang dùng cho tài khoản đó với quyền chỉnh sửa, rồi sao chép prompt tạo Skill mẫu và gửi cho Gemini Tasks trên tài khoản đó để Gemini tạo Skill. Không cần tạo thêm thư mục hay sao chép dự án.)*
 
 ---
 

@@ -30,6 +30,7 @@ import re
 import shutil
 import stat
 import sys
+import tempfile
 import time
 import uuid
 import zipfile
@@ -136,15 +137,51 @@ CN_DIGITS = {
 CN_UNITS = {"十": 10, "百": 100, "千": 1000, "万": 10000, "萬": 10000}
 
 
+def bound_validation_errors(
+    errs: list[Any],
+    *,
+    max_errors: int = 20,
+    max_total_bytes: int = 8192,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Bound emitted validation error lists by count and total UTF-8 byte budget."""
+    total = len(errs)
+    kept: list[Any] = []
+    used_bytes = 2  # []
+    truncated = False
+    for idx, item in enumerate(errs):
+        if idx >= max_errors:
+            truncated = True
+            break
+        s = item if isinstance(item, str) else repr(item)
+        if len(s) > 400:
+            s = f"{s[:400]}...<truncated {len(s) - 400} chars>"
+            truncated = True
+        b_len = len(s.encode("utf-8")) + 4
+        if kept and (used_bytes + b_len) > max_total_bytes:
+            truncated = True
+            break
+        kept.append(s)
+        used_bytes += b_len
+    return kept, {"total_errors": total, "truncated": truncated}
+
+
 class NWUError(Exception):
     """Structured helper failure carrying an exact NWU exit code."""
 
     def __init__(self, exit_code: int, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+        if isinstance(message, str) and len(message) > 1024:
+            message = f"{message[:1024]}...<truncated {len(message) - 1024} chars>"
+        clean_details = dict(details) if isinstance(details, dict) else {}
+        if isinstance(clean_details.get("errors"), list):
+            bounded_errs, meta = bound_validation_errors(clean_details["errors"])
+            clean_details["errors"] = bounded_errs
+            clean_details.setdefault("total_errors", meta["total_errors"])
+            clean_details.setdefault("truncated", meta["truncated"])
         super().__init__(message)
         self.exit_code = exit_code
         self.code = code
         self.message = message
-        self.details = details or {}
+        self.details = clean_details
 
 
 class NWUArgumentParser(argparse.ArgumentParser):
@@ -936,12 +973,25 @@ def is_process_lease_alive(pid: int, expected_start_time: int | None) -> bool:
     return actual == expected_start_time
 
 
+def get_os_lock_dir(workspace: Path) -> Path:
+    """Return host-local OS temp directory for ephemeral mutex/PID locks (keeps Drive-synced repo tree lock-free)."""
+    env_dir = os.environ.get("NWU_LOCK_DIR", "").strip()
+    if env_dir:
+        ldir = Path(env_dir)
+    else:
+        ws_norm = os.path.normcase(os.path.realpath(workspace))
+        ws_hash = sha256_bytes(ws_norm.encode("utf-8"))[:12]
+        ldir = Path(tempfile.gettempdir()) / f"nwu_locks_{ws_hash}"
+    ldir.mkdir(parents=True, exist_ok=True)
+    return ldir
+
+
 def _active_helpers_path(workspace: Path) -> Path:
-    return workspace / "shared" / "system_patches" / ACTIVE_HELPERS_FILE
+    return get_os_lock_dir(workspace) / "active_helpers.json"
 
 
 def _system_lock_path(workspace: Path) -> Path:
-    return workspace / "shared" / "system_patches" / SYSTEM_LOCK_FILE
+    return get_os_lock_dir(workspace) / "system.lock"
 
 
 def tier3_swap_journal_path(workspace: Path) -> Path:
@@ -1449,10 +1499,10 @@ def execute_write_ahead_transaction(
 
 @contextlib.contextmanager
 def novel_commit_lock(novel_dir: Path) -> Iterator[list[dict[str, Any]]]:
-    """Acquire shared novel commit lock and recover any pending intents before work."""
+    """Acquire shared novel commit lock (host-local OS temp) and recover any pending intents in novel_dir/history/intents."""
     assert_no_junction_escape(novel_dir / "history", novel_dir, code="PATH_CONTAINMENT_VIOLATION")
-    lock_path = novel_dir / NOVEL_LOCK_FILE
-    assert_no_junction_escape(lock_path, novel_dir, code="PATH_CONTAINMENT_VIOLATION")
+    workspace = novel_dir.parent.parent
+    lock_path = get_os_lock_dir(workspace) / f"novel_{novel_dir.name}.lock"
     with NonBlockingFileLock(lock_path):
         recovered = recover_pending_intents(novel_dir)
         yield recovered
@@ -1887,127 +1937,51 @@ def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]
     return records
 
 
-def verify_republish_receipt_shared(
-    workspace: Path,
-    novel_id: str,
-    edition_id: str,
-    receipt_path_str: str,
-) -> tuple[dict[str, Any], dict[int, str], Path, str]:
-    """Shared strict verifier for --ceo-republish-receipt used by BOTH mark-posted AND export w5-zip."""
-    rpath = check_input_path(receipt_path_str, workspace, novel_id=novel_id)
-    doc = read_json_file(rpath)
-    if not isinstance(doc, dict) or doc.get("ceo_approved") is not True:
-        raise NWUError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires ceo_approved=true")
-    if str(doc.get("novel_id", "")).casefold() != novel_id.casefold():
-        raise NWUError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt novel_id mismatch")
-    if str(doc.get("edition_id", "")).casefold() != edition_id.casefold():
-        raise NWUError(EXIT_CONFLICT, "INVALID_REPUBLISH_RECEIPT", "Republish receipt edition_id mismatch")
-
-    chs = doc.get("chapters")
-    chapter_map: dict[int, str] = {}
-    if isinstance(chs, dict):
-        for k, v in chs.items():
-            if not str(k).isdigit():
-                raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid chapter key in republish receipt: {k!r}")
-            ch_num = int(k)
-            if isinstance(v, dict):
-                item_ed = v.get("edition_id")
-                if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
-                    continue
-                sha = v.get("expected_new_sha")
-            elif isinstance(v, str):
-                sha = v
-            else:
-                sha = None
-            if not isinstance(sha, str) or not HEX64_RE.match(sha):
-                raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_num}")
-            chapter_map[ch_num] = sha
-    elif isinstance(chs, list):
-        for item in chs:
-            if not isinstance(item, dict):
-                raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt chapters[] items must be objects")
-            item_ed = item.get("edition_id")
-            if item_ed is not None and str(item_ed).casefold() != edition_id.casefold():
-                continue
-            ch_raw = item.get("canonical_chapter")
-            sha = item.get("expected_new_sha")
-            if not isinstance(ch_raw, int) or isinstance(ch_raw, bool) or ch_raw < 1:
-                raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid canonical_chapter in receipt: {ch_raw!r}")
-            if not isinstance(sha, str) or not HEX64_RE.match(sha):
-                raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", f"Invalid expected_new_sha for chapter {ch_raw}")
-            chapter_map[ch_raw] = sha
-    else:
-        raise NWUError(EXIT_USAGE, "INVALID_REPUBLISH_RECEIPT", "Republish receipt requires 'chapters' dict or list")
-
-    return doc, chapter_map, rpath, sha256_file(rpath)
-
-
 def verify_bridge_guard(
     workspace: Path,
     novel_id: str,
     profile: dict[str, Any],
     edition_id: str,
     chapter_range: dict[str, Any] | None = None,
-    bridge_receipt_path: str | None = None,
+    *,
+    allow_unresolved_source: bool = False,
+    override_reason: str | None = None,
 ) -> dict[str, Any]:
-    """Enforce Bridge Guard (exit 3 if UNRESOLVED/WITNESS without valid scoped CEO receipt)."""
+    """Enforce Bridge Guard (exit 3 if UNRESOLVED/WITNESS without explicit --allow-unresolved-source --reason)."""
     editions = {ed["edition_id"].casefold(): ed for ed in profile.get("editions", [])}
     ed_obj = editions.get(edition_id.casefold())
     if ed_obj is None:
         raise NWUError(EXIT_USAGE, "UNKNOWN_EDITION", f"Edition {edition_id!r} not declared in NOVEL_PROFILE.json")
 
-    needs_receipt = (
+    needs_override = (
         profile.get("source_authority_state") == "UNRESOLVED"
         or ed_obj.get("status") != "PRIMARY"
     )
-    if not needs_receipt:
+    if not needs_override:
         return {"status": "PASS", "source_authority_state": profile["source_authority_state"], "edition_id": ed_obj["edition_id"]}
 
-    if not bridge_receipt_path:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "BRIDGE_GUARD_BLOCKED",
-            f"source_authority_state={profile['source_authority_state']} / edition={ed_obj['edition_id']} ({ed_obj['status']}) requires a valid --bridge-receipt",
-        )
-    rpath = check_input_path(bridge_receipt_path, workspace, novel_id=novel_id)
-    receipt = read_json_file(rpath)
-    if not isinstance(receipt, dict):
-        raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_INVALID", "Bridge receipt must be a JSON object")
-    if receipt.get("ceo_approved") is not True:
-        raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_NOT_APPROVED", "Bridge receipt missing ceo_approved=true")
-    if str(receipt.get("novel_id", "")).casefold() != novel_id.casefold():
-        raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_NOVEL_MISMATCH", "Bridge receipt novel_id mismatch")
-    if str(receipt.get("edition_id", "")).casefold() != ed_obj["edition_id"].casefold():
-        raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_EDITION_MISMATCH", "Bridge receipt edition_id mismatch")
-
-    # Always require valid parseable chapter_range / reserved_range on bridge receipt
-    r_rng = receipt.get("chapter_range") or receipt.get("reserved_range")
-    if isinstance(r_rng, str):
-        try:
-            r_parsed = parse_chapter_range(r_rng)
-        except NWUError as exc:
-            raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_INVALID_RANGE", f"Invalid receipt chapter_range: {exc.message}") from exc
-        r_start, r_end = r_parsed["start"], r_parsed["end"]
-    elif isinstance(r_rng, dict) and is_strict_int(r_rng.get("start")) and is_strict_int(r_rng.get("end")) and 1 <= r_rng["start"] <= r_rng["end"]:
-        r_start, r_end = r_rng["start"], r_rng["end"]
-    else:
-        raise NWUError(EXIT_GATE_BLOCKED, "BRIDGE_RECEIPT_MISSING_RANGE", "Bridge receipt must scope valid chapter_range")
-
-    if chapter_range is not None:
-        if not (r_start <= chapter_range["start"] and chapter_range["end"] <= r_end):
+    clean_reason = str(override_reason or "").strip()
+    if allow_unresolved_source:
+        if not clean_reason:
             raise NWUError(
                 EXIT_GATE_BLOCKED,
-                "BRIDGE_RECEIPT_RANGE_MISMATCH",
-                f"Bridge receipt range {r_start}-{r_end} does not cover {chapter_range['start']}-{chapter_range['end']}",
+                "BRIDGE_OVERRIDE_REASON_REQUIRED",
+                "--allow-unresolved-source requires a non-empty --reason explaining CEO approval.",
             )
+        return {
+            "status": "PASS",
+            "mode": "DIRECT_CEO_OVERRIDE",
+            "reason": clean_reason,
+            "source_authority_state": profile["source_authority_state"],
+            "edition_id": ed_obj["edition_id"],
+        }
 
-    return {
-        "status": "PASS",
-        "source_authority_state": profile["source_authority_state"],
-        "edition_id": ed_obj["edition_id"],
-        "bridge_receipt_verified": True,
-        "bridge_receipt_sha256": sha256_file(rpath),
-    }
+    raise NWUError(
+        EXIT_GATE_BLOCKED,
+        "BRIDGE_GUARD_BLOCKED",
+        f"source_authority_state={profile['source_authority_state']} / edition={ed_obj['edition_id']} ({ed_obj['status']}) "
+        "requires explicit --allow-unresolved-source --reason \"...\" (or pin primary source via init-novel --pin-primary-source).",
+    )
 
 
 _CAND_ABS_LINE_RE = re.compile(r"^C(\d+):L(\d+)(?::|$)")
@@ -2153,13 +2127,39 @@ def _chapter_unchanged_since_reader_sha(
             if state not in visited:
                 visited.add(state)
                 queue.append(state)
+    # Direct chapter-byte proof fallback (handles sync-manual-edit on another chapter when candidate_line is None)
+    if candidate_line is None:
+        raw0_p = batch_dir / "RAW0.txt"
+        rdr_p = batch_dir / "Reader_CURRENT.txt"
+        prof_p = batch_dir.parent.parent / "NOVEL_PROFILE.json"
+        if raw0_p.is_file() and rdr_p.is_file() and prof_p.is_file():
+            try:
+                raw0_b = read_bytes_strict(raw0_p)
+                rdr_b = read_bytes_strict(rdr_p)
+                if sha256_bytes(raw0_b) == recorded_sha and sha256_bytes(rdr_b) == live_reader_sha:
+                    prof_doc = read_json_file(prof_p)
+                    raw0_chs = {s.chapter_num: s.sha256 for s in parse_chapters_from_bytes(raw0_b, prof_doc, mode="reader")}
+                    rdr_chs = {s.chapter_num: s.sha256 for s in parse_chapters_from_bytes(rdr_b, prof_doc, mode="reader")}
+                    if chapter_id in raw0_chs and raw0_chs[chapter_id] == rdr_chs.get(chapter_id):
+                        return True
+            except Exception:
+                pass
     return False
 
 
-def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[str, Any]:
-    """Shared Gate A51 verifier (used by integrity.py check-a51 AND batch.py close).
+def check_a51_gate(
+    workspace: Path,
+    novel_dir: Path,
+    batch_dir: Path,
+    *,
+    scope_chapters: set[int] | None = None,
+) -> dict[str, Any]:
+    """Shared Gate A51 verifier (used by integrity.py check-a51, batch.py close, and scoped export --publish-only).
 
     Caller MUST hold the shared novel commit lock (and have recovered pending intents).
+    When `scope_chapters` is provided, all batch-level integrity invariants remain active while per-chapter
+    QA obligations are strictly verified on `scope_chapters` (inheriting valid QA evidence via
+    `_chapter_unchanged_since_reader_sha` for untouched chapters in `scope_chapters`).
     """
     bs = load_batch_state(workspace, batch_dir)
     live_auth_ver = get_live_authority_version(novel_dir)
@@ -2320,7 +2320,22 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
         records.append(rec)
 
     active_chapters: list[int] = list(bs["active_chapters"])
-    releasable_set: set[int] = set(bs["releasable_chapters"])
+    full_releasable_set: set[int] = set(bs["releasable_chapters"])
+    if scope_chapters is not None:
+        req_scope = {int(c) for c in scope_chapters}
+        if not req_scope:
+            raise NWUError(EXIT_USAGE, "EMPTY_SCOPE_CHAPTERS", "scope_chapters must be non-empty")
+        not_rel = sorted(req_scope - full_releasable_set)
+        if not_rel:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "A51_SCOPE_NOT_RELEASABLE",
+                f"Scoped publish chapter(s) {not_rel} are HOLD, excluded, or outside releasable_chapters",
+                {"non_releasable_chapters": not_rel},
+            )
+        releasable_set: set[int] = req_scope
+    else:
+        releasable_set = full_releasable_set
     chapters_map: dict[str, Any] = bs["chapters"]
 
     # Global contamination and SELF_REVIEW / BLIND_VI_READER closing-substitution check across ENTIRE ledger
@@ -3572,23 +3587,66 @@ def check_a51_gate(workspace: Path, novel_dir: Path, batch_dir: Path) -> dict[st
                         violations.append(f"A51_UNLOGGED_READER_PATCH:{dch}:{did}")
 
     if pinned_raw0_sha and live_reader_sha != pinned_raw0_sha:
-        has_live_fix = any(r.get("readback_sha") == live_reader_sha for r in applied_patches)
-        has_live_ind = any(
-            (r.get("review_mode") == "INDEPENDENT" and r.get("verdict") == "PASS" and r.get("reader_readback_sha") == live_reader_sha)
-            for r in records
-        )
-        if not applied_patches or not (has_live_fix or has_live_ind):
-            violations.append("A51_MODIFIED_READER_MISSING_FIX_RECORD")
-
-    if applied_patches:
-        last_patch = applied_patches[-1]
-        if last_patch.get("readback_sha") != live_reader_sha:
-            has_live_confirm = any(
+        if scope_chapters is not None:
+            for sch in sorted(releasable_set):
+                ch_untouched_raw = _chapter_unchanged_since_reader_sha(batch_dir, sch, pinned_raw0_sha, live_reader_sha)
+                ch_has_fix = any(
+                    r.get("chapter_id") == sch
+                    and (
+                        r.get("readback_sha") == live_reader_sha
+                        or _chapter_unchanged_since_reader_sha(batch_dir, sch, r.get("readback_sha"), live_reader_sha)
+                    )
+                    for r in applied_patches
+                )
+                ch_has_ind = any(
+                    r.get("chapter_id") == sch
+                    and r.get("review_mode") == "INDEPENDENT"
+                    and r.get("verdict") == "PASS"
+                    and (
+                        r.get("reader_readback_sha") == live_reader_sha
+                        or _chapter_unchanged_since_reader_sha(batch_dir, sch, r.get("reader_readback_sha"), live_reader_sha)
+                    )
+                    for r in records
+                )
+                if not (ch_untouched_raw or ch_has_fix or ch_has_ind):
+                    violations.append(f"A51_MODIFIED_READER_MISSING_FIX_RECORD:{sch}")
+        else:
+            has_live_fix = any(r.get("readback_sha") == live_reader_sha for r in applied_patches)
+            has_live_ind = any(
                 (r.get("review_mode") == "INDEPENDENT" and r.get("verdict") == "PASS" and r.get("reader_readback_sha") == live_reader_sha)
                 for r in records
             )
-            if not has_live_confirm:
-                violations.append("A51_LATEST_PATCH_READBACK_DRIFT")
+            if not applied_patches or not (has_live_fix or has_live_ind):
+                violations.append("A51_MODIFIED_READER_MISSING_FIX_RECORD")
+
+    if applied_patches:
+        if scope_chapters is not None:
+            scoped_patches = [r for r in applied_patches if r.get("chapter_id") in releasable_set]
+            for sp_rec in scoped_patches:
+                sch = int(sp_rec["chapter_id"])
+                p_sha = sp_rec.get("readback_sha")
+                if p_sha != live_reader_sha and not _chapter_unchanged_since_reader_sha(batch_dir, sch, p_sha, live_reader_sha):
+                    has_scoped_confirm = any(
+                        r.get("chapter_id") == sch
+                        and r.get("review_mode") == "INDEPENDENT"
+                        and r.get("verdict") == "PASS"
+                        and (
+                            r.get("reader_readback_sha") == live_reader_sha
+                            or _chapter_unchanged_since_reader_sha(batch_dir, sch, r.get("reader_readback_sha"), live_reader_sha)
+                        )
+                        for r in records
+                    )
+                    if not has_scoped_confirm:
+                        violations.append(f"A51_LATEST_PATCH_READBACK_DRIFT:{sch}")
+        else:
+            last_patch = applied_patches[-1]
+            if last_patch.get("readback_sha") != live_reader_sha:
+                has_live_confirm = any(
+                    (r.get("review_mode") == "INDEPENDENT" and r.get("verdict") == "PASS" and r.get("reader_readback_sha") == live_reader_sha)
+                    for r in records
+                )
+                if not has_live_confirm:
+                    violations.append("A51_LATEST_PATCH_READBACK_DRIFT")
 
     # (6) W1-W4 root-cause summary entry exists
     if not summary_present:
@@ -3816,7 +3874,15 @@ def collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
             for fp in sorted(p.rglob("*")):
                 if not fp.is_file():
                     continue
-                if "__pycache__" in fp.parts or fp.name == ".gitkeep" or fp.suffix == ".pyc" or (fp.name.startswith(".") and ".tmp." in fp.name):
+                if (
+                    "__pycache__" in fp.parts
+                    or ".tmp.driveupload" in fp.parts
+                    or ".tmp.drivedownload" in fp.parts
+                    or "_drive_superseded" in fp.parts
+                    or fp.name.lower() in {".gitkeep", ".ds_store", "desktop.ini", "thumbs.db"}
+                    or fp.suffix == ".pyc"
+                    or (fp.name.startswith(".") and ".tmp." in fp.name)
+                ):
                     continue
                 rel = fp.relative_to(root_real).as_posix()
                 raw = fp.read_bytes()
@@ -4928,7 +4994,7 @@ def save_user_preferences(workspace: Path, prefs: dict[str, Any]) -> dict[str, A
     validated = validate_user_preferences(prefs)
     uc_dir = workspace / "user_config"
     uc_dir.mkdir(parents=True, exist_ok=True)
-    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    lock_p = get_os_lock_dir(workspace) / "user_prefs.lock"
     pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
     with NonBlockingFileLock(lock_p):
         atomic_write_json(pfile, validated)
@@ -4985,7 +5051,7 @@ def check_offline_update_reminder(
 
     uc_dir = workspace / "user_config"
     uc_dir.mkdir(parents=True, exist_ok=True)
-    lock_p = assert_no_junction_escape(uc_dir / ".user_prefs.lock", workspace)
+    lock_p = get_os_lock_dir(workspace) / "user_prefs.lock"
     pfile = assert_no_junction_escape(uc_dir / "USER_PREFERENCES.json", workspace)
 
     try:

@@ -101,6 +101,40 @@ _STDLIB_CORE_TRACKED_ROOTS = (
     "novels/_template",
 )
 
+_UPGRADE_EXTRA_CORE_DOCS = (
+    "README.md",
+    "START_HERE.md",
+    "UPGRADE.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    "CONTRIBUTING.md",
+    "THIRD_PARTY_LICENSES.md",
+    "pyproject.toml",
+    "nwu.py",
+    "CLAUDE.md",
+    "docs/GEMINI_TASK_USER_SKILL.md",
+    "docs/QUICK_START_VI.pdf",
+    "docs/QUICK_START_EN.pdf",
+    "shared/system_patches/CHANGELOG.md",
+)
+
+
+def _stdlib_is_upgrade_target(rel: str) -> bool:
+    if not _stdlib_is_safe_rel(rel):
+        return False
+    norm = rel.replace("\\", "/")
+    parts_low = {p.lower() for p in PurePosixPath(norm).parts}
+    if parts_low & {"__pycache__", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"} or norm.lower().endswith(".pyc"):
+        return False
+    if norm in {"AGENTS.md", "CLAUDE.md", "nwu.py"} or norm.startswith(
+        (".agents/", "capabilities/", "presets/", "workflow/", "novels/_template/")
+    ):
+        return True
+    if norm in _UPGRADE_EXTRA_CORE_DOCS or norm.startswith("docs/"):
+        return True
+    return False
+
 
 _STDLIB_IGNORABLE_DIR_FSYNC_ERRNOS = frozenset(
     getattr(errno, name)
@@ -227,7 +261,15 @@ def _stdlib_collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
             for fp in sorted(p.rglob("*")):
                 if not fp.is_file():
                     continue
-                if "__pycache__" in fp.parts or fp.name == ".gitkeep" or fp.suffix == ".pyc" or (fp.name.startswith(".") and ".tmp." in fp.name):
+                if (
+                    "__pycache__" in fp.parts
+                    or ".tmp.driveupload" in fp.parts
+                    or ".tmp.drivedownload" in fp.parts
+                    or "_drive_superseded" in fp.parts
+                    or fp.name.lower() in {".gitkeep", ".ds_store", "desktop.ini", "thumbs.db"}
+                    or fp.suffix == ".pyc"
+                    or (fp.name.startswith(".") and ".tmp." in fp.name)
+                ):
                     continue
                 rel = fp.relative_to(root_real).as_posix()
                 raw = fp.read_bytes()
@@ -238,6 +280,19 @@ def _stdlib_collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
 def _stdlib_compute_core_manifest_sha(tracked_files: dict[str, dict[str, Any]]) -> str:
     canonical = json.dumps(tracked_files, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
+
+
+def _stdlib_os_lock_dir(ws_real: Path) -> Path:
+    """Stdlib mirror of _common.get_os_lock_dir for emergency Tier-3 recovery."""
+    env_dir = os.environ.get("NWU_LOCK_DIR", "").strip()
+    if env_dir:
+        ldir = Path(env_dir)
+    else:
+        ws_norm = os.path.normcase(os.path.realpath(ws_real))
+        ws_hash = hashlib.sha256(ws_norm.encode("utf-8")).hexdigest()[:12]
+        ldir = Path(tempfile.gettempdir()) / f"nwu_locks_{ws_hash}"
+    ldir.mkdir(parents=True, exist_ok=True)
+    return ldir
 
 
 def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None = None) -> dict[str, Any]:
@@ -270,7 +325,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
     ws_real = Path(os.path.realpath(ws_arg))
     sp_dir = _stdlib_assert_no_junction(ws_real / "shared" / "system_patches", ws_real)
     pending_root = _stdlib_assert_no_junction(sp_dir / "pending", sp_dir)
-    lock_path = _stdlib_assert_no_junction(sp_dir / ".system.lock", sp_dir)
+    lock_path = _stdlib_os_lock_dir(ws_real) / "system.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock_flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0)
     lock_fd = os.open(os.fspath(lock_path), lock_flags, 0o666)
@@ -321,43 +376,86 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
             raise _EmergencyRecoverError(6, "INVALID_SWAP_JOURNAL", "Swap journal missing valid pre_patch_manifest_sha256")
         post_manifest_sha = journal.get("post_patch_manifest_sha256")
         live_manifest_sha = _stdlib_compute_core_manifest_sha(_stdlib_collect_tracked_core_files(ws_real))
+        is_upgrade_zip = journal.get("kind") == "upgrade_zip"
         applied_path = _stdlib_assert_no_junction(sp_dir / "applied" / f"{pid}.json", sp_dir)
         post_sha_valid = isinstance(post_manifest_sha, str) and bool(_STDLIB_HEX64_RE.match(post_manifest_sha))
-        if applied_path.is_file() and post_sha_valid and live_manifest_sha == post_manifest_sha:
-            try:
-                jpath.unlink()
-                _stdlib_fsync_dir(jpath.parent)
-            except OSError as exc:
-                raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
-            return {
-                "status": "RECOVERED_FINALIZED",
-                "action": "finalized",
-                "patch_id": pid,
-                "manifest_sha256": live_manifest_sha,
-                "emergency_stdlib": True,
-                "boot_error": boot_error,
-            }
-        if applied_path.is_file() or (post_sha_valid and live_manifest_sha == post_manifest_sha):
-            raise _EmergencyRecoverError(
-                6,
-                "TIER3_EMERGENCY_FINALIZE_REQUIRED",
-                f"Patch {pid} already applied/finalized on Core or applied receipt exists; run normal integrity.py system-recover instead of emergency rollback.",
+        if is_upgrade_zip:
+            sv_live_path = _stdlib_assert_no_junction(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
+            sv_res_sha = journal.get("sv_result_sha256")
+            sv_matches_post = (
+                isinstance(sv_res_sha, str)
+                and sv_live_path.is_file()
+                and hashlib.sha256(sv_live_path.read_bytes()).hexdigest() == sv_res_sha
             )
+            extras_match_post = True
+            for ch in journal.get("changes", []):
+                if ch.get("is_extra_doc") and not ch.get("removed"):
+                    erel = str(ch.get("target_relpath", "")).replace("\\", "/")
+                    if not _stdlib_is_upgrade_target(erel):
+                        extras_match_post = False
+                        break
+                    ep = _stdlib_assert_no_junction(ws_real / erel, ws_real)
+                    if not ep.is_file() or hashlib.sha256(ep.read_bytes()).hexdigest() != ch.get("result_sha256"):
+                        extras_match_post = False
+                        break
+            if post_sha_valid and live_manifest_sha == post_manifest_sha and sv_matches_post and extras_match_post:
+                try:
+                    jpath.unlink()
+                    _stdlib_fsync_dir(jpath.parent)
+                except OSError as exc:
+                    raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+                return {
+                    "status": "RECOVERED_FINALIZED",
+                    "action": "finalized",
+                    "kind": "upgrade_zip",
+                    "patch_id": pid,
+                    "manifest_sha256": live_manifest_sha,
+                    "emergency_stdlib": True,
+                    "boot_error": boot_error,
+                }
+        else:
+            if applied_path.is_file() and post_sha_valid and live_manifest_sha == post_manifest_sha:
+                try:
+                    jpath.unlink()
+                    _stdlib_fsync_dir(jpath.parent)
+                except OSError as exc:
+                    raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+                return {
+                    "status": "RECOVERED_FINALIZED",
+                    "action": "finalized",
+                    "patch_id": pid,
+                    "manifest_sha256": live_manifest_sha,
+                    "emergency_stdlib": True,
+                    "boot_error": boot_error,
+                }
+            if applied_path.is_file() or (post_sha_valid and live_manifest_sha == post_manifest_sha):
+                raise _EmergencyRecoverError(
+                    6,
+                    "TIER3_EMERGENCY_FINALIZE_REQUIRED",
+                    f"Patch {pid} already applied/finalized on Core or applied receipt exists; run normal integrity.py system-recover instead of emergency rollback.",
+                )
         validated: list[tuple[Path, bytes | None]] = []
         for ch in reversed(journal.get("changes", [])):
             raw_rel = ch.get("target_relpath", "")
             if not _stdlib_is_safe_rel(raw_rel):
                 raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", str(raw_rel))
             rel = raw_rel.replace("\\", "/")
-            if rel not in {"AGENTS.md", "CLAUDE.md", "nwu.py"} and not rel.startswith(
+            if is_upgrade_zip:
+                if not _stdlib_is_upgrade_target(rel):
+                    raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", rel)
+            elif rel not in {"AGENTS.md", "CLAUDE.md", "nwu.py"} and not rel.startswith(
                 (".agents/", "capabilities/", "presets/", "workflow/", "novels/_template/")
             ):
                 raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", rel)
             tgt = _stdlib_assert_no_junction(ws_real / rel, ws_real)
             live_sha = hashlib.sha256(tgt.read_bytes()).hexdigest() if tgt.is_file() else None
             if ch.get("existed_before"):
-                if not tgt.is_file() or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
-                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                if ch.get("removed"):
+                    if tgt.is_file() and live_sha != ch.get("base_sha256"):
+                        raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                else:
+                    if not tgt.is_file() or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
+                        raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
                 brel = ch.get("backup_relpath")
                 if not _stdlib_is_safe_rel(brel):
                     raise _EmergencyRecoverError(6, "MISSING_BACKUP_FILE", f"Invalid backup_relpath: {brel!r}")
@@ -370,6 +468,26 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                 if tgt.is_file() and live_sha != ch.get("result_sha256"):
                     raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
                 validated.append((tgt, None))
+        if is_upgrade_zip:
+            sv_live_path = _stdlib_assert_no_junction(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
+            sv_live_sha = hashlib.sha256(sv_live_path.read_bytes()).hexdigest() if sv_live_path.is_file() else None
+            if journal.get("sv_existed_before"):
+                sv_base = journal.get("sv_base_sha256")
+                sv_res = journal.get("sv_result_sha256")
+                if not sv_live_path.is_file() or sv_live_sha not in {sv_base, sv_res}:
+                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
+                sv_brel = journal.get("sv_backup_relpath")
+                if not _stdlib_is_safe_rel(sv_brel):
+                    raise _EmergencyRecoverError(6, "MISSING_BACKUP_FILE", f"Invalid sv_backup_relpath: {sv_brel!r}")
+                sv_bpath = _stdlib_assert_no_junction(backups_dir / str(sv_brel), backups_dir)
+                sv_bbytes = sv_bpath.read_bytes()
+                if hashlib.sha256(sv_bbytes).hexdigest() != sv_base:
+                    raise _EmergencyRecoverError(5, "TIER3_BACKUP_SHA_MISMATCH", "shared/system_patches/SYSTEM_VERSIONS.json")
+                validated.append((sv_live_path, sv_bbytes))
+            else:
+                if sv_live_path.is_file() and sv_live_sha != journal.get("sv_result_sha256"):
+                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
+                validated.append((sv_live_path, None))
         for tgt, bbytes in validated:
             if bbytes is not None:
                 expected_sha = hashlib.sha256(bbytes).hexdigest()
@@ -498,6 +616,7 @@ try:
         load_novel_profile,
         novel_commit_lock,
         parse_chapter_range,
+        parse_chapter_selection,
         parse_chapters_from_bytes,
         paths_equal,
         prepare_idempotent_feedback_queue_bytes,
@@ -3825,7 +3944,8 @@ def cmd_bridge_guard(workspace: Path, args: Any) -> dict[str, Any]:
             profile,
             edition_id,
             chapter_range=chapter_range,
-            bridge_receipt_path=args.bridge_receipt,
+            allow_unresolved_source=bool(getattr(args, "allow_unresolved_source", False)),
+            override_reason=getattr(args, "reason", None),
         )
         res["novel_id"] = args.novel
         res["gate"] = "BRIDGE_GUARD"
@@ -3836,10 +3956,13 @@ def cmd_check_a51(workspace: Path, args: Any) -> dict[str, Any]:
     with helper_system_lease(workspace, "integrity:check-a51"):
         novel_dir = get_novel_dir(workspace, args.novel)
         batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
+        scope_chs: set[int] | None = (
+            set(parse_chapter_selection(args.chapters)) if getattr(args, "chapters", None) else None
+        )
         with novel_commit_lock(novel_dir):
             if not batch_dir.is_dir():
                 raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            return check_a51_gate(workspace, novel_dir, batch_dir)
+            return check_a51_gate(workspace, novel_dir, batch_dir, scope_chapters=scope_chs)
 
 
 def cmd_system_stage(workspace: Path, args: Any) -> dict[str, Any]:
@@ -4100,28 +4223,15 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
     # Verify QA receipt strictly before staging/test/swap
     qa_meta = _verify_qa_receipt(ws_real, patch_id, proposal, qa_receipt)
 
-    # Require explicit --human-review-receipt whenever any Tier-3 change targets presets/** (W2 §1.2 / Astra P1-5)
+    # Require explicit --approve-presets --reason whenever any Tier-3 change targets presets/** (Adaptive Harness D1)
     touches_presets = any(str(ch.get("target_relpath", "")).replace("\\", "/").startswith("presets/") for ch in changes)
-    human_receipt_doc: dict[str, Any] | None = None
+    preset_approve_reason = str(getattr(args, "reason", None) or "").strip()
     if touches_presets:
-        hr_arg = getattr(args, "human_review_receipt", None)
-        if not hr_arg:
+        if not (bool(getattr(args, "approve_presets", False)) and preset_approve_reason):
             raise NWUError(
                 EXIT_GATE_BLOCKED,
                 "PRESET_HUMAN_REVIEW_REQUIRED",
-                "Tier-3 changes under presets/ require explicit --human-review-receipt with human_approved=true",
-            )
-        hr_path = check_input_path(hr_arg, ws_real)
-        human_receipt_doc = read_json_file(hr_path, exit_on_bad_json=EXIT_USAGE)
-        if (
-            not isinstance(human_receipt_doc, dict)
-            or human_receipt_doc.get("human_approved") is not True
-            or human_receipt_doc.get("patch_id") != patch_id
-        ):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "INVALID_HUMAN_REVIEW_RECEIPT",
-                "Human review receipt for presets/ requires human_approved=true and matching patch_id",
+                "Tier-3 changes under presets/ require explicit --approve-presets --reason \"...\"",
             )
 
     # Load and re-verify staged candidates
@@ -4226,12 +4336,6 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
                 "TIER3_TOCTOU_CANDIDATE_DRIFT",
                 "In-memory candidate bundle digest does not match approved proposal/QA receipt",
             )
-        if human_receipt_doc is not None and human_receipt_doc.get("candidate_bundle_sha256") != live_bundle_sha:
-            raise NWUError(
-                EXIT_CONFLICT,
-                "TIER3_HUMAN_RECEIPT_BUNDLE_MISMATCH",
-                "Human review receipt candidate_bundle_sha256 does not match in-memory candidate bytes",
-            )
 
         live_tracked_now = collect_tracked_core_files(ws_real)
         live_manifest_now = compute_core_manifest_sha(live_tracked_now)
@@ -4253,29 +4357,123 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
                 if not live_target.is_file() or sha256_file(live_target) != base_sha:
                     raise NWUError(EXIT_CONFLICT, "TIER3_TOCTOU_TARGET_DRIFT", f"Target drifted concurrently: {rel}")
 
-        # Quiescent boundary for .py or .schema.json patches (Markdown-only patches bypass)
-        needs_quiescence = any(
-            ch["target_relpath"].lower().endswith((".py", ".schema.json")) for ch in changes
+        # 3-Level capability-based Tier-3 quiescence (Adaptive Harness D1):
+        # Level 1 (Non-blocking): pure descriptive docs OR presets/genres/<slug>.md unused by any active batch's novel.
+        # Level 2 (Behavioral .md): behavioral contracts/rules/skills/stages/subagents -> check affected active batches/leases/WAL.
+        # Level 3 (Code/Schema/Active Contract): .py, .schema.json, templates, or actively used presets -> require scoped quiescence.
+        all_rels = [str(ch["target_relpath"]).replace("\\", "/").lower() for ch in changes]
+        has_code_or_schema = any(
+            r.endswith((".py", ".schema.json"))
+            or r.startswith("novels/_template/")
+            or r == "workflow/benchmark_protocol_g08.md"
+            for r in all_rels
         )
+        preset_slugs_touched = {
+            Path(r).stem
+            for r in all_rels
+            if r.startswith("presets/genres/") and r.endswith(".md")
+        }
+        has_non_preset_behavioral = _has_behavioral_doc_tier3_patch(changes)
+        is_pure_descriptive_only = _is_pure_doc_tier3_patch(changes) and not has_non_preset_behavioral
+        is_presets_only = bool(preset_slugs_touched) and all(
+            r.startswith("presets/genres/") and r.endswith(".md") for r in all_rels
+        )
+
+        in_progress_all = _find_in_progress_batches(ws_real)
+        affected_in_progress: list[dict[str, str]] = []
+        if has_code_or_schema:
+            quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
+            affected_in_progress = list(in_progress_all)
+        elif is_presets_only:
+            for bp_item in in_progress_all:
+                nd_p = ws_real / "novels" / bp_item["novel_id"]
+                prof_p = nd_p / "NOVEL_PROFILE.json"
+                used_slugs: set[str] = set()
+                if prof_p.is_file():
+                    try:
+                        pdoc = read_json_file(prof_p, exit_on_bad_json=EXIT_GATE_BLOCKED)
+                        if isinstance(pdoc.get("primary_genre"), str):
+                            used_slugs.add(pdoc["primary_genre"].strip().lower())
+                        for sm in pdoc.get("secondary_mixins") or []:
+                            if isinstance(sm, str):
+                                used_slugs.add(sm.strip().lower())
+                        eff = pdoc.get("effective_config")
+                        if isinstance(eff, dict):
+                            sf = eff.get("seeded_from")
+                            if isinstance(sf, str) and sf.strip():
+                                used_slugs.add(sf.strip().lower())
+                            elif isinstance(sf, dict):
+                                if isinstance(sf.get("primary_genre"), str) and sf["primary_genre"].strip():
+                                    used_slugs.add(sf["primary_genre"].strip().lower())
+                                for sm in sf.get("secondary_mixins") or []:
+                                    if isinstance(sm, str) and sm.strip():
+                                        used_slugs.add(sm.strip().lower())
+                                for sm in sf.get("presets") or []:
+                                    if isinstance(sm, str) and sm.strip():
+                                        used_slugs.add(sm.strip().lower())
+                            elif isinstance(sf, list):
+                                for sm in sf:
+                                    if isinstance(sm, str) and sm.strip():
+                                        used_slugs.add(sm.strip().lower())
+                    except NWUError:
+                        used_slugs.update(preset_slugs_touched)
+                else:
+                    # Missing NOVEL_PROFILE.json in an active novel must fail conservatively like unreadable profile
+                    used_slugs.update(preset_slugs_touched)
+                if used_slugs & preset_slugs_touched:
+                    affected_in_progress.append(bp_item)
+            quiescence_level = (
+                "LEVEL_3_CODE_OR_ACTIVE_CONTRACT" if affected_in_progress else "LEVEL_1_NON_BLOCKING"
+            )
+        elif has_non_preset_behavioral:
+            quiescence_level = "LEVEL_2_BEHAVIORAL_DOC"
+            # If only stage-specific workflow/stages/W<n>_*.md files are touched, check active batches; global behavioral docs affect all active batches
+            stage_only = all(r.startswith("workflow/stages/") and r.endswith(".md") for r in all_rels)
+            if stage_only:
+                touched_stage_prefixes = {
+                    Path(r).name.split("_", 1)[0].upper() for r in all_rels if Path(r).name.upper().startswith("W")
+                }
+                for bp_item in in_progress_all:
+                    bdir_p = ws_real / "novels" / bp_item["novel_id"] / "batches" / bp_item["batch_id"]
+                    bstage = ""
+                    if (bdir_p / "BATCH_STATE.json").is_file():
+                        try:
+                            bstage = str(read_json_file(bdir_p / "BATCH_STATE.json").get("stage") or "").upper()
+                        except NWUError:
+                            bstage = ""
+                    if not bstage or not touched_stage_prefixes or any(bstage.startswith(spfx) for spfx in touched_stage_prefixes):
+                        affected_in_progress.append(bp_item)
+            else:
+                affected_in_progress = list(in_progress_all)
+        elif is_pure_descriptive_only:
+            quiescence_level = "LEVEL_1_NON_BLOCKING"
+        else:
+            quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
+            affected_in_progress = list(in_progress_all)
+
+        needs_quiescence = quiescence_level != "LEVEL_1_NON_BLOCKING"
         if needs_quiescence:
-            in_progress = _find_in_progress_batches(ws_real)
             live_helpers = [l for l in live_leases if l.get("role") == "helper"]
-            # Also block if ANY unresolved WAL intent exists under novels/*/ (e.g. crashed batch.close)
+            # Check pending WAL intents (scoped to affected novels when presets-only, otherwise workspace-wide)
             from workflow.helpers._common import _iter_intent_files
             pending_intents: list[str] = []
+            affected_novels = {b["novel_id"] for b in affected_in_progress} if is_presets_only else None
             novels_dir = ws_real / "novels"
             if novels_dir.is_dir():
                 for child in sorted(novels_dir.iterdir()):
                     if child.is_dir() and child.name != "_template":
+                        if affected_novels is not None and child.name not in affected_novels:
+                            continue
                         for ip in _iter_intent_files(child):
                             pending_intents.append(ip.relative_to(ws_real).as_posix())
-            if in_progress or live_helpers or pending_intents:
+            if affected_in_progress or live_helpers or pending_intents:
                 raise NWUError(
                     EXIT_GATE_BLOCKED,
                     "TIER3_QUIESCENT_BOUNDARY_BLOCKED",
-                    "Cannot promote .py/.schema.json patch while batches are in_progress, helper leases are live, or WAL intents are pending",
+                    f"Cannot promote {quiescence_level} patch while affected batches are in_progress, helper leases are live, or WAL intents are pending",
                     {
-                        "in_progress_batches": in_progress,
+                        "quiescence_level": quiescence_level,
+                        "in_progress_batches": affected_in_progress,
                         "live_helper_leases": live_helpers,
                         "pending_wal_intents": pending_intents,
                     },
@@ -4392,7 +4590,9 @@ def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
             "rules_version": new_rules_ver,
             "pre_patch_manifest_sha256": pre_manifest_sha,
             "post_patch_manifest_sha256": post_manifest_sha,
+            "quiescence_level": quiescence_level,
             "quiescent_boundary_checked": needs_quiescence,
+            "affected_in_progress_batches": affected_in_progress,
             "reaped_stale_leases": len(reaped_leases),
             "staging_tests": test_info,
             "changes_applied": len(changes),
@@ -4433,8 +4633,41 @@ def cmd_system_recover(workspace: Path, args: Any) -> dict[str, Any]:
         post_manifest_sha = journal.get("post_patch_manifest_sha256")
         pre_manifest_sha = journal.get("pre_patch_manifest_sha256")
         changes = journal.get("changes", [])
+        is_upgrade_zip = journal.get("kind") == "upgrade_zip"
 
-        if live_manifest_sha == post_manifest_sha:
+        if is_upgrade_zip:
+            sv_live_path = assert_no_junction_escape(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
+            sv_res_sha = journal.get("sv_result_sha256")
+            sv_matches_post = (
+                isinstance(sv_res_sha, str)
+                and sv_live_path.is_file()
+                and sha256_file(sv_live_path) == sv_res_sha
+            )
+            extras_match_post = True
+            for ch in changes:
+                if ch.get("is_extra_doc") and not ch.get("removed"):
+                    erel = str(ch.get("target_relpath", "")).replace("\\", "/")
+                    if not _stdlib_is_upgrade_target(erel):
+                        extras_match_post = False
+                        break
+                    ep = assert_no_junction_escape(ws_real / erel, ws_real)
+                    if not ep.is_file() or sha256_file(ep) != ch.get("result_sha256"):
+                        extras_match_post = False
+                        break
+            if live_manifest_sha == post_manifest_sha and sv_matches_post and extras_match_post:
+                try:
+                    journal_path.unlink()
+                    _fsync_dir(journal_path.parent)
+                except OSError as exc:
+                    raise NWUError(EXIT_IO, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {journal_path}: {exc}") from exc
+                return {
+                    "status": "RECOVERED_FINALIZED",
+                    "action": "finalized",
+                    "kind": "upgrade_zip",
+                    "patch_id": patch_id,
+                    "manifest_sha256": live_manifest_sha,
+                }
+        elif live_manifest_sha == post_manifest_sha:
             # All files were already swapped cleanly before crash: idempotently finalize metadata
             rules_ver: int | None = None
             if not applied_path.is_file():
@@ -4477,18 +4710,31 @@ def cmd_system_recover(workspace: Path, args: Any) -> dict[str, Any]:
         validated_restores: list[tuple[Path, bytes | None]] = []
         for ch in reversed(changes):
             rel = ch["target_relpath"].replace("\\", "/")
-            if not _is_tracked_core_target(rel):
-                raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside Core allowlist: {rel}")
-            live_target = _assert_resolved_core_target(ws_real, rel)
+            if is_upgrade_zip:
+                if not _stdlib_is_upgrade_target(rel):
+                    raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside upgrade allowlist: {rel}")
+                live_target = assert_no_junction_escape(ws_real / rel, ws_real)
+            else:
+                if not _is_tracked_core_target(rel):
+                    raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside Core allowlist: {rel}")
+                live_target = _assert_resolved_core_target(ws_real, rel)
             live_exists = live_target.is_file()
             live_sha = sha256_file(live_target) if live_exists else None
             if ch.get("existed_before"):
-                if not live_exists or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                        f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
-                    )
+                if ch.get("removed"):
+                    if live_exists and live_sha != ch.get("base_sha256"):
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                            f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
+                        )
+                else:
+                    if not live_exists or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
+                        raise NWUError(
+                            EXIT_CONFLICT,
+                            "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                            f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
+                        )
                 brel = ch.get("backup_relpath")
                 if not isinstance(brel, str) or not vs.is_safe_relative_path(brel):
                     raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Missing backup path for {rel}")
@@ -4512,6 +4758,38 @@ def cmd_system_recover(workspace: Path, args: Any) -> dict[str, Any]:
                         f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to delete during Tier-3 recovery",
                     )
                 validated_restores.append((live_target, None))
+
+        if is_upgrade_zip:
+            sv_live_path = assert_no_junction_escape(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
+            sv_exists = sv_live_path.is_file()
+            sv_live_sha = sha256_file(sv_live_path) if sv_exists else None
+            if journal.get("sv_existed_before"):
+                sv_base = journal.get("sv_base_sha256")
+                sv_res = journal.get("sv_result_sha256")
+                if not sv_exists or sv_live_sha not in {sv_base, sv_res}:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                        f"SYSTEM_VERSIONS.json has unexpected out-of-band SHA {sv_live_sha!r}",
+                    )
+                sv_brel = journal.get("sv_backup_relpath")
+                if not isinstance(sv_brel, str) or not vs.is_safe_relative_path(sv_brel):
+                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", "Missing backup path for SYSTEM_VERSIONS.json")
+                sv_bpath = assert_no_junction_escape(backups_dir / sv_brel, backups_dir)
+                if not sv_bpath.is_file():
+                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Backup file not found: {sv_bpath}")
+                sv_bbytes = read_bytes_strict(sv_bpath)
+                if not isinstance(sv_base, str) or sha256_bytes(sv_bbytes) != sv_base:
+                    raise NWUError(EXIT_IO, "TIER3_BACKUP_SHA_MISMATCH", "Backup for SYSTEM_VERSIONS.json SHA mismatch")
+                validated_restores.append((sv_live_path, sv_bbytes))
+            else:
+                if sv_exists and sv_live_sha != journal.get("sv_result_sha256"):
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
+                        f"SYSTEM_VERSIONS.json has unexpected out-of-band SHA {sv_live_sha!r}",
+                    )
+                validated_restores.append((sv_live_path, None))
 
         for live_target, bbytes in validated_restores:
             if bbytes is not None:
@@ -4899,6 +5177,360 @@ def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
 
+def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
+    """In-place zero-novel-copy Core upgrade from an official Release ZIP using SYSTEM_VERSIONS.json allowlist.
+
+    Updates ONLY tracked Core files in place while preserving novels/* (except _template), user_config/,
+    local_overrides/, and .git/ untouched (0 bytes copied from user novels).
+    """
+    ws_real = resolve_real(workspace)
+    zip_path = check_input_path(args.zip, ws_real)
+    if not zip_path.is_file():
+        raise NWUError(EXIT_IO, "UPGRADE_ZIP_NOT_FOUND", f"Release ZIP not found: {zip_path}")
+    check_only = bool(getattr(args, "check_only", False))
+
+    raw_members: dict[str, bytes] = {}
+    budget_state: dict[str, int] = {"total": 0}
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                    raise NWUError(
+                        EXIT_CONFLICT,
+                        "UPGRADE_ZIP_SYMLINK_FORBIDDEN",
+                        f"Symlink entry forbidden in Release ZIP: {info.filename!r}",
+                    )
+                norm_raw = info.filename.replace("\\", "/")
+                raw_members[norm_raw] = safe_zip_read(zf, info, budget_state=budget_state)
+    except zipfile.BadZipFile as exc:
+        raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_CORRUPT", f"Corrupt Release ZIP {zip_path}: {exc}") from exc
+    if not raw_members:
+        raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_EMPTY", f"Release ZIP has no files: {zip_path}")
+
+    # Detect optional single top-level wrapper folder (e.g. GitHub Release ZIP 'Novel_Workflow_Unified-1.7.0/...')
+    top_dirs = {m.split("/", 1)[0] for m in raw_members if "/" in m}
+    has_root_file = any("/" not in m for m in raw_members)
+    strip_prefix = ""
+    if not has_root_file and len(top_dirs) == 1:
+        cand_prefix = next(iter(top_dirs)) + "/"
+        if (cand_prefix + "shared/system_patches/SYSTEM_VERSIONS.json") in raw_members:
+            strip_prefix = cand_prefix
+
+    members: dict[str, bytes] = {}
+    for raw_name, payload in raw_members.items():
+        rel = raw_name[len(strip_prefix) :] if (strip_prefix and raw_name.startswith(strip_prefix)) else raw_name
+        rel = rel.replace("\\", "/").lstrip("/")
+        if not rel:
+            continue
+        if not vs.is_safe_relative_path(rel):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_ZIP_UNSAFE_PATH", f"Unsafe member path in Release ZIP: {raw_name!r}")
+        members[rel] = payload
+
+    sv_rel = "shared/system_patches/SYSTEM_VERSIONS.json"
+    if sv_rel not in members:
+        raise NWUError(
+            EXIT_USAGE,
+            "UPGRADE_ZIP_MISSING_MANIFEST",
+            f"Release ZIP missing {sv_rel}; cannot verify Core allowlist.",
+        )
+    try:
+        inc_sv = strict_json_loads(members[sv_rel].decode("utf-8", errors="strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_INVALID_MANIFEST", f"Invalid {sv_rel} in Release ZIP: {exc}") from exc
+    if not isinstance(inc_sv, dict) or not isinstance(inc_sv.get("tracked_files"), dict) or not inc_sv["tracked_files"]:
+        raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_INVALID_MANIFEST", "Incoming SYSTEM_VERSIONS.json missing tracked_files map")
+
+    inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
+    incoming_payloads: dict[str, bytes] = {}
+    for rel, meta in sorted(inc_tracked.items()):
+        norm_rel = str(rel).replace("\\", "/")
+        if not _is_tracked_core_target(norm_rel):
+            raise NWUError(
+                EXIT_CONFLICT,
+                "UPGRADE_ZIP_ALLOWLIST_VIOLATION",
+                f"Incoming tracked_files entry escapes Core allowlist: {norm_rel!r}",
+            )
+        if norm_rel not in members:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "UPGRADE_ZIP_MISSING_TRACKED_FILE",
+                f"Incoming tracked file missing from Release ZIP: {norm_rel!r}",
+            )
+        exp_sha = meta.get("sha256") if isinstance(meta, dict) else None
+        actual_bytes = members[norm_rel]
+        actual_sha = sha256_bytes(actual_bytes)
+        if not isinstance(exp_sha, str) or actual_sha != exp_sha:
+            raise NWUError(
+                EXIT_CONFLICT,
+                "UPGRADE_ZIP_SHA_MISMATCH",
+                f"Release ZIP SHA-256 mismatch for {norm_rel!r}: expected {exp_sha}, got {actual_sha}",
+            )
+        incoming_payloads[norm_rel] = actual_bytes
+
+    inc_manifest_sha = compute_core_manifest_sha(inc_tracked)
+    declared_msha = inc_sv.get("core_manifest_sha256")
+    if isinstance(declared_msha, str) and declared_msha and declared_msha != inc_manifest_sha:
+        raise NWUError(
+            EXIT_CONFLICT,
+            "UPGRADE_ZIP_MANIFEST_SHA_MISMATCH",
+            f"Incoming core_manifest_sha256 ({declared_msha}) != computed ({inc_manifest_sha})",
+        )
+
+    # Also allow updating strictly non-user root docs/metadata & docs/* if present in ZIP & safe (never WORKSPACE.json/novels/user_config)
+    extra_updates: dict[str, bytes] = {}
+    for erel in sorted(members):
+        if erel in incoming_payloads:
+            continue
+        if erel in _UPGRADE_EXTRA_CORE_DOCS or (erel.startswith("docs/") and _stdlib_is_upgrade_target(erel)):
+            extra_updates[erel] = members[erel]
+
+    sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
+    sv_live_path = sp_dir / "SYSTEM_VERSIONS.json"
+    old_tracked: dict[str, Any] = {}
+    old_release = None
+    def _classify_upgrade_live() -> tuple[dict[str, Any], Any, list[str], list[str], list[str], list[str]]:
+        o_tracked: dict[str, Any] = {}
+        o_release: Any = None
+        if sv_live_path.is_file():
+            o_sv = read_json_file(sv_live_path, exit_on_bad_json=EXIT_USAGE)
+            if isinstance(o_sv, dict):
+                o_tracked = o_sv.get("tracked_files") if isinstance(o_sv.get("tracked_files"), dict) else {}
+                o_release = o_sv.get("release_version")
+        a_files: list[str] = []
+        u_files: list[str] = []
+        uc_files: list[str] = []
+        for rel, payload in sorted(incoming_payloads.items()):
+            live_p = _assert_resolved_core_target(ws_real, rel)
+            if not live_p.exists():
+                a_files.append(rel)
+            elif sha256_file(live_p) != sha256_bytes(payload):
+                u_files.append(rel)
+            else:
+                uc_files.append(rel)
+        for rel, payload in sorted(extra_updates.items()):
+            live_p = assert_no_junction_escape(ws_real / rel, ws_real)
+            if not live_p.exists():
+                a_files.append(rel)
+            elif sha256_file(live_p) != sha256_bytes(payload):
+                u_files.append(rel)
+            else:
+                uc_files.append(rel)
+        r_files = sorted(
+            rel
+            for rel in o_tracked
+            if rel not in incoming_payloads
+            and _is_tracked_core_target(rel)
+            and (ws_real / rel).is_file()
+        )
+        return o_tracked, o_release, a_files, u_files, uc_files, r_files
+
+    if check_only:
+        _ot, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        return {
+            "status": "OK",
+            "check_only": True,
+            "operation": "integrity.upgrade-zip",
+            "zip_path": str(zip_path),
+            "zip_sha256": sha256_file(zip_path),
+            "from_release_version": old_release,
+            "to_release_version": inc_sv.get("release_version"),
+            "incoming_manifest_sha256": inc_manifest_sha,
+            "added_count": len(added_files),
+            "updated_count": len(updated_files),
+            "removed_count": len(removed_files),
+            "unchanged_count": len(unchanged_files),
+            "added_files": added_files[:50],
+            "updated_files": updated_files[:50],
+            "removed_files": removed_files[:50],
+            "novels_copied": 0,
+            "user_data_untouched": True,
+        }
+
+    with NonBlockingFileLock(_system_lock_path(ws_real)):
+        old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        live_leases, _reaped_leases = reap_stale_helper_leases(ws_real)
+        live_helpers = [l for l in live_leases if l.get("role") == "helper"]
+        pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
+        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
+        if journal_path.exists():
+            raise NWUError(
+                EXIT_LOCK_BUSY,
+                "TIER3_RECOVERY_PENDING",
+                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before upgrading.",
+            )
+        in_progress = _find_in_progress_batches(ws_real)
+        from workflow.helpers._common import _iter_intent_files
+        pending_intents: list[str] = []
+        novels_dir = ws_real / "novels"
+        if novels_dir.is_dir():
+            for child in sorted(novels_dir.iterdir()):
+                if child.is_dir() and child.name != "_template":
+                    for ip in _iter_intent_files(child):
+                        pending_intents.append(ip.relative_to(ws_real).as_posix())
+        if in_progress or live_helpers or pending_intents:
+            raise NWUError(
+                EXIT_GATE_BLOCKED,
+                "UPGRADE_QUIESCENCE_BLOCKED",
+                "Cannot upgrade Core files while batches are in_progress, helper leases are live, or WAL intents are pending.",
+                {
+                    "in_progress_batches": in_progress,
+                    "live_helper_leases": live_helpers,
+                    "pending_wal_intents": pending_intents,
+                },
+            )
+
+        pre_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+        now = utc_now_iso()
+        ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
+        backup_id = f"upgrade_{ts_compact}_{inc_manifest_sha[:8]}"
+        backups_root = assert_no_junction_escape(sp_dir / "backups", sp_dir)
+        backup_dir = assert_no_junction_escape(backups_root / backup_id, backups_root)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+
+        # Back up ONLY replaced/removed Core/extra files + SYSTEM_VERSIONS.json (zero novel bytes copied!)
+        sv_existed_before = sv_live_path.is_file()
+        sv_base_sha: str | None = None
+        sv_backup_rel: str | None = None
+        if sv_existed_before:
+            sv_orig_bytes = read_bytes_strict(sv_live_path)
+            sv_base_sha = sha256_bytes(sv_orig_bytes)
+            sv_backup_rel = sv_rel
+            atomic_write_bytes(backup_dir / sv_backup_rel, sv_orig_bytes, verify_readback=True)
+
+        all_incoming = dict(incoming_payloads)
+        all_incoming.update(extra_updates)
+        journal_changes: list[dict[str, Any]] = []
+
+        for rel in sorted(updated_files):
+            live_p = assert_no_junction_escape(ws_real / rel, ws_real)
+            orig_bytes = read_bytes_strict(live_p)
+            atomic_write_bytes(backup_dir / rel, orig_bytes, verify_readback=True)
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": True,
+                    "removed": False,
+                    "is_extra_doc": rel not in incoming_payloads,
+                    "base_sha256": sha256_bytes(orig_bytes),
+                    "result_sha256": sha256_bytes(all_incoming[rel]),
+                    "backup_relpath": rel,
+                }
+            )
+        for rel in sorted(added_files):
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": False,
+                    "removed": False,
+                    "is_extra_doc": rel not in incoming_payloads,
+                    "base_sha256": None,
+                    "result_sha256": sha256_bytes(all_incoming[rel]),
+                    "backup_relpath": None,
+                }
+            )
+        for rel in sorted(removed_files):
+            live_p = _assert_resolved_core_target(ws_real, rel)
+            orig_bytes = read_bytes_strict(live_p)
+            atomic_write_bytes(backup_dir / rel, orig_bytes, verify_readback=True)
+            journal_changes.append(
+                {
+                    "target_relpath": rel,
+                    "existed_before": True,
+                    "removed": True,
+                    "is_extra_doc": False,
+                    "base_sha256": sha256_bytes(orig_bytes),
+                    "result_sha256": None,
+                    "backup_relpath": rel,
+                }
+            )
+
+        # Write durable crash-recovery swap journal BEFORE first live write
+        journal_doc = {
+            "schema_version": 1,
+            "kind": "upgrade_zip",
+            "patch_id": backup_id,
+            "status": "SWAPPING",
+            "from_release_version": old_release,
+            "to_release_version": inc_sv.get("release_version"),
+            "pre_patch_manifest_sha256": pre_manifest_sha,
+            "post_patch_manifest_sha256": inc_manifest_sha,
+            "backups_relpath": f"shared/system_patches/backups/{backup_id}",
+            "sv_existed_before": sv_existed_before,
+            "sv_base_sha256": sv_base_sha,
+            "sv_result_sha256": sha256_bytes(members[sv_rel]),
+            "sv_backup_relpath": sv_backup_rel,
+            "started_at": now,
+            "changes": journal_changes,
+        }
+        atomic_write_json(journal_path, journal_doc)
+
+        crash_stage = os.environ.get("NWU_TEST_UPGRADE_CRASH_STAGE", "").strip() if os.environ.get("NWU_TEST_MODE") == "1" else ""
+
+        # Apply updated files, then added files, then remove obsolete tracked files
+        for rel in sorted(updated_files):
+            live_p = _assert_resolved_core_target(ws_real, rel) if rel in incoming_payloads else assert_no_junction_escape(ws_real / rel, ws_real)
+            atomic_write_bytes(live_p, all_incoming[rel], verify_readback=True)
+        if crash_stage == "after_updated":
+            os._exit(99)
+
+        for rel in sorted(added_files):
+            live_p = _assert_resolved_core_target(ws_real, rel) if rel in incoming_payloads else assert_no_junction_escape(ws_real / rel, ws_real)
+            atomic_write_bytes(live_p, all_incoming[rel], verify_readback=True)
+        if crash_stage == "after_added":
+            os._exit(99)
+
+        for rel in sorted(removed_files):
+            live_p = _assert_resolved_core_target(ws_real, rel)
+            if live_p.is_file():
+                live_p.unlink()
+                _fsync_dir(live_p.parent)
+        if crash_stage == "before_sv":
+            os._exit(99)
+
+        # Write updated SYSTEM_VERSIONS.json and verify post-upgrade manifest parity
+        atomic_write_bytes(sv_live_path, members[sv_rel], verify_readback=True)
+        after_tracked = collect_tracked_core_files(ws_real)
+        after_manifest_sha = compute_core_manifest_sha(after_tracked)
+        if after_manifest_sha != inc_manifest_sha:
+            raise NWUError(
+                EXIT_IO,
+                "UPGRADE_POST_MANIFEST_MISMATCH",
+                f"Post-upgrade Core manifest ({after_manifest_sha}) != incoming ({inc_manifest_sha}); run 'integrity.py system-recover --patch-id {backup_id}'",
+            )
+        if crash_stage == "before_journal_unlink":
+            os._exit(99)
+
+        try:
+            journal_path.unlink()
+            _fsync_dir(journal_path.parent)
+        except OSError as exc:
+            raise NWUError(
+                EXIT_IO,
+                "TIER3_JOURNAL_UNLINK_FAILED",
+                f"Failed removing upgrade swap journal {journal_path}: {exc}",
+            ) from exc
+
+        return {
+            "status": "UPGRADED_VERIFIED",
+            "operation": "integrity.upgrade-zip",
+            "patch_id": backup_id,
+            "zip_path": str(zip_path),
+            "zip_sha256": sha256_file(zip_path),
+            "from_release_version": old_release,
+            "to_release_version": inc_sv.get("release_version"),
+            "post_upgrade_manifest_sha256": after_manifest_sha,
+            "backup_relpath": f"shared/system_patches/backups/{backup_id}",
+            "added_count": len(added_files),
+            "updated_count": len(updated_files),
+            "removed_count": len(removed_files),
+            "unchanged_count": len(unchanged_files),
+            "novels_copied": 0,
+            "user_data_untouched": True,
+        }
+
+
 def build_parser() -> NWUArgumentParser:
     parser = NWUArgumentParser(prog="integrity.py", description="NWU Integrity, Gates & Tier-3 System Patch CLI")
     add_global_flags(parser, suppress_defaults=False)
@@ -4968,7 +5600,8 @@ def build_parser() -> NWUArgumentParser:
     p_bg.add_argument("--novel", required=True, help="Novel ID")
     p_bg.add_argument("--edition", default=None, help="Edition ID (defaults to primary_edition_id)")
     p_bg.add_argument("--range", default=None, help="Optional chapter range expression")
-    p_bg.add_argument("--bridge-receipt", default=None, help="Optional CEO bridge receipt JSON path")
+    p_bg.add_argument("--allow-unresolved-source", action="store_true", help="Explicit owner override to proceed on UNRESOLVED/WITNESS source (requires --reason)")
+    p_bg.add_argument("--reason", default=None, help="Explicit CEO/user reason paired with --allow-unresolved-source")
 
     p_eg = sub.add_parser("check-egress-consent", help="Verify Data-Egress consent receipt before external/cloud upload")
     add_global_flags(p_eg, suppress_defaults=True)
@@ -4984,6 +5617,7 @@ def build_parser() -> NWUArgumentParser:
     add_global_flags(p_a51, suppress_defaults=True)
     p_a51.add_argument("--novel", required=True, help="Novel ID")
     p_a51.add_argument("--batch", required=True, help="Batch ID")
+    p_a51.add_argument("--chapters", default=None, help="Optional chapter subset for scoped A51 verification (e.g. '1-3,5')")
 
     p_stage = sub.add_parser("system-stage", help="Stage multi-file Tier-3 Core patch proposal")
     add_global_flags(p_stage, suppress_defaults=True)
@@ -4993,11 +5627,17 @@ def build_parser() -> NWUArgumentParser:
     add_global_flags(p_apply, suppress_defaults=True)
     p_apply.add_argument("--patch-id", required=True, help="Staged patch_id")
     p_apply.add_argument("--qa-receipt", required=True, help="Pre-promotion QA receipt JSON path")
-    p_apply.add_argument("--human-review-receipt", default=None, help="Required human approval receipt when modifying presets/")
+    p_apply.add_argument("--approve-presets", action="store_true", help="Explicit owner approval when modifying presets/ (requires --reason)")
+    p_apply.add_argument("--reason", default=None, help="Explicit CEO/user reason paired with --approve-presets")
 
     p_rec = sub.add_parser("system-recover", help="Recover or roll back an interrupted Tier-3 swap journal")
     add_global_flags(p_rec, suppress_defaults=True)
     p_rec.add_argument("--patch-id", required=True, help="Interrupted patch_id")
+
+    p_upg = sub.add_parser("upgrade-zip", help="In-place zero-novel-copy Core upgrade from an official Release ZIP")
+    add_global_flags(p_upg, suppress_defaults=True)
+    p_upg.add_argument("--zip", required=True, help="Path to downloaded NWU Release ZIP")
+    p_upg.add_argument("--check-only", action="store_true", help="Read-only dry-run verifying ZIP manifest and diffing Core files (0 writes)")
 
     return parser
 
@@ -5022,6 +5662,7 @@ def _dispatch(raw_argv: list[str]) -> tuple[dict[str, Any], bool]:
         "system-stage": cmd_system_stage,
         "system-apply": cmd_system_apply,
         "system-recover": cmd_system_recover,
+        "upgrade-zip": cmd_upgrade_zip,
     }
     return handlers[args.subcommand](workspace, args), as_json
 
