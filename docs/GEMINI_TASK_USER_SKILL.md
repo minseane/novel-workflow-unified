@@ -23,7 +23,7 @@
 **Dùng nhiều tài khoản Google để dịch truyện?**
 
 1. Từ tài khoản đang sở hữu thư mục Drive, chọn **Chia sẻ** trên **thư mục chính của dự án**. Với mẫu A, đó là chính thư mục đang đồng bộ với máy tính.
-2. Nhập email của từng tài khoản muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
+2. Nhập địa chỉ Gmail hoặc địa chỉ đăng nhập tài khoản Google muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
 3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để AI ở các tài khoản đều làm trên cùng một thư mục.
 
 **Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Nêu tên Skill **NWU** hoặc **UNTW** cùng bước cần làm, tên truyện và khoảng chương để AI chạy đúng quy trình. Ví dụ
