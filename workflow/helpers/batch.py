@@ -1226,6 +1226,382 @@ def _check_profile_format(decoded_text: str, profile: dict[str, Any]) -> list[st
     return issues
 
 
+def _detect_source_bom(raw_bytes: bytes) -> bytes:
+    for bom in (b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff", b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff"):
+        if raw_bytes.startswith(bom):
+            return bom
+    return b""
+
+
+def _decode_split_source_bytes(raw_bytes: bytes, req_enc: str | None) -> tuple[str, str, str, bytes]:
+    """Losslessly decode source bytes for split-source preserving original BOM & target codec."""
+    bom = _detect_source_bom(raw_bytes)
+    if req_enc:
+        norm = req_enc.strip().lower().replace("_", "-")
+        if norm not in {"utf-8", "utf8", "utf-8-sig", "gb18030", "utf-16", "utf-16-le", "utf-16-be"}:
+            raise cm.NWUError(cm.EXIT_USAGE, "UNSUPPORTED_ENCODING", f"Unsupported source encoding: {req_enc}")
+        if norm in {"utf-8", "utf8", "utf-8-sig"}:
+            det_enc, out_enc = "utf-8", "utf-8"
+        elif norm == "gb18030":
+            det_enc, out_enc = "gb18030", "gb18030"
+        elif norm == "utf-16":
+            det_enc = "utf-16"
+            out_enc = "utf-16-be" if bom == b"\xfe\xff" else "utf-16-le"
+        else:
+            det_enc, out_enc = norm, norm
+        payload = raw_bytes[len(bom):] if (bom and out_enc in {"utf-8", "utf-16-le", "utf-16-be"}) else raw_bytes
+        try:
+            text = payload.decode(out_enc, errors="strict")
+        except UnicodeDecodeError as exc:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_DECODE_ERROR", f"Failed lossless decode with {det_enc}: {exc}") from exc
+        if "\ufffd" in text:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_REPLACEMENT_CHAR", "Lossless check failed: U+FFFD present in source")
+        if out_enc == "gb18030":
+            try:
+                if text.encode("gb18030", errors="strict") != payload:
+                    raise cm.NWUError(cm.EXIT_IO, "GB18030_ROUNDTRIP_LOSS", "GB18030 round-trip mismatch")
+            except UnicodeEncodeError as exc:
+                raise cm.NWUError(cm.EXIT_IO, "GB18030_ROUNDTRIP_LOSS", f"GB18030 re-encode failed: {exc}") from exc
+        return text.removeprefix("\ufeff"), det_enc, out_enc, bom
+
+    # Auto-detect with BOM precedence
+    if bom == b"\xff\xfe":
+        text = raw_bytes[2:].decode("utf-16-le", errors="strict")
+        if "\ufffd" in text:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_REPLACEMENT_CHAR", "U+FFFD present in UTF-16-LE source")
+        return text.removeprefix("\ufeff"), "utf-16-le", "utf-16-le", bom
+    if bom == b"\xfe\xff":
+        text = raw_bytes[2:].decode("utf-16-be", errors="strict")
+        if "\ufffd" in text:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_REPLACEMENT_CHAR", "U+FFFD present in UTF-16-BE source")
+        return text.removeprefix("\ufeff"), "utf-16-be", "utf-16-be", bom
+    payload_u8 = raw_bytes[len(bom):] if bom == b"\xef\xbb\xbf" else raw_bytes
+    try:
+        cand_u8 = payload_u8.decode("utf-8", errors="strict")
+        if "\ufffd" in cand_u8:
+            raise cm.NWUError(cm.EXIT_IO, "SOURCE_REPLACEMENT_CHAR", "U+FFFD present in UTF-8 source")
+        return cand_u8.removeprefix("\ufeff"), "utf-8", "utf-8", bom
+    except UnicodeDecodeError:
+        pass
+    try:
+        cand_gb = raw_bytes.decode("gb18030", errors="strict")
+        if "\ufffd" not in cand_gb and cand_gb.encode("gb18030", errors="strict") == raw_bytes:
+            return cand_gb.removeprefix("\ufeff"), "gb18030", "gb18030", b""
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        pass
+    raise cm.NWUError(cm.EXIT_IO, "SOURCE_DECODE_ERROR", "Unable to decode source losslessly as UTF-8, UTF-16, or GB18030")
+
+
+def _assert_split_output_safe(target: Path, workspace: Path, source_path: Path) -> None:
+    cm.assert_no_junction_escape(target, workspace)
+    try:
+        rel_parts = [p.upper() for p in target.resolve(strict=False).relative_to(cm.resolve_real(workspace)).parts]
+    except ValueError as exc:
+        raise cm.NWUError(cm.EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Output escapes workspace: {target}") from exc
+    for idx in range(len(rel_parts) - 1):
+        if rel_parts[idx] == "SOURCE" and rel_parts[idx + 1] in {"ORIGINAL", "WITNESSES"}:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "FORBIDDEN_OUTPUT_PATH", f"split-source cannot write inside SOURCE/ORIGINAL or SOURCE/WITNESSES: {target}")
+    if target.exists() and source_path.exists():
+        try:
+            if os.path.samefile(target, source_path):
+                raise cm.NWUError(cm.EXIT_CONFLICT, "INPLACE_OVERWRITE_FORBIDDEN", "split-source cannot overwrite --source in place.")
+        except OSError:
+            pass
+
+
+def cmd_split_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """Offline deterministic source splitter reusing ChapterSlice (0 batches opened, 0 authority writes)."""
+    source_path = cm.check_input_path(args.source, workspace, novel_id=getattr(args, "novel", None))
+    raw_bytes = cm.read_bytes_strict(source_path)
+    if not raw_bytes:
+        raise cm.NWUError(cm.EXIT_IO, "EMPTY_SOURCE_FILE", f"Source file is empty: {source_path}")
+    source_sha = cm.sha256_bytes(raw_bytes)
+
+    range_expr = getattr(args, "range", None)
+    out_file_arg = getattr(args, "out", None)
+    out_dir_arg = getattr(args, "out_dir", None)
+    check_only = bool(getattr(args, "check_only", False))
+
+    if range_expr and out_dir_arg:
+        raise cm.NWUError(cm.EXIT_USAGE, "MODE_CONFLICT", "Cannot combine --range with --out-dir; use --range with --out or --out-dir alone.")
+    if out_file_arg and out_dir_arg:
+        raise cm.NWUError(cm.EXIT_USAGE, "MODE_CONFLICT", "Cannot specify both --out and --out-dir.")
+    if range_expr and not out_file_arg and not check_only:
+        raise cm.NWUError(cm.EXIT_USAGE, "MISSING_REQUIRED_OUT", "--range requires --out <file> (unless --check-only).")
+    if not range_expr and not out_dir_arg:
+        raise cm.NWUError(cm.EXIT_USAGE, "MISSING_OUTPUT_TARGET", "Specify either --range <expr> --out <file> or --out-dir <dir>.")
+
+    chapters_per_part = int(getattr(args, "chapters_per_part", 100) or 100)
+    max_part_mb = float(getattr(args, "max_part_mb", 8.0) or 8.0)
+    if chapters_per_part < 1:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CHAPTERS_PER_PART", "--chapters-per-part must be >= 1")
+    if max_part_mb <= 0:
+        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MAX_PART_MB", "--max-part-mb must be > 0")
+    max_part_bytes = max(1, int(round(max_part_mb * 1024 * 1024)))
+
+    profile: dict[str, Any] = {
+        "chapter_heading_regex": r"^第[0-9一二三四五六七八九十百千万零两]+章(?:\s+.*)?$",
+        "false_heading_guards": [],
+    }
+    if getattr(args, "novel", None):
+        novel_id = cm.validate_identifier(args.novel, "--novel")
+        novel_dir = cm.get_novel_dir(workspace, novel_id)
+        prof_path = novel_dir / "NOVEL_PROFILE.json"
+        if prof_path.is_file():
+            profile = cm.read_json_file(prof_path, exit_on_bad_json=cm.EXIT_USAGE)
+
+    parse_text, det_enc, out_enc, source_bom = _decode_split_source_bytes(raw_bytes, getattr(args, "source_encoding", None))
+    slices = cm.parse_chapters_from_bytes(parse_text.encode("utf-8"), profile, mode="source")
+    if not slices:
+        raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "NO_CHAPTERS_FOUND", f"No chapters matched heading regex in {source_path.name}")
+
+    encoded_chapters: list[tuple[int, cm.ChapterSlice, bytes]] = []
+    for ord_idx, sl in enumerate(slices, start=1):
+        ch_bytes = sl.raw_bytes if out_enc == "utf-8" else sl.raw_bytes.decode("utf-8").encode(out_enc, errors="strict")
+        encoded_chapters.append((ord_idx, sl, ch_bytes))
+
+    # Mode A: Exact Range Extraction
+    if range_expr:
+        parsed_r = cm.parse_chapter_range(range_expr)
+        canonical_range = str(parsed_r["canonical"])
+        wanted_list = [int(x) for x in parsed_r["chapters"]]
+        wanted_set = set(wanted_list)
+        selected = [(ord_idx, sl, ch_b) for ord_idx, sl, ch_b in encoded_chapters if sl.chapter_num in wanted_set]
+        seen_nums: dict[int, int] = {}
+        dups: list[int] = []
+        for _, sl, _ in selected:
+            seen_nums[sl.chapter_num] = seen_nums.get(sl.chapter_num, 0) + 1
+            if seen_nums[sl.chapter_num] == 2:
+                dups.append(sl.chapter_num)
+        if dups:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "DUPLICATE_CHAPTER_HEADING", f"Duplicate chapter heading(s) in range {canonical_range}: {sorted(dups)}", {"duplicate_chapters": sorted(dups)})
+        present_nums = set(seen_nums.keys())
+        missing = [ch for ch in wanted_list if ch not in present_nums]
+        if missing:
+            raise cm.NWUError(
+                cm.EXIT_GATE_BLOCKED,
+                "MISSING_CHAPTERS_IN_RANGE",
+                f"Source is missing {len(missing)} chapter(s) in range {canonical_range}: {missing[:10]}{'...' if len(missing) > 10 else ''}",
+                {"missing_chapters": missing, "canonical_range": canonical_range},
+            )
+        out_bytes = source_bom + b"".join(ch_b for _, _, ch_b in selected)
+        out_sha = cm.sha256_bytes(out_bytes)
+        out_path_str: str | None = None
+        if not check_only:
+            out_p = Path(out_file_arg)
+            if not out_p.is_absolute():
+                out_p = workspace / out_p
+            _assert_split_output_safe(out_p, workspace, source_path)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            written_sha = cm.atomic_write_bytes(out_p, out_bytes, verify_readback=True)
+            if written_sha != out_sha:
+                raise cm.NWUError(cm.EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {out_p}")
+            out_path_str = str(out_p)
+        return {
+            "status": "DRY_RUN" if check_only else "OK",
+            "mode": "exact_range",
+            "canonical_range": canonical_range,
+            "source_sha256": source_sha,
+            "detected_encoding": det_enc,
+            "has_bom": bool(source_bom),
+            "chapter_count": len(selected),
+            "ordinal_start": selected[0][0],
+            "ordinal_end": selected[-1][0],
+            "chapter_start": selected[0][1].chapter_num,
+            "chapter_end": selected[-1][1].chapter_num,
+            "bytes": len(out_bytes),
+            "sha256": out_sha,
+            "out_path": out_path_str,
+        }
+
+    # Mode B: Partitioned Parts (100 chapters + 8 MB cap)
+    out_dir = Path(out_dir_arg)
+    if not out_dir.is_absolute():
+        out_dir = workspace / out_dir
+    _assert_split_output_safe(out_dir, workspace, source_path)
+    manifest_path = out_dir / "source_parts_manifest.json"
+    _SPLIT_PART_RE = re.compile(r"^part_[0-9]{3}_O[0-9]{4}_[0-9]{4}_C[0-9]{4}_[0-9]{4}\.txt$")
+
+    # Partition greedily preserving ordinal order without splitting inside a chapter
+    buckets: list[list[tuple[int, cm.ChapterSlice, bytes]]] = []
+    cur_bucket: list[tuple[int, cm.ChapterSlice, bytes]] = []
+    cur_bytes = len(source_bom)
+    for item in encoded_chapters:
+        ch_len = len(item[2])
+        if cur_bucket and (len(cur_bucket) >= chapters_per_part or cur_bytes + ch_len > max_part_bytes):
+            buckets.append(cur_bucket)
+            cur_bucket = []
+            cur_bytes = len(source_bom)
+        cur_bucket.append(item)
+        cur_bytes += ch_len
+    if cur_bucket:
+        buckets.append(cur_bucket)
+
+    planned_parts: list[tuple[int, str, bytes, str, int, int, int, int, int]] = []
+    for p_idx, bucket in enumerate(buckets, start=1):
+        ord_s, ord_e = bucket[0][0], bucket[-1][0]
+        ch_s, ch_e = bucket[0][1].chapter_num, bucket[-1][1].chapter_num
+        fname = f"part_{p_idx:03d}_O{ord_s:04d}_{ord_e:04d}_C{ch_s:04d}_{ch_e:04d}.txt"
+        p_bytes = source_bom + b"".join(x[2] for x in bucket)
+        p_sha = cm.sha256_bytes(p_bytes)
+        planned_parts.append((p_idx, fname, p_bytes, p_sha, ord_s, ord_e, ch_s, ch_e, len(bucket)))
+
+    def _check_freshness() -> tuple[str, dict[str, Any] | None]:
+        if not manifest_path.is_file():
+            return "MISSING", None
+        try:
+            mdoc = cm.read_json_file(manifest_path, exit_on_bad_json=cm.EXIT_USAGE)
+        except Exception:
+            return "STALE", None
+        if (
+            not isinstance(mdoc, dict)
+            or mdoc.get("source_sha256") != source_sha
+            or mdoc.get("chapters_per_part") != chapters_per_part
+            or mdoc.get("max_part_bytes") != max_part_bytes
+            or mdoc.get("total_chapters") != len(encoded_chapters)
+            or mdoc.get("parts_count") != len(planned_parts)
+            or not isinstance(mdoc.get("parts"), list)
+            or len(mdoc["parts"]) != len(planned_parts)
+        ):
+            return "STALE", mdoc if isinstance(mdoc, dict) else None
+        out_real = cm.resolve_real(out_dir)
+        for pinfo, (exp_idx, exp_fn, exp_bytes, exp_sha, ord_s, ord_e, ch_s, ch_e, ch_cnt) in zip(mdoc["parts"], planned_parts):
+            if (
+                not isinstance(pinfo, dict)
+                or pinfo.get("part_index") != exp_idx
+                or pinfo.get("filename") != exp_fn
+                or pinfo.get("sha256") != exp_sha
+                or pinfo.get("bytes") != len(exp_bytes)
+                or pinfo.get("ordinal_start") != ord_s
+                or pinfo.get("ordinal_end") != ord_e
+                or pinfo.get("chapter_start") != ch_s
+                or pinfo.get("chapter_end") != ch_e
+                or pinfo.get("chapter_count") != ch_cnt
+            ):
+                return "STALE", mdoc
+            pp = out_dir / exp_fn
+            if not pp.is_file() or pp.is_symlink():
+                return "STALE", mdoc
+            try:
+                cm.assert_no_junction_escape(pp, out_real)
+            except Exception:
+                return "STALE", mdoc
+            if cm.sha256_file(pp) != exp_sha:
+                return "STALE", mdoc
+        return "FRESH", mdoc
+
+    freshness, existing_manifest = _check_freshness()
+    existing_parts_list = (
+        existing_manifest["parts"]
+        if isinstance(existing_manifest, dict) and isinstance(existing_manifest.get("parts"), list)
+        else []
+    )
+    if check_only:
+        return {
+            "status": freshness,
+            "mode": "parts",
+            "freshness": freshness,
+            "source_sha256": source_sha,
+            "detected_encoding": det_enc,
+            "has_bom": bool(source_bom),
+            "total_chapters": len(encoded_chapters),
+            "chapters_per_part": chapters_per_part,
+            "max_part_bytes": max_part_bytes,
+            "out_dir": str(out_dir),
+            "manifest_exists": manifest_path.is_file(),
+            "existing_parts_count": len(existing_parts_list),
+        }
+    if freshness == "FRESH" and existing_manifest is not None:
+        return {
+            "status": "NOOP",
+            "mode": "parts",
+            "freshness": "FRESH",
+            "source_sha256": source_sha,
+            "detected_encoding": det_enc,
+            "has_bom": bool(source_bom),
+            "total_chapters": len(encoded_chapters),
+            "parts_count": len(existing_manifest["parts"]),
+            "out_dir": str(out_dir),
+            "manifest_path": str(manifest_path),
+            "parts": existing_manifest["parts"],
+        }
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_real = cm.resolve_real(out_dir)
+    new_parts: list[dict[str, Any]] = []
+    written_filenames: set[str] = set()
+    for p_idx, fname, p_bytes, p_sha, ord_s, ord_e, ch_s, ch_e, ch_cnt in planned_parts:
+        p_target = out_dir / fname
+        _assert_split_output_safe(p_target, workspace, source_path)
+        rb_sha = cm.atomic_write_bytes(p_target, p_bytes, verify_readback=True)
+        if rb_sha != p_sha:
+            raise cm.NWUError(cm.EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {p_target}")
+        written_filenames.add(fname)
+        new_parts.append(
+            {
+                "part_index": p_idx,
+                "filename": fname,
+                "sha256": p_sha,
+                "bytes": len(p_bytes),
+                "chapter_count": ch_cnt,
+                "ordinal_start": ord_s,
+                "ordinal_end": ord_e,
+                "chapter_start": ch_s,
+                "chapter_end": ch_e,
+                "oversized_single_chapter": ch_cnt == 1 and len(p_bytes) > max_part_bytes,
+            }
+        )
+
+    # Remove stale previously-generated part files ONLY when ownership is proven (strict ASCII basename, containment, not source, and SHA match)
+    for old_p in existing_parts_list:
+        if not isinstance(old_p, dict):
+            continue
+        old_fn = old_p.get("filename")
+        old_sha = old_p.get("sha256")
+        if (
+            isinstance(old_fn, str)
+            and isinstance(old_sha, str)
+            and old_fn not in written_filenames
+            and _SPLIT_PART_RE.fullmatch(old_fn)
+        ):
+            old_path = out_dir / old_fn
+            if old_path.is_file() and not old_path.is_symlink():
+                try:
+                    cm.assert_no_junction_escape(old_path, out_real)
+                    if not os.path.samefile(old_path, source_path) and cm.sha256_file(old_path) == old_sha:
+                        old_path.unlink()
+                except Exception:
+                    pass
+
+    manifest_doc = {
+        "schema_version": 1,
+        "source_filename": source_path.name,
+        "source_sha256": source_sha,
+        "source_bytes": len(raw_bytes),
+        "detected_encoding": det_enc,
+        "has_bom": bool(source_bom),
+        "chapters_per_part": chapters_per_part,
+        "max_part_bytes": max_part_bytes,
+        "total_chapters": len(encoded_chapters),
+        "parts_count": len(new_parts),
+        "parts": new_parts,
+    }
+    cm.atomic_write_json(manifest_path, manifest_doc)
+    return {
+        "status": "OK",
+        "mode": "parts",
+        "freshness": "REGENERATED" if freshness == "STALE" else "CREATED",
+        "source_sha256": source_sha,
+        "detected_encoding": det_enc,
+        "has_bom": bool(source_bom),
+        "total_chapters": len(encoded_chapters),
+        "parts_count": len(new_parts),
+        "out_dir": str(out_dir),
+        "manifest_path": str(manifest_path),
+        "parts": new_parts,
+    }
+
+
 def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     """Read-only 0-token 100%-file probe for /new onboarding (zero writes, zero glossary mining)."""
     source_path = cm.check_input_path(args.source, workspace)
@@ -2608,14 +2984,23 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 if (
                     prov_doc.get("stage") == "w4"
                     or prov_doc.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT"
-                    or isinstance(prov_doc.get("wave_hints_handoff"), dict)
+                    or prov_doc.get("wave_hints_handoff") is not None
                 ):
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
                         "INVALID_PROVISIONAL_FORMAT",
                         "Received W4 wave-hints artifact where W2 --provisional handoff was expected.",
                     )
-                handoff_obj = prov_doc.get("provisional_handoff") if isinstance(prov_doc.get("provisional_handoff"), dict) else prov_doc
+                if "provisional_handoff" in prov_doc:
+                    if not isinstance(prov_doc["provisional_handoff"], dict):
+                        raise cm.NWUError(
+                            cm.EXIT_USAGE,
+                            "INVALID_PROVISIONAL_FORMAT",
+                            "Malformed 'provisional_handoff' envelope: expected a JSON object.",
+                        )
+                    handoff_obj = prov_doc["provisional_handoff"]
+                else:
+                    handoff_obj = prov_doc
                 if handoff_obj.get("status") == "PROVISIONAL_NON_BLIND_HINTS_NOT_VERDICT":
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
@@ -2818,14 +3203,23 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 if (
                     wh_doc.get("stage") == "w2"
                     or wh_doc.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK"
-                    or isinstance(wh_doc.get("provisional_handoff"), dict)
+                    or wh_doc.get("provisional_handoff") is not None
                 ):
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
                         "INVALID_WAVE_HINTS_FORMAT",
                         "Received W2 provisional artifact where W4 --wave-hints handoff was expected.",
                     )
-                hints_obj = wh_doc.get("wave_hints_handoff") if isinstance(wh_doc.get("wave_hints_handoff"), dict) else wh_doc
+                if "wave_hints_handoff" in wh_doc:
+                    if not isinstance(wh_doc["wave_hints_handoff"], dict):
+                        raise cm.NWUError(
+                            cm.EXIT_USAGE,
+                            "INVALID_WAVE_HINTS_FORMAT",
+                            "Malformed 'wave_hints_handoff' envelope: expected a JSON object.",
+                        )
+                    hints_obj = wh_doc["wave_hints_handoff"]
+                else:
+                    hints_obj = wh_doc
                 if hints_obj.get("status") == "PROVISIONAL_READ_ONLY_NOT_CEO_LOCK":
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
@@ -2861,9 +3255,20 @@ def cmd_slice_window(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                         raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_AUTHORITY_STALE", "Wave hints outer envelope authority_version mismatch.")
                     if "reader_sha256" in wh_doc and wh_doc["reader_sha256"] != live_reader_sha:
                         raise cm.NWUError(cm.EXIT_CONFLICT, "WAVE_HINTS_READER_STALE", "Wave hints outer envelope reader_sha256 mismatch.")
+                if "families" not in hints_obj:
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_WAVE_HINTS_FORMAT",
+                        "Wave hints handoff is missing required 'families' list (generate via reduce-staging --stage w4).",
+                    )
+                raw_clusters = (
+                    hints_obj["possible_family_alias_clusters"]
+                    if "possible_family_alias_clusters" in hints_obj
+                    else []
+                )
                 clean_fams, clean_clusters = _validate_wave_hints_payload(
-                    hints_obj.get("families", []),
-                    hints_obj.get("possible_family_alias_clusters", []),
+                    hints_obj["families"],
+                    raw_clusters,
                 )
                 validated_wh = (wh_sha, clean_fams, clean_clusters)
 
@@ -3232,20 +3637,49 @@ def _validate_provisional_terms(raw_terms: Any) -> list[dict[str, Any]]:
         if not isinstance(item, dict):
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}] must be an object.")
         primary_key = None
+        seen_source_vals: dict[str, str] = {}
         for k in ("term_cn", "source", "term_source"):
             sv = item.get(k)
             if sv is not None and not isinstance(sv, str):
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].{k} must be a string.")
-            if isinstance(sv, str) and sv.strip() and primary_key is None:
-                primary_key = sv.strip()
+            if isinstance(sv, str) and sv.strip():
+                sv_s = sv.strip()
+                seen_source_vals[k] = sv_s
+                if primary_key is None:
+                    primary_key = sv_s
+        if len(set(seen_source_vals.values())) > 1:
+            raise cm.NWUError(
+                cm.EXIT_USAGE,
+                "INVALID_PROVISIONAL_FORMAT",
+                f"Provisional terms[{idx}] has conflicting source term aliases: {seen_source_vals}.",
+            )
         if not primary_key:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}] missing non-empty term_cn/source.")
-        raw_vars = item.get("variants") if "variants" in item else item.get("source_variants")
-        clean_vars: list[str] = []
-        if raw_vars is not None:
-            if not isinstance(raw_vars, list) or not all(isinstance(v, str) for v in raw_vars):
-                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].variants must be a list of strings.")
-            clean_vars = [v.strip() for v in raw_vars if v.strip()]
+        parsed_var_lists: dict[str, list[str]] = {}
+        for vk in ("variants", "source_variants"):
+            if vk not in item:
+                continue
+            raw_v = item.get(vk)
+            if raw_v is None:
+                parsed_var_lists[vk] = []
+                continue
+            if not isinstance(raw_v, list) or not all(isinstance(v, str) for v in raw_v):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PROVISIONAL_FORMAT", f"Provisional terms[{idx}].{vk} must be a list of strings.")
+            dedup_v: list[str] = []
+            for v in raw_v:
+                vs_s = v.strip()
+                if vs_s and vs_s not in dedup_v:
+                    dedup_v.append(vs_s)
+            parsed_var_lists[vk] = dedup_v
+        vars_a = parsed_var_lists.get("variants") or []
+        vars_b = parsed_var_lists.get("source_variants") or []
+        if vars_a and vars_b and set(vars_a) != set(vars_b):
+            raise cm.NWUError(
+                cm.EXIT_USAGE,
+                "INVALID_PROVISIONAL_FORMAT",
+                f"Provisional terms[{idx}] has conflicting 'variants' ({vars_a}) and 'source_variants' ({vars_b}).",
+            )
+        clean_vars = vars_a if vars_a else vars_b
         out_item: dict[str, Any] = {"term_cn": primary_key, "variants": clean_vars}
         if isinstance(item.get("state"), str):
             out_item["state"] = item["state"]
@@ -3415,7 +3849,10 @@ def _parse_scope_chapters(val: Any, *, strict: bool, src_label: str) -> list[int
 
 
 def _is_terminal_task_result_row(row: dict[str, Any]) -> bool:
-    if row.get("record_type") == "task_result":
+    rt = str(row.get("record_type") or "").strip().lower()
+    if rt == "task_result":
+        return True
+    if not rt and str(row.get("type") or "").strip().lower() == "task_result":
         return True
     return ("status" in row and "role" in row and "finding_id" not in row and "op" not in row)
 
@@ -3566,23 +4003,49 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                     f"Non-object JSONL row at {win_label}:{ln_no}",
                 )
             _record_pin_fields(row, f"{win_label}:{ln_no}", file_pins)
-            rec_type = str(row.get("record_type") or "").strip()
+            if "record_type" in row and not isinstance(row["record_type"], str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_RECORD_TYPE",
+                    f"Non-string 'record_type' ({row['record_type']!r}) at {win_label}:{ln_no}.",
+                )
+            if "type" in row and not isinstance(row["type"], str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_RECORD_TYPE",
+                    f"Non-string 'type' ({row['type']!r}) at {win_label}:{ln_no}.",
+                )
+            rec_type = (row.get("record_type") or "").strip()
+            alt_type = (row.get("type") or "").strip()
+            if rec_type and alt_type and rec_type.casefold() != alt_type.casefold():
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_RECORD_TYPE",
+                    f"Conflicting 'type' ({alt_type!r}) and 'record_type' ({rec_type!r}) at {win_label}:{ln_no}.",
+                )
+            eff_type = (rec_type or alt_type).casefold()
+            if eff_type == "semantic_reviewed":
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_RECORD_TYPE",
+                    f"Invalid record_type 'semantic_reviewed' at {win_label}:{ln_no}; use record_type='chapter_done' with state='semantic_reviewed'.",
+                )
             if _is_terminal_task_result_row(row):
+                tr_status = row.get("status")
+                tr_role = row.get("role")
+                if not isinstance(tr_role, str) or not tr_role.strip():
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_TASK_RESULT",
+                        f"TASK_RESULT at {win_label}:{ln_no} is missing non-empty 'role'.",
+                    )
+                if not isinstance(tr_status, str) or tr_status.strip() not in _VALID_TERMINAL_TASK_STATUSES:
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_TASK_RESULT",
+                        f"TASK_RESULT at {win_label}:{ln_no} has non-terminal or missing 'status' {tr_status!r}; expected one of {sorted(_VALID_TERMINAL_TASK_STATUSES)}.",
+                    )
                 if check_only:
-                    tr_status = row.get("status")
-                    if not isinstance(tr_status, str) or tr_status.strip() not in _VALID_TERMINAL_TASK_STATUSES:
-                        raise cm.NWUError(
-                            cm.EXIT_CONFLICT,
-                            "INVALID_TASK_RESULT",
-                            f"TASK_RESULT at {win_label}:{ln_no} has non-terminal or missing status {tr_status!r}; expected one of {sorted(_VALID_TERMINAL_TASK_STATUSES)}.",
-                        )
-                    tr_role = row.get("role")
-                    if not isinstance(tr_role, str) or not tr_role.strip():
-                        raise cm.NWUError(
-                            cm.EXIT_CONFLICT,
-                            "INVALID_TASK_RESULT",
-                            f"TASK_RESULT at {win_label}:{ln_no} is missing non-empty 'role'.",
-                        )
                     tr_wo = row.get("work_order_id")
                     if not isinstance(tr_wo, str) or not tr_wo.strip():
                         raise cm.NWUError(
@@ -3621,7 +4084,14 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                     if _tk in row:
                         tr_entry[_tk] = row.get(_tk)
                 task_results.append(tr_entry)
-            elif rec_type == "chapter_done":
+            elif eff_type == "chapter_done":
+                cd_state = row.get("state")
+                if cd_state is not None and not isinstance(cd_state, str):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_RECORD_TYPE",
+                        f"chapter_done row at {win_label}:{ln_no} has non-string 'state' {cd_state!r}.",
+                    )
                 if check_only and not (cm.is_strict_int(row.get("chapter_id")) and int(row["chapter_id"]) > 0):
                     raise cm.NWUError(
                         cm.EXIT_CONFLICT,
@@ -3643,7 +4113,7 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                         "non_blocking_count": row.get("non_blocking_count"),
                     }
                 )
-            elif rec_type == "radar_keep":
+            elif eff_type == "radar_keep":
                 _collect_chapters(row.get("chapter_id"), target_set=file_chapters, strict=check_only, src_label=f"{win_label}:{ln_no} chapter_id")
                 radar_keep_records.append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
             else:
@@ -3700,17 +4170,163 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
         non_term_ops: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
         total_new_term_rows = 0
 
+        _W2_WRONG_TARGET_ALIASES = (
+            "target_vi",
+            "target_en",
+            "translation",
+            "vi_target",
+            "proposed_vi",
+            "proposed_translation",
+        )
         for logical_win, win_label, ln_no, row in parsed_findings:
-            op = str(row.get("op") or "").strip()
+            raw_op = row.get("op")
+            if raw_op is not None and not isinstance(raw_op, str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 row at {win_label}:{ln_no} has non-string 'op' {raw_op!r}.",
+                )
+            op = (raw_op or "").strip()
             if not op and any(k in row for k in ("term_cn", "term_source", "source")):
                 op = "new_term"
             if op != "new_term":
                 non_term_ops[op or "other"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
                 continue
-            key = str(row.get("term_cn") or row.get("term_source") or row.get("source") or "").strip()
+            src_vals: dict[str, str] = {}
+            key = ""
+            for sk in ("term_cn", "term_source", "source"):
+                sv = row.get(sk)
+                if sv is not None and not isinstance(sv, str):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_W2_PROPOSAL_FIELD",
+                        f"W2 new_term at {win_label}:{ln_no} has non-string '{sk}' {sv!r}.",
+                    )
+                if isinstance(sv, str) and sv.strip():
+                    sv_s = sv.strip()
+                    src_vals[sk] = sv_s
+                    if not key:
+                        key = sv_s
+            if len(set(src_vals.values())) > 1:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} has conflicting source aliases: {src_vals}.",
+                )
             if not key:
                 non_term_ops["malformed_empty_term"].append({"_window": logical_win, "_source_file": win_label, "_source_line": ln_no, **row})
                 continue
+            raw_pt = row.get("proposed_target")
+            raw_t = row.get("target")
+            if raw_pt is not None and not isinstance(raw_pt, str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} has non-string 'proposed_target' {raw_pt!r}.",
+                )
+            if raw_t is not None and not isinstance(raw_t, str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} has non-string 'target' {raw_t!r}.",
+                )
+            pt_s = (raw_pt or "").strip()
+            t_s = (raw_t or "").strip()
+            if pt_s and t_s and pt_s != t_s:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} has conflicting 'proposed_target' ({pt_s!r}) and 'target' ({t_s!r}).",
+                )
+            tgt = pt_s or t_s
+            for bad_k in _W2_WRONG_TARGET_ALIASES:
+                if bad_k not in row:
+                    continue
+                bad_v = row.get(bad_k)
+                if bad_v is not None and not isinstance(bad_v, str):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_W2_PROPOSAL_FIELD",
+                        f"W2 new_term at {win_label}:{ln_no} has non-string disallowed alias '{bad_k}' {bad_v!r}; use 'proposed_target' or 'target'.",
+                    )
+                bad_s = (bad_v or "").strip()
+                if bad_s:
+                    if not tgt:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "INVALID_W2_PROPOSAL_FIELD",
+                            f"W2 new_term at {win_label}:{ln_no} used non-canonical target key '{bad_k}' ({bad_s!r}) without 'proposed_target'/'target'.",
+                        )
+                    if bad_s != tgt:
+                        raise cm.NWUError(
+                            cm.EXIT_CONFLICT,
+                            "INVALID_W2_PROPOSAL_FIELD",
+                            f"W2 new_term at {win_label}:{ln_no} has conflicting '{bad_k}' ({bad_s!r}) vs canonical target ({tgt!r}).",
+                        )
+            parsed_w2_vars: dict[str, list[str]] = {}
+            for vk in ("variants", "source_variants"):
+                if vk not in row:
+                    continue
+                raw_v = row.get(vk)
+                if raw_v is None:
+                    parsed_w2_vars[vk] = []
+                    continue
+                if not isinstance(raw_v, list) or not all(isinstance(v, str) for v in raw_v):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_W2_PROPOSAL_FIELD",
+                        f"W2 new_term at {win_label}:{ln_no} requires list[str] for '{vk}', got {type(raw_v).__name__}.",
+                    )
+                dedup_v: list[str] = []
+                for v in raw_v:
+                    vs_tok = v.strip()
+                    if vs_tok and vs_tok not in dedup_v:
+                        dedup_v.append(vs_tok)
+                parsed_w2_vars[vk] = dedup_v
+            vars_v = parsed_w2_vars.get("variants") or []
+            vars_sv = parsed_w2_vars.get("source_variants") or []
+            if vars_v and vars_sv and set(vars_v) != set(vars_sv):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} has conflicting 'variants' ({vars_v}) and 'source_variants' ({vars_sv}).",
+                )
+            row_vars: list[str] = vars_v if vars_v else vars_sv
+            raw_nr = row.get("needs_research")
+            if raw_nr is not None and not isinstance(raw_nr, bool):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} requires boolean 'needs_research', got {raw_nr!r}.",
+                )
+            nr_bool = bool(raw_nr) if raw_nr is not None else False
+            raw_br = row.get("branch")
+            if raw_br is not None and not isinstance(raw_br, str):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W2_PROPOSAL_FIELD",
+                    f"W2 new_term at {win_label}:{ln_no} requires string 'branch', got {raw_br!r}.",
+                )
+            br = (raw_br or "").strip()
+            for ak in ("anchor_quote", "anchor"):
+                av = row.get(ak)
+                if av is not None and not isinstance(av, str):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_W2_PROPOSAL_FIELD",
+                        f"W2 new_term at {win_label}:{ln_no} requires string '{ak}', got {av!r}.",
+                    )
+            row_chs: list[int] = []
+            raw_chs = row.get("chapters")
+            if raw_chs is not None:
+                for ch in _parse_scope_chapters(raw_chs, strict=True, src_label=f"{win_label}:{ln_no} chapters"):
+                    if ch not in row_chs:
+                        row_chs.append(ch)
+            raw_ch_id = row.get("chapter_id")
+            if raw_ch_id is not None:
+                for ch in _parse_scope_chapters(raw_ch_id, strict=True, src_label=f"{win_label}:{ln_no} chapter_id"):
+                    if ch not in row_chs:
+                        row_chs.append(ch)
             total_new_term_rows += 1
             b = term_buckets.setdefault(
                 key,
@@ -3723,25 +4339,10 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 },
             )
             b["windows"].add(logical_win)
-            row_chs: list[int] = []
-            for ch in (row.get("chapters") or []):
-                if isinstance(ch, int) and not isinstance(ch, bool):
-                    b["chapters"].add(ch)
-                    if ch not in row_chs:
-                        row_chs.append(ch)
-            if isinstance(row.get("chapter_id"), int) and not isinstance(row.get("chapter_id"), bool):
-                b["chapters"].add(row["chapter_id"])
-                if row["chapter_id"] not in row_chs:
-                    row_chs.append(row["chapter_id"])
-            row_vars: list[str] = []
-            for v in (row.get("variants") or row.get("source_variants") or []):
-                if isinstance(v, str) and v.strip():
-                    vs = v.strip()
-                    b["variants"].add(vs)
-                    if vs not in row_vars:
-                        row_vars.append(vs)
-            tgt = str(row.get("proposed_target") if row.get("proposed_target") is not None else (row.get("target") or "")).strip()
-            br = str(row.get("branch") or "").strip()
+            for ch in row_chs:
+                b["chapters"].add(ch)
+            for vs_tok in row_vars:
+                b["variants"].add(vs_tok)
             prop_item: dict[str, Any] = {
                 "window": logical_win,
                 "source_file": win_label,
@@ -3754,7 +4355,7 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 "gender": row.get("gender"),
                 "anchor_quote": row.get("anchor_quote") or row.get("anchor"),
                 "evidence": row.get("evidence"),
-                "needs_research": bool(row.get("needs_research", False)),
+                "needs_research": nr_bool,
             }
             for extra_k in ("finding_id", "blocking_level", "ordinary_senses_note", "w4_watchlist_entry"):
                 extra_v = row.get(extra_k)
@@ -3875,9 +4476,51 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
         ungrouped_findings: list[dict[str, Any]] = []
 
         for idx, (logical_win, win_label, ln_no, row) in enumerate(parsed_findings, start=1):
+            for fk in (
+                "anchor",
+                "anchor_quote",
+                "before",
+                "before_line",
+                "after",
+                "after_line",
+                "reason",
+                "evidence",
+                "family_id",
+                "blocking_level",
+                "coord_mode",
+            ):
+                fv = row.get(fk)
+                if fv is not None and not isinstance(fv, str):
+                    raise cm.NWUError(
+                        cm.EXIT_CONFLICT,
+                        "INVALID_W4_FINDING_FIELD",
+                        f"W4 finding at {win_label}:{ln_no} requires string '{fk}', got {fv!r}.",
+                    )
+            raw_before = row.get("before") or ""
+            raw_before_line = row.get("before_line") or ""
+            if raw_before != "" and raw_before_line != "" and raw_before != raw_before_line:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W4_FINDING_FIELD",
+                    f"W4 finding at {win_label}:{ln_no} has conflicting 'before' and 'before_line'.",
+                )
+            raw_after = row.get("after") or ""
+            raw_after_line = row.get("after_line") or ""
+            if raw_after != "" and raw_after_line != "" and raw_after != raw_after_line:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W4_FINDING_FIELD",
+                    f"W4 finding at {win_label}:{ln_no} has conflicting 'after' and 'after_line'.",
+                )
             fid = str(row.get("finding_id") or f"{win_label}#{idx}")
             ch = row.get("chapter_id")
-            coord_mode = str(row.get("coord_mode") or "")
+            if ch is not None and not (cm.is_strict_int(ch) and int(ch) > 0):
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "INVALID_W4_FINDING_FIELD",
+                    f"W4 finding at {win_label}:{ln_no} requires positive integer 'chapter_id', got {ch!r}.",
+                )
+            coord_mode = row.get("coord_mode") or ""
             coord_loc = str(
                 row.get("anchor_ref")
                 if row.get("anchor_ref") is not None
@@ -3899,13 +4542,13 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                     )
                 )
             )
-            anchor = str(row.get("anchor") or row.get("anchor_quote") or "")
-            before = str(row.get("before") or row.get("before_line") or "")
-            after = str(row.get("after") or row.get("after_line") or "")
+            anchor = row.get("anchor") or row.get("anchor_quote") or ""
+            before = raw_before or raw_before_line
+            after = raw_after or raw_after_line
             loci_seen.add((ch, coord_mode, coord_loc, anchor, before, after))
 
-            bl = str(row.get("blocking_level") or "UNKNOWN")
-            rsn = str(row.get("reason") or row.get("evidence") or "").strip()
+            bl = row.get("blocking_level") or "UNKNOWN"
+            rsn = (row.get("reason") or row.get("evidence") or "").strip()
             locus_item: dict[str, Any] = {
                 "finding_id": fid,
                 "window": logical_win,
@@ -3920,11 +4563,11 @@ def cmd_reduce_staging(workspace: Path, args: argparse.Namespace) -> dict[str, A
                 "blocking_level": bl,
                 "action": row.get("action"),
             }
-            for opt_k in ("anchor_ref", "line", "line_num", "line_start", "paragraph", "p_index", "review_mode", "source_quote"):
+            for opt_k in ("anchor_quote", "anchor_ref", "line", "line_num", "line_start", "paragraph", "p_index", "review_mode", "source_quote"):
                 if row.get(opt_k) not in (None, ""):
                     locus_item[opt_k] = row.get(opt_k)
 
-            fam = str(row.get("family_id") or "").strip()
+            fam = (row.get("family_id") or "").strip()
             if not fam:
                 ungrouped_ids.append(fid)
                 ungrouped_findings.append(locus_item)
@@ -9183,8 +9826,6 @@ def cmd_prefs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             ws_only_set = [
                 flag for flag, attr in (
                     ("--language", "language"),
-                    ("--adaptive-level", "adaptive_level"),
-                    ("--guidance-level", "guidance_level"),
                     ("--session-habit", "session_habit"),
                     ("--lang-prof", "lang_prof"),
                     ("--host-environment", "host_environment"),
@@ -9234,10 +9875,6 @@ def cmd_prefs(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 prefs["no_ask_lane"] = args.no_ask_lane == "on"
             if getattr(args, "no_ask_qa", None) is not None:
                 prefs["no_ask_qa"] = args.no_ask_qa == "on"
-        if getattr(args, "adaptive_level", None):
-            prefs["adaptive_level"] = args.adaptive_level
-        if getattr(args, "guidance_level", None):
-            prefs["guidance_level"] = args.guidance_level
         if getattr(args, "session_habit", None):
             prefs["session_habit"] = args.session_habit
         if getattr(args, "lang_prof", None):
@@ -9401,6 +10038,18 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--wave-hints", default=None, help="Read-only prior-wave family hints JSON (w4-semantic only; forbidden in blind modes)")
     sp.add_argument("--radar", default=None, help="Read-only canonical radar.jsonl to emit radar_window_index.json (w4-semantic only; forbidden in blind modes)")
 
+    sp = sub.add_parser("split-source")
+    cm.add_global_flags(sp, suppress_defaults=True)
+    sp.add_argument("--source", required=True)
+    sp.add_argument("--novel", default=None)
+    sp.add_argument("--source-encoding", default=None)
+    sp.add_argument("--range", default=None, help="Extract exact inclusive chapter range into --out")
+    sp.add_argument("--out", default=None, help="Output file path for --range exact extraction")
+    sp.add_argument("--out-dir", default=None, help="Output directory for partitioned parts + source_parts_manifest.json")
+    sp.add_argument("--chapters-per-part", type=int, default=100)
+    sp.add_argument("--max-part-mb", type=float, default=8.0)
+    sp.add_argument("--check-only", action="store_true", help="Read-only freshness/dry-run check (0 disk writes)")
+
     sp = sub.add_parser("reduce-staging")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
@@ -9543,8 +10192,6 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--default-independent-qa", default=None, choices=["on", "off"])
     sp.add_argument("--no-ask-lane", default=None, choices=["on", "off"])
     sp.add_argument("--no-ask-qa", default=None, choices=["on", "off"])
-    sp.add_argument("--adaptive-level", default=None)
-    sp.add_argument("--guidance-level", default=None)
     sp.add_argument("--session-habit", default=None)
     sp.add_argument("--lang-prof", default=None)
     sp.add_argument("--host-environment", default=None)
@@ -9613,6 +10260,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "parse-range": lambda: cmd_parse_range(args),
         "probe-source": lambda: cmd_probe_source(workspace, args),
         "convert-source": lambda: cmd_convert_source(workspace, args),
+        "split-source": lambda: cmd_split_source(workspace, args),
         "start": lambda: cmd_start(workspace, args),
         "resume": lambda: cmd_resume(workspace, args),
         "close": lambda: cmd_close(workspace, args),
@@ -9647,6 +10295,8 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         args.subcommand == "clean-source" and not bool(getattr(args, "apply", False))
     ) or (
         args.subcommand == "reduce-staging" and bool(getattr(args, "check_only", False))
+    ) or (
+        args.subcommand == "split-source" and bool(getattr(args, "check_only", False))
     )
     if is_readonly_probe:
         if cm.tier3_swap_journal_path(workspace).exists():

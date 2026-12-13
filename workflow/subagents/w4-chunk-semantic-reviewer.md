@@ -17,15 +17,16 @@
 
 ### Allowed `read_set`
 - **Standard Semantic Mode (`w4-semantic`, `blind_context: false` ONLY):**
+  - Working-system contracts (read-only): this Role Brief, `workflow/stages/W4_READER_QA.md`, `.agents/skills/nwu-reader-qa/SKILL.md`, `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md`, `workflow/schemas/TASK_RESULT.schema.json`, and read-only helper outputs (`batch.py glossary-query`, `radar.py`).
   - `novels/<novel_id>/CANON_STYLE.md` and `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
   - Window-sliced files produced by `batch.py slice-window --mode w4-semantic` inside `batches/<batch_id>/staging/<window_id>/`: sliced `BATCH_GLOSSARY`, sliced `NEGATIVE_KEEP`, `SOURCE_CLEAN_slice.txt`, `Reader_CURRENT_slice.txt`, optional `RAW0_slice.txt` (emitted only when `raw0_identical_to_reader == false`), and optional non-blind `WAVE_DIAGNOSIS_HINTS.json`.
   - Window-filtered radar candidates (`radar_window_index.json` when emitted by `slice-window --radar`, or canonical `batches/<batch_id>/staging/radar.jsonl`) and `W4_WATCHLIST`. **`radar_window_index.json` is an index only — NEVER a substitute for reading 100% of the window text.**
 - **Blind Vietnamese Reader Mode (`w4-blind-vi`, `blind_context: true` ONLY):**
-  - STRICTLY ONLY `Reader_CURRENT_slice.txt` and `slice_manifest.json` inside the fresh `w4-blind-vi` directory produced by `batch.py slice-window --mode w4-blind-vi`. All semantic artifacts (`SOURCE`, `RAW0`, glossary, keep, radar, lore, style, wave hints) are physically and contractually forbidden.
+  - STRICTLY ONLY `Reader_CURRENT_slice.txt` and `slice_manifest.json` inside the fresh `w4-blind-vi` directory produced by `batch.py slice-window --mode w4-blind-vi`, plus neutral contract docs (`Role Brief`, `TASK_RESULT.schema.json`). All semantic/source/authority/hint artifacts (`SOURCE`, `RAW0`, glossary, keep, radar, lore, style, wave hints) remain physically and contractually forbidden — full project access NEVER opens forbidden data inside a blind work order.
 
 ### Allowed `write_set` (Staging-Only)
-- **Single disjoint staging output file** assigned in the Work Order, e.g.:
-  `novels/<novel_id>/batches/<batch_id>/staging/w4_semantic_<window_id>.jsonl`
+- **Single disjoint staging output file** assigned in the Work Order inside the window directory beside `slice_manifest.json` (so `reduce-staging` reads window pins automatically), e.g.:
+  `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w4_semantic_<window_id>.jsonl`
 - **Forbidden Paths (Main Orchestrator is sole canonical writer):**
   - `novels/<novel_id>/batches/<batch_id>/RAW0.txt`, `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`
   - `novels/<novel_id>/batches/<batch_id>/Reader_CURRENT.txt`
@@ -65,7 +66,10 @@
 ---
 
 ## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (`TASK_RESULT.schema.json`):** Emit per-chapter `semantic_reviewed` records bound to `input_sha256` plus every finding (`finding_id`, `chapter_id`, `coord_mode`, `anchor`, `blocking_level` `A|B|C`, `family_id` when systemic **OR for ANY silent pair-wise pronoun drift**, e.g. `PRONOUN_<pair>`, even on first occurrence so Layer-3 sweeps the batch, full-sentence `before`/`after`, evidence, `review_mode`) and a terminal `TASK_RESULT` status in:
+1. **Staging JSONL (write inside `staging/<window_id>/` beside `slice_manifest.json`; Terminal Staging JSONL Row is distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Emit canonical 1-line JSON records — NEVER use `record_type: "semantic_reviewed"` or conflicting `type`+`record_type`:
+   - Per-chapter completion: `{"record_type":"chapter_done","chapter_id":1,"state":"semantic_reviewed","covered_100pct":true,"pronoun_audit_pass":true}`
+   - Per-finding: `{"record_type":"finding","finding_id":"F001","chapter_id":1,"coord_mode":"abs_line","anchor":"L12","blocking_level":"B","family_id":"PRONOUN_A_B","before":"...","after":"...","evidence":"...","review_mode":"SEMANTIC"}` (always tag `family_id` when systemic **OR for ANY silent pair-wise pronoun drift**, e.g. `PRONOUN_<pair>`, even on first occurrence)
+   - Terminal row: `{"record_type":"task_result","work_order_id":"WO_W4_01","role":"w4-chunk-semantic-reviewer","status":"DONE","covered_scope":"1-10","session_handle":"..."}` with status in:
    - `DONE`
    - `DONE_WITH_CONCERNS`
    - `BLOCKED`

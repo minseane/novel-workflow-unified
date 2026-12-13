@@ -1,7 +1,7 @@
 # Stage Contract: W6 — Cross-JOB Pragmatic Learning, Authority Evolution & Same-Run QA
 
 - **Primary Owner JOB:** Cross-JOB (`JOB1_SOURCE`, `JOB2_TERMINOLOGY`, `JOB3_REVIEW_ONLY`, `JOB4_FILE_OPS` — routed by actual root cause, never forced into one fixed JOB)
-- **Session Cadence (Flexible):** Same Session 3 immediately after a short `W5`, OR a fresh clean session when `W5` spanned multiple days / accumulated long context drift — disk state (`w6_lesson_candidates.jsonl`, `WORKFLOW_FEEDBACK_QUEUE.jsonl`) preserves 100% continuity. Operators may also skip `W6` explicitly (`NO_PROMOTION`) via `fast_publish_after_w4` or early-close `W5`.
+- **Session Cadence (Flexible):** Same Session 3 immediately after a short `W5`, OR a fresh clean session when `W5` spanned multiple days / accumulated long context drift — disk state (`w6_lesson_candidates.jsonl`, `WORKFLOW_FEEDBACK_QUEUE.jsonl`) preserves 100% continuity. Operators may also skip `W6` explicitly via operator opt-out (preserving pending signals cleanly — distinct from verified `NO_PROMOTION` when zero recurring rules qualify).
 - **Mandatory NWU Skills:** `.agents/skills/nwu-lesson-repair/SKILL.md`
 - **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `problem-solver`, `poka-yoke`, `critical-thinking` (Independent QA inside `/w6`), `documentation-and-adrs`, `verification-before-completion` (plus `grilling` whenever touching `ceo_lock`, `NEGATIVE_KEEP`, Tier-2 `CONFLICT`, or Tier-3 shared rules)
 - **Core Helpers:** `workflow/helpers/guarded_patch.py`, `workflow/helpers/integrity.py`, `workflow/helpers/batch.py`
@@ -24,7 +24,7 @@
 
 ## 2. Entry Criteria & `F06` Fast-Publish Continuity
 
-1. `W5` completed (or explicit `/w6` maintenance run requested) with `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` / `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`), or explicit lesson inputs. `batch.py close` emits a non-blocking `w6_signals_summary` (`F06`) summarizing pending W6 feedback, recurring newterms, and open issues — skipping W6 explicitly requires operator opt-out (distinct from verified `NO_PROMOTION` when zero recurring rules qualify).
+1. `W5` completed (or explicit `/w6` maintenance run requested) with `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` / `novels/<novel_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`), or explicit lesson inputs. `batch.py close` emits a non-blocking `w6_signals_summary` (`F06`) containing `w6_pending_count`, `w6_deferred_count`, `w6_pending_ids` / `w6_deferred_ids` (display capped at `25` IDs — always report full count), `w3_newterms_merged_count`, `has_actionable_w6_signals`, `malformed_lines`, `stats_complete`, `non_blocking`, and `explicit_opt_out_preserves_pending`. Never treat `stats_complete == false`, `malformed_lines > 0`, or `w6_deferred_count > 0` as "nothing to review" / `NO_PROMOTION`; skipping W6 explicitly requires operator opt-out (distinct from verified `NO_PROMOTION` when `stats_complete == true` and zero recurring rules qualify).
 2. Read current canonical Tier-2 files (and Tier-3 targets if a cross-novel systemic gap is suspected) before staging any delta; accumulate newly encountered slang, homophones, safe compounds, or profanity policy refinements (`WP-4`) into `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, or `NOVEL_PROFILE.json#profanity_policy` so future batches inherit them shift-left.
 
 ---

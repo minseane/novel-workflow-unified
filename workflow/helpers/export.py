@@ -1780,7 +1780,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "edition_id": edition_id,
             "verification_level": verification_level_exp,
             "independent_qa_enabled": independent_qa_exp,
-            "independent_verified": (not is_spot_checked_exp and independent_qa_exp),
+            "independent_verified": (verification_level_exp == "INDEPENDENT_VERIFIED"),
             "adjudicated_subjective_exception": bool(
                 a51_exp.get("adjudicated_subjective_exception") or bs_doc.get("adjudicated_subjective_exception", False)
             ),

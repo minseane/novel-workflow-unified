@@ -11,8 +11,8 @@
 ## 2. Scope: `read_set` & Staging-Only `write_set`
 
 ### Allowed `read_set`
-- Assigned chunk pack `novels/<novel_id>/batches/<batch_id>/staging/w3_chunks/packs/<chunk_id>_g<gen>_a<att>.pack.md` (bound to `input_pack_sha256`)
-- `.agents/skills/nwu-direct-translate/SKILL.md` and `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md`
+- Working-system contracts (read-only): this Role Brief, `workflow/stages/W3_DIRECT.md`, `.agents/skills/nwu-direct-translate/SKILL.md`, `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md`, `workflow/schemas/TASK_RESULT.schema.json`
+- Assigned chunk pack `novels/<novel_id>/batches/<batch_id>/staging/w3_chunks/packs/<chunk_id>_g<gen>_a<att>.pack.md` (bound to `input_pack_sha256`) and shared `novels/<novel_id>/batches/<batch_id>/staging/w3_chunks/packs/<work_order_id>_static_prefix.md` (when `continuous_work_order` is active)
 - **Cold-Shelf On-Demand Reference (read-only when needed):** [presets/RARE_CASE_INDEX.md](../../presets/RARE_CASE_INDEX.md) + `user_config/presets/genres/<slug>.md` or `presets/genres/<slug>.md` ONLY when the assigned chunk triggers a rare-case pattern (`RC-01..RC-06`, keeping `NEVER_COLD_SHELF` safety invariants always active).
 - Optional read-only worker check command: `integrity.py validate-w3-chunk --check-only` (zero lock, zero state mutation — NEVER run `validate-w3-chunk` without `--check-only` or `batch.py w3-record` from a worker session).
 
@@ -53,5 +53,5 @@
 
 ## 5. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
 1. **Chunk Output + Optional Newterms:** Write UTF-8 LF `.txt` and (only when genuine new proper nouns appear) strict 3-column `newterms_<chunk_id>_g<gen>_a<att>.tsv` (`source\ttarget\tcategory`).
-2. **Attempt-Scoped `TASK_RESULT` (`TASK_RESULT.schema.json`):** Include `role: "w3-chunk-translator"`, `w3_lane_generation`, `attempt_id`, `chunk_id`, `input_pack_sha256`, `covered_scope`, `session_handle` (when available), and terminal `status` (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, or `NEEDS_CONTEXT`).
+2. **Standalone Attempt-Scoped `TASK_RESULT` Artifact (`TASK_RESULT.schema.json`, `additionalProperties: false`, NO `record_type` key — distinct from W1/W2/W4 Terminal Staging JSONL Rows):** Include `role: "w3-chunk-translator"`, `w3_lane_generation`, `attempt_id`, `chunk_id`, `input_pack_sha256`, `covered_scope`, `session_handle` (when available), and terminal `status` (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, or `NEEDS_CONTEXT`).
 3. **Return Summary to Main (`<= 30` lines):** Report `work_order_id`, `chunk_id`, `w3_lane_generation`, `attempt_id`, `status`, output file path, `newterms` count, any Cold-Shelf reference consulted, and any continuity/ambiguity flags for `W4`.

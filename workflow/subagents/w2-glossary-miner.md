@@ -12,18 +12,19 @@
 ## 2. Scope: `read_set` & Staging-Only `write_set`
 
 ### Allowed `read_set`
+- Working-system contracts (read-only): this Role Brief, `workflow/stages/W2_TERMINOLOGY.md`, `.agents/skills/nwu-terminology/SKILL.md`, `workflow/schemas/TASK_RESULT.schema.json`, and on-demand Cold-Shelf presets (`presets/RARE_CASE_INDEX.md`, active genre preset)
 - `novels/<novel_id>/MASTER_GLOSSARY.json`
 - `novels/<novel_id>/CANON_STYLE.md`
 - `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
 - `novels/<novel_id>/NEGATIVE_KEEP.jsonl`
-- Assigned slice of `batches/<batch_id>/SOURCE_CLEAN.txt` (plus compact `MASTER_GLOSSARY_slice.json`, optional `W2_SHARED_GLOBAL_TERMS_*.json`, and optional read-only `PROVISIONAL_WAVE_TERMS_slice.json` from prior waves)
+- Assigned slice of `batches/<batch_id>/SOURCE_CLEAN.txt` (plus compact `MASTER_GLOSSARY_slice.json`, optional `W2_SHARED_GLOBAL_TERMS_*.json`, and optional read-only `PROVISIONAL_WAVE_TERMS_slice.json` from prior waves inside `staging/<window_id>/`)
 - Assigned slice of latest approved previous-batch `Reader` (when available)
 - `batches/<batch_id>/staging/pending_terms.json` (from `batch.py pending-terms`)
 - Read-only `batch.py glossary-query` on demand whenever full provenance/notes are needed beyond the compact slice
 
 ### Allowed `write_set` (Staging-Only)
-- **Single disjoint staging output file** assigned in the Work Order, e.g.:
-  `novels/<novel_id>/batches/<batch_id>/staging/w2_glossary_mine_<worker_id>.jsonl`
+- **Single disjoint staging output file** assigned in the Work Order inside the window directory beside `slice_manifest.json` (so `batch.py reduce-staging --stage w2` reads window pins automatically), e.g.:
+  `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_glossary_mine_<worker_id>.jsonl`
 - **Forbidden Paths (Main Orchestrator is sole canonical writer):**
   - `novels/<novel_id>/MASTER_GLOSSARY.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`
   - `novels/<novel_id>/batches/<batch_id>/BATCH_GLOSSARY.json`, `STYLE.yaml`, delivery receipts, and ZIPs
@@ -68,7 +69,9 @@
 ---
 
 ## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (`TASK_RESULT.schema.json`):** Emit structured term/watchlist proposals (with `chapter_id` occurrences, `coord_mode`, `anchor`, `branch` `A|B|C`, `blocking_level` `A|B|C`, `w4_watchlist_entry` when B/C, and evidence) plus a terminal `TASK_RESULT` record listing `covered_scope[]` (every chapter read in the window, including 0-candidate chapters, so reconciliation after an interrupted dispatch never mistakes a 0-term chapter for a skipped chapter) and status in:
+1. **Staging JSONL (write inside `staging/<window_id>/` beside `slice_manifest.json`; Terminal Staging JSONL Row is distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Emit canonical 1-line JSON records — NEVER invent non-canonical target keys (`target_vi`, `target_en`, `translation`, `vi_target`, `proposed_vi`, `proposed_translation`; use `proposed_target` or `target`; `HOLD` or `needs_research: true` may omit target; `variants`/`source_variants` MUST be JSON arrays of strings, `needs_research` MUST be boolean):
+   - Per-term proposal: `{"op":"new_term","term_cn":"...","proposed_target":"...","branch":"A","category":"character.name","chapters":[1,2],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"..."}` (include `w4_watchlist_entry` for Branch `B`/`C`)
+   - Terminal row (even on zero-term windows): `{"record_type":"task_result","work_order_id":"WO_W2_01","role":"w2-glossary-miner","status":"DONE","covered_scope":"1-10","session_handle":"..."}` listing every chapter read in the window (including 0-candidate chapters) with `status` in:
    - `DONE`
    - `DONE_WITH_CONCERNS`
    - `BLOCKED`

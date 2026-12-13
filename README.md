@@ -79,9 +79,9 @@ python -B nwu.py --help
 **Dùng `/new` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ, văn phong và cách dịch. Nếu đang dịch dở, gửi thêm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng. Báo rõ đã đăng đến chương nào.
 
 - **Thông tin cần có** gồm tên truyện, thể loại, ngôn ngữ nguồn, ngôn ngữ đích và tệp bản gốc.
-- **Nếu đã có lựa chọn**, cho biết bạn dùng AI Agent nào, muốn dịch trực tiếp hay dùng ứng dụng ngoài, mức hiểu nguyên tác, giọng văn bản dịch và cách bạn muốn AI hướng dẫn.
+- **Nếu đã có lựa chọn**, cho biết bạn dùng AI Agent nào, muốn dịch trực tiếp hay dùng ứng dụng ngoài, mức hiểu nguyên tác và giọng văn bản dịch mong muốn.
 
-> /new [Tên truyện], tiên hiệp, Trung sang Việt. Gửi kèm bản gốc và bản dịch, bảng thuật ngữ, quy tắc hoặc Skill từ dự án cũ nếu có. Mình dùng Antigravity và TBL để dịch, đọc được ít tiếng Trung. Giữ giọng cổ phong và giải thích từng bước bằng tiếng Việt ngắn gọn.
+> /new [Tên truyện], tiên hiệp, Trung sang Việt. Gửi kèm bản gốc và bản dịch, bảng thuật ngữ, quy tắc hoặc Skill từ dự án cũ nếu có. Mình dùng Antigravity và TBL để dịch, đọc được ít tiếng Trung. Giữ giọng cổ phong, tự nhiên.
 
 AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nhận. Với truyện mới, chọn công cụ dịch ngoài ngay ở `/new` để AI chuẩn bị đúng tệp cho quy trình dịch. Khi đã có dự án truyện, sang đợt sau chỉ cần nêu bước, tên truyện và khoảng chương.
 
@@ -115,7 +115,7 @@ AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nh�
 
 > NWU, chạy W1 cho truyện [tên truyện], chương 11–20.
 
-AI đọc bản gốc và tiến độ đã lưu để làm đúng bước. Khi dùng Antigravity, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
+AI đọc bản gốc và tiến độ đã lưu để làm đúng bước. Khi chạy trên Gemini Tasks, hệ thống tự dùng gói khởi động nhanh để tải bộ công cụ mượt hơn, hỗ trợ cắt sẵn bản gốc lớn thành các phần gọn và luôn tóm tắt để bạn duyệt trước khi đồng bộ bản cuối lên Drive. Khi dùng Antigravity, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
 
 ### Antigravity Remote Control
 
@@ -133,7 +133,7 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 - **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU tiếp nhận nguyên tác, bản dịch cũ và từ điển hiện có, phân biệt rõ bản đã dịch (chưa đăng) với các chương thực sự đã đăng để khóa an toàn rồi chạy tiếp mượt mà.
 - **Bảo vệ bản tự sửa tay & vá chọn lọc chương đã đăng:** Tự trau chuốt câu chữ rồi chốt bằng `/save-edits` để AI không bao giờ ghi đè lại; khi độc giả góp ý lỗi trên chương đã đăng, NWU tự sao lưu bản gốc trước khi vá đúng chương cần sửa và xuất riêng phần cập nhật mà không làm xáo trộn phần còn lại.
 - **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi quay lại phiên mới, trợ lý tự đối chiếu phần nào đã nghiệm thu xong để làm tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã hoàn tất.
-- **Chốt nhẹ nhàng bằng phỏng vấn ngắn có sẵn gợi ý khuyên dùng:** Thay vì làm bạn mệt với hàng tá lựa chọn vụn, NWU gom đúng những điểm thật sự cần quyết định kèm một phương án ưu tiên có lý do rõ ràng — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
+- **Chốt nhẹ nhàng, trao đổi tự nhiên, không thuật ngữ rườm rà:** AI luôn diễn đạt rõ ràng bằng tiếng Việt tự nhiên, tự điều chỉnh độ chi tiết theo câu hỏi thực tế của bạn và gom đúng những điểm thật sự cần quyết định kèm một phương án khuyên dùng có lý do cụ thể — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
 - **Mỗi bộ truyện nằm gọn một ngăn — Không bao giờ nhiễm chéo:** Làm song song truyện tu tiên, trinh thám lẫn đô thị, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
 - **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown` và `EPUB 3` nền tối.
 - **Sửa đúng chỗ độc giả góp ý:** Xem câu gốc và câu đề xuất ngay cạnh nhau, tìm lỗi tương tự ở các chương khác rồi chọn những chỗ muốn sửa. Chẳng hạn, *“Sửa cách xưng hô ở chương 12 và 15, giữ nguyên những đoạn mình đã sửa tay, chỉ xuất lại hai chương này.”*
@@ -195,7 +195,6 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
 | `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
 | `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
-| `/level` | Đổi mức độ giải thích chi tiết phù hợp cho người mới dùng hoặc người đã quen tay |
 | `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
 
 ---

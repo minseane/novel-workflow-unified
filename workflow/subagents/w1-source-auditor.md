@@ -12,12 +12,12 @@
 ## 2. Scope: `read_set` & Staging-Only `write_set`
 
 ### Allowed `read_set`
+- Working-system contracts (read-only): this Role Brief, `workflow/stages/W1_SOURCE.md`, `.agents/skills/nwu-source/SKILL.md`, `workflow/schemas/TASK_RESULT.schema.json`, and read-only helper outputs (`batch.py check-source`)
 - `novels/<novel_id>/NOVEL_PROFILE.json`
 - `novels/<novel_id>/CHAPTER_MAP.csv`
 - `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md` (`D01_SOURCE_AND_PARSER_TRAPS`)
 - Assigned source slice / `batches/<batch_id>/SOURCE_CLEAN.txt` (read-only)
 - Assigned witness excerpts in `novels/<novel_id>/SOURCE/WITNESSES/` (read-only)
-- `batch.py check-source` JSON diagnostic output
 
 ### Allowed `write_set` (Staging-Only)
 - **Single disjoint staging output file** assigned in the Work Order, e.g.:
@@ -62,7 +62,7 @@
 ---
 
 ## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (`TASK_RESULT.schema.json`):** Write structured findings (each with `chapter_id`, `coord_mode`, `anchor`, `blocking_level` `A|B|C`, `classification`, and evidence) plus a terminal summary record with `status` in:
+1. **Staging JSONL (Terminal Staging JSONL Row — distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Write structured findings (each with `chapter_id`, `coord_mode`, `anchor`, `blocking_level` `A|B|C`, `classification`, and evidence) plus a terminal row `{"record_type":"task_result","work_order_id":"WO_W1_01","role":"w1-source-auditor","status":"DONE","covered_scope":"1-20","session_handle":"..."}` with `status` in:
    - `DONE`
    - `DONE_WITH_CONCERNS`
    - `BLOCKED`

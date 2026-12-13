@@ -12,6 +12,7 @@
 ## 2. Scope: `read_set` & Staging-Only `write_set`
 
 ### Allowed `read_set`
+- Working-system contracts (read-only): this Role Brief, `workflow/stages/W4_READER_QA.md`, `.agents/skills/nwu-reader-qa/SKILL.md`, `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md`, `workflow/schemas/TASK_RESULT.schema.json`, and read-only helper outputs (`radar.py sweep-family`, `batch.py glossary-query`)
 - `batches/<batch_id>/staging/family_hits.jsonl` (output of `radar.py sweep-family`, including `VI -> CN` reverse lookups)
 - Relevant excerpts from `batches/<batch_id>/SOURCE_CLEAN.txt`, `RAW0.txt`, `Reader_CURRENT.txt` (read-only)
 - `novels/<novel_id>/NEGATIVE_KEEP.jsonl`, `novels/<novel_id>/MASTER_GLOSSARY.json`, `novels/<novel_id>/CHAPTER_MAP.csv` (`posted` flags), `novels/<novel_id>/CANON_STYLE.md` (`S01_VOICE_AND_PRONOUNS` pair-wise pronoun locks & allowed shift triggers), `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
@@ -59,7 +60,7 @@
 ---
 
 ## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (`TASK_RESULT.schema.json`):** Emit per-hit adjudications (`finding_id`, `family_id`, `chapter_id`, `coord_mode`, `anchor`, `verdict`: `FIX|KEEP|ESCALATE|POSTED_BLOCKED`, `blocking_level` `A|B|C`, full-sentence `before`/`after`, consumer follow-through notes, evidence) plus a terminal `TASK_RESULT` status in:
+1. **Staging JSONL (Terminal Staging JSONL Row — distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Emit per-hit adjudications (`finding_id`, `family_id`, `chapter_id`, `coord_mode`, `anchor`, `verdict`: `FIX|KEEP|ESCALATE|POSTED_BLOCKED`, `blocking_level` `A|B|C`, full-sentence `before`/`after`, consumer follow-through notes, evidence) plus a terminal row `{"record_type":"task_result","work_order_id":"WO_...","role":"w4-failure-family-hunter","status":"DONE","covered_scope":"...","session_handle":"..."}` with status in:
    - `DONE`
    - `DONE_WITH_CONCERNS`
    - `BLOCKED`

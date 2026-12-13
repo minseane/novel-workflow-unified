@@ -220,6 +220,8 @@ class NWUWave2TopologyAndDispatchTests(unittest.TestCase):
             }), encoding="utf-8")
             batch._dispatch(["--workspace", str(ws), "prefs-set", "--tool-decision", "notebooklm=global_never"])
             prefs_after = cm.load_user_preferences(ws)
+            self.assertNotIn("guidance_level", prefs_after)
+            self.assertNotIn("adaptive_level", prefs_after)
             self.assertNotIn("nlm", prefs_after["tool_decisions"])
             self.assertEqual(to.should_pitch_tool("notebooklm", prefs_after["tool_decisions"]), (False, "SUPPRESSED_GLOBAL_NEVER"))
 

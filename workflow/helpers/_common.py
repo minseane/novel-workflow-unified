@@ -4021,6 +4021,7 @@ def collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
                     or ".tmp.driveupload" in fp.parts
                     or ".tmp.drivedownload" in fp.parts
                     or "_drive_superseded" in fp.parts
+                    or "_gemini_tasks" in fp.parts
                     or fp.name.lower() in {".gitkeep", ".ds_store", "desktop.ini", "thumbs.db"}
                     or fp.suffix == ".pyc"
                     or (fp.name.startswith(".") and ".tmp." in fp.name)
@@ -5028,13 +5029,13 @@ def check_w3_continuity_stale(
 
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+_RETIRED_USER_PREF_KEYS: frozenset[str] = frozenset({"adaptive_level", "guidance_level"})
+
 DEFAULT_USER_PREFERENCES: dict[str, Any] = {
     "schema_version": 1,
     "language": "vi",
     "default_w3_lane": "external_tbl",
     "default_w3_adapter": "tbl",
-    "adaptive_level": "beginner",
-    "guidance_level": "standard",
     "session_habit": "auto",
     "lang_proficiency": "auto",
     "host_environment": None,
@@ -5060,7 +5061,9 @@ def validate_user_preferences(raw: Any) -> dict[str, Any]:
     doc = dict(DEFAULT_USER_PREFERENCES)
     doc["external_ai_tools"] = list(DEFAULT_USER_PREFERENCES["external_ai_tools"])
     doc["tool_decisions"] = dict(DEFAULT_USER_PREFERENCES["tool_decisions"])
-    doc.update(raw)
+    for k, v in raw.items():
+        if k not in _RETIRED_USER_PREF_KEYS:
+            doc[k] = v
     if doc.get("schema_version") != 1:
         raise NWUError(EXIT_USAGE, "INVALID_USER_PREFERENCES", f"Unsupported schema_version: {doc.get('schema_version')!r}")
     if not isinstance(doc.get("language"), str) or not doc["language"].strip():
@@ -5206,7 +5209,7 @@ def check_offline_update_reminder(
                     if isinstance(raw_p if "raw_p" in locals() else None, dict):
                         prefs = dict(DEFAULT_USER_PREFERENCES)
                         for k, v in raw_p.items():
-                            if k != "last_update_reminder_at":
+                            if k != "last_update_reminder_at" and k not in _RETIRED_USER_PREF_KEYS:
                                 prefs[k] = v
                     else:
                         prefs = dict(DEFAULT_USER_PREFERENCES)

@@ -69,7 +69,7 @@ SHARED_PATCH_KEEP_FILES: tuple[str, ...] = (
     "shared/system_patches/pending/.gitkeep",
 )
 
-_SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", "dist", "build", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded"})
+_SKIP_DIR_NAMES = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", "dist", "build", ".tmp.driveupload", ".tmp.drivedownload", "_drive_superseded", "_gemini_tasks"})
 EXPORT_MANIFEST_FILENAME = ".nwu_export_manifest.json"
 _BINARY_SUFFIXES = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".woff", ".woff2",

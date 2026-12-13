@@ -32,6 +32,7 @@
         "w2-glossary-miner",
         "w3-chunk-translator",
         "w4-chunk-semantic-reviewer",
+        "w4-blind-reader",
         "w4-failure-family-hunter",
         "independent-qa-reviewer"
       ]
