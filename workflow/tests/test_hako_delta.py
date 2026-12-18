@@ -157,6 +157,41 @@ def _make_fake_hako_server(
 
 
 class TestHakoDeltaAndCleanup(unittest.TestCase):
+    def test_inspect_infers_only_unambiguous_scope_and_never_adopts(self):
+        parser = hako_pub.build_parser()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            def scope(*flags):
+                return hako_pub._inspect_scope(root, parser.parse_args(["inspect", *flags]))
+            expected = (SITE, "8", "9", "translation")
+            self.assertEqual(scope("--site", SITE, "--series", "8", "--book", "9",
+                                   "--category", "translation"), expected)
+            path = root / "novels" / "demo" / "publish" / "hako_ledger.json"
+            path.parent.mkdir(parents=True)
+            ledger = dict(novel_id="demo", base_url=SITE, series_id=8, section="truyen",
+                          chapters={"1": {"book_id": 9}})
+            def check(*flags, missing=None):
+                before = json.dumps(ledger).encode()
+                path.write_bytes(before)
+                if missing:
+                    with self.assertRaisesRegex(hako_pub.HakoPublishError, missing):
+                        scope("--novel", "demo", *flags)
+                else:
+                    self.assertEqual(scope("--novel", "demo", *flags), expected)
+                self.assertEqual(path.read_bytes(), before)
+            check(missing="--category")
+            check("--category", "translation")
+            ledger["category"] = "translation"
+            check()
+            ledger["book_id"] = "9"
+            ledger["chapters"]["2"] = {"book_id": "10"}
+            check(missing="--book")
+            check("--book", "9")
+            with self.assertRaises(hako_pub.HakoPublishError):
+                scope("--novel", "demo", "--series", "7", "--book", "9")
+            ledger.update(book_id=None, chapters={})
+            check(missing="--book")
+
     def test_old_certifications_and_egress_receipt_removed(self) -> None:
         self.assertFalse(hasattr(hako_pub, "check_hako_egress_consent"))
         self.assertFalse(hasattr(hako_pub, "_reviewed_reader"))
@@ -174,7 +209,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
                 self.assertNotEqual(node.module, "workflow.helpers.review")
 
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             doc = hako_pub.HakoPublisherAdapter().doctor(ws)
             self.assertNotIn("egress_consent_contract", doc)
             self.assertIn("write_gate", doc)
@@ -190,7 +225,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
 
     def test_bundle_local_state_author_notes_kept_and_reader_compare(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             nd = ws / "novels" / "demo"
             bd = nd / "batches" / "C1_1"
             bd.mkdir(parents=True)
@@ -256,7 +291,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
 
     def test_reader_chapters_hook_and_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             nd = ws / "novels" / "demo"
             nd.mkdir(parents=True)
             raw = "Chương 2: Thứ hai\n\nNội dung.\n".encode("utf-8")
@@ -334,6 +369,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
             ):
                 dry = hako_pub._http_updates(request, packet, ledger, persist, False, packet_path=pkt_path, run_id="r1")
             self.assertEqual(dry["status"], "DRY_RUN")
+            self.assertNotIn("category", ledger)
             self.assertTrue(dry["preview_only"])
             self.assertFalse(dry["remote_authorized"])
             self.assertIn(SENTINEL, pkt_path.read_text(encoding="utf-8"))
@@ -345,6 +381,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
             ):
                 res = hako_pub._http_updates(request, packet, ledger, persist, True, packet_path=pkt_path, run_id="r1")
             self.assertEqual(res["status"], "OK")
+            self.assertEqual(ledger["category"], packet["category"])
             self.assertTrue(res["packet_cleaned"])
             rec = res["results"][0]
             self.assertEqual(rec["action"], "UPDATED_READBACK_VERIFIED")
@@ -414,6 +451,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
                 with self.assertRaises(hako_pub.HakoPublishError) as rctx:
                     hako_pub._http_updates(request, packet, ledger, mock.Mock(), True, packet_path=pkt_path, run_id="r429")
             self.assertEqual(rctx.exception.code, "HAKO_RATE_LIMIT")
+            self.assertNotIn("category", ledger)
             self.assertIsNotNone(rctx.exception.details.get("retry_after"))
             entry = ledger["chapters"]["42"]
             self.assertEqual(entry["sync_status"], "unknown_submit")
@@ -465,7 +503,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
         def run_manage(run_id: str, op: str, *, apply: bool = True, **kwargs):
             td = tempfile.TemporaryDirectory()
             self.addCleanup(td.cleanup)
-            scope = Path(td.name)
+            scope = Path(td.name).resolve()
             # Keep an unrelated file to verify cleanup does not delete real user files/permissions.
             keep_file = scope / "staging" / "egress_consent.json"
             keep_file.parent.mkdir(parents=True)
@@ -494,7 +532,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
 
         # 1. Tampered prepared.json is rejected on --apply even without egress receipt.
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             job = {
                 "run": "tamper",
                 "novel": "demo",
@@ -536,6 +574,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
         )
         self.assertEqual(prev1["requests"], 1)
         self.assertEqual(res1["results"][0]["status"], "VERIFIED")
+        self.assertEqual(ledger["category"], "convert")
         self.assertTrue(res1["results"][0]["outside_unchanged"])
         self.assertEqual(len(res1["results"][0]["edited_segments"]), 2)
         self.assertNotIn(SENTINEL, (scope1 / "prepared.json").read_text(encoding="utf-8"))
@@ -610,7 +649,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
 
         # 8. Timeout + confirm_unapplied stores compact before_sha256 (no full text) and scrubs prepared.json.
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             job = {
                 "run": "unapp",
                 "novel": "demo",
@@ -739,7 +778,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
         ledger: dict = {"novel_id": "demo", "base_url": SITE, "chapters": {"1": {"chapter_id": "7", "book_id": "3"}}}
 
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             (scope / "request.json").write_text(
                 json.dumps(
                     {
@@ -766,7 +805,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
         self.assertEqual(len(amb["matches"]), 2)
 
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             (scope / "request.json").write_text(
                 json.dumps(
                     {
@@ -793,7 +832,7 @@ class TestHakoDeltaAndCleanup(unittest.TestCase):
 
         # Partial batch creation (asked 2, created 1) fails closed with observed created_ids.
         with tempfile.TemporaryDirectory() as td:
-            scope = Path(td)
+            scope = Path(td).resolve()
             (scope / "request.json").write_text(
                 json.dumps(
                     {

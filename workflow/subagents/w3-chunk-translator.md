@@ -28,6 +28,7 @@
 
 1. **Bám sát người nói, người nghe và những ai đang có mặt:**
    - Khi người ngoài hoặc đồng nghiệp rời đi, danh xưng công khai có thể chuyển sang cách gọi trong nhà; lời người kể vẫn giữ giọng thống nhất.
+   - Khi nhân vật trở lại, theo đúng mốc trong brief. Qua lời nửa trực tiếp hoặc độc thoại, xác định lại ai nghĩ, ai được nhắc đến rồi mới chọn đại từ. Trêu đùa chưa đủ để đổi quan hệ. Nếu hai người cùng có thể là chủ thể, dùng lại tên ở chỗ chuyển.
    - Một cách gọi dùng để giải thích quan hệ không tự suy ra tuổi tác hay đại từ của người kể.
    - Dựa vào đoạn nối liền trước có sẵn để giữ mạch; nếu phần nối bị thiếu hoặc chưa dịch, đánh dấu rõ chỗ nối cần rà khi bàn giao và tiếp tục dịch bình thường các cảnh độc lập.
 2. **Đọc trọn cụm dài nhất cùng điều kiện nghĩa đi kèm:**

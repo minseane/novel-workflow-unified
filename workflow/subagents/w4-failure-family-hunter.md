@@ -21,6 +21,7 @@
    - **Hai bài học thực tế phải tránh lặp lại:**
      - Họ **何止百倍** từng bị quên khi gom nhóm vì biến thể tiếng Việt phân tán.
      - **Bảy dòng xưng hô** từng bị lọt khi chỉ lọc các dòng có xuất hiện tên nhân vật — phải đọc lan sang các câu thoại kế tiếp không nhắc lại tên.
+     - Dò theo vai người nói, người nghe và điểm nhìn, kể cả khi người cũ tái xuất ở chương xa. Đối chiếu một cảnh cùng vai trước khi gom lỗi. Tách lời kể khỏi độc thoại, lời trích và danh từ chỉ quan hệ như “anh trai”.
    - Chú ý các cụm cùng gốc nhưng khác nhịp và sắc thái (ví dụ *"Thế này mẹ kiếp"* vs *"cái này mẹ kiếp"*): phải dò chung để không sót nhưng phân xử riêng từng cảnh, không gộp sửa một kiểu.
 2. **Mở từng cảnh và giữ thứ tự ưu tiên:**
    - Đọc tối thiểu **2–3 câu kề** ở cả nguồn và đích cho mỗi vị trí khớp.

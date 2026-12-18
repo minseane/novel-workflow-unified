@@ -235,7 +235,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
         def run(op, **kwargs):
             from tempfile import TemporaryDirectory
             with TemporaryDirectory() as folder:
-                scope = Path(folder)
+                scope = Path(folder).resolve()
                 job = dict(novel="demo", category="convert", site=site, series="2", book="3",
                            run=str(len(ledger.get("admin_runs", {}))), expires="2099-01-01T00:00:00Z", op=op)
                 job.update(kwargs)
@@ -361,7 +361,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
     def test_trial_budget_and_cleanup_require_independent_receipts(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
-            d = Path(tmp)
+            d = Path(tmp).resolve()
             initial = {"9": ["848253", "848254"]}
             ids = {"9": ["848253", "848254"], "10": []}
             with self.assertRaises(hako_pub.HakoPublishError):
@@ -492,7 +492,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
     def test_bundle_receiver_rejects_drift(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
-            dest = Path(tmp)
+            dest = Path(tmp).resolve()
             result = hako_pub.export_publish_bundle(
                 dest, novel_id="demo", batch_id="B", chapters=[dict(chapter_num=1, title="One", text="Body")],
                 out_dir=dest / "out", note_mode="keep")
@@ -545,7 +545,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
         self.assertFalse(hasattr(integrity, "verify_egress_consent_for_files"))
         self.assertFalse(hasattr(hako_pub, "check_hako_egress_consent"))
         with tempfile.TemporaryDirectory() as temp:
-            ws = Path(temp)
+            ws = Path(temp).resolve()
             nd = ws / "novels" / "demo"
             nd.mkdir(parents=True)
             plan = hako_pub.HakoPublisherAdapter().plan_sync(ws, novel_id="demo", chapters=[
@@ -691,7 +691,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
 
         # Mirror failover + crash mid-crawl + atomic resume + offline --rebuild + --for-adoption
         with tempfile.TemporaryDirectory() as td:
-            out_dir = Path(td) / "crawl_out"
+            out_dir = Path(td).resolve() / "crawl_out"
             calls: list[str] = []
             fail_ch2_once = {"flag": True}
 
@@ -845,7 +845,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
             self.assertEqual(pctx.exception.exit_code, cm.EXIT_USAGE)
 
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             (ws / "user_config").mkdir()
             (ws / "user_config" / "hako_config.json").write_text(
                 json.dumps({"password": "leak"}),
@@ -928,7 +928,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
         # 6. plan_sync blocks un-reconciled unknown_submit; _load_chapters_from_reader fails closed on missing chapter
         import shutil
         with tempfile.TemporaryDirectory() as td:
-            ws = Path(td)
+            ws = Path(td).resolve()
             schemas_dst = ws / "workflow" / "schemas"
             schemas_dst.mkdir(parents=True, exist_ok=True)
             shutil.copy2(

@@ -151,7 +151,7 @@ def _build_upgrade_zip(ws: Path, zip_path: Path) -> dict[str, str]:
 class TestAdaptiveHarnessBlock1(unittest.TestCase):
     def test_pin_source_uses_observed_line_format_before_w1(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
+            ws = _copy_min_workspace(Path(tmp).resolve())
             src = ws / "river.txt"
             for name, text, eol, trailing, spacing in (
                 ("RIVER", "第1章 河岸\r\n\r\n阿宁在门外。", "CRLF", False, "single_blank_between_paragraphs"),

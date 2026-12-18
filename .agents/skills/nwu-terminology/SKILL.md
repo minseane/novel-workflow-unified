@@ -12,7 +12,8 @@ Tuân thủ hợp đồng giai đoạn [workflow/stages/W2_TERMINOLOGY.md](../..
 1. **Nghiên cứu trước, chuẩn hóa sau:**
    - Đọc đủ dải chương đã chốt kể cả tiêu đề, mở đoạn nối `Reader` liền trước đúng truyện/ấn bản, các quyết định cũ và ghi chú từ `W1`.
    - Dùng `slice-window --mode w2-source`, `glossary-query`, `pending-terms`. Đảm bảo mô hình thấy nguyên câu và người nói kể cả khi câu không có hit; không bắt Main đọc lại phần [w2-glossary-miner.md](../../../workflow/subagents/w2-glossary-miner.md) đã đọc đủ.
-   - Ghi ngay dạng gặp, biến thể, nghĩa đang dùng, đề xuất, chỗ phân biệt; xét cả hai chiều xưng hô `A <-> B`, tự xưng, lời trích và mốc chuyển vai/danh tính cho `W3`.
+   - Ghi dạng gặp, biến thể, nghĩa, đề xuất và chỗ phân biệt. Người cũ tái xuất dù không có từ mới, so S01 với cảnh tương đương đúng ấn bản. Tách hai chiều gọi, tự xưng, lời trích, ngôi kể và mốc đổi vai.
+   - Sau mỗi đợt miner, Main gộp lưu ý vào mục **Quan hệ & ngôi kể đáng chú ý** trong nháp W2 trên đĩa. Khi nối việc, đọc lại mục này. Chỉ trình bảng ba cột theo W2 nếu có cặp mới, thiếu tiền lệ hoặc đổi mốc.
    - Tra IP/nguồn ngoài cẩn trọng (canon tham chiếu không tự xóa trò nhại hay lựa chọn người dùng); khi đổi gốc phải tìm cụm dài, alias, tên lồng tên, phồn/giản và mở tiếp trang kết quả nếu còn phần trùng.
    - Chỉ gọi phản biện độc lập khi còn hai cách hiểu làm đổi nghĩa có bằng chứng phân xử (không mớm đáp án, không biến thành vòng duyệt mặc định); nếu chỉ còn gu, hỏi thẳng người dùng.
 2. **Gom chống rơi bằng `reduce-staging`:**

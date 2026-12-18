@@ -859,7 +859,7 @@ class TestStrictJsonAndContainment(unittest.TestCase):
         ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_live)
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
+            root = Path(tmp_dir).resolve()
 
             # Duplicate-key JSON on disk must fail strict_json_loads.
             dup_path = root / "dup.json"

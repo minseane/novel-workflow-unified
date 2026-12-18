@@ -1,6 +1,7 @@
 # W6 · Học đủ cho truyện, sửa đúng nguyên nhân
 
 Ghi quyết định bền ngay tại nơi sử dụng. Sửa trực tiếp CANON_STYLE.md cho giọng và xưng hô, DOMAIN_ERRORS_AND_LORE.md cho lore và bẫy nghề. Không ép đọc cả hai. Tên theo nghĩa và mốc dùng patch term. NEGATIVE_KEEP.jsonl là lời dặn có lý do ở đúng vị trí. Nếu quyết định đổi, cập nhật lời dặn cũ. Với lỗi lặp, phân biệt tri thức sai, cấp thiếu và áp dụng sai. Thử ca đối lập trước khi dạy. Lỗi Core báo riêng.
+Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tách cách gọi của người kể khỏi lời nhân vật. Giữ mốc, chiều gọi và ngoại lệ còn đúng. Gộp dòng trùng, bỏ chỉ dẫn đã bị thay thế trong bản giao đang dùng và kiểm lại cảnh tái xuất cùng một cảnh đổi điểm nhìn hợp lệ.
 
 `python -B nwu.py batch glossary-query --novel demo --chapters 1 --query 阿宁`
 

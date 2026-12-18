@@ -1,6 +1,7 @@
 # Quy Trình Giai Đoạn `W3` — Dịch Theo Nhánh App Ngoài (Lane A) & Dịch Trực Tiếp (Lane B `W3_DIRECT`)
 
 Mở bản giao thật sau khi sửa mẫu. Đọc lore theo cảnh. So đề xuất tên với cảnh nguồn và mốc, giao nghi vấn còn lại sang W4.
+Trước khi giao, so S01 theo mốc với brief thực nhận, cả người cũ vắng mặt ở mẫu. Nếu quy ước đổi, làm mới phần liên quan của bản giao theo luồng hiện có và mở lại đầu vào. Một dòng mới không tự xóa dòng cũ trong brief. Phân biệt lời kể, ý nghĩ và lời gọi trực tiếp ngay ở cảnh tái xuất.
 
 
 App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùng một người dịch đủ 5 chương đầu hoặc hết dải ngắn, trừ yêu cầu bỏ mẫu. Chốt giọng rồi chuyển đoạn đã sửa và hướng dẫn thật cho phần sau. Giao trước nhóm khối liền, dùng đuôi đích vừa dịch làm cảnh và chỉ ghi phần mới. Người tiếp quản lạnh nhận đủ cảnh, từ tạm và phần dở. w3-record đã kiểm khối. Giữ phần tốt, mở mối nối đáng ngờ. Chỉ nhận RAW0 một lần.

@@ -1529,6 +1529,40 @@ class TestV102SelectiveUpgrades(HelperTestBase):
 
 
 class TestDecisionContext(unittest.TestCase):
+    def test_resume_compacts_only_finished_json(self):
+        from types import SimpleNamespace
+        from workflow.helpers import batch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            bd = root / "novels" / "demo" / "batches" / "C1_2"
+            bd.mkdir(parents=True)
+            schemas = root / "workflow" / "schemas"
+            schemas.mkdir(parents=True)
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "schemas" / "BATCH_STATE.schema.json",
+                            schemas / "BATCH_STATE.schema.json")
+            args = SimpleNamespace(novel="demo", batch=bd.name, json=True, verbose=False)
+            chunks = [dict(chunk_id=f"c{i}", chapters=[i], status="validated") for i in (1, 2)]
+            state = dict(schema_version=1, novel_id="demo", batch_id=bd.name, edition_id="main",
+                         w3_lane="agent_direct", w3_adapter="agent_direct", active_chapters=[1, 2],
+                         chapter_range=dict(start=1, end=2), w3_chunks=chunks)
+            path = bd / "BATCH_STATE.json"
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            (bd / "RAW0.txt").write_bytes(b"draft")
+            summary = batch.cmd_resume(root, args)
+            self.assertNotIn("chunks", summary)
+            self.assertEqual((summary["chunk_count"], summary["validated_count"], summary["pending_intents"]), (2, 2, 0))
+            args.verbose = True
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            args.verbose = False
+            chunks[1]["status"] = "pending"
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)
+            chunks.clear()
+            path.write_bytes(json.dumps(state).encode())
+            self.assertEqual(batch.cmd_resume(root, args)["chunks"], [])
+
     def test_window_keeps_conditions_and_history(self):
         from workflow.helpers import batch
         term = dict(source="星", source_variants=["辰"], target="Tinh", canonical_id="t01",

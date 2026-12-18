@@ -2332,12 +2332,19 @@ def _http_updates(
         remaining = ids[ids.index(results[-1]["chapter_id"]) + 1:]
         if remaining:
             out["remaining_ids"] = remaining
+        if (not remaining and not pending and not still_pending_pkt and not confirm_unapplied
+                and ledger.get("category") != packet["category"]):
+            ledger["category"] = packet["category"]
+            persist()
         if not remaining and not pending and not still_pending_pkt and packet_path is not None:
             _scrub_sync_packet_file(packet_path, pkt_digest, packet, out)
             out["packet_cleaned"] = True
         return out
     if apply and results[-1]["action"] == "NOOP":
         membership()
+    if apply and ledger.get("category") != packet["category"]:
+        ledger["category"] = packet["category"]
+        persist()
     out = {"status": "OK" if apply else "DRY_RUN", "results": results}
     if not apply:
         out["preview_only"] = True
@@ -3026,6 +3033,8 @@ def _manage(request, scope, args, site, ledger, persist, *, authorize=None):
         _finish_admin(ledger, run, job, cid, state, result, plan=plan)
         finished_all = len(run["results"]) == len(targets) and not run.get("pending")
         if finished_all:
+            if all(row.get("status") in ("VERIFIED", "NOOP", "DELETED") for row in run["results"]):
+                ledger.update(series_id=job["series"], category=job["category"])
             run.update(completed=True, cleaned=True, state={"sha256":_digest(run["state"])})
         cleanup_ledger_temp_text(ledger)
         persist()
@@ -3106,6 +3115,8 @@ def _manage(request, scope, args, site, ledger, persist, *, authorize=None):
         _finish_admin(ledger, run, job, cid, state, result, plan=plan)
         persist()
     if len(results) == len(targets) and not run.get("pending"):
+        if all(row.get("status") in ("VERIFIED", "NOOP", "DELETED") for row in run["results"]):
+            ledger.update(series_id=job["series"], category=job["category"])
         run.update(completed=True, cleaned=True, state={"sha256":_digest(run["state"])})
         cleanup_ledger_temp_text(ledger)
         persist()
@@ -3156,9 +3167,55 @@ def _profile_lock(profile,args):
         yield
 
 
+def _inspect_scope(workspace, args):
+    """Resolve only the requested read. Never adopt a site, book or chapter."""
+    site, series, book, category = args.site, args.series, args.book, args.category
+    if args.novel is not None:
+        nd = cm.get_novel_dir(workspace, args.novel)
+        path = get_hako_ledger_path(nd)
+        if not path.is_file() or path.resolve() != nd.resolve() / "publish" / path.name:
+            raise HakoPublishError(cm.EXIT_CONFLICT, "HAKO_LEDGER_SCOPE",
+                                   "No local ledger. Inspect with explicit --site --series --book --category instead of --novel.")
+        ledger = load_hako_ledger(nd, novel_id=args.novel)
+        saved_site = ledger.get("base_url")
+        saved_series = str(ledger.get("series_id") or "")
+        _require(ledger.get("novel_id") == args.novel and
+                 (not site or not saved_site or validate_hako_base_url(site) == saved_site) and
+                 (not series or not saved_series or series == saved_series), "HAKO_LEDGER_SCOPE")
+        site = site or saved_site
+        series = series or saved_series
+        if saved_series and saved_site:
+            category = category or ledger.get("category")
+            if not book:
+                default = ledger.get("book_id")
+                books = {str(default)} if default else set()
+                chapters = ledger.get("chapters")
+                _require(isinstance(chapters, dict), "INVALID_HAKO_LEDGER")
+                for entry in chapters.values():
+                    _require(isinstance(entry, dict), "INVALID_HAKO_LEDGER")
+                    books.add(str(entry.get("book_id", default) or ""))
+                if len(books) == 1:
+                    book = books.pop()
+    missing = []
+    if args.novel is not None and not site:
+        missing.append("--site")
+    for name, value in (("--series", series), ("--book", book)):
+        if not re.fullmatch("[1-9][0-9]*", value or ""):
+            missing.append(name)
+    if category not in ("convert", "translation", "original"):
+        missing.append("--category")
+    if missing:
+        raise HakoPublishError(cm.EXIT_USAGE, "HAKO_SCOPE",
+                               "Missing or ambiguous. Specify " + ", ".join(missing))
+    return site, series, book, category
+
+
 def _run_http(workspace, args):
+    site = args.site
+    if args.subcommand == "inspect":
+        site, series, book, category = _inspect_scope(workspace, args)
     cfg = load_hako_config(workspace)
-    site = validate_hako_base_url(args.site or cfg["base_url"])
+    site = validate_hako_base_url(site or cfg["base_url"])
     profile = Path(cfg["browser_profile_dir"])
     _require(profile.is_dir() and site.startswith("https://"), "HAKO_PROFILE")
     require_playwright_or_fail()
@@ -3167,7 +3224,9 @@ def _run_http(workspace, args):
         try:
             session = _PoliteSession(ctx.request, cfg)
             if args.subcommand == "inspect":
-                books, ids = _inventory(session, site, args.series, args.book, args.category, args.owner, allow_empty=True)
+                books, ids = _inventory(session, site, series, book, category, args.owner, allow_empty=True)
+                if args.book is None and len(books) != 1:
+                    raise HakoPublishError(cm.EXIT_USAGE, "HAKO_SCOPE", "Multiple books on Hako. Specify --book.")
                 rows = []
                 _require(len(args.id) == len(set(args.id)) and set(args.id) <= set(ids), "HAKO_WRONG_BOOK")
                 for cid in args.id:
@@ -3264,9 +3323,10 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp_doc, suppress_defaults=True)
 
     inspect = sub.add_parser("inspect", help="Read authenticated order and editor hashes without adoption")
-    inspect.add_argument("--series", required=True)
-    inspect.add_argument("--book", required=True)
-    inspect.add_argument("--category", choices=("convert", "translation", "original"), required=True)
+    inspect.add_argument("--novel", help="Read known scope from the local ledger. Specify missing or ambiguous fields.")
+    inspect.add_argument("--series")
+    inspect.add_argument("--book", help="Required when the volume is not unique")
+    inspect.add_argument("--category", choices=("convert", "translation", "original"))
     inspect.add_argument("--owner", choices=("self", "shared"), default="self")
     inspect.add_argument("--id", action="append", default=[])
     inspect.add_argument("--with-content", action="store_true", help="Include private editor text for explicitly selected IDs only. Keep output local.")

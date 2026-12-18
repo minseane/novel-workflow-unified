@@ -109,6 +109,9 @@ Rất nhiều từ chữ Hán khi đi vào tiếng Việt đã **chuyển dịch
    - `祂` chỉ thần linh, cổ thần, tồn tại siêu việt -> dịch **`Ngài`** (hoặc tôn xưng đã khóa trong `CANON_STYLE.md`). Không hạ cấp xuống `hắn/y/nó` trong lời kể trang nghiêm hay nghi thức, trừ khi nhân vật đang cố tình báng bổ hoặc khinh miệt.
    - `它` chỉ vật thể, thú vật, quái vật vô tri hoặc thực thể phi nhân -> `nó / thứ đó` (linh thú có trí tuệ cao vẫn có thể được nhân hóa theo giọng truyện).
 
+- **Trêu nhau hay đổi quan hệ?** Hai người vẫn xưng *tôi – cô*. Cô chọc sườn rồi hỏi “Đau không?”. Anh nghĩ “Cô đang lo cho tôi hay chỉ muốn chọc thêm cái nữa vậy?” Viết “Em đang lo cho anh…” sẽ tự thêm tình ý. Nếu truyện đã xác lập cách gọi thân mật từ một mốc cụ thể, giữ cách gọi mới sau mốc ấy.
+- **Ai đang nghĩ?** Lời kể đã dùng *anh* cho nhân vật chính. Khi chuyển sang người học trò, viết “Minh cúi đầu. Lại hỏng rồi. Biết ăn nói sao với thầy đây?” Hai câu sau theo ý Minh, đừng tự thêm “anh nghĩ” khiến độc giả quay về người trước. Đến “Trong mắt thầy, cậu vẫn là đứa trẻ năm nào”, *cậu* có căn cứ từ điểm nhìn của thầy. Giữ cả nghĩa vai vế trong *anh trai* khi rà cùng họ.
+
 ---
 
 ## 6. Tên Riêng, Thuật Ngữ Đa Nghĩa (`3 Nhánh`) & Kỷ Luật Không Bịa Danh Tính

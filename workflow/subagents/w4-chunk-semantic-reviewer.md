@@ -33,6 +33,7 @@ Trong chính lần đọc song ngữ, tự đặt mình vào vị trí **độc 
 3. **Từ Hán–Việt / dịch sát chữ gây khựng:** Bắt các cụm Hán–Việt dày đặc hoặc phiên âm sát chữ khiến người đọc Việt phải dừng lại đoán nghĩa; đối chiếu `MASTER_GLOSSARY.json` để phân biệt thuật ngữ đã chốt với chỗ cần Việt hóa tự nhiên (không tự bịa nghĩa).
 4. **Cụm từ ghép vô nghĩa / tự mâu thuẫn & nhầm đồng âm Hán–Việt:** Bắt những cụm từ có thành tố mâu thuẫn logic với nhau, lặp nghĩa gượng gạo hoặc trái ngược hành động/bối cảnh vật lý trong đoạn — dấu hiệu điển hình của chọn nhầm chữ Hán–Việt đồng âm khác nghĩa hoặc ghép máy móc — đối chiếu ngay `SOURCE` để sửa đúng nghĩa.
 5. **Mạch xưng hô & giới tính:** Theo dõi nhất quán từng cặp `người nói ↔ người nghe` và giới tính trong cùng cảnh, qua ranh giới đoạn/chương (nếu cửa sổ cắt giữa cảnh thoại, ghi lại cặp xưng hô đang dùng để cửa sổ kế nối mạch). Kiểm tra cả **người nói → nhóm đại diện → quan hệ với người nghe** (ví dụ *"chúng tôi"* với khách ngoài nhóm khác *"chúng ta"* khi cùng phe).
+   - Gặp người cũ, so tiền lệ cùng vai với lời dẫn, lời nói và ý nghĩ riêng. Xác định chủ thể sau chuyển cảnh. Nếu chưa phân xử được, chỉ ra câu và tiền lệ còn thiếu để Main tra, đừng suy mức thân mật từ một câu đùa.
 
 ### 2.3 Xử lý tín hiệu radar, thuật ngữ và ngoại lệ
 - Mở đủ ngữ cảnh quanh mọi tín hiệu `radar scan --draft` và watchlist trước khi quyết định `SỬA` hay `GIỮ` — tuyệt đối không đề nghị thay hàng loạt mù.

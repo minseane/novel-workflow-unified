@@ -65,6 +65,7 @@ python -B nwu.py batch slice-window --mode w4-semantic
 
 - **Đọc đủ `SOURCE ↔ bản đích` trên toàn bộ phạm vi**, kể cả những chương không phát sinh chỉnh sửa.
 - **Soát nghĩa song ngữ sâu:** Theo sát người nói, chủ thể ẩn, số và đơn vị, nhân quả, phủ định kép, mốc thời gian, vai giả, xưng hô theo cặp nhân vật, giọng điệu và lời bị thiếu.
+- **Cảnh tái xuất.** Nếu cách gọi hoặc ngôi kể đổi mà nguồn chưa rõ lý do, Main so với S01 và một cảnh tương đương trong Reader đúng ấn bản. Giao căn cứ cần thiết cho người soát song ngữ. Theo tiếp các câu vắng tên, giữ chuyển giọng có căn cứ, kể cả đổi điểm nhìn trong cùng đoạn.
   - Khi số đoạn hai phía lệch nhau, **căn theo ý và diễn biến**, mở rộng đọc đến hết cảnh hoặc hết chương thay vì tin chỉ số đoạn.
   - Đọc câu kế tiếp để thử hệ quả của cách hiểu. Lưu ý các đại từ phản thân như **自己** có thể đổi chủ thể ngay trong đoạn tùy điểm nhìn.
 - **Tích hợp trọn vẹn góc nhìn độc giả thuần Việt ngay trong lần đọc song ngữ** *(bỏ hẳn vai trò Blind Reviewer riêng)*:

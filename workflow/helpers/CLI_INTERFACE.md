@@ -103,6 +103,7 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - **Publisher (`workflow/publishers/hako.py`):** hỗ trợ tiền tố tùy chọn `publish hako ...` hoặc `publish ...`. Luôn tách quyền nội dung khỏi quyền thao tác từ xa; preview không cấp quyền ghi; chỉ dùng `--apply` sau khi người dùng duyệt đúng mục tiêu và phạm vi.
   - `publish doctor` — kiểm tra cấu hình/trình duyệt cục bộ.
   - `publish inspect --series <id> --book <id> --category <convert\|translation\|original> [--owner <self\|shared>] [--id <ch_id> ...] [--site <url>] --json` — đọc thứ tự và hash trình soạn thảo hiện tại (chỉ đọc).
+  - `publish inspect --novel <id> --json` chỉ đọc sổ Hako. Bổ sung cờ được báo thiếu, nhất là `--category` cho sổ cũ và `--book` khi có nhiều quyển. Chỉ sync/manage thành công mới lưu loại truyện.
   - Dùng crawl cho bản công khai đọc được. Nếu bị bảo vệ thì dừng. Với truyện có quyền quản trị, dùng publish inspect --id ID --with-content theo nhóm nhỏ để đọc bản gốc trong editors[].before. Giữ riêng trên máy, không sao chép token. Không đổi mirror giữa lượt ghi. Công cụ tự giãn nhịp theo delay_min_sec, delay_max_sec và hạn mức còn lại. Gặp 429 thì chờ theo Retry-After và đối soát thao tác treo trước khi tiếp tục. Không chạy song song để lách giới hạn. Nếu reconcile trả remaining_ids, mới đối soát được mục treo. Giữ gói, kiểm phần còn lại trước khi tiếp tục trong quyền, không gửi lại mục đã đóng.
   - Trong edits của sync hoặc manage edit, đoạn lặp dùng {"old":"Mưa","new":"Tuyết","right":"[note7]"} với left hoặc right liền kề từ bản vừa đọc. Chỉ old được sửa. Nếu vẫn trùng, mở rộng ngữ cảnh thật. Không đổi cả HTML để ép khớp.
   - `publish export-bundle --novel <id> [--batch <id>] [--edition <id>] [--chapters <expr>] --out-dir <dir> [--note-mode <keep\|endnotes\|strip>]` — đóng gói bundle cục bộ.
@@ -125,7 +126,7 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - `python -B nwu.py patch apply-reader --novel demo --chapter 1 --before "Anh gật đầu." --after "Anh lắc đầu."`
 - `python -B nwu.py batch glossary-query --novel demo --chapters 1 --query 阿宁`
 - `python -B nwu.py batch start --novel demo --range 1-2`
-- `python -B nwu.py batch resume --novel demo --batch C1_2`
+- `python -B nwu.py batch resume --novel demo --batch C1_2` — Với `--json`, khi đã có RAW0 và mọi khối đều validated, xem số khối và số việc treo. Thêm `--verbose` để lấy lại mảng `chunks`.
 - `python -B nwu.py batch begin-w4 --novel demo --batch C1_2`
 - `python -B nwu.py export w5-export --novel demo --chapters 1-2 --reader-only --out-dir novels/demo/exports/book`
 
@@ -147,5 +148,6 @@ Hako · publish manage · request.json — combine one operation below with site
 {"op":"create","chapter_num":1,"title":"C1","content":"<p>Rain.</p>"}
 {"op":"batch","rows":[{"chapter_num":2,"title":"C2","text":"Wind."}]}
 {"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","content":"<p>Rain.</p>"}
+{"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","edits":[["old","new"]]}
 {"op":"delete","ids":["71","72"],"expected_order":["71","72","73"],"expected_titles":{"71":"C1","72":"C2"},"reason":"Duplicates"}
 ```

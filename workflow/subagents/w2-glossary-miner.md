@@ -80,7 +80,7 @@ Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên 
 Trả tóm tắt ngắn gọn về Main (không bắt Main phải đọc lại cả lát cắt đã đọc đủ):
 - Đường dẫn file JSONL đã ghi và **phạm vi chương đã đọc đủ** (kể cả chương không phát sinh thuật ngữ mới).
 - Số lượng mục `new_term`, `adjust_master`, `watchlist`, và danh sách nhóm `needs_research` cần tra một lần.
-- Các mốc chuyển vai, đổi danh tính, đổi xưng hô hoặc xung đột thực sự cần lưu cho `W3` hoặc đưa ra điểm chốt `W2`.
+- Người cũ tái xuất dù không có từ mới, đối chiếu S01 và đoạn nối. Báo trong tóm tắt cho Main chiều gọi, ngôi kể riêng, chương/cảnh và mốc đổi vai hoặc danh tính đáng chú ý. Chưa có tiền lệ tương đương thì nêu rõ để Main tra Reader. Không nhét lưu ý này vào JSONL.
 - Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn.
 
 Main chuyển đề xuất phẳng new_term → add, adjust_master → update sau khi đối chiếu nguồn. Kiểm lại 0-hit với bí danh và ấn bản, tên IP chưa chắc thì để tra, chưa approved. category bắt đầu bằng entity., lore., mechanic., object., media., language. hoặc ui. Ghi gender theo căn cứ, chưa biết dùng unknown. 

@@ -8,6 +8,10 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.6.4] - 2026-12-19 — Dialogue continuity and CLI usability
+
+W2–W6 now carry forward address and narrative viewpoint when characters return. Read-only `publish inspect --novel` uses unambiguous Hako ledger values. Successful sync/manage operations remember the category. After RAW0 and full chunk validation, `batch resume --json` shows counts. Add `--verbose` for the original full response.
+
 ## [1.6.3] - 2026-12-19 — ZIP upgrade and Gemini Tasks
 
 The ZIP updater now merges release versions into the local workspace and restores them with the Core after interruption. From 1.6.2 use the verified new launcher with `--workspace` pointing to the old installation. Verify from the upgraded folder. See [UPGRADE.md](UPGRADE.md) for the transition and Drive checks.

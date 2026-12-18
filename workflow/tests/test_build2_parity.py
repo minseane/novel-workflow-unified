@@ -117,7 +117,7 @@ class TestBuild2WP3Adapters(unittest.TestCase):
         self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 4)
 
         with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp)
+            tdir = Path(tmp).resolve()
             src = tdir / "src.txt"
             src.write_text("第1章 开端\n老魔走入AI高塔，提起短称。\n", encoding="utf-8")
             src_sha = cm.sha256_bytes(src.read_bytes())
@@ -194,7 +194,7 @@ class TestBuild2WP3Adapters(unittest.TestCase):
 
     def test_cli_project_verify_switch_adapter_invalidation_and_intake(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_EXT", "--default-w3-adapter", "ainiee"])
             self.assertEqual(res_init["status"], "OK")
             nd = ws / "novels" / "SYNTH_EXT"
@@ -320,7 +320,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
         self.assertEqual(cm.chinese_numeral_to_int("三百零五", colloquial_shorthand=True), 305)
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             nd = self._setup_pinned_novel(ws, "SYNTH_RAD")
             res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_RAD", "--range", "1-1"])
             bid = res_st["batch_id"]
@@ -360,7 +360,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
 
     def test_clean_source_estimate_prefs_adoption_and_glossary_query(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             nd = self._setup_pinned_novel(ws, "SYNTH_UTIL")
 
             profile_path = nd / "NOVEL_PROFILE.json"
@@ -443,7 +443,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
         from workflow.helpers import export, guarded_patch
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             nd = self._setup_pinned_novel(ws, "SYNTH_QA")
             mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
             t_old = _make_term("T1", "林风", "Lâm Phong")
@@ -524,7 +524,7 @@ class TestBuild2WP5SurgicalPostedErrata(unittest.TestCase):
         from workflow.helpers import export, guarded_patch, radar
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_ERR"])
             nd = ws / "novels" / "SYNTH_ERR"
             prof_p = nd / "NOVEL_PROFILE.json"
@@ -693,7 +693,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
         # Reject site-packages / dist-packages workspaces in BOTH nwu.py AND direct helper call
         with tempfile.TemporaryDirectory() as tmp:
-            fake_sp = Path(tmp) / "site-packages" / "nwu_fake"
+            fake_sp = Path(tmp).resolve() / "site-packages" / "nwu_fake"
             fake_sp.mkdir(parents=True, exist_ok=True)
             (fake_sp / "WORKSPACE.json").write_text('{"schema_version": 1, "workspace_id": "FAKE"}\n', encoding="utf-8")
 
@@ -716,7 +716,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             func(path)
 
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
             genres_dir = ws / "presets" / "genres"
             shutil.rmtree(genres_dir, onerror=_rm_readonly)
             with self.assertRaises(cm.NWUError) as ctx_miss:
@@ -763,7 +763,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.6.3")
+        self.assertEqual(pyp["project"]["version"], "1.6.4")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -795,7 +795,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
         # 3. AiNiee rejects non-retention exclusion_list & GalTransl rejects unapproved / ceo_lock postDict
         with tempfile.TemporaryDirectory() as tmp:
-            dd = Path(tmp) / "ainiee"
+            dd = Path(tmp).resolve() / "ainiee"
             dd.mkdir()
             (dd / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰\n", encoding="utf-8")
             (dd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8")
@@ -806,7 +806,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             a_errs = AiNieeAdapter().verify_delivery(delivery_dir=dd, master_glossary=mg_e04, novel_profile={})
             self.assertTrue(any("non-retention" in e for e in a_errs), a_errs)
 
-            gd = Path(tmp) / "gal"
+            gd = Path(tmp).resolve() / "gal"
             gd.mkdir()
             (gd / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰\n", encoding="utf-8")
             (gd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8")
@@ -818,19 +818,19 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
         # 4. Adoption negated markers classified as draft, conflicting markers as CONFLICT_REVIEW
         with tempfile.TemporaryDirectory() as tmp:
-            p_not = Path(tmp) / "reader_not_posted.txt"
+            p_not = Path(tmp).resolve() / "reader_not_posted.txt"
             p_not.write_text("Chương 1: Mở đầu\n\nMột đoạn tiếng Việt rất dài có dấu đầy đủ để kiểm tra.\n\nChương 2: Tiếp\n\nĐoạn thứ hai có dấu tiếng Việt đầy đủ.\n", encoding="utf-8")
             c_not = batch._classify_adoption_file(p_not, p_not.read_bytes())
             self.assertEqual(c_not["artifact_type"], "translated_draft_unposted")
 
-            p_mix = Path(tmp) / "draft_posted_c1_2.txt"
+            p_mix = Path(tmp).resolve() / "draft_posted_c1_2.txt"
             p_mix.write_text(p_not.read_text(encoding="utf-8"), encoding="utf-8")
             c_mix = batch._classify_adoption_file(p_mix, p_mix.read_bytes())
             self.assertEqual(c_mix["recommended_bucket"], "CONFLICT_REVIEW")
 
         # 5. Tier-2 Astra regressions: AiNiee post_translation/substring ceo_lock & missing approved term
         with tempfile.TemporaryDirectory() as tmp:
-            ad = Path(tmp) / "ainiee_t2"
+            ad = Path(tmp).resolve() / "ainiee_t2"
             ad.mkdir()
             (ad / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰与旗舰星舰\n", encoding="utf-8", newline="\n")
             (ad / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")

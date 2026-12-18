@@ -162,7 +162,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         from tools import export_public_nwu as exp
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp)
+            root=Path(tmp).resolve()
             self.assertFalse(exp._is_reparse_or_symlink(root))
             ws=root/"WORKSPACE.json"
             # A local upgrade can preserve a private registry and a separate candidate.
