@@ -100,8 +100,8 @@
       "bytes": 7275
     },
     "assets/nwu-workflow-hero.svg": {
-      "sha256": "4949c08f0b206b271206964d17b4c0b09552b13794d0b2148db3f56ebe2a256b",
-      "bytes": 9698
+      "bytes": 9574,
+      "sha256": "4a443dfae77dca69b0cadf155d3ff2d91e9debcb4bdcb95ed9b9a99fc0383bb1"
     },
     "capabilities/SKILL_ROUTER.md": {
       "sha256": "28d74a6e1e24e9732e4335479dc662e04f952a2e9718d4d5937d9f429b0e28b5",
