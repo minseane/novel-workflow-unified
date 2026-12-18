@@ -8,6 +8,10 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.6.3] - 2026-12-19 — ZIP upgrade and Gemini Tasks
+
+The ZIP updater now merges release versions into the local workspace and restores them with the Core after interruption. From 1.6.2 use the verified new launcher with `--workspace` pointing to the old installation. Verify from the upgraded folder. See [UPGRADE.md](UPGRADE.md) for the transition and Drive checks.
+
 ## [1.6.0] - 2026-12-11 — Single Independent QA (`ON/OFF`), `Q2` Objective-Defect Firewall, Slang & Profanity Fidelity, Scoped Preferences & Pipeline Efficiency
 
 - Publish and maintain Hako chapters, volumes and notes on PC through native HTTP forms. Preview a selection once, verify the result by ID and stop on uncertain submissions.

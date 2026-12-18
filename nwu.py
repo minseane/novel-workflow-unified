@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.6.2"
+_FALLBACK_VERSION = "1.6.3"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -273,11 +273,15 @@ def hydrate(argv):
         trusted = opt.live_system_versions.read_bytes()
         manifest = json.loads(trusted)
         files = manifest["tracked_files"].copy()
+        if any(name.split("/")[0].casefold() == "user_config" or
+               name.casefold() == "workspace.json" for name in files):
+            raise ValueError("Workspace state is not part of the hydration cache")
         digest = lambda data: hashlib.sha256(data).hexdigest()
         files["shared/system_patches/SYSTEM_VERSIONS.json"] = {"bytes":len(trusted),"sha256":digest(trusted)}
         meta = "_CORE_HYDRATION_META.json"
         if any(p.is_symlink() or getattr(os.path,"isjunction",lambda _:False)(p) for p in (target,*target.parents)) or (target.exists() and any(target.iterdir())):
             raise ValueError("Choose an empty local directory")
+        target = target.resolve()
         with zipfile.ZipFile(opt.zip) as z:
             if "nwu.py" not in files or "workflow/helpers/integrity.py" not in files:
                 raise ValueError("Incomplete Core manifest")

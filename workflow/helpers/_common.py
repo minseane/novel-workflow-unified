@@ -89,7 +89,6 @@ CORE_TRACKED_ROOTS = (
     "docs/GEMINI_TASK_USER_SKILL.md",
     "docs/QUICK_START_VI.pdf",
     "docs/QUICK_START_EN.pdf",
-    "shared/system_patches/CHANGELOG.md",
     "assets/nwu-workflow-hero.svg",
     "tools/export_public_nwu.py",
     "THIRD_PARTY_NOTICES.json",

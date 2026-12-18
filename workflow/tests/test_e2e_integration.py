@@ -165,7 +165,12 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             root=Path(tmp)
             self.assertFalse(exp._is_reparse_or_symlink(root))
             ws=root/"WORKSPACE.json"
-            ws.write_bytes((REPO_ROOT/ws.name).read_bytes())
+            # A local upgrade can preserve a private registry and a separate candidate.
+            # Exercise the public fixture in this temp dir without changing the real marker.
+            public = json.loads((REPO_ROOT/ws.name).read_bytes())
+            public["novel_isolation"]["registered_novels"] = []
+            public["release"]["candidate_release"] = public["release"]["active_version"]
+            ws.write_text(json.dumps(public), encoding="utf8")
             self.assertTrue(exp._is_verified_exporter_dest(root))
             self.assertFalse(exp._is_reparse_or_symlink(ws))
             with patch.object(Path, "lstat",side_effect=PermissionError):
@@ -181,7 +186,8 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
                             with self.assertRaises(OSError):
                                 exp._is_reparse_or_symlink(ws)
             clean=ws.read_bytes()
-            for key,val in (("novel_isolation",{"registered_novels":["private"]}),("owner","personal")):
+            separate = dict(public["release"], candidate_release="v0.0.0")
+            for key,val in (("novel_isolation",{"registered_novels":["private"]}),("owner","personal"),("release",separate)):
                 ws.write_text(json.dumps(dict(json.loads(clean),**{key:val})),encoding="utf8")
                 with self.assertRaises(ValueError):
                     exp._load_workspace_active_version(root)

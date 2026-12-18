@@ -93,7 +93,6 @@ _STDLIB_CORE_TRACKED_ROOTS = (
     "docs/GEMINI_TASK_USER_SKILL.md",
     "docs/QUICK_START_VI.pdf",
     "docs/QUICK_START_EN.pdf",
-    "shared/system_patches/CHANGELOG.md",
     "assets/nwu-workflow-hero.svg",
     "tools/export_public_nwu.py",
     "THIRD_PARTY_NOTICES.json",
@@ -115,10 +114,34 @@ _UPGRADE_EXTRA_CORE_DOCS = (
     "docs/GEMINI_TASK_USER_SKILL.md",
     "docs/QUICK_START_VI.pdf",
     "docs/QUICK_START_EN.pdf",
-    "shared/system_patches/CHANGELOG.md",
     "assets/nwu-workflow-hero.svg",
     "tools/export_public_nwu.py",
 )
+
+
+_WORKSPACE_REL = "WORKSPACE.json"
+_WORKSPACE_BACKUP = "WORKSPACE.json.bak"
+
+
+def _workspace_recovery(root, backup_dir, journal):
+    """Validate the fixed local marker before finalize or any rollback writes (stdlib only)."""
+    fields = ("workspace_base_sha256", "workspace_result_sha256", "workspace_backup_relpath")
+    if not any(key in journal for key in fields):
+        return True, None  # Older transactions never wrote the marker.
+    base, result, backup = (journal.get(key) for key in fields)
+    if backup != _WORKSPACE_BACKUP or not all(isinstance(x, str) and re.fullmatch("[0-9a-f]{64}", x)
+                                               for x in (base, result)):
+        raise ValueError("Invalid workspace journal fields")
+    dest = root / _WORKSPACE_REL
+    saved = backup_dir / _WORKSPACE_BACKUP
+    for path in (dest, saved):
+        if not path.is_relative_to(root) or path.resolve() != path or path.is_symlink() or not path.is_file():
+            raise ValueError("Unsafe or missing workspace marker or backup")
+    original = saved.read_bytes()
+    live = hashlib.sha256(dest.read_bytes()).hexdigest()
+    if hashlib.sha256(original).hexdigest() != base or live not in (base, result):
+        raise ValueError("Workspace changed or backup damaged. Keep journal and inspect both copies.")
+    return live == result, (dest, original)
 
 
 def _stdlib_is_upgrade_target(rel: str) -> bool:
@@ -390,7 +413,11 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                 and sv_live_path.is_file()
                 and hashlib.sha256(sv_live_path.read_bytes()).hexdigest() == sv_res_sha
             )
-            extras_match_post = True
+            try:
+                marker_done, marker_restore = _workspace_recovery(ws_real, backups_dir, journal)
+            except (ValueError, OSError) as exc:
+                raise _EmergencyRecoverError(5, "WORKSPACE_RECOVERY_CONFLICT", str(exc)) from exc
+            extras_match_post = marker_done
             for ch in journal.get("changes", []):
                 if ch.get("is_extra_doc") and not ch.get("removed"):
                     erel = str(ch.get("target_relpath", "")).replace("\\", "/")
@@ -470,6 +497,8 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                 if sv_live_path.is_file() and sv_live_sha != journal.get("sv_result_sha256"):
                     raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
                 validated.append((sv_live_path, None))
+            if marker_restore:
+                validated.append(marker_restore)
         for tgt, bbytes in validated:
             if bbytes is not None:
                 expected_sha = hashlib.sha256(bbytes).hexdigest()
@@ -1443,6 +1472,32 @@ def cmd_upgrade_recover(workspace: Path, args: Any) -> dict[str, Any]:
         raise NWUError(exc.exit_code, exc.code, exc.message) from exc
 
 
+def _workspace_upgrade(root, version):
+    """Merge only product version values. Never install a marker from the ZIP."""
+    path = assert_no_junction_escape(root / _WORKSPACE_REL, root)
+    if path != root / _WORKSPACE_REL or path.is_symlink():
+        raise NWUError(EXIT_CONFLICT, "INVALID_WORKSPACE", "Invalid workspace path")
+    original = read_bytes_strict(path)
+    doc = strict_json_loads(original.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise NWUError(EXIT_CONFLICT, "INVALID_WORKSPACE", "Invalid workspace object")
+    preview = {}
+    release = doc.get("release")
+    if not isinstance(release, dict) or "active_version" not in release:
+        raise NWUError(EXIT_CONFLICT, "INVALID_WORKSPACE", "Missing release.active_version")
+    old = release["active_version"]
+    new = "v" + version
+    candidate = release.get("candidate_release")
+    if old and candidate == old:
+        release["candidate_release"] = new
+    elif candidate != new:
+        preview["candidate_preserved"] = True
+    release["active_version"] = new
+    preview.update(previous=old, target=new)
+    updated = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode() if new != old else original
+    return path, original, updated, preview
+
+
 def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     """In-place zero-novel-copy Core upgrade from an official Release ZIP using SYSTEM_VERSIONS.json allowlist.
 
@@ -1516,11 +1571,12 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     errors = vs.validate_json_schema(inc_sv, vs.load_schema(Path(__file__).resolve().parents[1] / "schemas", "SYSTEM_VERSIONS.schema.json"))
     if errors or "nwu.py" not in inc_sv["tracked_files"]:
         raise NWUError(EXIT_CONFLICT, "UPGRADE_ZIP_INVALID_MANIFEST", errors[0] if errors else "Product launcher missing from manifest.")
-    if "pyproject.toml" in members:
-        import tomllib
-        project = tomllib.loads(members["pyproject.toml"].decode("utf-8-sig")).get("project", {})
-        if project.get("name") != "novel-workflow-unified" or not project.get("version"):
-            raise NWUError(EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Check the release product and version.")
+    if "pyproject.toml" not in inc_sv["tracked_files"] or "pyproject.toml" not in members:
+        raise NWUError(EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Use the verified release with tracked pyproject.toml.")
+    import tomllib
+    project = tomllib.loads(members["pyproject.toml"].decode("utf-8-sig")).get("project", {})
+    if project.get("name") != "novel-workflow-unified" or not isinstance(project.get("version"), str) or not project["version"].strip():
+        raise NWUError(EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Check the release product and version.")
     inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
     incoming_payloads: dict[str, bytes] = {}
     for rel, meta in sorted(inc_tracked.items()):
@@ -1620,11 +1676,11 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 {"removed_files": r_files})
         return o_tracked, o_release, a_files, u_files, uc_files, r_files
 
-    if check_only:
-        _ot, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+    def _summary():
         return {
-            "status": "OK",
-            "check_only": True,
+            "workspace_version": version_preview,
+            "status": "OK" if check_only else "NOOP",
+            "check_only": check_only,
             "operation": "integrity.upgrade-zip",
             "zip_path": str(zip_path),
             "zip_sha256": sha256_file(zip_path),
@@ -1641,6 +1697,11 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             "novels_copied": 0,
             "user_data_untouched": True,
         }
+
+    if check_only:
+        _ot, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        *_, version_preview = _workspace_upgrade(ws_real, project["version"])
+        return _summary()
 
     with NonBlockingFileLock(_system_lock_path(ws_real)):
         live_leases, _reaped_leases = reap_stale_helper_leases(ws_real)
@@ -1673,10 +1734,14 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             )
 
         old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        marker, original, updated, version_preview = _workspace_upgrade(ws_real, project["version"])
         pre_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+        if (not (added_files or updated_files or removed_files) and updated == original
+                and sv_live_path.read_bytes() == members[sv_rel] and pre_manifest_sha == inc_manifest_sha):
+            return _summary()
         now = utc_now_iso()
         ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
-        backup_id = f"upgrade_{ts_compact}_{inc_manifest_sha[:8]}"
+        backup_id = f"upgrade_{ts_compact}_{inc_manifest_sha[:8]}_{os.urandom(4).hex()}"
         backups_root = assert_no_junction_escape(sp_dir / "backups", sp_dir)
         backup_dir = assert_no_junction_escape(backups_root / backup_id, backups_root)
         backup_dir.mkdir(parents=True, exist_ok=False)
@@ -1756,6 +1821,11 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             "started_at": now,
             "changes": journal_changes,
         }
+        if updated != original:
+            atomic_write_bytes(backup_dir / _WORKSPACE_BACKUP, original, verify_readback=True)
+            journal_doc.update(workspace_base_sha256=hashlib.sha256(original).hexdigest(),
+                               workspace_result_sha256=hashlib.sha256(updated).hexdigest(),
+                               workspace_backup_relpath=_WORKSPACE_BACKUP)
         atomic_write_json(journal_path, journal_doc)
 
         crash_stage = os.environ.get("NWU_TEST_UPGRADE_CRASH_STAGE", "").strip() if os.environ.get("NWU_TEST_MODE") == "1" else ""
@@ -1778,6 +1848,12 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             if live_p.is_file():
                 live_p.unlink()
                 _fsync_dir(live_p.parent)
+        if crash_stage == "before_workspace":
+            os._exit(99)
+        if marker.read_bytes() != original:
+            raise NWUError(EXIT_CONFLICT, "TARGET_MODIFIED_SINCE_APPLY", _WORKSPACE_REL)
+        if updated != original:
+            atomic_write_bytes(marker, updated, verify_readback=True)
         if crash_stage == "before_sv":
             os._exit(99)
 
@@ -1797,6 +1873,8 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 raise NWUError(EXIT_CONFLICT, "UPGRADE_READBACK_FAILED", f"Check {rel}. Retain the journal for recovery.")
         if sv_live_path.read_bytes() != members[sv_rel] or any((ws_real / rel).exists() for rel in removed_files):
             raise NWUError(EXIT_CONFLICT, "UPGRADE_READBACK_FAILED", "Verify the manifest and retired files before recovery.")
+        if marker.read_bytes() != updated:
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_READBACK_FAILED", _WORKSPACE_REL)
         if crash_stage == "before_journal_unlink":
             os._exit(99)
 
@@ -1813,6 +1891,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
         hydration_refresh = maybe_refresh_core_hydration_zip(ws_real)
         return {
             "status": "UPGRADED_VERIFIED",
+            "workspace_version": version_preview,
             "operation": "integrity.upgrade-zip",
             "patch_id": backup_id,
             "zip_path": str(zip_path),

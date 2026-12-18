@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "rules_version": 24,
-  "updated_at": "2026-12-18",
+  "rules_version": 25,
+  "updated_at": "2026-12-19",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "98ae188442ceaaa5571a407018e74792bf3778b70abd3b2176cd3a2864cbba39",
@@ -60,8 +60,8 @@
       "bytes": 16984
     },
     "CHANGELOG.md": {
-      "sha256": "b5da8505904a1f301cb5914ff4ab1f8ce27bcbe8caadf0ca87798409124e614d",
-      "bytes": 39678
+      "sha256": "7eb0d0eccfd597716b96660510e387ef07dacd04ba02c0a1864d23e7dad69c5f",
+      "bytes": 40051
     },
     "CLAUDE.md": {
       "sha256": "140145046fbc5f2d4f403f3c5bca4ffa941396108f6d8762cd3e718af9b9c14a",
@@ -72,12 +72,12 @@
       "bytes": 1605
     },
     "LICENSE": {
-      "bytes": 34524,
-      "sha256": "8d56b405468aad11f87ab5763f901e276e08d9646ff5c8481b1762b6b789e9ed"
+      "sha256": "8d56b405468aad11f87ab5763f901e276e08d9646ff5c8481b1762b6b789e9ed",
+      "bytes": 34524
     },
     "NOTICE": {
-      "bytes": 613,
-      "sha256": "7484534b8eebce6336c02e44a12636c05a0e86d0d4652cdc0d7c772106c8e3f2"
+      "sha256": "7484534b8eebce6336c02e44a12636c05a0e86d0d4652cdc0d7c772106c8e3f2",
+      "bytes": 613
     },
     "README.md": {
       "sha256": "34b27e36f9f41139dda1038fa9c22b48e19277e74dea576d3eaa79ec3933073d",
@@ -96,20 +96,20 @@
       "bytes": 1220
     },
     "UPGRADE.md": {
-      "sha256": "48254627a5613c633967513f47c12b8688599d9c1d8d534b0bc51ba27fe505b2",
-      "bytes": 7275
+      "sha256": "b44dd2d836905f0700b483ac8b2c7ab701e399bd470da3ba5d8c8ac255b0a9b6",
+      "bytes": 8244
     },
     "assets/nwu-workflow-hero.svg": {
-      "bytes": 9574,
-      "sha256": "4a443dfae77dca69b0cadf155d3ff2d91e9debcb4bdcb95ed9b9a99fc0383bb1"
+      "sha256": "4a443dfae77dca69b0cadf155d3ff2d91e9debcb4bdcb95ed9b9a99fc0383bb1",
+      "bytes": 9574
     },
     "capabilities/SKILL_ROUTER.md": {
       "sha256": "28d74a6e1e24e9732e4335479dc662e04f952a2e9718d4d5937d9f429b0e28b5",
       "bytes": 1546
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "b9dec459b7984a8d3b61ae08a3fcdee769919d2807dc63bb58f361397f5a75e5",
-      "bytes": 12511
+      "sha256": "e0b89dc468b72e0ff4657226598a0316088e8a52c39f884b8d8dc46ce5e1e6bc",
+      "bytes": 13310
     },
     "docs/QUICK_START_EN.pdf": {
       "sha256": "d2806ca86b6993ed318c86cfac13a798f292dd455aea079950526bb05cf73f7e",
@@ -144,8 +144,8 @@
       "bytes": 1239
     },
     "nwu.py": {
-      "sha256": "38ba9d8bea7286b8b1aeb014b6b8dcfaff73df2a5b4ec6520bf0d1d10222bcc4",
-      "bytes": 20656
+      "sha256": "f6c98b9a54c1d5cd87f056d1920147c75b84216d769b7d85b2a860c753a523f1",
+      "bytes": 20909
     },
     "presets/RARE_CASE_INDEX.md": {
       "sha256": "eb0f9ae3649dfc575a3b28a7b14d9fdd596ed7e096d6a015f09e95b79cdc09c8",
@@ -196,7 +196,7 @@
       "bytes": 13902
     },
     "pyproject.toml": {
-      "sha256": "7926ac54aa5449dc4e266c465327d45109b0ac483cefd6411b2fdfaa42e2c453",
+      "sha256": "3b62f0034a9999c3a2ab13a6aa0cddc980cc948d80bd4153e23218ffe9e4488f",
       "bytes": 1268
     },
     "tools/export_public_nwu.py": {
@@ -268,8 +268,8 @@
       "bytes": 84
     },
     "workflow/helpers/_common.py": {
-      "sha256": "eeaec84146cf4eb7ef9f1a634119577bc6c90f725cca3adf7ff18dc95708e2fc",
-      "bytes": 125665
+      "sha256": "bbd82bd711cfdf35b95dfa59eeb205d0ac7d0629bbc73fdab7ce13608dcbd294",
+      "bytes": 125623
     },
     "workflow/helpers/batch.py": {
       "sha256": "d710396e179513d835bf4f36b93744a16fdb83cf4adad78a28c99f3292317452",
@@ -288,8 +288,8 @@
       "bytes": 13774
     },
     "workflow/helpers/integrity.py": {
-      "sha256": "c2ab9bbb026fde9e39ccc4c457936449fd1a9e932962c20cfeb1119bc972ce8e",
-      "bytes": 115103
+      "sha256": "636a8feaa479e33da8ea95296b27ead96a2ce09befb9e680b54a0973c0d8d257",
+      "bytes": 119612
     },
     "workflow/helpers/radar.py": {
       "sha256": "30106d427c4e97ceba27c10d2fa7ba469789d5957e0f968ea85d69f28d5f5222",
@@ -528,15 +528,15 @@
       "bytes": 185
     },
     "workflow/tests/test_adaptive_harness_block1.py": {
-      "sha256": "841d887a718557b6d4f1f1723b7e5e21a15dc4988d8383362a688c85ebaa750e",
-      "bytes": 47090
+      "sha256": "a128a8be9a72afe9145b6f478cdf8fed5ee55413a78e94ae227bb5be22312edd",
+      "bytes": 50062
     },
     "workflow/tests/test_authority_schemas.py": {
       "sha256": "41e21cb04bbb1dda77e7c60031e9f61d9b1000799c51ed18d76232f3ae5f8847",
       "bytes": 54336
     },
     "workflow/tests/test_build2_parity.py": {
-      "sha256": "c907548595b9974476ddc3c9823bbde5e6b7a10b1e91b66f6159bf46e7d248bc",
+      "sha256": "b1c2800bfa99b565f4cacb565cdb4c3b63db2fdf15c96149f71e340354ce8390",
       "bytes": 54450
     },
     "workflow/tests/test_e05_evolution.py": {
@@ -544,8 +544,8 @@
       "bytes": 83358
     },
     "workflow/tests/test_e2e_integration.py": {
-      "sha256": "d023f7753effbfd44560f2bfa18995ebfba3bfba3490e57e0d3921e31d8413db",
-      "bytes": 10308
+      "sha256": "ae2196532870670880fbfc8f596c1896e0d3383821d6450aba8e3d83aa284e01",
+      "bytes": 10806
     },
     "workflow/tests/test_hako_delta.py": {
       "sha256": "29a7b474bde37fdb16a578e8e66a08290fc2c6cf2cbbd1e255bb9da1a9eb695b",

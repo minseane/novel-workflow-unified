@@ -51,7 +51,7 @@ def _copy_min_workspace(tmp: Path) -> Path:
                 ws / drel,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".tmp.*"),
             )
-    for extra_rel in ("shared/system_patches/CHANGELOG.md", "tools/export_public_nwu.py"):
+    for extra_rel in ("tools/export_public_nwu.py",):
         src_e = NWU_ROOT / extra_rel
         if src_e.is_file():
             dst_e = ws / extra_rel
@@ -168,9 +168,34 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 self.assertTrue(batch._check_profile_format(text + "\r\n\n", profile))
                 self.assertEqual((nd / "SOURCE/ORIGINAL/river.txt").read_bytes(), src.read_bytes())
 
+    def test_workspace_recovery_rejects_drift_and_supports_old_journals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            saved = ws / "backup"
+            saved.mkdir()
+            self.assertEqual(integrity._workspace_recovery(ws, saved, {}), (True, None))
+            path = ws / integrity._WORKSPACE_REL
+            path.parent.mkdir(exist_ok=True)
+            backup = saved / integrity._WORKSPACE_BACKUP
+            backup.write_bytes(b"base")
+            log = dict(workspace_base_sha256=hashlib.sha256(b"base").hexdigest(),
+                       workspace_result_sha256=hashlib.sha256(b"new").hexdigest(),
+                       workspace_backup_relpath=backup.name)
+            path.write_bytes(b"base")
+            self.assertFalse(integrity._workspace_recovery(ws, saved, log)[0])
+            path.write_bytes(b"local edit")
+            with self.assertRaises(ValueError):
+                integrity._workspace_recovery(ws, saved, log)
+            self.assertEqual(path.read_bytes(), b"local edit")
+            path.write_bytes(b"new")
+            backup.write_bytes(b"corrupt")
+            with self.assertRaises(ValueError):
+                integrity._workspace_recovery(ws, saved, log)
+
     def test_upgrade_zip_crash_rollback_and_finalize_and_emergency_stdlib(self) -> None:
         for stage, expected_status in (
             ("after_added", "RECOVERED_ROLLED_BACK"),
+            ("before_workspace", "RECOVERED_ROLLED_BACK"),
             ("before_sv", "RECOVERED_ROLLED_BACK"),
             ("before_journal_unlink", "RECOVERED_FINALIZED"),
         ):
@@ -184,6 +209,14 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 pre_doc = (ws / info["doc_rel"]).read_bytes()
                 pre_sv = (ws / "shared" / "system_patches" / "SYSTEM_VERSIONS.json").read_bytes()
 
+                marker = ws / "WORKSPACE.json"
+                old = json.loads(marker.read_bytes())
+                old["novel_isolation"]["registered_novels"] = ["keep"]
+                expected = json.loads(json.dumps(old))
+                expected["release"]["candidate_release"] = expected["release"]["active_version"]
+                old["release"].update(active_version="v0.8.0", candidate_release="v0.8.0")
+                original = json.dumps(old).encode()
+                marker.write_bytes(original)
                 env = os.environ.copy()
                 env["NWU_TEST_MODE"] = "1"
                 env["NWU_TEST_UPGRADE_CRASH_STAGE"] = stage
@@ -214,6 +247,9 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 jdoc = json.loads(jpath.read_text(encoding="utf-8"))
                 self.assertEqual(jdoc["kind"], "upgrade_zip")
                 pid = jdoc["patch_id"]
+                self.assertEqual(jdoc["workspace_base_sha256"], hashlib.sha256(original).hexdigest())
+                self.assertFalse(any(x["target_relpath"].endswith("WORKSPACE.json") for x in jdoc["changes"]))
+                self.assertEqual(json.loads(marker.read_bytes()), expected if stage in ("before_sv", "before_journal_unlink") else old)
 
                 # diagnose reports upgrade_recovery_pending + UPGRADE_SWAP_JOURNAL_PENDING
                 diag = subprocess.run(
@@ -254,6 +290,17 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                         ["--workspace", str(ws), "upgrade-recover", "--patch-id", pid]
                     )
                 self.assertEqual(rec["status"], expected_status)
+                if expected_status == "RECOVERED_FINALIZED":
+                    self.assertEqual(json.loads(marker.read_bytes()), expected)
+                    before = set(jpath.parent.parent.joinpath("backups").iterdir())
+                    result = subprocess.run([sys.executable, "-B", str(ws / "nwu.py"),
+                                             "upgrade", "--zip", str(zip_p), "--json"],
+                                            cwd=ws, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["status"], "NOOP")
+                    self.assertEqual(set(jpath.parent.parent.joinpath("backups").iterdir()), before)
+                else:
+                    self.assertEqual(marker.read_bytes(), original)
                 self.assertFalse(jpath.exists())
 
                 # User data & novels 100% untouched

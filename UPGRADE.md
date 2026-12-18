@@ -17,25 +17,27 @@ Trước khi nâng cấp, tạm dừng gọn các lượt ghi đang chạy và s
 1. **Back up your workspace:** Save a full backup of your installation, including `novels/` and `user_config/`.
 2. **Pause active writes cleanly:** Upgrading is allowed when batches are cleanly paused — distinguish a paused batch from an active writer process, unfinished write, or unresolved WAL intent. Stop active writes first; never mark unfinished work approved just to upgrade.
 3. **Verify Python:** Confirm Python **3.11–3.15** is available on `PATH` (standard library only, `0` external dependencies).
-4. **Your books stay untouched:** Upgrading updates only managed Core files (`SYSTEM_VERSIONS.json` / `RELEASE_MANIFEST`). Existing novels (`novels/<novel_id>/`), `user_config/`, locked glossaries, custom style rules, chosen presets, and historical snapshots are preserved without forced migration.
+4. **Your books stay untouched:** Upgrading updates local release metadata and managed Core files (`SYSTEM_VERSIONS.json` / `RELEASE_MANIFEST`). Existing novels (`novels/<novel_id>/`), `user_config/`, locked glossaries, custom style rules, chosen presets, and historical snapshots are preserved without forced migration.
 
 ---
 
 ## 3. Path A — In-Place Release ZIP Upgrade (Recommended, PC & Cloud-Only)
 
+**From 1.6.2.** Extract the verified new release separately. Run the commands below from that new folder with `--workspace` pointing to your existing installation. The old launcher cannot merge the workspace version. Run the final checks from the upgraded folder itself.
+
 Use the verified launcher (`python -B nwu.py upgrade`, which invokes `integrity upgrade-zip`) to inspect the release ZIP first before changing anything on disk:
 
 ```text
-python -B nwu.py upgrade --zip "<path_to_release.zip>" --check-only --json
+python -B nwu.py upgrade --workspace "<existing_folder>" --zip "<path_to_release.zip>" --check-only --json
 ```
 
-*(Direct helper equivalent: `python -B nwu.py integrity upgrade-zip --zip "<path_to_release.zip>" --check-only --json`. Pass `--workspace "<path>"` when running from a separate extracted launcher against an existing installation.)*
+*(Direct helper equivalent: `python -B nwu.py integrity upgrade-zip --workspace "<existing_folder>" --zip "<path_to_release.zip>" --check-only --json`. Pass `--workspace "<path>"` when running from a separate extracted launcher against an existing installation.)*
 
 1. **Review the preview:** The updater validates archive root, product identity, version, required files, integrity, and managed Core scope against the manifest. It reports additions, replacements, any locally customized files, and obsolete distribution files eligible for cleanup.
-2. **Preserve local customizations:** You do not need to keep a separate prior archive or download two ZIPs by default (an optional prior baseline may be used when already available and helpful). When a managed file was edited locally or its status is unclear, the updater keeps your local version and reports the un-updated item instead of overwriting it silently.
+2. **Preserve local customizations:** You do not need to keep a separate prior archive or download two ZIPs by default (an optional prior baseline may be used when already available and helpful). When a managed file was edited locally or its status is unclear, the updater stops the transaction and lists conflicts. The version merge preserves local workspace settings and a separate candidate choice.
 3. **Never half-install:** If essential Core files are missing or the archive fails integrity checks, stop and use Path C (clean sibling installation) instead.
 4. **Apply only after confirming the preview:** Re-run without `--check-only` once approved. Add `--allow-retire` only if you explicitly approve removing obsolete distribution files confirmed unmodified locally. The updater backs up replaced Core files before swapping and never overwrites `novels/`, `user_config/`, or local permissions.
-5. **If an upgrade is interrupted:** Keep both the original backup and any partially updated directory, inspect state read-only with `python -B nwu.py diagnose --json`, and restore cleanly from backup (or switch to a fresh sibling folder via Path C) before resuming novel work. Do not use `W6` for Core maintenance.
+5. **If an upgrade is interrupted:** Keep both the original backup and any partially updated directory. If a swap journal is pending, use the verified new launcher with `integrity upgrade-recover --workspace "<existing_folder>" --patch-id "<id>" --json`. Otherwise inspect state read-only with `python -B nwu.py diagnose --json`, and restore cleanly from backup (or switch to a fresh sibling folder via Path C) before resuming novel work. Do not use `W6` for Core maintenance.
 
 ---
 
@@ -61,6 +63,8 @@ If `nwu.py` cannot run (for example, missing Python setup or a damaged Core scri
 
 ## 6. After Upgrading — Verify, Refresh Hydration Cache & Update Saved Skill
 
+For Gemini Tasks, prefer PC and Drive sync for larger upgrades (roughly 15–20 files or more) when available. For multi-file Cloud swaps keep temporary ID notes in the sandbox and recheck Drive after compaction. Before reporting, revisit `workflow/COMMUNICATION_PROTOCOL.md` and distinguish temporary readback, final Drive verification and PC sync.
+
 1. **Verify the runtime:**
    ```powershell
    $env:PYTHONDONTWRITEBYTECODE='1'
@@ -72,7 +76,7 @@ If `nwu.py` cannot run (for example, missing Python setup or a damaged Core scri
    python -B -m unittest discover -s workflow/tests -v
    ```
 2. **Reopen real work:** Open the active novel, its knowledge files, the current Reader, and any paused batch. Report the before/after NWU version and any remaining local file conflicts.
-3. **Refresh the Gemini Tasks hydration package (when used):** After the Core upgrade succeeds, rebuild `_gemini_tasks/CORE_HYDRATION.zip` from the upgraded distribution using `python -B nwu.py integrity core-hydration-zip --action build ...`. If cache refresh fails, keep the successful Core upgrade, report clearly that the cached ZIP is stale, and rely on verified Core files directly until the cache is rebuilt.
+3. **Refresh the Gemini Tasks hydration package (when used):** Check the automatic refresh result first. Only if missing or stale after a successful Core upgrade, rebuild `_gemini_tasks/CORE_HYDRATION.zip` from the upgraded distribution using `python -B nwu.py integrity core-hydration-zip --action build`. If cache refresh fails, keep the successful Core upgrade, report clearly that the cached ZIP is stale, and rely on verified Core files directly until the cache is rebuilt.
 4. **Update Gemini Tasks Saved Skill (when used):** Upgrading the local or Drive folder does **not** automatically update Saved Skills in Gemini Tasks. Replace the Saved Skill once for each account that uses NWU following [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md) (or state clearly what the account owner needs to update if host limits apply).
 
 ---
