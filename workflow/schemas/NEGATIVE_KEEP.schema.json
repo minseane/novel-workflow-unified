@@ -6,23 +6,12 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "keep_id",
-    "type",
     "chapter_id",
     "source_exact",
-    "coord_mode",
-    "anchor_ref",
-    "verdict_tag",
     "reason",
-    "scope",
-    "provenance",
-    "unchanged_verified"
+    "scope"
   ],
   "properties": {
-    "keep_id": {
-      "type": "string",
-      "minLength": 1
-    },
     "type": {
       "type": "string",
       "enum": [
@@ -73,8 +62,11 @@
       "type": "string",
       "minLength": 1
     },
-    "unchanged_verified": {
-      "type": "boolean"
+    "edition_id": {
+      "type": "string"
+    },
+    "batch_id": {
+      "type": "string"
     }
   }
 }

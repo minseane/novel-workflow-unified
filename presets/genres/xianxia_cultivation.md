@@ -1,11 +1,11 @@
 # Genre Seed: Tiên Hiệp / Tu Chân / Huyền Huyễn / Võ Hiệp Giang Hồ (`xianxia_cultivation`)
 
-> **Phạm vi:** Tiểu thuyết tu tiên truyền thống (phàm nhân lưu, cẩu đạo, tông môn), huyền huyễn phương Đông (đấu khí, hồn lực, huyết mạch, dị giới), và **phân nhánh Võ hiệp / Kiếm hiệp giang hồ cổ điển**. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết tu tiên truyền thống (phàm nhân lưu, cẩu đạo, tông môn), huyền huyễn phương Đông (đấu khí, hồn lực, huyết mạch, dị giới), và **phân nhánh Võ hiệp / Kiếm hiệp giang hồ cổ điển**. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 
-## 1. Phân Biệt Hai Phân Nhánh Cốt Lõi (Khóa Ngay Ở `/new`)
+## 1. Phân Biệt Hai Phân Nhánh Cốt Lõi (Khóa Ngay Ở `NEW`)
 
 Trước khi viết `CANON_STYLE.md`, xác định rõ bộ truyện nằm ở cực nào để tránh "tiên hiệp hóa" truyện võ hiệp hoặc làm nhạt chất cổ phong của tu chân:
 

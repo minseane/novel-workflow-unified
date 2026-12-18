@@ -1,7 +1,7 @@
 # Genre Seed: Đô Thị / Hiện Đại / Ngôn Tình / Công Sở / Học Đường / Giới Giải Trí (`urban_modern_romance`)
 
-> **Phạm vi:** Tiểu thuyết đô thị hiện đại, ngôn tình (ngọt sủng, ngược tâm, gương vỡ lại lành, thanh mai trúc mã), công sở thương trường, học đường, giới giải trí (C-biz), đời thường (slice of life), cũng như tuyến tình cảm hiện đại trong đam mỹ / bách hợp. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết đô thị hiện đại, ngôn tình (ngọt sủng, ngược tâm, gương vỡ lại lành, thanh mai trúc mã), công sở thương trường, học đường, giới giải trí (C-biz), đời thường (slice of life), cũng như tuyến tình cảm hiện đại trong đam mỹ / bách hợp. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

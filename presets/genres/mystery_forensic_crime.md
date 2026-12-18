@@ -1,7 +1,7 @@
 # Genre Seed: Hình Sự / Pháp Y / Trinh Thám / Suy Luận (`mystery_forensic_crime`)
 
-> **Phạm vi:** Trinh thám hình sự, phá án hiện đại, pháp y khám nghiệm, tâm lý học tội phạm, trinh thám cổ điển (bản cách / suy luận mật thất), và **Secondary Mixin phá án** (khi ghép với Đô thị hoặc Cổ trang). Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Trinh thám hình sự, phá án hiện đại, pháp y khám nghiệm, tâm lý học tội phạm, trinh thám cổ điển (bản cách / suy luận mật thất), và **Secondary Mixin phá án** (khi ghép với Đô thị hoặc Cổ trang). Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

@@ -1,25 +1,7 @@
-"""NWU Integrity Helper CLI (workflow/helpers/integrity.py).
-
-100% Python 3 standard library + workflow.helpers._common + workflow.tests.validate_schemas.
-Windows UTF-8 explicit I/O, novel-agnostic.
-
-Subcommands:
-- sha256          : Compute/verify file SHA-256 under helper lease
-- verify-w2-delivery : Gate W2 unwrapped 3-file folder verification, lineage/ceo_lock/watchlist checks & optional ZIP
-- verify-w2-zip   : Gate W2->ZIP verification, lineage/ceo_lock/watchlist checks & transactional pin
-- intake-raw0     : Gate W4 RAW0 intake, language/parity checks & transactional bind
-- validate-w3-chunk : Gate W3_DIRECT calibrated zh->vi chunk verification & pin
-- merge-w3-direct : Gate W3_DIRECT TOCTOU re-hash, subchunk merge, newterms merge & feedback queue
-- bridge-guard    : Standalone Bridge Guard check
-- check-a51       : Gate A51 W4 close verifier
-- system-stage    : Stage multi-file Tier-3 Core patch proposal under shared/system_patches/pending/
-- system-apply    : Promoter-role Tier-3 staged test, TOCTOU, quiescent boundary & atomic swap
-- system-recover  : Promoter-role Tier-3 swap journal crash recovery
-"""
+"""Delivery checks, RAW0 intake, Direct translation, upgrades and hydration."""
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import errno
 import hashlib
@@ -30,7 +12,6 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
@@ -51,13 +32,14 @@ else:
 
 
 class _EmergencyRecoverError(RuntimeError):
-    """Structured stdlib-only error raised during emergency Tier-3 crash recovery."""
+    """Structured stdlib-only error raised during emergency upgrade crash recovery."""
 
     def __init__(self, exit_code: int, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
         self.exit_code = exit_code
         self.code = code
         self.message = message
+
 
 
 def _stdlib_assert_no_junction(path: Path, root: Path) -> Path:
@@ -99,6 +81,22 @@ _STDLIB_CORE_TRACKED_ROOTS = (
     "presets",
     "workflow",
     "novels/_template",
+    "README.md",
+    "START_HERE.md",
+    "UPGRADE.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE",
+    "CONTRIBUTING.md",
+    "THIRD_PARTY_LICENSES.md",
+    "pyproject.toml",
+    "docs/GEMINI_TASK_USER_SKILL.md",
+    "docs/QUICK_START_VI.pdf",
+    "docs/QUICK_START_EN.pdf",
+    "shared/system_patches/CHANGELOG.md",
+    "assets/nwu-workflow-hero.svg",
+    "tools/export_public_nwu.py",
+    "THIRD_PARTY_NOTICES.json",
 )
 
 _UPGRADE_EXTRA_CORE_DOCS = (
@@ -110,6 +108,7 @@ _UPGRADE_EXTRA_CORE_DOCS = (
     "NOTICE",
     "CONTRIBUTING.md",
     "THIRD_PARTY_LICENSES.md",
+    "THIRD_PARTY_NOTICES.json",
     "pyproject.toml",
     "nwu.py",
     "CLAUDE.md",
@@ -117,6 +116,8 @@ _UPGRADE_EXTRA_CORE_DOCS = (
     "docs/QUICK_START_VI.pdf",
     "docs/QUICK_START_EN.pdf",
     "shared/system_patches/CHANGELOG.md",
+    "assets/nwu-workflow-hero.svg",
+    "tools/export_public_nwu.py",
 )
 
 
@@ -131,7 +132,7 @@ def _stdlib_is_upgrade_target(rel: str) -> bool:
         (".agents/", "capabilities/", "presets/", "workflow/", "novels/_template/")
     ):
         return True
-    if norm in _UPGRADE_EXTRA_CORE_DOCS or norm.startswith("docs/"):
+    if norm in _UPGRADE_EXTRA_CORE_DOCS:
         return True
     return False
 
@@ -267,7 +268,9 @@ def _stdlib_collect_tracked_core_files(root: Path) -> dict[str, dict[str, Any]]:
                     or ".tmp.drivedownload" in fp.parts
                     or "_drive_superseded" in fp.parts
                     or "_gemini_tasks" in fp.parts
-                    or fp.name.lower() in {".gitkeep", ".ds_store", "desktop.ini", "thumbs.db"}
+                    or fp.name.lower() in {".gitkeep", ".ds_store", "thumbs.db"}
+                    or (fp.name.casefold()=="desktop.ini" and not fp.is_symlink()
+                        and not getattr(fp.lstat(),"st_file_attributes",0)&1024 and fp.lstat().st_nlink==1)
                     or fp.suffix == ".pyc"
                     or (fp.name.startswith(".") and ".tmp." in fp.name)
                 ):
@@ -284,7 +287,7 @@ def _stdlib_compute_core_manifest_sha(tracked_files: dict[str, dict[str, Any]]) 
 
 
 def _stdlib_os_lock_dir(ws_real: Path) -> Path:
-    """Stdlib mirror of _common.get_os_lock_dir for emergency Tier-3 recovery."""
+    """Stdlib mirror of _common.get_os_lock_dir for emergency upgrade recovery."""
     env_dir = os.environ.get("NWU_LOCK_DIR", "").strip()
     if env_dir:
         ldir = Path(env_dir)
@@ -297,13 +300,13 @@ def _stdlib_os_lock_dir(ws_real: Path) -> Path:
 
 
 def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None = None) -> dict[str, Any]:
-    """Stdlib-only Tier-3 crash recovery fallback usable even if _common/validate_schemas imports fail mid-swap."""
+    """Stdlib-only upgrade crash recovery fallback usable even if _common/validate_schemas imports fail mid-swap."""
     ws_arg = str(_SCRIPT_ROOT)
     req_patch_id: str | None = None
     i = 0
     while i < len(argv):
         tok = argv[i]
-        if tok == "system-recover":
+        if tok == "upgrade-recover":
             i += 1
         elif tok == "--workspace" and i + 1 < len(argv):
             ws_arg = argv[i + 1]
@@ -320,7 +323,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
         else:
             i += 1
     if not isinstance(req_patch_id, str) or not req_patch_id.strip():
-        raise _EmergencyRecoverError(2, "MISSING_PATCH_ID", "system-recover requires --patch-id")
+        raise _EmergencyRecoverError(2, "MISSING_PATCH_ID", "upgrade-recover requires --patch-id")
     req_patch_id = req_patch_id.strip()
 
     ws_real = Path(os.path.realpath(ws_arg))
@@ -355,7 +358,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
 
         jpath = _stdlib_assert_no_junction(pending_root / ".tier3_swap_journal.json", pending_root)
         if not jpath.is_file():
-            return {"status": "NOOP", "action": "none", "emergency_stdlib": True, "message": "No pending Tier-3 swap journal"}
+            return {"status": "NOOP", "action": "none", "emergency_stdlib": True, "message": "No pending upgrade swap journal"}
         try:
             journal = _stdlib_strict_json_loads(jpath.read_bytes().decode("utf-8", errors="strict"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
@@ -364,7 +367,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
             raise _EmergencyRecoverError(6, "CORRUPT_SWAP_JOURNAL", f"Invalid swap journal structure in {jpath}")
         pid = journal.get("patch_id")
         if pid != req_patch_id:
-            raise _EmergencyRecoverError(5, "TIER3_RECOVERY_PATCH_MISMATCH", f"expected {req_patch_id!r}, journal has {pid!r}")
+            raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_PATCH_MISMATCH", f"expected {req_patch_id!r}, journal has {pid!r}")
         backups_root = _stdlib_assert_no_junction(sp_dir / "backups", sp_dir)
         backups_rel = journal.get("backups_relpath")
         if not _stdlib_is_safe_rel(backups_rel):
@@ -378,7 +381,6 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
         post_manifest_sha = journal.get("post_patch_manifest_sha256")
         live_manifest_sha = _stdlib_compute_core_manifest_sha(_stdlib_collect_tracked_core_files(ws_real))
         is_upgrade_zip = journal.get("kind") == "upgrade_zip"
-        applied_path = _stdlib_assert_no_junction(sp_dir / "applied" / f"{pid}.json", sp_dir)
         post_sha_valid = isinstance(post_manifest_sha, str) and bool(_STDLIB_HEX64_RE.match(post_manifest_sha))
         if is_upgrade_zip:
             sv_live_path = _stdlib_assert_no_junction(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
@@ -404,7 +406,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                     jpath.unlink()
                     _stdlib_fsync_dir(jpath.parent)
                 except OSError as exc:
-                    raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+                    raise _EmergencyRecoverError(6, "UPGRADE_JOURNAL_UNLINK_FAILED", f"Failed removing upgrade swap journal {jpath}: {exc}") from exc
                 return {
                     "status": "RECOVERED_FINALIZED",
                     "action": "finalized",
@@ -415,26 +417,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                     "boot_error": boot_error,
                 }
         else:
-            if applied_path.is_file() and post_sha_valid and live_manifest_sha == post_manifest_sha:
-                try:
-                    jpath.unlink()
-                    _stdlib_fsync_dir(jpath.parent)
-                except OSError as exc:
-                    raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
-                return {
-                    "status": "RECOVERED_FINALIZED",
-                    "action": "finalized",
-                    "patch_id": pid,
-                    "manifest_sha256": live_manifest_sha,
-                    "emergency_stdlib": True,
-                    "boot_error": boot_error,
-                }
-            if applied_path.is_file() or (post_sha_valid and live_manifest_sha == post_manifest_sha):
-                raise _EmergencyRecoverError(
-                    6,
-                    "TIER3_EMERGENCY_FINALIZE_REQUIRED",
-                    f"Patch {pid} already applied/finalized on Core or applied receipt exists; run normal integrity.py system-recover instead of emergency rollback.",
-                )
+            raise _EmergencyRecoverError(5, "LEGACY_JOURNAL", "Unfinished maintenance. Keep the original workspace and recover with its matching previous edition.")
         validated: list[tuple[Path, bytes | None]] = []
         for ch in reversed(journal.get("changes", [])):
             raw_rel = ch.get("target_relpath", "")
@@ -444,30 +427,28 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
             if is_upgrade_zip:
                 if not _stdlib_is_upgrade_target(rel):
                     raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", rel)
-            elif rel not in {"AGENTS.md", "CLAUDE.md", "nwu.py"} and not rel.startswith(
-                (".agents/", "capabilities/", "presets/", "workflow/", "novels/_template/")
-            ):
-                raise _EmergencyRecoverError(5, "CORE_ALLOWLIST_VIOLATION", rel)
             tgt = _stdlib_assert_no_junction(ws_real / rel, ws_real)
+            if tgt.exists() and not tgt.is_file():
+                raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
             live_sha = hashlib.sha256(tgt.read_bytes()).hexdigest() if tgt.is_file() else None
             if ch.get("existed_before"):
                 if ch.get("removed"):
                     if tgt.is_file() and live_sha != ch.get("base_sha256"):
-                        raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                        raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
                 else:
                     if not tgt.is_file() or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
-                        raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                        raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
                 brel = ch.get("backup_relpath")
                 if not _stdlib_is_safe_rel(brel):
                     raise _EmergencyRecoverError(6, "MISSING_BACKUP_FILE", f"Invalid backup_relpath: {brel!r}")
                 bpath = _stdlib_assert_no_junction(backups_dir / str(brel), backups_dir)
                 bbytes = bpath.read_bytes()
                 if hashlib.sha256(bbytes).hexdigest() != ch.get("base_sha256"):
-                    raise _EmergencyRecoverError(5, "TIER3_BACKUP_SHA_MISMATCH", rel)
+                    raise _EmergencyRecoverError(5, "UPGRADE_BACKUP_SHA_MISMATCH", rel)
                 validated.append((tgt, bbytes))
             else:
                 if tgt.is_file() and live_sha != ch.get("result_sha256"):
-                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
+                    raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", rel)
                 validated.append((tgt, None))
         if is_upgrade_zip:
             sv_live_path = _stdlib_assert_no_junction(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
@@ -476,18 +457,18 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                 sv_base = journal.get("sv_base_sha256")
                 sv_res = journal.get("sv_result_sha256")
                 if not sv_live_path.is_file() or sv_live_sha not in {sv_base, sv_res}:
-                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
+                    raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
                 sv_brel = journal.get("sv_backup_relpath")
                 if not _stdlib_is_safe_rel(sv_brel):
                     raise _EmergencyRecoverError(6, "MISSING_BACKUP_FILE", f"Invalid sv_backup_relpath: {sv_brel!r}")
                 sv_bpath = _stdlib_assert_no_junction(backups_dir / str(sv_brel), backups_dir)
                 sv_bbytes = sv_bpath.read_bytes()
                 if hashlib.sha256(sv_bbytes).hexdigest() != sv_base:
-                    raise _EmergencyRecoverError(5, "TIER3_BACKUP_SHA_MISMATCH", "shared/system_patches/SYSTEM_VERSIONS.json")
+                    raise _EmergencyRecoverError(5, "UPGRADE_BACKUP_SHA_MISMATCH", "shared/system_patches/SYSTEM_VERSIONS.json")
                 validated.append((sv_live_path, sv_bbytes))
             else:
                 if sv_live_path.is_file() and sv_live_sha != journal.get("sv_result_sha256"):
-                    raise _EmergencyRecoverError(5, "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
+                    raise _EmergencyRecoverError(5, "UPGRADE_RECOVERY_UNEXPECTED_LIVE_SHA", "shared/system_patches/SYSTEM_VERSIONS.json")
                 validated.append((sv_live_path, None))
         for tgt, bbytes in validated:
             if bbytes is not None:
@@ -501,7 +482,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                     while written < len(view):
                         n = os.write(fd, view[written:])
                         if n <= 0:
-                            raise _EmergencyRecoverError(6, "TIER3_SHORT_WRITE", f"Short/zero os.write restoring {tgt}")
+                            raise _EmergencyRecoverError(6, "UPGRADE_SHORT_WRITE", f"Short/zero os.write restoring {tgt}")
                         written += n
                     os.fsync(fd)
                 except Exception:
@@ -515,7 +496,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                 if hashlib.sha256(tmp.read_bytes()).hexdigest() != expected_sha:
                     with contextlib.suppress(OSError):
                         tmp.unlink()
-                    raise _EmergencyRecoverError(6, "TIER3_TEMP_SHA_MISMATCH", f"Temp SHA mismatch before replace: {tmp}")
+                    raise _EmergencyRecoverError(6, "UPGRADE_TEMP_SHA_MISMATCH", f"Temp SHA mismatch before replace: {tmp}")
                 try:
                     _stdlib_atomic_replace(os.fspath(tmp), os.fspath(tgt))
                 except OSError as exc:
@@ -525,7 +506,7 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
                     raise _EmergencyRecoverError(6, "ATOMIC_WRITE_ERROR", f"Failed atomic replace restoring {tgt}: {exc}") from exc
                 _stdlib_fsync_dir(tgt.parent)
                 if hashlib.sha256(tgt.read_bytes()).hexdigest() != expected_sha:
-                    raise _EmergencyRecoverError(6, "TIER3_RESTORE_READBACK_MISMATCH", str(tgt))
+                    raise _EmergencyRecoverError(6, "UPGRADE_RESTORE_READBACK_MISMATCH", str(tgt))
             elif tgt.is_file():
                 tgt.unlink()
                 _stdlib_fsync_dir(tgt.parent)
@@ -533,14 +514,14 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
         if restored_manifest_sha != pre_manifest_sha:
             raise _EmergencyRecoverError(
                 6,
-                "TIER3_RECOVERY_MANIFEST_MISMATCH",
+                "UPGRADE_RECOVERY_MANIFEST_MISMATCH",
                 f"Rolled-back Core manifest {restored_manifest_sha} != expected pre_patch_manifest_sha256 {pre_manifest_sha}",
             )
         try:
             jpath.unlink()
             _stdlib_fsync_dir(jpath.parent)
         except OSError as exc:
-            raise _EmergencyRecoverError(6, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {jpath}: {exc}") from exc
+            raise _EmergencyRecoverError(6, "UPGRADE_JOURNAL_UNLINK_FAILED", f"Failed removing upgrade swap journal {jpath}: {exc}") from exc
         return {
             "status": "RECOVERED_ROLLED_BACK",
             "action": "rolled_back",
@@ -566,22 +547,17 @@ def _emergency_stdlib_system_recover(argv: list[str], *, boot_error: str | None 
 
 
 try:
+    from workflow.helpers.terms import project, scoped_notes, mismatches
     from workflow.helpers._common import (  # noqa: E402
+        work_members,
         CJK_RE,
         CORE_TRACKED_ROOTS,
         EXIT_CONFLICT,
         EXIT_GATE_BLOCKED,
         EXIT_IO,
         EXIT_LOCK_BUSY,
-        EXIT_OK,
         EXIT_USAGE,
-        HEX64_RE,
         VI_DIACRITIC_RE,
-        W3_RATIO_HARD_HIGH,
-        W3_RATIO_HARD_LOW,
-        W3_RATIO_MIN_CJK,
-        W3_RATIO_WARN_HIGH,
-        W3_RATIO_WARN_LOW,
         NWUArgumentParser,
         NWUError,
         NonBlockingFileLock,
@@ -592,38 +568,23 @@ try:
         atomic_replace,
         atomic_write_bytes,
         atomic_write_json,
-        build_clean_subprocess_env,
-        build_provisional_newterms_prefix_digests,
-        check_a51_gate,
         check_input_path,
         check_output_path,
-        check_w3_continuity_stale,
-        compute_provisional_newterms_digest,
         collect_tracked_core_files,
         compute_core_manifest_sha,
-        compute_w3_chunks_fingerprint,
         count_cjk_chars,
         count_nonws_chars,
         dump_json_bytes,
-        execute_write_ahead_transaction,
-        extract_valid_chunk_translator_sessions,
         get_batch_dir,
         get_novel_dir,
         helper_system_lease,
-        is_strict_int,
         is_within,
-        load_active_batches,
         load_batch_state,
         load_novel_profile,
         novel_commit_lock,
-        parse_chapter_range,
-        parse_chapter_selection,
         parse_chapters_from_bytes,
-        paths_equal,
-        prepare_idempotent_feedback_queue_bytes,
         read_bytes_strict,
         read_json_file,
-        read_negative_keep,
         read_utf8_strict,
         reap_stale_helper_leases,
         resolve_real,
@@ -634,15 +595,13 @@ try:
         sha256_bytes,
         sha256_file,
         strict_json_loads,
-        tier3_swap_journal_path,
-        today_iso,
+        upgrade_journal_path,
         utc_now_iso,
         validate_identifier,
-        verify_bridge_guard,
     )
     from workflow.tests import validate_schemas as vs  # noqa: E402
-except Exception as _boot_exc:  # pragma: no cover - emergency Tier-3 recovery path when core imports fail mid-swap
-    if "system-recover" in sys.argv[1:]:
+except Exception as _boot_exc:  # pragma: no cover - emergency upgrade recovery path when core imports fail mid-swap
+    if "upgrade-recover" in sys.argv[1:]:
         try:
             _res = _emergency_stdlib_system_recover(sys.argv[1:], boot_error=str(_boot_exc))
             sys.stdout.write(json.dumps(_res, ensure_ascii=False, indent=2) + "\n")
@@ -660,7 +619,7 @@ except Exception as _boot_exc:  # pragma: no cover - emergency Tier-3 recovery p
     raise
 
 W2_EXPECTED_MEMBERS = frozenset({"SOURCE_CLEAN.txt", "BATCH_GLOSSARY.json", "STYLE.yaml"})
-WATCHLIST_REQUIRED_KEYS = frozenset({"term_cn", "branch", "expected_target", "ordinary_senses_note"})
+
 LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 CORE_TEXT_SUFFIXES = frozenset({".md", ".json", ".jsonl", ".csv", ".yaml", ".yml", ".txt", ".py"})
 
@@ -693,120 +652,9 @@ def _is_tracked_core_target(relpath: str) -> bool:
     for root in CORE_TRACKED_ROOTS:
         if norm == root:
             return True
-        if norm.startswith(root + "/"):
+        if root in {".agents","capabilities","presets","workflow","novels/_template"} and norm.startswith(root + "/"):
             return True
     return False
-
-
-def _validate_watchlist_entries(watchlist: Any, source_label: str) -> list[str]:
-    errors: list[str] = []
-    if not isinstance(watchlist, list):
-        return [f"W2_WATCHLIST_NOT_LIST:{source_label}"]
-    for idx, item in enumerate(watchlist):
-        if not isinstance(item, dict):
-            errors.append(f"W2_WATCHLIST_ITEM_NOT_OBJECT:{source_label}[{idx}]")
-            continue
-        keys = set(item.keys())
-        if keys != WATCHLIST_REQUIRED_KEYS:
-            errors.append(f"W2_WATCHLIST_BAD_KEYS:{source_label}[{idx}]:{sorted(keys)}")
-            continue
-        for fld in ("term_cn", "expected_target", "ordinary_senses_note"):
-            val = item.get(fld)
-            if not isinstance(val, str) or not val.strip():
-                errors.append(f"W2_WATCHLIST_EMPTY_FIELD:{source_label}[{idx}].{fld}")
-        if item.get("branch") not in {"B", "C"}:
-            errors.append(f"W2_WATCHLIST_INVALID_BRANCH:{source_label}[{idx}]:{item.get('branch')}")
-    return errors
-
-
-def _normalize_branch_label(raw: Any, fallback_status: str = "") -> str | None:
-    s = str(raw or "").strip().upper()
-    if s in {"B", "BRANCH_B", "BRANCH B"}:
-        return "B"
-    if s in {"C", "BRANCH_C", "BRANCH C"}:
-        return "C"
-    if s in {"A", "BRANCH_A", "BRANCH A"}:
-        return "A"
-    st = fallback_status.strip().lower()
-    if st == "branch_b_watchlist":
-        return "B"
-    if st == "branch_c_watchlist":
-        return "C"
-    return None
-
-
-def _is_decision_approved(item: dict[str, Any]) -> bool:
-    if item.get("approved") is False:
-        return False
-    for key in ("status", "decision", "decision_status"):
-        val = item.get(key)
-        if isinstance(val, str) and val.strip().lower() in {"rejected", "declined", "deprecated", "skipped", "denied"}:
-            return False
-    return True
-
-
-def _extract_w2_decisions(doc: dict[str, Any]) -> tuple[list[tuple[str, str]], list[str]]:
-    """Extract (approved_bc_terms: [(term_cn, branch)], branch_c_short_forms: [str])."""
-    approved_bc: list[tuple[str, str]] = []
-    branch_c_shorts: list[str] = []
-
-    def _add_entry(item: Any, forced_branch: str | None = None) -> None:
-        if isinstance(item, str):
-            term = item.strip()
-            if term and forced_branch in {"B", "C"}:
-                approved_bc.append((term, forced_branch))
-                if forced_branch == "C":
-                    branch_c_shorts.append(term)
-            return
-        if not isinstance(item, dict):
-            return
-        if not _is_decision_approved(item):
-            return
-        st_hint = str(item.get("decision_status") or item.get("status") or "")
-        branch = forced_branch or _normalize_branch_label(item.get("branch"), st_hint)
-        if branch not in {"B", "C"}:
-            return
-        term_raw = item.get("term_cn") or item.get("source") or item.get("short_form")
-        if isinstance(term_raw, str) and term_raw.strip():
-            term_clean = term_raw.strip()
-            approved_bc.append((term_clean, branch))
-            if branch == "C":
-                explicit_shorts: list[str] = []
-                sf = item.get("short_form")
-                if isinstance(sf, str) and sf.strip():
-                    explicit_shorts.append(sf.strip())
-                sfs = item.get("short_forms")
-                if isinstance(sfs, list):
-                    for x in sfs:
-                        if isinstance(x, str) and x.strip():
-                            explicit_shorts.append(x.strip())
-                if explicit_shorts:
-                    branch_c_shorts.extend(explicit_shorts)
-                else:
-                    branch_c_shorts.append(term_clean)
-
-    decisions_list = doc.get("decisions")
-    if decisions_list is not None:
-        if not isinstance(decisions_list, list):
-            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'decisions' must be a list")
-        for entry in decisions_list:
-            _add_entry(entry)
-
-    branch_b_list = doc.get("branch_b")
-    if branch_b_list is not None:
-        if not isinstance(branch_b_list, list):
-            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'branch_b' must be a list")
-        for entry in branch_b_list:
-            _add_entry(entry, forced_branch="B")
-
-    branch_c_list = doc.get("branch_c")
-    if branch_c_list is not None:
-        if not isinstance(branch_c_list, list):
-            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "w2-decisions 'branch_c' must be a list")
-        for entry in branch_c_list:
-            _add_entry(entry, forced_branch="C")
-
-    return approved_bc, branch_c_shorts
 
 
 def _detect_chinese_content(text: str) -> dict[str, Any]:
@@ -870,561 +718,6 @@ def _assess_vietnamese_density(text: str) -> dict[str, Any]:
     }
 
 
-def _resolve_nk_line_in_slice(nk: dict[str, Any], sl: ChapterSlice | None, ch_lines: list[str]) -> int | None:
-    """Resolve 0-based index within ch_lines for a uniquely anchored line/chapter NEGATIVE_KEEP guard."""
-    src_exact = str(nk.get("source_exact") or "")
-    if not src_exact:
-        return None
-    anchor_ref = str(nk.get("anchor_ref") or "").strip()
-    coord_mode = str(nk.get("coord_mode") or "")
-
-    m_abs = re.fullmatch(r"L(\d+)", anchor_ref) if coord_mode == "absolute_line" else None
-    if m_abs is not None and sl is not None:
-        rel_idx = int(m_abs.group(1)) - sl.start_line
-        if 0 <= rel_idx < len(ch_lines) and src_exact in ch_lines[rel_idx]:
-            return rel_idx
-        return None
-
-    m_p = re.fullmatch(r"P(\d+):(.*)", anchor_ref)
-    if m_p is not None and coord_mode in {"nonempty_index", "anchor_quote"}:
-        p_idx = int(m_p.group(1))
-        prefix = m_p.group(2).strip()
-        nonempty = [(ri, ln) for ri, ln in enumerate(ch_lines) if ln.strip()]
-        if 1 <= p_idx <= len(nonempty):
-            ri, ln = nonempty[p_idx - 1]
-            if src_exact in ln and (not prefix or prefix in ln or ln.strip().startswith(prefix)):
-                return ri
-        if prefix:
-            hits = [ri for ri, ln in nonempty if src_exact in ln and prefix in ln]
-            if len(hits) == 1:
-                return hits[0]
-        return None
-
-    if coord_mode == "anchor_quote" and anchor_ref:
-        hits = [ri for ri, ln in enumerate(ch_lines) if src_exact in ln and anchor_ref in ln]
-        if len(hits) == 1:
-            return hits[0]
-    return None
-
-
-def _compute_candidate_bundle_sha(changes: list[dict[str, Any]]) -> str:
-    manifest = [
-        {
-            "target_relpath": c["target_relpath"],
-            "base_sha256": c["base_sha256"],
-            "result_sha256": c["result_sha256"],
-        }
-        for c in sorted(changes, key=lambda x: x["target_relpath"])
-    ]
-    raw = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    return sha256_bytes(raw)
-
-
-def _check_candidate_purity(
-    workspace: Path,
-    target_relpath: str,
-    cand_bytes: bytes,
-) -> None:
-    """Enforce zero prohibited tokens, zero novel leakage, valid JSON/UTF-8, and stdlib-only Python AST."""
-    norm = target_relpath.replace("\\", "/")
-    suffix = Path(norm).suffix.lower()
-    if suffix not in CORE_TEXT_SUFFIXES:
-        return
-
-    try:
-        text = cand_bytes.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise NWUError(
-            EXIT_IO,
-            "CANDIDATE_UTF8_ERROR",
-            f"Candidate for {norm} is not valid UTF-8: {exc}",
-        ) from exc
-    if "\ufffd" in text:
-        raise NWUError(EXIT_IO, "CANDIDATE_REPLACEMENT_CHAR", f"Candidate for {norm} contains U+FFFD")
-
-    basename = Path(norm).name
-    is_regex_def_file = basename in {"validate_schemas.py", "test_authority_schemas.py"}
-    if not is_regex_def_file:
-        for pat, code in _PROHIBITED_CORE_PATTERNS:
-            if pat.search(text):
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "TIER3_PROHIBITED_CONTENT",
-                    f"Candidate for {norm} contains prohibited pattern ({code})",
-                    {"target_relpath": norm, "pattern_code": code},
-                )
-
-    is_test_file = norm.startswith("workflow/tests/")
-    if not is_test_file:
-        if _USER_NOVEL_PATH_RE.search(text):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "TIER3_NOVEL_LEAKAGE_DETECTED",
-                f"Candidate for {norm} references a non-template novel path",
-                {"target_relpath": norm},
-            )
-        novels_dir = workspace / "novels"
-        if novels_dir.is_dir():
-            for child in novels_dir.iterdir():
-                if child.is_dir() and child.name != "_template":
-                    if re.search(rf"\b{re.escape(child.name)}\b", text):
-                        raise NWUError(
-                            EXIT_GATE_BLOCKED,
-                            "TIER3_NOVEL_LEAKAGE_DETECTED",
-                            f"Candidate for {norm} leaks workspace novel id {child.name!r}",
-                            {"target_relpath": norm, "novel_id": child.name},
-                        )
-
-    if suffix == ".json":
-        try:
-            strict_json_loads(text)
-        except (json.JSONDecodeError, ValueError) as exc:
-            raise NWUError(
-                EXIT_USAGE,
-                "CANDIDATE_JSON_INVALID",
-                f"Candidate JSON for {norm} is malformed: {exc}",
-            ) from exc
-
-    if suffix == ".py":
-        try:
-            tree = ast.parse(text, filename=norm)
-        except SyntaxError as exc:
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CANDIDATE_PYTHON_SYNTAX_ERROR",
-                f"Candidate Python file {norm} has syntax error: {exc}",
-            ) from exc
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    top = alias.name.split(".")[0]
-                    if top not in sys.stdlib_module_names and top != "workflow":
-                        raise NWUError(
-                            EXIT_GATE_BLOCKED,
-                            "TIER3_NON_STDLIB_IMPORT",
-                            f"Candidate {norm} imports non-stdlib module {alias.name!r}",
-                            {"target_relpath": norm, "module": alias.name},
-                        )
-            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                top = node.module.split(".")[0]
-                if top not in sys.stdlib_module_names and top != "workflow":
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "TIER3_NON_STDLIB_IMPORT",
-                        f"Candidate {norm} imports non-stdlib module {node.module!r}",
-                        {"target_relpath": norm, "module": node.module},
-                    )
-
-
-def _copy_core_to_staging(workspace: Path, staging_root: Path) -> None:
-    """Copy all CORE_TRACKED_ROOTS plus read-only root companion manifests into staging_root."""
-    ws_real = resolve_real(workspace)
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".gitkeep")
-    for rel_root in (
-        *CORE_TRACKED_ROOTS,
-        "README.md",
-        "START_HERE.md",
-        "UPGRADE.md",
-        "CHANGELOG.md",
-        "CONTRIBUTING.md",
-        "LICENSE",
-        "NOTICE",
-        "THIRD_PARTY_LICENSES.md",
-        "THIRD_PARTY_NOTICES.json",
-        "pyproject.toml",
-        "assets",
-        "docs",
-        "presets",
-        "WORKSPACE.json",
-        "shared/system_patches/SYSTEM_VERSIONS.json",
-    ):
-        src = ws_real / rel_root
-        dst = staging_root / rel_root
-        if src.exists() or src.is_symlink():
-            src_real = assert_no_junction_escape(src, ws_real)
-            if src_real.is_file():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src_real, dst)
-            elif src_real.is_dir():
-                for cur_root, dirs, files in os.walk(src_real, followlinks=False):
-                    cur_path = Path(cur_root)
-                    dirs[:] = [d for d in dirs if d != "__pycache__"]
-                    for name in (*dirs, *files):
-                        if name == ".gitkeep" or name.endswith(".pyc"):
-                            continue
-                        assert_no_junction_escape(cur_path / name, src_real)
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(src_real, dst, ignore=ignore, dirs_exist_ok=True)
-
-    # Copy read-only releases/ directory (schema-fixed to "releases") so staging test_authority_schemas passes post-A56.
-    rel_src = ws_real / "releases"
-    if rel_src.is_dir():
-        rel_real = assert_no_junction_escape(rel_src, ws_real)
-        for cur_root, dirs, files in os.walk(rel_real, followlinks=False):
-            cur_path = Path(cur_root)
-            for name in (*dirs, *files):
-                assert_no_junction_escape(cur_path / name, rel_real)
-        rel_dst = staging_root / "releases"
-        rel_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(rel_real, rel_dst, ignore=ignore, dirs_exist_ok=True)
-
-
-def _verify_qa_receipt(
-    workspace: Path,
-    patch_id: str,
-    proposal: dict[str, Any],
-    qa_receipt: Any,
-) -> dict[str, Any]:
-    """Verify pre-promotion QA receipt binding & review mode (exit 3 on gate failure)."""
-    if not isinstance(qa_receipt, dict):
-        raise NWUError(EXIT_GATE_BLOCKED, "QA_RECEIPT_INVALID", "QA receipt must be a JSON object")
-    if qa_receipt.get("patch_id") != patch_id:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "QA_RECEIPT_PATCH_MISMATCH",
-            f"QA receipt patch_id {qa_receipt.get('patch_id')!r} does not match {patch_id!r}",
-        )
-
-    computed_bundle_sha = _compute_candidate_bundle_sha(proposal["changes"])
-    expected_bundle_sha = proposal.get("candidate_bundle_sha256")
-    if not isinstance(expected_bundle_sha, str) or expected_bundle_sha != computed_bundle_sha:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "STAGED_PROPOSAL_DIGEST_TAMPERED",
-            "Staged proposal candidate_bundle_sha256 does not match its changes[] list",
-        )
-    expected_map = {c["target_relpath"]: c["result_sha256"] for c in proposal["changes"]}
-
-    bundle_match = (
-        isinstance(qa_receipt.get("candidate_bundle_sha256"), str)
-        and qa_receipt.get("candidate_bundle_sha256") == computed_bundle_sha
-    )
-    changes_match = False
-    rec_changes = qa_receipt.get("changes")
-    if isinstance(rec_changes, list) and rec_changes:
-        rec_map: dict[str, str] = {}
-        valid_items = True
-        for item in rec_changes:
-            if (
-                isinstance(item, dict)
-                and isinstance(item.get("target_relpath"), str)
-                and isinstance(item.get("result_sha256"), str)
-            ):
-                rec_map[item["target_relpath"].replace("\\", "/")] = item["result_sha256"]
-            else:
-                valid_items = False
-                break
-        if valid_items and rec_map == expected_map:
-            changes_match = True
-    elif isinstance(rec_changes, dict) and rec_changes:
-        rec_map = {str(k).replace("\\", "/"): str(v) for k, v in rec_changes.items()}
-        if rec_map == expected_map:
-            changes_match = True
-
-    if not (bundle_match or changes_match):
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "QA_RECEIPT_CANDIDATE_MISMATCH",
-            "QA receipt does not match staged candidate_bundle_sha256 or changes[] result_sha256",
-        )
-
-    verdict = qa_receipt.get("verdict")
-    if verdict != "PASS":
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "QA_RECEIPT_VERDICT_NOT_PASS",
-            f"QA receipt verdict must be PASS, got {verdict!r}",
-        )
-
-    review_mode = qa_receipt.get("review_mode")
-    if review_mode == "INDEPENDENT":
-        return {"review_mode": "INDEPENDENT", "ceo_fallback_signoff_ref": None}
-
-    if review_mode == "SELF_REVIEW":
-        ref = qa_receipt.get("ceo_fallback_signoff_ref")
-        if not isinstance(ref, str) or not ref.strip() or not vs.is_safe_relative_path(ref):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CEO_FALLBACK_SIGNOFF_MISSING",
-                "SELF_REVIEW QA receipt requires a valid relative ceo_fallback_signoff_ref",
-            )
-        signoff_path = resolve_real(workspace / ref)
-        if not is_within(signoff_path, workspace) or not signoff_path.is_file():
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CEO_FALLBACK_SIGNOFF_NOT_FOUND",
-                f"CEO fallback signoff file not found inside workspace: {ref}",
-            )
-        signoff_doc = read_json_file(signoff_path, exit_on_bad_json=EXIT_USAGE)
-        if not isinstance(signoff_doc, dict):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CEO_FALLBACK_SIGNOFF_INVALID",
-                "CEO fallback signoff must be a JSON object with ceo_approved=true, patch_id, and candidate_bundle_sha256",
-            )
-        signoff_reason = str(qa_receipt.get("signoff_reason") or signoff_doc.get("signoff_reason") or "").strip()
-        if (
-            signoff_doc.get("ceo_approved") is not True
-            or signoff_doc.get("patch_id") != patch_id
-        ):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CEO_FALLBACK_SIGNOFF_INVALID",
-                "CEO fallback signoff must have ceo_approved=true and matching patch_id",
-            )
-        # F08: W6 Tier-3 SELF_REVIEW strictly binds exact (patch_id, candidate_bundle_sha256) CEO signoff;
-        # never treats W1 OFF as pre-approval and never accepts missing/mismatched bundle SHA.
-        if signoff_doc.get("candidate_bundle_sha256") != computed_bundle_sha:
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "CEO_FALLBACK_SIGNOFF_BUNDLE_MISMATCH",
-                "CEO signoff candidate_bundle_sha256 must exactly match staged candidate_bundle_sha256",
-            )
-        return {
-            "review_mode": "SELF_REVIEW",
-            "ceo_fallback_signoff_ref": ref,
-            "signoff_reason": signoff_reason or "fallback",
-        }
-
-    raise NWUError(
-        EXIT_GATE_BLOCKED,
-        "QA_RECEIPT_INVALID_REVIEW_MODE",
-        f"Unsupported QA receipt review_mode: {review_mode!r}",
-    )
-
-
-def _is_pure_doc_tier3_patch(changes: list[dict[str, Any]]) -> bool:
-    """Return True iff every Tier-3 target is a pure non-preset, non-template Markdown doc.
-
-    Presets (hygiene regexes), templates, BENCHMARK_PROTOCOL_G08.md, schemas, JSON/YAML, and .py files
-    ALWAYS require the full staging test_helpers.py + test_authority_schemas.py suite.
-    """
-    if not changes:
-        return False
-    for ch in changes:
-        raw_rel = str(ch.get("target_relpath", "")).replace("\\", "/").strip()
-        if not _is_tracked_core_target(raw_rel):
-            return False
-        rel = raw_rel.lower()
-        if not rel.endswith(".md"):
-            return False
-        if rel.startswith(("presets/", "novels/_template/")):
-            return False
-        if rel == "workflow/benchmark_protocol_g08.md":
-            return False
-    return True
-
-
-def _has_behavioral_doc_tier3_patch(changes: list[dict[str, Any]]) -> bool:
-    """Return True if any pure-doc Tier-3 target is a behavioral contract/rule/skill/stage/subagent .md."""
-    for ch in changes:
-        rel = str(ch.get("target_relpath", "")).replace("\\", "/").strip().lower()
-        if rel in {"agents.md", "workflow/communication_protocol.md"}:
-            return True
-        if rel.startswith((".agents/rules/", ".agents/skills/", "workflow/stages/", "workflow/subagents/")) and rel.endswith(".md"):
-            return True
-    return False
-
-
-def _run_staging_test_suite(
-    staging_root: Path,
-    *,
-    doc_only: bool = False,
-    include_parity: bool = False,
-) -> dict[str, Any]:
-    """Run isolated staging unittest suite and verify all workflow.* imports stay inside staging."""
-    run_doc_only = bool(doc_only)
-    run_parity = bool(include_parity)
-    full_modules = (
-        "test_helpers.py",
-        "test_authority_schemas.py",
-        "test_e05_evolution.py",
-        "test_build2_parity.py",
-        "test_e2e_integration.py",
-        "test_wave1_foundation.py",
-        "test_wave2_qa_topology_and_dispatch.py",
-    )
-    if run_doc_only:
-        selected_modules = ["test_authority_schemas.py"]
-        if run_parity:
-            selected_modules.append("test_build2_parity.py")
-    else:
-        selected_modules = list(full_modules)
-    missing_modules = [
-        m for m in selected_modules if not (staging_root / "workflow" / "tests" / m).is_file()
-    ]
-    if missing_modules:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "STAGING_TEST_SUITE_MISSING",
-            f"Required staging test module(s) missing: {', '.join(missing_modules)}",
-            {"missing_modules": missing_modules, "selected_modules": selected_modules},
-        )
-
-    wrapper = (
-        "import json, os, sys, unittest\n"
-        "from pathlib import Path\n"
-        "root = os.path.realpath(sys.argv[1])\n"
-        "doc_only = sys.argv[2] == '1'\n"
-        "mod_list = json.loads(sys.argv[3])\n"
-        "if root in sys.path:\n"
-        "    sys.path.remove(root)\n"
-        "sys.path.insert(0, root)\n"
-        "rp = Path(root)\n"
-        "if doc_only:\n"
-        "    ag = rp / 'AGENTS.md'\n"
-        "    if ag.is_file():\n"
-        "        ag_b = ag.read_bytes()\n"
-        "        if len(ag_b) > 24000:\n"
-        "            sys.stderr.write(f'STAGING_DOC_INVARIANT:AGENTS.md exceeds 24000 bytes ({len(ag_b)})\\n')\n"
-        "            sys.exit(13)\n"
-        "        ag_t = ag_b.decode('utf-8', errors='strict')\n"
-        "        if '\\ufffd' in ag_t or ag_t.lstrip().startswith('---'):\n"
-        "            sys.stderr.write('STAGING_DOC_INVARIANT:AGENTS.md invalid UTF-8 or leading frontmatter\\n')\n"
-        "            sys.exit(13)\n"
-        "    rm = rp / '.agents' / 'rules' / 'nwu-safety-invariants.md'\n"
-        "    if rm.is_file():\n"
-        "        rm_b = rm.read_bytes()\n"
-        "        rm_lines = rm_b.decode('utf-8', errors='strict').replace('\\r\\n', '\\n').replace('\\r', '\\n').split('\\n')\n"
-        "        end_i = next((i for i in range(1, len(rm_lines)) if rm_lines[i].strip() == '---'), -1)\n"
-        "        has_trig = end_i > 1 and any(ln.strip() == 'trigger: always_on' for ln in rm_lines[1:end_i])\n"
-        "        if len(rm_b) > 24000 or not rm_lines or rm_lines[0].strip() != '---' or not has_trig:\n"
-        "            sys.stderr.write('STAGING_DOC_INVARIANT:nwu-safety-invariants.md frontmatter/size invalid\\n')\n"
-        "            sys.exit(13)\n"
-        "    sk_root = rp / '.agents' / 'skills'\n"
-        "    if sk_root.is_dir():\n"
-        "        for sk_md in sorted(sk_root.glob('*/SKILL.md')):\n"
-        "            st = sk_md.read_bytes().decode('utf-8', errors='strict').replace('\\r\\n', '\\n').replace('\\r', '\\n')\n"
-        "            sl = st.split('\\n')\n"
-        "            se = next((i for i in range(1, len(sl)) if sl[i].strip() == '---'), -1)\n"
-        "            if '\\ufffd' in st or not sl or sl[0].strip() != '---' or se <= 1:\n"
-        "                sys.stderr.write(f'STAGING_DOC_INVARIANT:{sk_md.name} frontmatter invalid\\n')\n"
-        "                sys.exit(13)\n"
-        "loader = unittest.TestLoader()\n"
-        "tests_dir = os.path.join(root, 'workflow', 'tests')\n"
-        "suite = unittest.TestSuite()\n"
-        "for pat in mod_list:\n"
-        "    mod_path = os.path.join(tests_dir, pat)\n"
-        "    if not os.path.isfile(mod_path):\n"
-        "        sys.stderr.write(f'STAGING_TEST_MODULE_MISSING:{pat}\\n')\n"
-        "        sys.exit(12)\n"
-        "    sub_suite = loader.discover(tests_dir, pattern=pat, top_level_dir=root)\n"
-        "    if sub_suite.countTestCases() == 0:\n"
-        "        sys.stderr.write(f'STAGING_EMPTY_TEST_MODULE:{pat}\\n')\n"
-        "        sys.exit(12)\n"
-        "    suite.addTests(sub_suite)\n"
-        "res = unittest.TextTestRunner(verbosity=1).run(suite)\n"
-        "bad = []\n"
-        "root_nc = os.path.normcase(root)\n"
-        "for name, mod in list(sys.modules.items()):\n"
-        "    if name == 'workflow' or name.startswith('workflow.'):\n"
-        "        mf = getattr(mod, '__file__', None)\n"
-        "        if mf:\n"
-        "            rmf = os.path.realpath(mf)\n"
-        "            try:\n"
-        "                ok = os.path.commonpath([os.path.normcase(rmf), root_nc]) == root_nc\n"
-        "            except ValueError:\n"
-        "                ok = False\n"
-        "            if not ok:\n"
-        "                bad.append((name, rmf))\n"
-        "if bad:\n"
-        "    sys.stderr.write('STAGING_IMPORT_ESCAPE:' + repr(bad) + '\\n')\n"
-        "    sys.exit(11)\n"
-        "if res.testsRun == 0:\n"
-        "    sys.stderr.write('STAGING_NO_TESTS_RUN\\n')\n"
-        "    sys.exit(12)\n"
-        "sys.exit(0 if res.wasSuccessful() else 1)\n"
-    )
-
-    env = build_clean_subprocess_env(
-        {
-            "PYTHONPATH": str(staging_root),
-            "NWU_ASSERT_MODULE_ROOT": str(staging_root),
-        }
-    )
-
-    timeout_sec = 180 if run_doc_only else 900
-    suite_scope = "doc_only_with_parity" if (run_doc_only and "test_build2_parity.py" in selected_modules) else ("doc_only" if run_doc_only else "full")
-    try:
-        proc = subprocess.run(
-            [sys.executable, "-c", wrapper, str(staging_root), "1" if run_doc_only else "0", json.dumps(selected_modules)],
-            cwd=str(staging_root),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_sec,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "STAGING_TESTS_TIMEOUT",
-            f"Isolated staging test suite timed out after {timeout_sec}s: {exc}",
-        ) from exc
-    except OSError as exc:
-        raise NWUError(EXIT_IO, "STAGING_TEST_EXEC_ERROR", f"Failed to execute staging tests: {exc}") from exc
-
-    if proc.returncode != 0:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "STAGING_TESTS_FAILED",
-            f"Isolated staging test suite failed (returncode={proc.returncode})",
-            {
-                "returncode": proc.returncode,
-                "suite_scope": suite_scope,
-                "test_modules_run": selected_modules,
-                "stdout_tail": proc.stdout[-2000:],
-                "stderr_tail": proc.stderr[-2000:],
-            },
-        )
-    return {
-        "returncode": proc.returncode,
-        "suite_scope": suite_scope,
-        "test_modules_run": selected_modules,
-        "imports_verified_in_staging": True,
-    }
-
-
-def _find_in_progress_batches(workspace: Path) -> list[dict[str, str]]:
-    """Scan novels/*/ACTIVE_BATCHES.json (excluding _template) for any in_progress batch; fail closed on missing/invalid."""
-    active: list[dict[str, str]] = []
-    novels_dir = workspace / "novels"
-    if not novels_dir.is_dir():
-        return active
-    ab_schema = vs.load_schema(schemas_dir(workspace), "ACTIVE_BATCHES.schema.json")
-    for child in sorted(novels_dir.iterdir()):
-        if not child.is_dir() or child.name == "_template":
-            continue
-        ab_path = child / "ACTIVE_BATCHES.json"
-        if not ab_path.is_file():
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "MISSING_ACTIVE_BATCHES",
-                f"Missing ACTIVE_BATCHES.json in novel {child.name!r}; cannot prove quiescent boundary",
-            )
-        doc = read_json_file(ab_path, exit_on_bad_json=EXIT_GATE_BLOCKED)
-        ab_errs = vs.validate_json_schema(doc, ab_schema) + vs.validate_active_batches_invariants(doc)
-        if ab_errs:
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "INVALID_ACTIVE_BATCHES",
-                f"Invalid ACTIVE_BATCHES.json in novel {child.name!r}: {ab_errs[0]}",
-                {"errors": ab_errs},
-            )
-        for slot in doc.get("active_batches", []):
-            if isinstance(slot, dict) and slot.get("status") == "in_progress":
-                active.append(
-                    {
-                        "novel_id": child.name,
-                        "batch_id": str(slot.get("batch_id", "")),
-                        "session_id": str(slot.get("session_id", "")),
-                    }
-                )
-    return active
-
-
 def _assert_resolved_core_target(ws_real: Path, norm_target: str) -> Path:
     """Resolve target_relpath via realpath, reject symlinks/junctions/aliasing, and keep strictly inside CORE_TRACKED_ROOTS."""
     if not _is_tracked_core_target(norm_target):
@@ -1451,109 +744,6 @@ def _assert_resolved_core_target(ws_real: Path, norm_target: str) -> Path:
     return live_target
 
 
-def _update_system_versions_and_changelog(
-    workspace: Path,
-    *,
-    patch_id: str,
-    summary: str,
-    pre_manifest_sha: str,
-    post_manifest_sha: str,
-    tracked_files: dict[str, dict[str, Any]],
-    changes: list[dict[str, Any]],
-    qa_meta: dict[str, Any],
-    qa_receipt_sha: str | None,
-    target_rules_version: int | None = None,
-) -> int:
-    """Update SYSTEM_VERSIONS.json, append CHANGELOG.jsonl, and write applied/<patch_id>.json idempotently."""
-    sp_dir = workspace / "shared" / "system_patches"
-    sv_path = sp_dir / "SYSTEM_VERSIONS.json"
-    if target_rules_version is not None and target_rules_version >= 1:
-        new_rules_ver = target_rules_version
-    else:
-        if sv_path.is_file():
-            old_sv = read_json_file(sv_path, exit_on_bad_json=EXIT_USAGE)
-            old_rules_ver = int(old_sv.get("rules_version", 0))
-        else:
-            old_rules_ver = 0
-        new_rules_ver = max(1, old_rules_ver + 1)
-
-    sv_doc = {
-        "schema_version": 1,
-        "rules_version": new_rules_ver,
-        "updated_at": today_iso(),
-        "tracked_files": tracked_files,
-    }
-    sv_schema = vs.load_schema(schemas_dir(workspace), "SYSTEM_VERSIONS.schema.json")
-    sv_errs = vs.validate_json_schema(sv_doc, sv_schema)
-    sv_errs.extend(vs.validate_system_versions_invariants(sv_doc))
-    if sv_errs:
-        raise NWUError(
-            EXIT_USAGE,
-            "INVALID_SYSTEM_VERSIONS",
-            f"Updated SYSTEM_VERSIONS.json invalid: {sv_errs[0]}",
-            {"errors": sv_errs},
-        )
-    atomic_write_json(sv_path, sv_doc)
-
-    changelog_path = sp_dir / "CHANGELOG.jsonl"
-    existing_lines: list[str] = []
-    already_logged = False
-    if changelog_path.is_file():
-        for ln in read_utf8_strict(changelog_path).splitlines():
-            if not ln.strip():
-                continue
-            existing_lines.append(ln)
-            with contextlib.suppress(Exception):
-                rec = strict_json_loads(ln)
-                if isinstance(rec, dict) and rec.get("patch_id") == patch_id:
-                    already_logged = True
-    if not already_logged:
-        entry = {
-            "schema_version": 1,
-            "patch_id": patch_id,
-            "rules_version": new_rules_ver,
-            "summary": summary,
-            "applied_at": utc_now_iso(),
-            "pre_patch_manifest_sha256": pre_manifest_sha,
-            "post_patch_manifest_sha256": post_manifest_sha,
-            "review_mode": qa_meta.get("review_mode"),
-            "ceo_fallback_signoff_ref": qa_meta.get("ceo_fallback_signoff_ref"),
-            "qa_receipt_sha256": qa_receipt_sha,
-            "targets": [c["target_relpath"] for c in changes],
-        }
-        existing_lines.append(json.dumps(entry, ensure_ascii=False))
-        atomic_write_bytes(changelog_path, ("\n".join(existing_lines) + "\n").encode("utf-8"))
-
-    applied_path = sp_dir / "applied" / f"{patch_id}.json"
-    applied_doc = {
-        "schema_version": 1,
-        "patch_id": patch_id,
-        "status": "APPLIED_VERIFIED",
-        "rules_version": new_rules_ver,
-        "summary": summary,
-        "applied_at": utc_now_iso(),
-        "pre_patch_manifest_sha256": pre_manifest_sha,
-        "post_patch_manifest_sha256": post_manifest_sha,
-        "review_mode": qa_meta.get("review_mode"),
-        "ceo_fallback_signoff_ref": qa_meta.get("ceo_fallback_signoff_ref"),
-        "qa_receipt_sha256": qa_receipt_sha,
-        "changes": [
-            {
-                "target_relpath": c["target_relpath"],
-                "base_sha256": c["base_sha256"],
-                "result_sha256": c["result_sha256"],
-            }
-            for c in changes
-        ],
-    }
-    atomic_write_json(applied_path, applied_doc)
-    return new_rules_ver
-
-
-# ---------------------------------------------------------------------------
-# Subcommand Handlers
-# ---------------------------------------------------------------------------
-
 def cmd_sha256(workspace: Path, args: Any) -> dict[str, Any]:
     with helper_system_lease(workspace, "integrity:sha256"):
         fpath = check_input_path(args.file, workspace)
@@ -1575,517 +765,6 @@ def cmd_sha256(workspace: Path, args: Any) -> dict[str, Any]:
             "bytes": size,
             "matched": True if args.expect is not None else None,
         }
-
-
-def _verify_w2_delivery_impl(workspace: Path, args: Any, *, require_zip: bool) -> dict[str, Any]:
-    """Shared W2 delivery verification supporting PC-first unwrapped folder (--out-dir) and optional/legacy ZIP."""
-    lease_name = "integrity:verify-w2-zip" if require_zip else "integrity:verify-w2-delivery"
-    with helper_system_lease(workspace, lease_name):
-        novel_dir = get_novel_dir(workspace, args.novel)
-        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
-
-        decisions_path = check_input_path(args.w2_decisions, workspace, novel_id=args.novel)
-        deliveries_dir = batch_dir / "deliveries"
-        if deliveries_dir.exists() or deliveries_dir.is_symlink():
-            deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
-
-        zip_in_path: Path | None = None
-        out_dir_path: Path | None = None
-        out_zip_path: Path | None = None
-        extra_inputs: list[Path] = [decisions_path]
-        if require_zip:
-            zip_in_path = check_input_path(args.zip, workspace, novel_id=args.novel)
-            extra_inputs.append(zip_in_path)
-        else:
-            out_dir_path = check_output_path(
-                args.out_dir,
-                deliveries_dir,
-                workspace,
-                novel_id=args.novel,
-                input_paths=[decisions_path],
-                allow_dir_root=False,
-            )
-            if out_dir_path.exists() or out_dir_path.is_symlink():
-                assert_no_junction_escape(out_dir_path, deliveries_dir)
-                if not out_dir_path.is_dir():
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "OUT_DIR_NOT_A_DIRECTORY",
-                        f"Delivery path exists and is not a directory: {out_dir_path}",
-                    )
-                if any(out_dir_path.iterdir()):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "DELIVERY_DIR_NOT_EMPTY",
-                        f"Delivery output directory must be empty or non-existent: {out_dir_path}",
-                    )
-            if getattr(args, "out_zip", None):
-                out_zip_path = check_output_path(
-                    args.out_zip,
-                    deliveries_dir,
-                    workspace,
-                    novel_id=args.novel,
-                    input_paths=[decisions_path],
-                )
-                if out_zip_path.exists() or out_zip_path.is_symlink():
-                    assert_no_junction_escape(out_zip_path, deliveries_dir)
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "DELIVERY_ZIP_ALREADY_EXISTS",
-                        f"Optional W2 delivery ZIP already exists; refusing to overwrite: {out_zip_path}",
-                    )
-                if paths_equal(out_zip_path, out_dir_path) or is_within(out_zip_path, out_dir_path):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "PATH_CONTAINMENT_VIOLATION",
-                        f"Optional ZIP path {out_zip_path} cannot alias or reside inside delivery folder {out_dir_path}",
-                    )
-
-        receipt_path = check_output_path(
-            args.delivery_receipt,
-            deliveries_dir,
-            workspace,
-            novel_id=args.novel,
-            input_paths=extra_inputs,
-        )
-        if out_dir_path is not None and (paths_equal(receipt_path, out_dir_path) or is_within(receipt_path, out_dir_path)):
-            raise NWUError(
-                EXIT_CONFLICT,
-                "PATH_CONTAINMENT_VIOLATION",
-                f"Delivery receipt {receipt_path} cannot alias or reside inside delivery folder {out_dir_path}",
-            )
-        if out_zip_path is not None and paths_equal(receipt_path, out_zip_path):
-            raise NWUError(
-                EXIT_CONFLICT,
-                "PATH_CONTAINMENT_VIOLATION",
-                f"Delivery receipt {receipt_path} cannot alias optional ZIP {out_zip_path}",
-            )
-
-        with novel_commit_lock(novel_dir):
-            if not batch_dir.is_dir():
-                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            bs = load_batch_state(workspace, batch_dir)
-            receipt = read_json_file(receipt_path, exit_on_bad_json=EXIT_USAGE)
-            decisions = read_json_file(decisions_path, exit_on_bad_json=EXIT_USAGE)
-            if not isinstance(receipt, dict):
-                raise NWUError(EXIT_USAGE, "INVALID_DELIVERY_RECEIPT", "Delivery receipt must be a JSON object")
-            if not isinstance(decisions, dict):
-                raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "W2 decisions file must be a JSON object")
-
-            master_path = novel_dir / "MASTER_GLOSSARY.json"
-            master_doc = read_json_file(master_path, exit_on_bad_json=EXIT_USAGE)
-            live_master_sha = sha256_file(master_path)
-
-            violations: list[str] = []
-            mg_errs = vs.validate_json_schema(master_doc, vs.load_schema(schemas_dir(workspace), "MASTER_GLOSSARY.schema.json"))
-            if mg_errs:
-                violations.append(f"W2_MASTER_GLOSSARY_INVALID:{mg_errs[0]}")
-
-            zip_sha: str | None = None
-            zip_member_bytes: dict[str, bytes] = {}
-            zip_member_shas: dict[str, str] = {}
-            if require_zip:
-                assert zip_in_path is not None
-                if not zip_in_path.is_file():
-                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"ZIP file not found: {zip_in_path}")
-                zip_sha = sha256_file(zip_in_path)
-                try:
-                    with zipfile.ZipFile(zip_in_path, "r") as zf:
-                        infos = zf.infolist()
-                        names = [info.filename for info in infos]
-                        struct_bad = False
-                        for info in infos:
-                            if info.is_dir() or "/" in info.filename or "\\" in info.filename:
-                                violations.append(f"W2_ZIP_SUBFOLDER_OR_DIR_FORBIDDEN:{info.filename}")
-                                struct_bad = True
-                        if len(names) != len(set(names)):
-                            violations.append("W2_ZIP_DUPLICATE_MEMBERS")
-                            struct_bad = True
-                        if set(names) != W2_EXPECTED_MEMBERS or len(names) != 3:
-                            violations.append(f"W2_ZIP_INVALID_MEMBERS:{sorted(names)}")
-                            struct_bad = True
-                        if not struct_bad:
-                            budget_state = {"total_bytes": 0}
-                            for info in infos:
-                                try:
-                                    data = safe_zip_read(
-                                        zf,
-                                        info,
-                                        budget_state=budget_state,
-                                        exit_code=EXIT_GATE_BLOCKED,
-                                        error_code="W2_ZIP_DECOMPRESSION_LIMIT_EXCEEDED",
-                                    )
-                                except zipfile.BadZipFile:
-                                    violations.append(f"W2_ZIP_CRC_FAILED:{info.filename}")
-                                    continue
-                                zip_member_bytes[info.filename] = data
-                                zip_member_shas[info.filename] = sha256_bytes(data)
-                except (zipfile.BadZipFile, zipfile.LargeZipFile, NotImplementedError, RuntimeError) as exc:
-                    raise NWUError(EXIT_GATE_BLOCKED, "W2_ZIP_CORRUPT", f"Invalid or unsupported ZIP archive {zip_in_path}: {exc}") from exc
-                except OSError as exc:
-                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"Cannot read ZIP archive {zip_in_path}: {exc}") from exc
-
-            # Read and hash canonical batch files on disk
-            disk_bytes: dict[str, bytes] = {}
-            disk_shas: dict[str, str] = {}
-            for member in sorted(W2_EXPECTED_MEMBERS):
-                mpath = batch_dir / member
-                mbytes = read_bytes_strict(mpath)
-                dsha = sha256_bytes(mbytes)
-                disk_bytes[member] = mbytes
-                disk_shas[member] = dsha
-                zsha = zip_member_shas.get(member)
-                if zsha is not None and zsha != dsha:
-                    violations.append(f"W2_MEMBER_DISK_SHA_MISMATCH:{member}:zip={zsha}:disk={dsha}")
-
-            # Verify delivery receipt identity, SHAs, lineage_proven, and live master_sha256
-            if receipt.get("novel_id") != bs["novel_id"]:
-                violations.append(f"W2_RECEIPT_NOVEL_MISMATCH:{receipt.get('novel_id')}!={bs['novel_id']}")
-            if receipt.get("edition_id") != bs["edition_id"]:
-                violations.append(f"W2_RECEIPT_EDITION_MISMATCH:{receipt.get('edition_id')}!={bs['edition_id']}")
-            if receipt.get("batch_id") != bs["batch_id"]:
-                violations.append(f"W2_RECEIPT_BATCH_MISMATCH:{receipt.get('batch_id')}!={bs['batch_id']}")
-            del_id = receipt.get("delivery_id")
-            if not isinstance(del_id, str) or not vs.is_safe_id(del_id):
-                violations.append(f"W2_RECEIPT_MISSING_OR_INVALID_DELIVERY_ID:{del_id!r}")
-
-            # Enforce W1->W2 continuity: SOURCE_CLEAN.txt MUST match the SHA already verified & pinned by W1 check-source!
-            w1_pinned_src_sha = bs.get("source_clean_sha")
-            if not w1_pinned_src_sha:
-                violations.append("W2_SOURCE_CLEAN_NOT_W1_VERIFIED:source_clean_sha_unpinned")
-            elif w1_pinned_src_sha != disk_shas["SOURCE_CLEAN.txt"]:
-                violations.append(
-                    f"W2_SOURCE_CLEAN_DRIFT_FROM_W1:w1={w1_pinned_src_sha}:disk={disk_shas['SOURCE_CLEAN.txt']}"
-                )
-
-            if receipt.get("source_clean_sha") != disk_shas["SOURCE_CLEAN.txt"]:
-                violations.append("W2_RECEIPT_SOURCE_CLEAN_SHA_MISMATCH")
-            if receipt.get("batch_glossary_sha") != disk_shas["BATCH_GLOSSARY.json"]:
-                violations.append("W2_RECEIPT_BATCH_GLOSSARY_SHA_MISMATCH")
-            if receipt.get("style_yaml_sha") != disk_shas["STYLE.yaml"]:
-                violations.append("W2_RECEIPT_STYLE_YAML_SHA_MISMATCH")
-            if receipt.get("lineage_proven") is not True:
-                violations.append("W2_RECEIPT_LINEAGE_NOT_PROVEN")
-            if receipt.get("master_sha256") != live_master_sha:
-                violations.append(
-                    f"W2_RECEIPT_MASTER_SHA_MISMATCH:receipt={receipt.get('master_sha256')}:live={live_master_sha}"
-                )
-
-            # Validate STYLE.yaml
-            style_bytes = zip_member_bytes.get("STYLE.yaml") if zip_member_bytes else disk_bytes["STYLE.yaml"]
-            if style_bytes is None:
-                style_bytes = disk_bytes["STYLE.yaml"]
-            try:
-                style_text = style_bytes.decode("utf-8", errors="strict")
-            except UnicodeDecodeError as exc:
-                raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in STYLE.yaml: {exc}") from exc
-            if "\ufffd" in style_text:
-                raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", "Replacement char U+FFFD in STYLE.yaml")
-            for se in vs.validate_style_yaml(style_text):
-                violations.append(f"W2_STYLE_INVALID:{se}")
-
-            # Validate BATCH_GLOSSARY.json (malformed JSON -> exit 2)
-            bg_bytes = zip_member_bytes.get("BATCH_GLOSSARY.json") if zip_member_bytes else disk_bytes["BATCH_GLOSSARY.json"]
-            if bg_bytes is None:
-                bg_bytes = disk_bytes["BATCH_GLOSSARY.json"]
-            try:
-                bg_text = bg_bytes.decode("utf-8", errors="strict")
-            except UnicodeDecodeError as exc:
-                raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in BATCH_GLOSSARY.json: {exc}") from exc
-            if "\ufffd" in bg_text:
-                raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", "Replacement char U+FFFD in BATCH_GLOSSARY.json")
-            try:
-                bg_doc = strict_json_loads(bg_text)
-            except (json.JSONDecodeError, ValueError) as exc:
-                raise NWUError(EXIT_USAGE, "BATCH_GLOSSARY_JSON_ERROR", f"Malformed BATCH_GLOSSARY.json: {exc}") from exc
-
-            bg_schema = vs.load_schema(schemas_dir(workspace), "BATCH_GLOSSARY.schema.json")
-            for bge in vs.validate_json_schema(bg_doc, bg_schema):
-                violations.append(f"W2_BATCH_GLOSSARY_SCHEMA:{bge}")
-            for bgi in vs.validate_batch_glossary_invariants(bg_doc):
-                violations.append(f"W2_BATCH_GLOSSARY_INVARIANT:{bgi}")
-
-            # Validate ceo_lock terms, alias collisions, Branch C omission, MASTER_GLOSSARY consistency & Zero-Hit Policy via shared validator (R05-02)
-            from workflow.adapters._base import verify_projected_glossary_semantics
-
-            src_clean_text = disk_bytes["SOURCE_CLEAN.txt"].decode("utf-8", errors="strict")
-            bg_variants: set[str] = set()
-            projected_pairs: list[tuple[str, str]] = []
-            zero_hit_groups: list[tuple[int, list[str]]] = []
-            if isinstance(bg_doc, dict) and isinstance(bg_doc.get("terms"), list):
-                for idx, bterm in enumerate(bg_doc["terms"]):
-                    if not isinstance(bterm, dict):
-                        continue
-                    bsrc = bterm.get("source")
-                    btgt = bterm.get("target")
-                    if not isinstance(bsrc, str) or not isinstance(btgt, str):
-                        continue
-                    parts = [p for p in bsrc.split("|") if p]
-                    zero_hit_groups.append((idx, parts))
-                    for part in parts:
-                        bg_variants.add(part)
-                        projected_pairs.append((part, btgt))
-            violations.extend(
-                verify_projected_glossary_semantics(
-                    projected_pairs=projected_pairs,
-                    master_glossary=master_doc if isinstance(master_doc, dict) else {"terms": []},
-                    source_text=src_clean_text,
-                    artifact_label="BATCH_GLOSSARY.json",
-                    check_master_drift=True,
-                    check_zero_hit_groups=zero_hit_groups,
-                    check_branch_b_required=True,
-                    check_all_approved_required=False,
-                )
-            )
-
-            # Validate W4 watchlist 4-field schema & set completeness against --w2-decisions
-            receipt_has_watchlist = "w4_watchlist" in receipt and receipt["w4_watchlist"] is not None
-            if receipt_has_watchlist:
-                violations.extend(_validate_watchlist_entries(receipt["w4_watchlist"], "delivery_receipt.w4_watchlist"))
-                effective_watchlist: list[dict[str, Any]] = (
-                    [x for x in receipt["w4_watchlist"] if isinstance(x, dict)]
-                    if isinstance(receipt["w4_watchlist"], list)
-                    else []
-                )
-            else:
-                effective_watchlist = [x for x in bs.get("w4_watchlist", []) if isinstance(x, dict)]
-
-            wl_pairs: set[tuple[str, str]] = {
-                (str(item.get("term_cn", "")), str(item.get("branch", "")))
-                for item in effective_watchlist
-                if set(item.keys()) == WATCHLIST_REQUIRED_KEYS
-            }
-
-            approved_bc, branch_c_shorts = _extract_w2_decisions(decisions)
-            for term_cn, branch in approved_bc:
-                if (term_cn, branch) not in wl_pairs:
-                    violations.append(f"W2_WATCHLIST_MISSING_APPROVED_TERM:{branch}:{term_cn}")
-
-            for sf in branch_c_shorts:
-                if sf in bg_variants:
-                    violations.append(f"W2_BRANCH_C_SHORT_FORM_IN_BATCH_GLOSSARY:{sf}")
-
-            if violations:
-                err_code = "W2_ZIP_GATE_BLOCKED" if require_zip else "W2_DELIVERY_GATE_BLOCKED"
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    err_code,
-                    f"Gate W2 verification failed with {len(violations)} violation(s)",
-                    {"violations": violations},
-                )
-
-            # Prevent mutating pinned W2 artifacts after RAW0 was already bound
-            if bs.get("raw0_sha") is not None:
-                mismatches: list[str] = []
-                if bs.get("style_yaml_sha_at_raw0") != disk_shas["STYLE.yaml"]:
-                    mismatches.append("STYLE.yaml")
-                if bs.get("source_clean_sha") != disk_shas["SOURCE_CLEAN.txt"]:
-                    mismatches.append("SOURCE_CLEAN.txt")
-                if bs.get("batch_glossary_sha") != disk_shas["BATCH_GLOSSARY.json"]:
-                    mismatches.append("BATCH_GLOSSARY.json")
-                if bs.get("master_sha256") != live_master_sha:
-                    mismatches.append("MASTER_GLOSSARY.json")
-                if mismatches:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W2_ARTIFACTS_MUTATED_AFTER_RAW0",
-                        f"Cannot re-pin mutated W2 artifact(s) after RAW0.txt is already bound: {mismatches}",
-                    )
-
-            # Stage & verify unwrapped 3 files inside deliveries/ before atomic dir publish (for verify-w2-delivery)
-            delivered_files: dict[str, dict[str, Any]] = {}
-            if out_dir_path is not None:
-                deliveries_dir.mkdir(parents=True, exist_ok=True)
-                out_dir_path.parent.mkdir(parents=True, exist_ok=True)
-                assert_no_junction_escape(out_dir_path.parent, deliveries_dir)
-                if out_dir_path.exists() or out_dir_path.is_symlink():
-                    assert_no_junction_escape(out_dir_path, deliveries_dir)
-                    if not out_dir_path.is_dir():
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "OUT_DIR_NOT_A_DIRECTORY",
-                            f"Delivery path exists and is not a directory: {out_dir_path}",
-                        )
-                    if any(out_dir_path.iterdir()):
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "DELIVERY_DIR_NOT_EMPTY",
-                            f"Delivery output directory must be empty or non-existent: {out_dir_path}",
-                        )
-                zip_bytes_opt: bytes | None = None
-                if out_zip_path is not None:
-                    zip_buf = io.BytesIO()
-                    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-                        for member in sorted(W2_EXPECTED_MEMBERS):
-                            zf.writestr(member, disk_bytes[member])
-                    zip_bytes_opt = zip_buf.getvalue()
-
-                stage_dir = deliveries_dir / f".stage_{out_dir_path.name}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
-                staged_zip: Path | None = None
-                if out_zip_path is not None:
-                    out_zip_path.parent.mkdir(parents=True, exist_ok=True)
-                    assert_no_junction_escape(out_zip_path.parent, deliveries_dir)
-                    staged_zip = out_zip_path.parent / f".{out_zip_path.name}.stage.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-                stage_dir.mkdir(parents=True, exist_ok=False)
-                try:
-                    for member in sorted(W2_EXPECTED_MEMBERS):
-                        staged_target = check_output_path(
-                            stage_dir / member,
-                            stage_dir,
-                            workspace,
-                            novel_id=args.novel,
-                            input_paths=[batch_dir / member, receipt_path, decisions_path],
-                        )
-                        written_sha = atomic_write_bytes(staged_target, disk_bytes[member], verify_readback=True)
-                        if written_sha != disk_shas[member]:
-                            raise NWUError(
-                                EXIT_IO,
-                                "READBACK_SHA_MISMATCH",
-                                f"Readback SHA mismatch for {staged_target}: expected {disk_shas[member]}, got {written_sha}",
-                            )
-                    if staged_zip is not None and zip_bytes_opt is not None:
-                        zip_sha = atomic_write_bytes(staged_zip, zip_bytes_opt, verify_readback=True)
-                        with zipfile.ZipFile(staged_zip, mode="r") as zf:
-                            z_infos = zf.infolist()
-                            if {zi.filename for zi in z_infos} != W2_EXPECTED_MEMBERS or len(z_infos) != 3:
-                                raise NWUError(EXIT_IO, "W2_ZIP_MEMBER_MISMATCH", "Staged optional W2 ZIP members mismatch")
-                            z_budget = {"total_bytes": 0}
-                            for zi in z_infos:
-                                try:
-                                    z_data = safe_zip_read(zf, zi, budget_state=z_budget, exit_code=EXIT_IO)
-                                except zipfile.BadZipFile as exc:
-                                    raise NWUError(EXIT_IO, "W2_ZIP_CRC_FAILED", f"Optional W2 ZIP CRC failed: {zi.filename}") from exc
-                                if sha256_bytes(z_data) != disk_shas[zi.filename]:
-                                    raise NWUError(EXIT_IO, "W2_ZIP_SHA_MISMATCH", f"Optional W2 ZIP member SHA mismatch: {zi.filename}")
-                    replaced_out_dir = False
-                    replaced_out_zip = False
-                    if out_dir_path.exists():
-                        out_dir_path.rmdir()
-                    atomic_replace(stage_dir, out_dir_path)
-                    replaced_out_dir = True
-                    _fsync_dir(out_dir_path.parent)
-                    assert_no_junction_escape(out_dir_path, deliveries_dir)
-                    if staged_zip is not None and out_zip_path is not None:
-                        try:
-                            os.link(staged_zip, out_zip_path)
-                        except FileExistsError as exc:
-                            raise NWUError(
-                                EXIT_CONFLICT,
-                                "DELIVERY_ZIP_ALREADY_EXISTS",
-                                f"Optional W2 delivery ZIP already exists; refusing to overwrite: {out_zip_path}",
-                            ) from exc
-                        replaced_out_zip = True
-                        with contextlib.suppress(FileNotFoundError):
-                            staged_zip.unlink()
-                        _fsync_dir(out_zip_path.parent)
-                        if sha256_file(out_zip_path) != zip_sha:
-                            raise NWUError(EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {out_zip_path}")
-                    for member in sorted(W2_EXPECTED_MEMBERS):
-                        final_target = out_dir_path / member
-                        final_sha = sha256_file(final_target)
-                        if final_sha != disk_shas[member]:
-                            raise NWUError(
-                                EXIT_IO,
-                                "READBACK_SHA_MISMATCH",
-                                f"Readback SHA mismatch for {final_target}: expected {disk_shas[member]}, got {final_sha}",
-                            )
-                        delivered_files[member] = {
-                            "relpath": resolve_real(final_target).relative_to(resolve_real(batch_dir)).as_posix(),
-                            "path": str(final_target),
-                            "sha256": final_sha,
-                            "bytes": len(disk_bytes[member]),
-                        }
-                except Exception:
-                    if replaced_out_zip and out_zip_path is not None:
-                        with contextlib.suppress(OSError):
-                            out_zip_path.unlink()
-                        with contextlib.suppress(Exception):
-                            _fsync_dir(out_zip_path.parent)
-                    if replaced_out_dir and out_dir_path.exists():
-                        shutil.rmtree(out_dir_path, ignore_errors=True)
-                        with contextlib.suppress(Exception):
-                            _fsync_dir(out_dir_path.parent)
-                    shutil.rmtree(stage_dir, ignore_errors=True)
-                    if staged_zip is not None:
-                        with contextlib.suppress(OSError):
-                            staged_zip.unlink()
-                    raise
-
-            # Update receipt + BATCH_STATE transactionally via write-ahead intent
-            updated_receipt = dict(receipt)
-            updated_receipt["verified_pass"] = True
-            updated_receipt["verified_at"] = utc_now_iso()
-            if zip_sha is not None:
-                updated_receipt["zip_sha256"] = zip_sha
-            else:
-                updated_receipt.pop("zip_sha256", None)
-            if out_dir_path is not None:
-                updated_receipt["delivery_dir_relpath"] = resolve_real(out_dir_path).relative_to(resolve_real(batch_dir)).as_posix()
-                updated_receipt["delivery_dir"] = str(out_dir_path)
-                updated_receipt["delivered_files"] = delivered_files
-
-            updated_bs = dict(bs)
-            updated_bs["delivery_id"] = del_id
-            updated_bs["source_clean_sha"] = disk_shas["SOURCE_CLEAN.txt"]
-            updated_bs["batch_glossary_sha"] = disk_shas["BATCH_GLOSSARY.json"]
-            updated_bs["master_sha256"] = live_master_sha
-            updated_bs["lineage_proven"] = True
-            updated_bs["style_yaml_sha"] = disk_shas["STYLE.yaml"]
-            if receipt_has_watchlist and isinstance(receipt["w4_watchlist"], list):
-                updated_bs["w4_watchlist"] = receipt["w4_watchlist"]
-            flags = dict(updated_bs["lifecycle_flags"])
-            flags["file_ready"] = True
-            flags["batch_effective"] = True
-            # NEVER auto-set gui_imported=True
-            updated_bs["lifecycle_flags"] = flags
-            if updated_bs.get("stage") in {"W1", "W2"}:
-                updated_bs["stage"] = "W2"
-                updated_bs["current_gate"] = "W2_ZIP_VERIFIED" if require_zip else "W2_DELIVERY_VERIFIED"
-            updated_bs["updated_at"] = utc_now_iso()
-
-            bs_schema = vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json")
-            bs_errs = vs.validate_json_schema(updated_bs, bs_schema)
-            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs, live_master_sha=live_master_sha))
-            if bs_errs:
-                raise NWUError(
-                    EXIT_USAGE,
-                    "INVALID_BATCH_STATE",
-                    f"Updated BATCH_STATE.json invalid: {bs_errs[0]}",
-                    {"errors": bs_errs},
-                )
-
-            tx = execute_write_ahead_transaction(
-                novel_dir,
-                batch_dir / "history",
-                operation="verify_w2_zip" if require_zip else "verify_w2_delivery",
-                batch_id=updated_bs["batch_id"],
-                targets=[
-                    (receipt_path, dump_json_bytes(updated_receipt)),
-                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
-                ],
-            )
-
-            result: dict[str, Any] = {
-                "status": "PASS",
-                "gate": "W2_ZIP" if require_zip else "W2_DELIVERY",
-                "novel_id": updated_bs["novel_id"],
-                "batch_id": updated_bs["batch_id"],
-                "edition_id": updated_bs["edition_id"],
-                "delivery_id": del_id,
-                "member_shas": disk_shas,
-                "master_sha256": live_master_sha,
-                "lineage_proven": True,
-                "verified_pass": True,
-                "lifecycle_flags": updated_bs["lifecycle_flags"],
-                "transaction": tx,
-            }
-            if zip_sha is not None:
-                result["zip_sha256"] = zip_sha
-            if out_dir_path is not None:
-                result["delivery_dir_relpath"] = updated_receipt["delivery_dir_relpath"]
-                result["delivery_dir"] = str(out_dir_path)
-                result["delivered_files"] = delivered_files
-            return result
 
 
 def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
@@ -2130,10 +809,12 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
                 raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
             profile = load_novel_profile(workspace, novel_dir)
             bs = load_batch_state(workspace, batch_dir)
-            if bs.get("raw0_sha") is not None:
+            if (batch_dir/"RAW0.txt").exists():
                 raise NWUError(EXIT_CONFLICT, "DELIVERY_POST_RAW0_FORBIDDEN", "Cannot project W2 delivery after RAW0 is already bound")
 
             eff_adapter = str(getattr(args, "adapter", None) or bs.get("w3_adapter") or ("agent_direct" if bs.get("w3_lane") == "agent_direct" else "tbl"))
+            if bs.get("w3_adapter") and eff_adapter != bs["w3_adapter"]:
+                raise NWUError(EXIT_CONFLICT,"LANE_MISMATCH","Choose the intended lane before delivery")
             try:
                 adapter = load_adapter(eff_adapter)
             except ValueError as exc:
@@ -2155,12 +836,16 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
             master_path = novel_dir / "MASTER_GLOSSARY.json"
             master_doc = read_json_file(master_path, exit_on_bad_json=EXIT_USAGE)
             live_master_sha = sha256_file(master_path)
+            from workflow.helpers.terms import live_glossary
+            master_doc = live_glossary(master_doc)
             mg_errs = vs.validate_json_schema(master_doc, vs.load_schema(schemas_dir(workspace), "MASTER_GLOSSARY.schema.json"))
             if mg_errs:
                 raise NWUError(EXIT_GATE_BLOCKED, "W2_MASTER_GLOSSARY_INVALID", mg_errs[0], {"errors": mg_errs})
 
+            master_doc["terms"] = project(master_doc["terms"],bs.get("edition_id"),bs["active_chapters"])
             style_src = style_override or assert_no_junction_escape(novel_dir / "CANON_STYLE.md", novel_dir)
-            style_text = read_bytes_strict(style_src).decode("utf-8", errors="strict")
+            from workflow.helpers._common import current_style
+            style_text = current_style(read_utf8_strict(style_src))
 
             deliveries_dir.mkdir(parents=True, exist_ok=True)
             out_dir_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2169,7 +854,9 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
                 assert_no_junction_escape(out_dir_path, deliveries_dir)
                 if not out_dir_path.is_dir():
                     raise NWUError(EXIT_CONFLICT, "OUT_DIR_NOT_A_DIRECTORY", f"Delivery path is not a directory: {out_dir_path}")
-                if any(out_dir_path.iterdir()):
+                if any(out_dir_path.iterdir()) and not any(work_members(out_dir_path)):
+                    raise NWUError(EXIT_CONFLICT, "DELIVERY_DIR_NOT_EMPTY", "Use a new directory for atomic delivery. OS metadata left untouched.")
+                if any(work_members(out_dir_path)):
                     raise NWUError(EXIT_CONFLICT, "DELIVERY_DIR_NOT_EMPTY", f"Delivery output directory must be empty: {out_dir_path}")
 
             stage_dir = deliveries_dir / f".stage_proj_{out_dir_path.name}_{os.getpid()}_{uuid.uuid4().hex[:8]}"
@@ -2199,18 +886,14 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
                 shutil.rmtree(stage_dir, ignore_errors=True)
                 raise
 
-            gui_note = (
-                "LIVE_VERIFIED_G5B"
-                if eff_adapter == "tbl"
-                else ("INTERNAL_LANE_B" if eff_adapter == "agent_direct" else "UNTESTED (file-contract verified only)")
-            )
+            gui_note = "Internal Direct" if eff_adapter=="agent_direct" else "App import unverified"
             return {
                 "status": "OK",
                 "operation": "integrity.project-w2-delivery",
                 "novel_id": bs["novel_id"],
                 "batch_id": bs["batch_id"],
                 "adapter_id": eff_adapter,
-                "lane_generation": int(bs.get("w3_lane_generation") or 1),
+
                 "out_dir": str(out_dir_path),
                 "source_clean_sha": live_src_sha,
                 "master_sha256": live_master_sha,
@@ -2219,309 +902,104 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
             }
 
 
-def _verify_w2_adapter_delivery_impl(workspace: Path, args: Any, eff_adapter: str) -> dict[str, Any]:
-    """Verify an in-place adapter-projected delivery directory under deliveries/ using shared semantic checks."""
+def cmd_verify_w2_delivery(workspace, args):
     from workflow.adapters import load_adapter
-
-    with helper_system_lease(workspace, "integrity:verify-w2-delivery"):
-        novel_dir = get_novel_dir(workspace, args.novel)
-        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
-        decisions_path = check_input_path(args.w2_decisions, workspace, novel_id=args.novel)
-        deliveries_dir = batch_dir / "deliveries"
-        if deliveries_dir.exists() or deliveries_dir.is_symlink():
-            deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
-        out_dir_path = check_output_path(
-            args.out_dir,
-            deliveries_dir,
-            workspace,
-            novel_id=args.novel,
-            input_paths=[decisions_path],
-            allow_dir_root=False,
-        )
-        out_zip_path: Path | None = None
-        if getattr(args, "out_zip", None):
-            out_zip_path = check_output_path(args.out_zip, deliveries_dir, workspace, novel_id=args.novel, input_paths=[decisions_path])
-            if out_zip_path.exists() or out_zip_path.is_symlink():
-                assert_no_junction_escape(out_zip_path, deliveries_dir)
-                raise NWUError(EXIT_CONFLICT, "DELIVERY_ZIP_ALREADY_EXISTS", f"Optional ZIP already exists: {out_zip_path}")
-            if paths_equal(out_zip_path, out_dir_path) or is_within(out_zip_path, out_dir_path):
-                raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "Optional ZIP cannot alias or reside inside delivery folder")
-        receipt_path = check_output_path(args.delivery_receipt, deliveries_dir, workspace, novel_id=args.novel, input_paths=[decisions_path])
-        if paths_equal(receipt_path, out_dir_path) or is_within(receipt_path, out_dir_path):
-            raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "Delivery receipt cannot alias or reside inside delivery folder")
-        if out_zip_path is not None and paths_equal(receipt_path, out_zip_path):
-            raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", "Delivery receipt cannot alias optional ZIP")
-
-        with novel_commit_lock(novel_dir):
-            if not batch_dir.is_dir():
-                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            if not out_dir_path.is_dir() or out_dir_path.is_symlink():
-                raise NWUError(EXIT_IO, "DELIVERY_DIR_MISSING", f"Adapter delivery directory not found: {out_dir_path}")
-            out_dir_path = assert_no_junction_escape(out_dir_path, deliveries_dir)
-
-            profile = load_novel_profile(workspace, novel_dir)
-            bs = load_batch_state(workspace, batch_dir)
-            if bs.get("raw0_sha") is not None:
-                raise NWUError(EXIT_CONFLICT, "W2_ARTIFACTS_MUTATED_AFTER_RAW0", "Cannot re-verify adapter W2 delivery after RAW0 is bound")
-            receipt = read_json_file(receipt_path, exit_on_bad_json=EXIT_USAGE)
-            decisions = read_json_file(decisions_path, exit_on_bad_json=EXIT_USAGE)
-            if not isinstance(receipt, dict) or not isinstance(decisions, dict):
-                raise NWUError(EXIT_USAGE, "INVALID_DELIVERY_INPUT", "Delivery receipt and w2_decisions must be JSON objects")
-
-            master_path = novel_dir / "MASTER_GLOSSARY.json"
-            master_doc = read_json_file(master_path, exit_on_bad_json=EXIT_USAGE)
-            live_master_sha = sha256_file(master_path)
-            active_gen = int(bs.get("w3_lane_generation") or 1)
-
-            violations: list[str] = []
-            mg_errs = vs.validate_json_schema(master_doc, vs.load_schema(schemas_dir(workspace), "MASTER_GLOSSARY.schema.json"))
-            if mg_errs:
-                violations.append(f"W2_MASTER_GLOSSARY_INVALID:{mg_errs[0]}")
-            if receipt.get("novel_id") != bs["novel_id"]:
-                violations.append(f"W2_RECEIPT_NOVEL_MISMATCH:{receipt.get('novel_id')}!={bs['novel_id']}")
-            if receipt.get("edition_id") != bs["edition_id"]:
-                violations.append(f"W2_RECEIPT_EDITION_MISMATCH:{receipt.get('edition_id')}!={bs['edition_id']}")
-            if receipt.get("batch_id") != bs["batch_id"]:
-                violations.append(f"W2_RECEIPT_BATCH_MISMATCH:{receipt.get('batch_id')}!={bs['batch_id']}")
-            del_id = receipt.get("delivery_id")
-            if not isinstance(del_id, str) or not vs.is_safe_id(del_id):
-                violations.append(f"W2_RECEIPT_MISSING_OR_INVALID_DELIVERY_ID:{del_id!r}")
-            if receipt.get("lineage_proven") is not True:
-                violations.append("W2_RECEIPT_LINEAGE_NOT_PROVEN")
-            if receipt.get("master_sha256") != live_master_sha:
-                violations.append(f"W2_RECEIPT_MASTER_SHA_MISMATCH:receipt={receipt.get('master_sha256')}:live={live_master_sha}")
-            if receipt.get("lane_generation") is not None and int(receipt["lane_generation"]) != active_gen:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "STALE_LANE_GENERATION",
-                    f"delivery_receipt lane_generation {receipt.get('lane_generation')} != active w3_lane_generation {active_gen}",
-                )
-            w1_pinned_src_sha = bs.get("source_clean_sha")
-            if not w1_pinned_src_sha:
-                violations.append("W2_SOURCE_CLEAN_NOT_W1_VERIFIED:source_clean_sha_unpinned")
-
+    nd = get_novel_dir(workspace,args.novel)
+    bd = get_batch_dir(workspace,args.novel,args.batch)
+    with helper_system_lease(workspace,"integrity:verify-w2-delivery"), novel_commit_lock(nd):
+        folder = check_output_path(args.out_dir,bd/"deliveries",workspace,novel_id=args.novel)
+        if folder.parent != bd/"deliveries" or not folder.is_dir():
+            raise NWUError(EXIT_CONFLICT,"INVALID_DELIVERY_DIR",str(folder))
+        validate_identifier(folder.name,"delivery")
+        state = load_batch_state(workspace,bd)
+        adapter_id = args.adapter or state.get("w3_adapter") or ("agent_direct" if state.get("w3_lane")=="agent_direct" else "tbl")
+        if adapter_id != state.get("w3_adapter",adapter_id):
+            raise NWUError(EXIT_CONFLICT,"LANE_MISMATCH","Choose the intended lane before delivery")
+        adapter = load_adapter(adapter_id)
+        profile = load_novel_profile(workspace,nd)
+        master = read_json_file(nd/"MASTER_GLOSSARY.json")
+        master["terms"] = project(master["terms"],state.get("edition_id"),state["active_chapters"])
+        source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
+        digest = sha256_bytes(source)
+        if digest!=state.get("source_clean_sha"):
+            raise NWUError(EXIT_CONFLICT,"SOURCE_CHANGED",str(bd))
+        try:
+            decisions = read_json_file(check_input_path(args.w2_decisions,workspace,nd.name)) if args.w2_decisions else None
+        except (ValueError, NWUError) as exc:
+            if isinstance(exc,NWUError) and "JSON" not in exc.code:
+                raise
+            raise NWUError(EXIT_USAGE,"INVALID_W2_DECISIONS",str(exc)) from exc
+        if decisions == {"decisions": []}:  # legacy empty delivery
+            decisions = {"w4_watchlist": []}
+        if args.w2_decisions and (not isinstance(decisions, dict) or "w4_watchlist" not in decisions):
+            raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", "Expected an object with w4_watchlist. Use an empty list to clear it.")
+        if decisions is None:
+            from workflow.helpers.batch import _watch
+            watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
+            if watch:
+                decisions = {"w4_watchlist": watch}
+        if decisions is not None and "w4_watchlist" in decisions:
+            from workflow.helpers.terms import normalize_watch
             try:
-                adapter = load_adapter(eff_adapter)
+                decisions["w4_watchlist"] = normalize_watch(decisions["w4_watchlist"], strict=bool(args.w2_decisions))
             except ValueError as exc:
-                raise NWUError(EXIT_USAGE, "UNKNOWN_ADAPTER", str(exc)) from exc
-
-            # Guard fixed custom manifest path before adapter inspects delivery directory
-            manifest_cand = out_dir_path / "custom_adapter_manifest.json"
-            if manifest_cand.exists() or manifest_cand.is_symlink():
-                assert_no_junction_escape(manifest_cand, out_dir_path)
-
-            # Verify no declared file is a symlink/junction and snapshot pre-verify SHAs to prevent TOCTOU
-            try:
-                declared_pre = adapter.expected_delivery_files(out_dir_path)
-            except ValueError as exc:
-                raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", str(exc)) from exc
-            pre_shas: dict[str, str] = {}
-            for fname in declared_pre:
-                cand = out_dir_path / fname
-                if cand.exists() or cand.is_symlink():
-                    assert_no_junction_escape(cand, out_dir_path)
-                if cand.is_file() and not cand.is_symlink():
-                    pre_shas[fname] = sha256_bytes(read_bytes_strict(cand))
-
-            approved_bc, branch_c_shorts = _extract_w2_decisions(decisions)
-            w2_dec_for_adapter = dict(decisions) if isinstance(decisions, dict) else {}
-            if branch_c_shorts:
-                w2_dec_for_adapter["branch_c_short_forms"] = sorted(
-                    set(w2_dec_for_adapter.get("branch_c_short_forms") or []) | set(branch_c_shorts)
-                )
-            adapter_errs = adapter.verify_delivery(
-                delivery_dir=out_dir_path,
-                master_glossary=master_doc,
-                novel_profile=profile,
-                w2_decisions=w2_dec_for_adapter or None,
-                expected_source_sha=w1_pinned_src_sha,
-            )
-            violations.extend(adapter_errs)
-
-            # Enforce NWU 4-field W4 watchlist completeness against --w2-decisions
-            receipt_has_watchlist = "w4_watchlist" in receipt and receipt["w4_watchlist"] is not None
-            if receipt_has_watchlist:
-                violations.extend(_validate_watchlist_entries(receipt["w4_watchlist"], "delivery_receipt.w4_watchlist"))
-                effective_watchlist = [x for x in receipt["w4_watchlist"] if isinstance(x, dict)] if isinstance(receipt["w4_watchlist"], list) else []
+                raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", str(exc)) from exc
+        files = adapter.expected_delivery_files(folder)
+        if set(files)!={p.name for p in work_members(folder)}:
+            raise NWUError(EXIT_CONFLICT,"WRONG_DELIVERY_MEMBERS",str(files))
+        data = {name:read_bytes_strict(assert_no_junction_escape(folder/name,folder)) for name in files}
+        errors = adapter.verify_delivery(delivery_dir=folder,master_glossary=master,novel_profile=profile,
+                                         expected_source_sha=digest,w2_decisions=decisions)
+        if adapter_id=="agent_direct":
+            brief = data["W3_DIRECT_BRIEF.md"].decode()
+            from workflow.adapters._base import always_inject_cast_gender_block
+            from workflow.adapters.agent_direct import direct_cast
+            cast = always_inject_cast_gender_block(direct_cast(master["terms"]), source_text=source.decode())
+            for row in cast.splitlines():
+                if row.startswith("- ") and row not in brief:
+                    errors.append("Missing cast: "+row)
+            if not brief.strip().startswith("# Lane B W3_DIRECT Brief"):
+                errors.append("Missing direct brief header")
+        elif data.get("SOURCE_CLEAN.txt",source)!=source:
+            errors.append("Wrong SOURCE_CLEAN")
+        if errors:
+            raise NWUError(EXIT_CONFLICT,"W2_DELIVERY_INVALID",errors[0],{"errors":errors})
+        if (bd/"RAW0.txt").exists():
+            raise NWUError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND","Keep the received input")
+        if args.out_zip or args.zip:
+            if adapter_id=="agent_direct" or (args.out_zip and args.zip):
+                raise NWUError(EXIT_USAGE,"ZIP_MODE","Choose one external ZIP operation")
+            if args.out_zip:
+                path = check_output_path(args.out_zip,bd/"deliveries",workspace,novel_id=nd.name)
+                if is_within(path,folder):
+                    raise NWUError(EXIT_CONFLICT,"ZIP_INSIDE_DELIVERY",str(path))
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf,"w",zipfile.ZIP_DEFLATED) as z:
+                    for name,blob in data.items():
+                        z.writestr(name,blob)
+                atomic_write_bytes(path,buf.getvalue(),create_only=True)
             else:
-                effective_watchlist = [x for x in bs.get("w4_watchlist", []) if isinstance(x, dict)]
-            wl_pairs = {
-                (str(item.get("term_cn", "")), str(item.get("branch", "")))
-                for item in effective_watchlist
-                if set(item.keys()) == WATCHLIST_REQUIRED_KEYS
-            }
-            for term_cn, branch in approved_bc:
-                if (term_cn, branch) not in wl_pairs:
-                    violations.append(f"W2_WATCHLIST_MISSING_APPROVED_TERM:{branch}:{term_cn}")
-
-            if violations:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W2_DELIVERY_GATE_BLOCKED",
-                    f"Gate W2 ({eff_adapter}) verification failed with {len(violations)} violation(s)",
-                    {"violations": violations, "adapter_id": eff_adapter},
-                )
-
-            declared = adapter.expected_delivery_files(out_dir_path)
-            file_bytes: dict[str, bytes] = {}
-            file_shas: dict[str, str] = {}
-            delivered_files: dict[str, dict[str, Any]] = {}
-            for fname in declared:
-                fp = assert_no_junction_escape(out_dir_path / fname, out_dir_path)
-                if fp.is_symlink() or not fp.is_file():
-                    raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid delivery file: {fname!r}")
-                raw_b = read_bytes_strict(fp)
-                fsha = sha256_bytes(raw_b)
-                file_bytes[fname] = raw_b
-                file_shas[fname] = fsha
-                delivered_files[fname] = {"path": str(fp), "sha256": fsha, "bytes": len(raw_b)}
-            if declared != declared_pre or file_shas != pre_shas:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "DELIVERY_CONCURRENT_MODIFICATION",
-                    "Delivery files changed on disk during W2 verification; re-run verify-w2-delivery after edits finish.",
-                )
-
-            prim_glossary = adapter.primary_glossary_filename(out_dir_path)
-            prim_style = adapter.primary_style_filename(out_dir_path)
-            src_sha = file_shas["SOURCE_CLEAN.txt"]
-            gloss_sha = file_shas[prim_glossary]
-            style_sha = file_shas[prim_style]
-
-            zip_sha: str | None = None
-            if out_zip_path is not None:
-                zbuf = io.BytesIO()
-                with zipfile.ZipFile(zbuf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-                    for fname in sorted(declared):
-                        zf.writestr(fname, file_bytes[fname])
-                out_zip_path.parent.mkdir(parents=True, exist_ok=True)
-                assert_no_junction_escape(out_zip_path.parent, deliveries_dir)
-                staged_zip = out_zip_path.parent / f".{out_zip_path.name}.stage.{os.getpid()}.{uuid.uuid4().hex[:8]}"
-                try:
-                    zip_sha = atomic_write_bytes(staged_zip, zbuf.getvalue(), verify_readback=True)
-                    try:
-                        os.link(staged_zip, out_zip_path)
-                    except FileExistsError as exc:
-                        raise NWUError(EXIT_CONFLICT, "DELIVERY_ZIP_ALREADY_EXISTS", f"Optional ZIP already exists: {out_zip_path}") from exc
-                finally:
-                    with contextlib.suppress(OSError):
-                        staged_zip.unlink()
-                _fsync_dir(out_zip_path.parent)
-
-            updated_receipt = dict(receipt)
-            updated_receipt["adapter_id"] = eff_adapter
-            updated_receipt["lane_generation"] = active_gen
-            updated_receipt["source_clean_sha"] = src_sha
-            updated_receipt["batch_glossary_sha"] = gloss_sha
-            updated_receipt["style_yaml_sha"] = style_sha
-            updated_receipt["style_projection_filename"] = prim_style
-            updated_receipt["style_projection_sha"] = style_sha
-            updated_receipt["file_shas"] = file_shas
-            updated_receipt["delivery_dir"] = str(out_dir_path)
-            updated_receipt["delivery_dir_relpath"] = out_dir_path.relative_to(resolve_real(batch_dir)).as_posix()
-            updated_receipt["delivered_files"] = delivered_files
-            updated_receipt["verified_pass"] = True
-            updated_receipt["verified_at"] = utc_now_iso()
-            if zip_sha is not None:
-                updated_receipt["zip_sha256"] = zip_sha
-            else:
-                updated_receipt.pop("zip_sha256", None)
-
-            updated_bs = dict(bs)
-            updated_bs["w3_adapter"] = eff_adapter
-            updated_bs["source_clean_sha"] = src_sha
-            updated_bs["batch_glossary_sha"] = gloss_sha
-            updated_bs["master_sha256"] = live_master_sha
-            updated_bs["lineage_proven"] = True
-            updated_bs["delivery_id"] = del_id
-            updated_bs["style_yaml_sha"] = style_sha
-            updated_bs["style_projection_filename"] = prim_style
-            updated_bs["style_projection_sha"] = style_sha
-            if receipt_has_watchlist and isinstance(receipt["w4_watchlist"], list):
-                updated_bs["w4_watchlist"] = receipt["w4_watchlist"]
-            flags = dict(updated_bs["lifecycle_flags"])
-            flags["file_ready"] = True
-            flags["batch_effective"] = True
-            updated_bs["lifecycle_flags"] = flags
-            if updated_bs.get("stage") in {"W1", "W2"}:
-                updated_bs["stage"] = "W3_DIRECT" if eff_adapter == "agent_direct" else "W2"
-                updated_bs["current_gate"] = "W3_DIRECT_READY" if eff_adapter == "agent_direct" else "W2_DELIVERY_VERIFIED"
-            updated_bs["updated_at"] = utc_now_iso()
-
-            bs_schema = vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json")
-            bs_errs = vs.validate_json_schema(updated_bs, bs_schema) + vs.validate_batch_state_invariants(updated_bs, live_master_sha=live_master_sha)
-            if bs_errs:
-                raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", f"Updated BATCH_STATE.json invalid: {bs_errs[0]}", {"errors": bs_errs})
-
-            tx = execute_write_ahead_transaction(
-                novel_dir,
-                batch_dir / "history",
-                operation="verify_w2_delivery",
-                batch_id=updated_bs["batch_id"],
-                targets=[
-                    (receipt_path, dump_json_bytes(updated_receipt)),
-                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
-                ],
-            )
-            gui_note = (
-                "LIVE_VERIFIED_G5B"
-                if eff_adapter == "tbl"
-                else ("INTERNAL_LANE_B" if eff_adapter == "agent_direct" else "UNTESTED (file-contract verified only)")
-            )
-            res: dict[str, Any] = {
-                "status": "PASS",
-                "gate": "W2_DELIVERY",
-                "adapter_id": eff_adapter,
-                "lane_generation": active_gen,
-                "novel_id": updated_bs["novel_id"],
-                "batch_id": updated_bs["batch_id"],
-                "edition_id": updated_bs["edition_id"],
-                "member_shas": file_shas,
-                "master_sha256": live_master_sha,
-                "lineage_proven": True,
-                "verified_pass": True,
-                "lifecycle_flags": updated_bs["lifecycle_flags"],
-                "delivery_dir": str(out_dir_path),
-                "delivered_files": delivered_files,
-                "external_gui_status": gui_note,
-                "transaction": tx,
-            }
-            if zip_sha is not None:
-                res["zip_sha256"] = zip_sha
-            return res
-
-
-def cmd_verify_w2_zip(workspace: Path, args: Any) -> dict[str, Any]:
-    return _verify_w2_delivery_impl(workspace, args, require_zip=True)
-
-
-def cmd_verify_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
-    explicit_adapter = getattr(args, "adapter", None)
-    eff_adapter = explicit_adapter
-    batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
-    if eff_adapter is None and (batch_dir / "BATCH_STATE.json").is_file():
-        with contextlib.suppress(Exception):
-            bs_peek = read_json_file(batch_dir / "BATCH_STATE.json", exit_on_bad_json=EXIT_USAGE)
-            if isinstance(bs_peek, dict) and isinstance(bs_peek.get("w3_adapter"), str):
-                eff_adapter = bs_peek["w3_adapter"]
-    eff_adapter = eff_adapter or "tbl"
-    out_cand = Path(args.out_dir)
-    if not out_cand.is_absolute():
-        out_cand = workspace / out_cand
-    out_is_real_dir = not out_cand.is_symlink() and out_cand.is_dir()
-    use_adapter_inplace = (
-        eff_adapter in {"ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom"}
-        or (eff_adapter == "agent_direct" and out_is_real_dir and not (out_cand / "lane_b_contract.json").is_symlink() and (out_cand / "lane_b_contract.json").is_file())
-        or (explicit_adapter == "tbl" and out_is_real_dir and any(out_cand.iterdir()))
-    )
-    if use_adapter_inplace:
-        return _verify_w2_adapter_delivery_impl(workspace, args, eff_adapter)
-    return _verify_w2_delivery_impl(workspace, args, require_zip=False)
+                path = check_input_path(args.zip,workspace,nd.name)
+            with zipfile.ZipFile(path) as z:
+                budget = {}
+                if sorted(z.namelist())!=sorted(data) or any(safe_zip_read(z,k,budget_state=budget)!=v for k,v in data.items()):
+                    raise NWUError(EXIT_CONFLICT,"ZIP_CONTENT_MISMATCH",str(path))
+        if (bd/"RAW0.txt").exists():
+            raise NWUError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND","Keep the received input")
+        if any(read_bytes_strict(folder/k)!=v for k,v in data.items()):
+            raise NWUError(EXIT_CONFLICT,"DELIVERY_CHANGED",str(folder))
+        state.update(delivery_id=folder.name, w3_adapter=adapter_id, stage="W3",
+                     delivery_files={k:sha256_bytes(v) for k,v in data.items()})
+        state["updated_at"] = utc_now_iso()
+        state["w4_watchlist"] = (decisions or {}).get("w4_watchlist",[])
+        atomic_write_json(bd/"BATCH_STATE.json",state)
+        return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified", check_name_meanings=mismatches(master["terms"]))
 
 
 def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
     with helper_system_lease(workspace, "integrity:intake-raw0"):
-        validate_identifier(args.delivery_id, "--delivery-id")
+        if args.delivery_id:
+            validate_identifier(args.delivery_id, "--delivery-id")
         novel_dir = get_novel_dir(workspace, args.novel)
         batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
         raw0_src = check_input_path(args.raw0, workspace, novel_id=args.novel)
@@ -2530,103 +1008,23 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             if not batch_dir.is_dir():
                 raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
             profile = load_novel_profile(workspace, novel_dir)
-            ab_doc = load_active_batches(workspace, novel_dir)
+            state_sha = sha256_file(batch_dir/"BATCH_STATE.json")
             bs = load_batch_state(workspace, batch_dir)
-            if (
-                bs.get("stage") == "CLOSED"
-                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
-                or not any(isinstance(s, dict) and s.get("batch_id") == args.batch for s in ab_doc.get("active_batches", []))
-            ):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "BATCH_NOT_ACTIVE",
-                    f"Batch {args.batch} is closed, abandoned, or not active in ACTIVE_BATCHES.json",
-                )
-
-            # Resolve --delivery-id against verified PASS W2 delivery receipt in batches/<id>/deliveries/
-            deliveries_dir = batch_dir / "deliveries"
-            if deliveries_dir.exists() or deliveries_dir.is_symlink():
-                deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
-            matched_receipt: dict[str, Any] | None = None
-            matched_receipt_path: Path | None = None
-            found_unverified = False
-            if deliveries_dir.is_dir():
-                for cand in sorted(deliveries_dir.glob("*.json")):
-                    cand_real = assert_no_junction_escape(cand, deliveries_dir)
-                    try:
-                        doc = strict_json_loads(cand_real.read_bytes().decode("utf-8"))
-                    except Exception:
-                        continue
-                    if not isinstance(doc, dict):
-                        continue
-                    if (
-                        doc.get("delivery_id") == args.delivery_id
-                        and doc.get("novel_id") == bs["novel_id"]
-                        and doc.get("edition_id") == bs["edition_id"]
-                        and doc.get("batch_id") == bs["batch_id"]
-                    ):
-                        if doc.get("verified_pass") is True:
-                            matched_receipt = doc
-                            matched_receipt_path = cand_real
-                            break
-                        found_unverified = True
-
-            if matched_receipt is None:
-                if found_unverified:
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W4_DELIVERY_NOT_VERIFIED",
-                        f"Delivery receipt for delivery_id={args.delivery_id!r} has not passed W2 verification (verify-w2-delivery / verify-w2-zip)",
-                    )
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W4_DELIVERY_RECEIPT_MISSING",
-                    f"No verified W2 delivery receipt found in {deliveries_dir} matching "
-                    f"({args.delivery_id}, {bs['novel_id']}, {bs['edition_id']}, {bs['batch_id']})",
-                )
-
-            # Check sibling verified deliveries in batch_dir/deliveries to catch mismatched delivery_id in RAW0 filename
-            sibling_ids: list[str] = []
-            if deliveries_dir.is_dir():
-                for cand in sorted(deliveries_dir.glob("*.json")):
-                    cand_real = assert_no_junction_escape(cand, deliveries_dir)
-                    try:
-                        sdoc = strict_json_loads(cand_real.read_bytes().decode("utf-8"))
-                    except Exception:
-                        continue
-                    if (
-                        isinstance(sdoc, dict)
-                        and sdoc.get("verified_pass") is True
-                        and isinstance(sdoc.get("delivery_id"), str)
-                        and sdoc["delivery_id"] != args.delivery_id
-                    ):
-                        sibling_ids.append(sdoc["delivery_id"])
-            raw0_name_cf = raw0_src.name.casefold()
-            for sib_id in sibling_ids:
-                if re.search(rf"(?<![A-Za-z0-9]){re.escape(sib_id.casefold())}(?![A-Za-z0-9])", raw0_name_cf):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "RAW0_DELIVERY_ID_FILENAME_CONFLICT",
-                        f"RAW0 filename {raw0_src.name!r} references sibling verified delivery {sib_id!r}, not --delivery-id {args.delivery_id!r}",
-                        {"raw0_name": raw0_src.name, "sibling_delivery_id": sib_id, "requested_delivery_id": args.delivery_id},
-                    )
-
-            # Verify receipt carries required pinned SHAs and proven lineage
-            for req_sha_key in ("source_clean_sha", "batch_glossary_sha", "style_yaml_sha", "master_sha256"):
-                val = matched_receipt.get(req_sha_key)
-                if not isinstance(val, str) or not HEX64_RE.match(val):
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W4_DELIVERY_RECEIPT_INCOMPLETE",
-                        f"Verified delivery receipt missing valid {req_sha_key}",
-                    )
-            if matched_receipt.get("lineage_proven") is not True:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W4_DELIVERY_LINEAGE_NOT_PROVEN",
-                    "Delivery receipt must have lineage_proven=true",
-                )
-
+            if bs.get("novel_id") != args.novel or bs.get("batch_id") != args.batch:
+                raise NWUError(EXIT_CONFLICT,"BATCH_ID_MISMATCH",str(batch_dir))
+            direct=bs.get("w3_adapter")=="agent_direct"
+            if not direct and (not bs.get("delivery_id") or not args.delivery_id):
+                raise NWUError(EXIT_CONFLICT,"MISSING_DELIVERY","Check actual W2 app delivery and specify its ID")
+            if args.origin and (args.origin=="w3_direct") != direct:
+                raise NWUError(EXIT_CONFLICT,"LANE_MISMATCH",args.origin)
+            if args.delivery_id and bs.get("delivery_id") != args.delivery_id:
+                raise NWUError(EXIT_CONFLICT,"WRONG_DELIVERY",args.delivery_id)
+            if bs.get("source_clean_sha") and sha256_file(batch_dir/"SOURCE_CLEAN.txt") != bs["source_clean_sha"]:
+                raise NWUError(EXIT_CONFLICT,"SOURCE_CHANGED",str(batch_dir))
+            for filename, expected in bs.get("delivery_files",{}).items():
+                file = assert_no_junction_escape(batch_dir/"deliveries"/bs["delivery_id"]/filename,batch_dir/"deliveries")
+                if sha256_file(file)!=expected:
+                    raise NWUError(EXIT_CONFLICT,"DELIVERY_CHANGED",str(file))
             # Read --raw0 ONCE strictly as UTF-8 with zero U+FFFD (exit 6 on IO/decode error)
             raw0_bytes = read_bytes_strict(raw0_src)
             try:
@@ -2674,7 +1072,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                 if r["edition_id"].casefold() == bs["edition_id"].casefold() and r["status"] == "TITLE_ONLY"
             }
             for sl in slices:
-                if sl.chapter_num in title_only_chs:
+                if not sl.body_text.strip() and (sl.chapter_num in title_only_chs or sl.chapter_num in bs.get("title_only",[])):
                     continue
                 if not sl.body_text.strip():
                     raise NWUError(
@@ -2700,254 +1098,19 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                         {"chapter_id": sl.chapter_num, **body_lang, **vi_density},
                     )
 
-            # Verify pinned W2 delivery artifacts on disk still match verified delivery receipt (exit 5 on drift)
-            rcpt_adapter_chk = matched_receipt.get("adapter_id")
-            if isinstance(rcpt_adapter_chk, str) and isinstance(matched_receipt.get("file_shas"), dict) and (matched_receipt.get("delivery_dir_relpath") or matched_receipt.get("delivery_dir")):
-                sc_disk_p = batch_dir / "SOURCE_CLEAN.txt"
-                if not sc_disk_p.is_file():
-                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"SOURCE_CLEAN.txt missing in batch: {sc_disk_p}")
-                live_sc = sha256_file(sc_disk_p)
-                if live_sc != matched_receipt["source_clean_sha"]:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "SOURCE_CLEAN_MUTATED",
-                        f"SOURCE_CLEAN.txt on disk ({live_sc}) does not match verified delivery receipt ({matched_receipt['source_clean_sha']})",
-                    )
-                rel_d = matched_receipt.get("delivery_dir_relpath")
-                if isinstance(rel_d, str) and vs.is_safe_relative_path(rel_d):
-                    ddir_cand = batch_dir / rel_d
-                else:
-                    ddir_cand = Path(str(matched_receipt["delivery_dir"]))
-                ddir_p = assert_no_junction_escape(ddir_cand, deliveries_dir)
-                if not ddir_p.is_dir():
-                    raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"Verified adapter delivery directory missing: {ddir_p}")
-                for dname, dsha_exp in matched_receipt["file_shas"].items():
-                    dfp = assert_no_junction_escape(ddir_p / str(dname), ddir_p)
-                    if not dfp.is_file() or dfp.is_symlink():
-                        raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"Verified adapter delivery file missing: {dfp}")
-                    live_dsha = sha256_file(dfp)
-                    if live_dsha != dsha_exp:
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "W2_DELIVERY_FILE_MUTATED",
-                            f"Adapter delivery file {dname!r} ({live_dsha}) drifted from verified receipt ({dsha_exp})",
-                        )
-            else:
-                for fname, rcpt_key, err_code in (
-                    ("SOURCE_CLEAN.txt", "source_clean_sha", "SOURCE_CLEAN_MUTATED"),
-                    ("BATCH_GLOSSARY.json", "batch_glossary_sha", "BATCH_GLOSSARY_MUTATED"),
-                    ("STYLE.yaml", "style_yaml_sha", "STYLE_YAML_MUTATED"),
-                ):
-                    fpath = batch_dir / fname
-                    if not fpath.is_file():
-                        raise NWUError(EXIT_IO, "FILE_READ_ERROR", f"{fname} missing in batch: {fpath}")
-                    live_fsha = sha256_file(fpath)
-                    if live_fsha != matched_receipt[rcpt_key]:
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            err_code,
-                            f"{fname} on disk ({live_fsha}) does not match verified delivery receipt ({matched_receipt[rcpt_key]})",
-                        )
-
-            # Idempotent retry check
-            raw0_dest = batch_dir / "RAW0.txt"
-            reader_dest = batch_dir / "Reader_CURRENT.txt"
-            if bs.get("raw0_sha") is not None or raw0_dest.is_file():
-                disk_raw0_sha = sha256_file(raw0_dest) if raw0_dest.is_file() else None
-                if (
-                    bs.get("raw0_sha") == raw0_sha
-                    and bs.get("delivery_id") == args.delivery_id
-                    and disk_raw0_sha == raw0_sha
-                ):
-                    return {
-                        "status": "NOOP",
-                        "gate": "W4_INTAKE",
-                        "message": "RAW0 already bound with identical SHA-256 and delivery_id",
-                        "novel_id": bs["novel_id"],
-                        "batch_id": bs["batch_id"],
-                        "delivery_id": args.delivery_id,
-                        "raw0_sha": raw0_sha,
-                    }
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "RAW0_ALREADY_BOUND_CONFLICT",
-                    "RAW0.txt is already bound with a different SHA-256 or delivery_id",
-                    {
-                        "existing_raw0_sha": bs.get("raw0_sha"),
-                        "existing_delivery_id": bs.get("delivery_id"),
-                        "incoming_raw0_sha": raw0_sha,
-                        "incoming_delivery_id": args.delivery_id,
-                    },
-                )
-
-            # Determine and enforce W3 lane origin & W4 entry criteria (Astra P1-1)
-            req_origin = getattr(args, "origin", None)
-            bs_lane = bs.get("w3_lane")
-            if req_origin == "w3_direct" or (req_origin is None and bs_lane == "agent_direct"):
-                if bs_lane != "agent_direct":
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_ORIGIN_LANE_MISMATCH",
-                        f"--origin w3_direct requires batch w3_lane='agent_direct' (got {bs_lane!r})",
-                    )
-                w3_chunks = bs.get("w3_chunks") or []
-                live_lane_gen = int(bs.get("w3_lane_generation") or 1)
-                if not w3_chunks or not all(
-                    isinstance(c, dict)
-                    and c.get("status") == "validated"
-                    and c.get("lane_generation") == live_lane_gen
-                    for c in w3_chunks
-                ):
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W3_CHUNKS_NOT_ALL_VALIDATED",
-                        "Cannot intake w3_direct RAW0 until all W3_DIRECT chunks are validated and merged",
-                    )
-                pinned_merged_sha = bs.get("w3_merged_raw0_sha")
-                if not isinstance(pinned_merged_sha, str) or raw0_sha != pinned_merged_sha:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_MERGED_RAW0_SHA_MISMATCH",
-                        f"Lane B intake-raw0 requires the exact merged candidate from merge-w3-direct (expected {pinned_merged_sha!r}, got {raw0_sha})",
-                    )
-                live_chunks_fp = compute_w3_chunks_fingerprint(w3_chunks, live_lane_gen)
-                pinned_chunks_fp = bs.get("w3_merged_chunks_fingerprint")
-                if not isinstance(pinned_chunks_fp, str) or pinned_chunks_fp != live_chunks_fp:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_MERGED_CHUNKS_DRIFT",
-                        "Validated W3_DIRECT chunks changed after merge-w3-direct; re-run integrity.py merge-w3-direct before intake-raw0",
-                        {"pinned_fingerprint": pinned_chunks_fp, "live_fingerprint": live_chunks_fp},
-                    )
-                effective_origin = "w3_direct"
-            else:
-                if req_origin in {"external_tbl", "external_adapter"} and bs_lane == "agent_direct":
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_ORIGIN_LANE_MISMATCH",
-                        "Batch w3_lane is 'agent_direct'; call batch.py switch-w3-lane before Lane A intake",
-                    )
-                rcpt_adapter = matched_receipt.get("adapter_id")
-                bs_adapter = bs.get("w3_adapter")
-                if isinstance(rcpt_adapter, str) and rcpt_adapter != "tbl" and isinstance(bs_adapter, str) and rcpt_adapter != bs_adapter:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_ADAPTER_RECEIPT_MISMATCH",
-                        f"Delivery receipt adapter_id={rcpt_adapter!r} does not match active batch w3_adapter={bs_adapter!r}",
-                    )
-                rcpt_gen = matched_receipt.get("lane_generation")
-                live_lane_gen_ext = int(bs.get("w3_lane_generation") or 1)
-                if rcpt_gen is not None and isinstance(rcpt_adapter, str) and rcpt_adapter != "tbl" and int(rcpt_gen) != live_lane_gen_ext:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "STALE_LANE_GENERATION",
-                        f"Delivery receipt lane_generation={rcpt_gen} != active w3_lane_generation={live_lane_gen_ext}",
-                    )
-                if req_origin == "external_adapter" or (req_origin is None and bs_lane == "external_adapter"):
-                    effective_origin = "external_adapter"
-                else:
-                    effective_origin = "external_tbl"
-
-            # Update BATCH_STATE.json and write RAW0.txt + Reader_CURRENT.txt transactionally
-            updated_bs = dict(bs)
-            updated_bs["raw0_sha"] = raw0_sha
-            updated_bs["reader_current_sha"] = raw0_sha
-            updated_bs["raw0_origin"] = effective_origin
-            updated_bs["delivery_id"] = args.delivery_id
-            updated_bs["style_yaml_sha"] = matched_receipt["style_yaml_sha"]
-            updated_bs["style_yaml_sha_at_raw0"] = matched_receipt["style_yaml_sha"]
-            if isinstance(matched_receipt.get("style_projection_filename"), str):
-                updated_bs["style_projection_filename"] = matched_receipt["style_projection_filename"]
-            if isinstance(matched_receipt.get("style_projection_sha"), str):
-                updated_bs["style_projection_sha"] = matched_receipt["style_projection_sha"]
-            updated_bs["source_clean_sha"] = matched_receipt["source_clean_sha"]
-            updated_bs["batch_glossary_sha"] = matched_receipt["batch_glossary_sha"]
-            updated_bs["master_sha256"] = matched_receipt["master_sha256"]
-            updated_bs["lineage_proven"] = True
-            updated_bs["stage"] = "W4"
-            updated_bs["current_gate"] = "W4_INTAKE_DONE"
-            if effective_origin == "w3_direct":
-                lflags = dict(updated_bs["lifecycle_flags"])
-                lflags["gui_imported"] = False
-                updated_bs["lifecycle_flags"] = lflags
-                trans_sessions = list(updated_bs.get("w3_translator_sessions") or [])
-                live_gen_in = int(updated_bs.get("w3_lane_generation") or 1)
-                for w3c in updated_bs.get("w3_chunks") or []:
-                    if not isinstance(w3c, dict):
-                        continue
-                    if isinstance(w3c.get("worker_session_ref"), str) and w3c["worker_session_ref"].strip():
-                        wref = w3c["worker_session_ref"].strip()
-                        if wref not in trans_sessions:
-                            trans_sessions.append(wref)
-                    c_sess = extract_valid_chunk_translator_sessions(w3c, expected_lane_gen=live_gen_in)
-                    for cs_item in c_sess:
-                        if cs_item not in trans_sessions:
-                            trans_sessions.append(cs_item)
-                    if not c_sess:
-                        raise NWUError(
-                            EXIT_GATE_BLOCKED,
-                            "W3_CHUNK_MISSING_TRANSLATOR_ATTRIBUTION",
-                            f"Cannot intake w3_direct RAW0: chunk {w3c.get('chunk_id')} lacks valid per-attempt translator attribution matching (lane_generation, attempt_id, output_sha256)",
-                        )
-                if not trans_sessions:
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W3_MISSING_TRANSLATOR_SESSION_PROVENANCE",
-                        "Cannot intake w3_direct RAW0: BATCH_STATE.json has zero recorded w3_translator_sessions",
-                    )
-                updated_bs["w3_translator_sessions"] = trans_sessions
-                req_sess = getattr(args, "session", None)
-                if isinstance(req_sess, str) and req_sess.strip() in trans_sessions:
-                    updated_bs["w3_contamination_flag"] = "CONTAMINATED"
-            chapters_map = {k: dict(v) for k, v in updated_bs["chapters"].items()}
-            for ch in expected_active:
-                ch_key = str(ch)
-                if ch_key in chapters_map:
-                    chapters_map[ch_key]["input_sha256"] = raw0_sha
-            updated_bs["chapters"] = chapters_map
-            updated_bs["updated_at"] = utc_now_iso()
-
-            bs_schema = vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json")
-            bs_errs = vs.validate_json_schema(updated_bs, bs_schema)
-            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
-            if bs_errs:
-                raise NWUError(
-                    EXIT_USAGE,
-                    "INVALID_BATCH_STATE",
-                    f"Updated BATCH_STATE.json invalid: {bs_errs[0]}",
-                    {"errors": bs_errs},
-                )
-
-            tx = execute_write_ahead_transaction(
-                novel_dir,
-                batch_dir / "history",
-                operation="intake_raw0",
-                batch_id=updated_bs["batch_id"],
-                targets=[
-                    (raw0_dest, raw0_bytes),
-                    (reader_dest, raw0_bytes),
-                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
-                ],
-            )
-
-            return {
-                "status": "PASS",
-                "gate": "W4_INTAKE",
-                "novel_id": updated_bs["novel_id"],
-                "batch_id": updated_bs["batch_id"],
-                "edition_id": updated_bs["edition_id"],
-                "delivery_id": args.delivery_id,
-                "delivery_receipt": str(matched_receipt_path),
-                "raw0_sha": raw0_sha,
-                "raw0_origin": effective_origin,
-                "gui_imported": updated_bs["lifecycle_flags"]["gui_imported"],
-                "w3_contamination_flag": updated_bs.get("w3_contamination_flag", "CLEAN"),
-                "reader_current_sha": raw0_sha,
-                "style_yaml_sha_at_raw0": matched_receipt["style_yaml_sha"],
-                "chapters_parsed": parsed_nums,
-                "language_metrics": lang,
-                "transaction": tx,
-            }
+            raw = assert_no_junction_escape(batch_dir/"RAW0.txt", novel_dir)
+            if raw.exists():
+                if read_bytes_strict(raw) != raw0_bytes:
+                    raise NWUError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND_CONFLICT","Preserve the existing RAW0")
+                return {"status":"NOOP","raw0":str(raw)}
+            if bs.get("w3_adapter")=="agent_direct" and bs.get("w3_merged_sha") != raw0_sha:
+                raise NWUError(EXIT_CONFLICT,"W3_MERGED_RAW0_SHA_MISMATCH",str(raw0_src))
+            from workflow.helpers import _common as cm
+            bs["stage"] = "W4"
+            meta = batch_dir/"BATCH_STATE.json"
+            cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
+                targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
+            return {"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True}
 
 
 def _check_w3_repetition_source_aware(src_text: str, out_text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -3025,6 +1188,52 @@ def _check_w3_repetition_source_aware(src_text: str, out_text: str) -> tuple[lis
     return fails, warns
 
 
+def _proposal_notes(chunks, parts, master, edition):
+    """Locate proposals without treating a whole chunk as evidence for each entry."""
+    from workflow.helpers.terms import project
+    notes, issues, seen = {}, [], {}
+    unknown = {}
+    for chunk in chunks:
+        for item in chunk.get("newterms",[]):
+            name, target = item["source"], item["target"]
+            identity = (name,target,item["category"])
+            note = notes.setdefault(identity,dict(item,chapters=[]))
+            located = False
+            for number in chunk["chapters"]:
+                lines = parts[number].raw_bytes.decode().splitlines()
+                if chunk.get("lines"):
+                    i,j = chunk["lines"]
+                    lines = lines[i-1:j]
+                example = next((line for line in lines if name in line),None)
+                if example is None:
+                    continue
+                located = True
+                if number in note["chapters"]:
+                    continue
+                note["chapters"].append(number)
+                matches = [t for t in master if name in [t["source"],*t.get("source_variants",[])]]
+                active = project(matches,edition,[number])
+                key = (number,tuple(sorted(t["canonical_id"] for t in active)) or name)
+                prior = seen.setdefault(key,set())
+                options = prior | {t["target"] for t in active}
+                if options - {target}:
+                    pos = example.index(name)
+                    issues.append(dict(check="Compare meanings",chapter=number,source=name,
+                                       excerpt=example[max(0,pos-50):pos+len(name)+50],
+                                       proposal=target,alternatives=sorted(options)))
+                if not matches:
+                    unknown.setdefault(name,{}).setdefault(target,number)
+                prior.add(target)
+            if not located:
+                issues.append(dict(check="Occurrence unresolved",source=name,chunk=chunk["chunk_id"]))
+    for name, proposals in unknown.items():
+        if len(set(proposals.values())) > 1:
+            issues.append(dict(check="Compare meanings across chapters",source=name,
+                               alternatives=sorted(proposals),chapters=sorted(set(proposals.values())),
+                               examples=proposals))
+    return list(notes.values()),issues
+
+
 def _validate_newterms_tsv_bytes(
     raw_bytes: bytes,
     mg_doc: dict[str, Any],
@@ -3036,13 +1245,6 @@ def _validate_newterms_tsv_bytes(
         text = raw_bytes.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
         return [], [f"NEWTERMS_INVALID_UTF8:{exc}"]
-    ceo_locked: dict[str, str] = {}
-    for t in mg_doc.get("terms", []):
-        if isinstance(t, dict) and t.get("target_lock") == "ceo_lock" and t.get("target"):
-            for v in (t.get("source"), *(t.get("source_variants") or [])):
-                if isinstance(v, str) and v.strip():
-                    ceo_locked[v.strip()] = str(t["target"]).strip()
-
     seen_src: dict[str, str] = {}
     for idx, raw_ln in enumerate(text.splitlines(), 1):
         if not raw_ln.strip():
@@ -3060,2130 +1262,186 @@ def _validate_newterms_tsv_bytes(
         for pat, code in vs.BANNED_METADATA_PATTERNS:
             if pat.search(src) or pat.search(tgt) or pat.search(cat):
                 errors.append(f"NEWTERMS_BANNED_META:L{idx}:{code}")
-        if src in ceo_locked and ceo_locked[src] != tgt:
-            errors.append(f"NEWTERMS_CEO_LOCK_CONFLICT:L{idx}:{src}:locked={ceo_locked[src]}:got={tgt}")
-        if src in seen_src and seen_src[src] != tgt:
-            errors.append(f"NEWTERMS_INTERNAL_CONFLICT:L{idx}:{src}:{seen_src[src]}_vs_{tgt}")
         seen_src[src] = tgt
         items.append({"source": src, "target": tgt, "category": cat})
     return items, errors
 
 
-def cmd_validate_w3_chunk(workspace: Path, args: Any) -> dict[str, Any]:
-    """Calibrated zh->vi deterministic gate for W3_DIRECT chunk outputs (ratio, headings, 0 CJK, repetition, newterms)."""
-    check_only = bool(getattr(args, "check_only", False))
-    lease_cm = contextlib.nullcontext() if check_only else helper_system_lease(workspace, "integrity:validate-w3-chunk")
-    with lease_cm:
-        novel_id = validate_identifier(args.novel, "--novel")
-        batch_id = validate_identifier(args.batch, "--batch")
-        cid = str(args.chunk_id).strip()
-        attempt_id = int(args.attempt_id)
-        lane_gen = int(args.lane_generation)
-        novel_dir = get_novel_dir(workspace, novel_id)
-        batch_dir = get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
-
-        lock_cm = contextlib.nullcontext() if check_only else novel_commit_lock(novel_dir)
-        with lock_cm:
-            if not batch_dir.is_dir():
-                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            profile = load_novel_profile(workspace, novel_dir)
-            ab_doc = load_active_batches(workspace, novel_dir)
-            bs = load_batch_state(workspace, batch_dir)
-            if (
-                bs.get("stage") == "CLOSED"
-                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
-                or not any(isinstance(s, dict) and s.get("batch_id") == batch_id for s in ab_doc.get("active_batches", []))
-            ):
-                raise NWUError(EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
-            if bs.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
-                raise NWUError(EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 already bound for batch {batch_id}")
-            if bs.get("w3_lane") != "agent_direct" or int(bs.get("w3_lane_generation") or 0) != lane_gen:
-                raise NWUError(EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", f"Stale lane/generation {lane_gen} (live={bs.get('w3_lane_generation')})")
-
-            chunks = [dict(c) for c in (bs.get("w3_chunks") or [])]
-            tidx = next((i for i, c in enumerate(chunks) if c.get("chunk_id") == cid), None)
-            if tidx is None:
-                raise NWUError(EXIT_IO, "CHUNK_NOT_FOUND", f"Chunk {cid!r} not found")
-            cobj = chunks[tidx]
-            if cobj.get("attempt_id") != attempt_id or cobj.get("lane_generation") != lane_gen:
-                raise NWUError(EXIT_CONFLICT, "STALE_ATTEMPT_REJECTED", f"Stale attempt_id={attempt_id} (live={cobj.get('attempt_id')})")
-
-            out_rel = cobj.get("output_relpath")
-            out_path = check_input_path(args.output, workspace, novel_id=novel_id) if getattr(args, "output", None) else (batch_dir / str(out_rel))
-            out_real = assert_no_junction_escape(out_path, batch_dir / "staging")
-            if not out_real.is_file():
-                raise NWUError(EXIT_IO, "CHUNK_OUTPUT_MISSING", f"Chunk output file missing: {out_real}")
-
-            src_rel = cobj.get("source_slice_relpath")
-            if not isinstance(src_rel, str):
-                raise NWUError(EXIT_IO, "CHUNK_SOURCE_SLICE_MISSING", f"Chunk {cid} missing source_slice_relpath")
-            src_real = assert_no_junction_escape(batch_dir / src_rel, batch_dir / "staging")
-            src_bytes = read_bytes_strict(src_real)
-            if sha256_bytes(src_bytes) != cobj.get("source_slice_sha256"):
-                raise NWUError(EXIT_CONFLICT, "CHUNK_SOURCE_SLICE_DRIFT", f"Source slice for {cid} drifted on disk")
-            src_text = src_bytes.decode("utf-8", errors="strict")
-
-            out_bytes = read_bytes_strict(out_real)
-            try:
-                out_text = out_bytes.decode("utf-8", errors="strict")
-            except UnicodeDecodeError as exc:
-                raise NWUError(EXIT_IO, "INVALID_UTF8", f"Chunk output {out_real.name} is not valid UTF-8: {exc}") from exc
-            if not out_text.strip():
-                raise NWUError(EXIT_GATE_BLOCKED, "W3_CHUNK_EMPTY", f"Chunk output {out_real.name} is empty")
-            out_sha = sha256_bytes(out_bytes)
-
-            hard_errors: list[str] = []
-            warnings: list[str] = []
-
-            # 1. Heading check (normal / subchunk 0 vs continuation subchunk >= 1)
-            is_sub = bool(cobj.get("is_subchunk"))
-            sub_idx = int(cobj.get("subchunk_index") or 0) if is_sub else 0
-            parsed_out = parse_chapters_from_bytes(out_bytes, profile, mode="reader")
-            parsed_nums = [sl.chapter_num for sl in parsed_out]
-            expected_chs = list(cobj["chapters"])
-            src_slices_parsed: list[ChapterSlice] = []
-
-            if is_sub and sub_idx > 0:
-                if parsed_nums:
-                    hard_errors.append(f"W3_SUBCHUNK_DUPLICATE_HEADING:{cid}:{parsed_nums}")
-                body_for_ratio = out_text
-                src_for_ratio = src_text
-            else:
-                if parsed_nums != expected_chs:
-                    hard_errors.append(f"W3_HEADING_PARITY_MISMATCH:expected={expected_chs}:got={parsed_nums}")
-                body_for_ratio = "\n".join(sl.body_text for sl in parsed_out) if parsed_out else out_text
-                src_slices_parsed = parse_chapters_from_bytes(src_bytes, profile, mode="source")
-                src_for_ratio = "\n".join(sl.body_text for sl in src_slices_parsed) if src_slices_parsed else src_text
-
-            # 2. Calibrated vi_nonws / zh_cjk ratio (per-chapter when multi-chapter chunk, skip pure TITLE_ONLY chapters)
-            from workflow.helpers._common import read_chapter_map
-            title_only_chs = {
-                int(r["canonical_chapter"])
-                for r in read_chapter_map(novel_dir)
-                if r["edition_id"].casefold() == bs["edition_id"].casefold() and r["status"] == "TITLE_ONLY"
-            }
-            all_title_only = all(ch in title_only_chs for ch in expected_chs)
-            zh_cjk = count_cjk_chars(src_for_ratio)
-            vi_nonws = count_nonws_chars(body_for_ratio)
-            ratio = round(vi_nonws / zh_cjk, 4) if zh_cjk > 0 else 0.0
-            per_chapter_metrics: dict[str, dict[str, Any]] = {}
-            multi_ch_aligned = (not (is_sub and sub_idx > 0)) and len(expected_chs) > 1 and parsed_nums == expected_chs
-            if multi_ch_aligned:
-                src_by_ch = {sl.chapter_num: sl.body_text for sl in src_slices_parsed}
-                out_by_ch = {sl.chapter_num: sl.body_text for sl in parsed_out}
-                for ch in expected_chs:
-                    s_body = src_by_ch.get(ch, "")
-                    o_body = out_by_ch.get(ch, "")
-                    ch_zh = count_cjk_chars(s_body)
-                    ch_vi = count_nonws_chars(o_body)
-                    ch_ratio = round(ch_vi / ch_zh, 4) if ch_zh > 0 else 0.0
-                    per_chapter_metrics[str(ch)] = {"zh_cjk": ch_zh, "vi_nonws": ch_vi, "vi_to_zh_ratio": ch_ratio}
-                    if ch not in title_only_chs and ch_zh >= W3_RATIO_MIN_CJK:
-                        if ch_ratio < W3_RATIO_HARD_LOW or ch_ratio > W3_RATIO_HARD_HIGH:
-                            hard_errors.append(
-                                f"W3_CHAPTER_RATIO_OUT_OF_HARD_BOUNDS:ch={ch}:ratio={ch_ratio}:bounds=[{W3_RATIO_HARD_LOW},{W3_RATIO_HARD_HIGH}]"
-                            )
-                        elif ch_ratio < W3_RATIO_WARN_LOW or ch_ratio > W3_RATIO_WARN_HIGH:
-                            warnings.append(
-                                f"W3_CHAPTER_RATIO_ADVISORY_WARN:ch={ch}:ratio={ch_ratio}:normal=[{W3_RATIO_WARN_LOW},{W3_RATIO_WARN_HIGH}]"
-                            )
-                    elif ch not in title_only_chs and 1 <= ch_zh < 20 and ch_vi == 0:
-                        hard_errors.append(
-                            f"W3_SHORT_CHAPTER_TRUNCATED:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
-                        )
-                    elif ch not in title_only_chs and 20 <= ch_zh < W3_RATIO_MIN_CJK:
-                        src_ne = sum(1 for ln in s_body.splitlines() if ln.strip())
-                        out_ne = sum(1 for ln in o_body.splitlines() if ln.strip())
-                        if ch_vi == 0 or ch_ratio < 1.0:
-                            hard_errors.append(
-                                f"W3_SHORT_CHAPTER_TRUNCATED:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
-                            )
-                        elif ch_ratio < 1.5 or (src_ne >= 4 and out_ne <= 1):
-                            warnings.append(
-                                f"W3_SHORT_CHAPTER_RATIO_WARN:ch={ch}:zh={ch_zh}:vi={ch_vi}:ratio={ch_ratio}"
-                            )
-                    if ch not in title_only_chs:
-                        ch_lang = _assess_vietnamese_density(o_body)
-                        if ch_lang["lang_status"] == "NON_VI_FAIL":
-                            hard_errors.append(f"W3_NON_VIETNAMESE_OUTPUT:ch={ch}:ratio={ch_lang['vi_word_ratio']}")
-                        elif ch_lang["lang_status"] == "UNCERTAIN":
-                            warnings.append(f"W3_LANGUAGE_DENSITY_UNCERTAIN:ch={ch}:ratio={ch_lang['vi_word_ratio']}")
-            elif not all_title_only and zh_cjk >= W3_RATIO_MIN_CJK:
-                if ratio < W3_RATIO_HARD_LOW or ratio > W3_RATIO_HARD_HIGH:
-                    hard_errors.append(
-                        f"W3_RATIO_OUT_OF_HARD_BOUNDS:ratio={ratio}:bounds=[{W3_RATIO_HARD_LOW},{W3_RATIO_HARD_HIGH}]"
-                    )
-                elif ratio < W3_RATIO_WARN_LOW or ratio > W3_RATIO_WARN_HIGH:
-                    warnings.append(
-                        f"W3_RATIO_ADVISORY_WARN:ratio={ratio}:normal=[{W3_RATIO_WARN_LOW},{W3_RATIO_WARN_HIGH}]"
-                    )
-            elif not all_title_only and not (is_sub and sub_idx > 0) and 1 <= zh_cjk < 20 and vi_nonws == 0:
-                hard_errors.append(
-                    f"W3_SHORT_CHAPTER_TRUNCATED:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
-                )
-            elif not all_title_only and not (is_sub and sub_idx > 0) and 20 <= zh_cjk < W3_RATIO_MIN_CJK:
-                src_ne = sum(1 for ln in src_for_ratio.splitlines() if ln.strip())
-                out_ne = sum(1 for ln in body_for_ratio.splitlines() if ln.strip())
-                if vi_nonws == 0 or ratio < 1.0:
-                    hard_errors.append(
-                        f"W3_SHORT_CHAPTER_TRUNCATED:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
-                    )
-                elif ratio < 1.5 or (src_ne >= 4 and out_ne <= 1):
-                    warnings.append(
-                        f"W3_SHORT_CHAPTER_RATIO_WARN:zh={zh_cjk}:vi={vi_nonws}:ratio={ratio}"
-                    )
-            if not all_title_only and not multi_ch_aligned and body_for_ratio.strip():
-                chunk_lang = _assess_vietnamese_density(body_for_ratio)
-                if chunk_lang["lang_status"] == "NON_VI_FAIL":
-                    hard_errors.append(f"W3_NON_VIETNAMESE_OUTPUT:ratio={chunk_lang['vi_word_ratio']}")
-                elif chunk_lang["lang_status"] == "UNCERTAIN":
-                    warnings.append(f"W3_LANGUAGE_DENSITY_UNCERTAIN:ratio={chunk_lang['vi_word_ratio']}")
-
-            # 3. Zero leftover CJK outside explicit allowlist + chapter/locus-scoped NEGATIVE_KEEP
-            global_allow_cjk: list[str] = []
-            raw_allow = getattr(args, "allow_cjk_terms", None)
-            if isinstance(raw_allow, str) and raw_allow.strip():
-                global_allow_cjk.extend([x.strip() for x in raw_allow.split(",") if x.strip()])
-            nk_recs = read_negative_keep(workspace, novel_dir)
-            ch_set = set(expected_chs)
-            per_ch_nks: dict[int, list[dict[str, Any]]] = {}
-            for nk in nk_recs:
-                sx = nk.get("source_exact")
-                if not isinstance(sx, str) or not sx:
+def validate_chunk(workspace,args,*,record=False):
+    from workflow.helpers import batch, _common as cm
+    nd = get_novel_dir(workspace,args.novel)
+    bd = get_batch_dir(workspace,args.novel,args.batch)
+    with novel_commit_lock(nd) if record else contextlib.nullcontext():
+        state = load_batch_state(workspace,bd)
+        profile = load_novel_profile(workspace,nd)
+        chunk = next((c for c in state.get("w3_chunks",[]) if c["chunk_id"]==args.chunk_id),None)
+        if not chunk or state.get("w3_adapter")!="agent_direct" or (bd/"RAW0.txt").exists():
+            raise NWUError(EXIT_CONFLICT,"NO_ACTIVE_CHUNK",str(args.chunk_id) + next(
+                (f" — use --chunk-id {row['chunk_id']}" for row in state.get("w3_chunks",[])
+                 if Path(row.get("output_relpath","")).parent.name==args.chunk_id and row.get("output_relpath")),""))
+        actual = check_input_path(args.output,workspace,nd.name)
+        path = batch._chunk_path(bd,chunk.get("output_relpath"))
+        if path!=actual:
+            raise NWUError(EXIT_CONFLICT,"WRONG_ASSIGNMENT",str(path))
+        source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
+        if sha256_bytes(source)!=state.get("source_clean_sha"):
+            raise NWUError(EXIT_CONFLICT,"SOURCE_CHANGED",str(bd))
+        if not chunk.get("input_sha"):
+            raise NWUError(EXIT_CONFLICT,"LEGACY_CHUNK","Compare the existing translation and reissue just this assignment with w3-next --reissue")
+        parts = cm.indexed_chapters(source,profile,"source")
+        inputs = batch._direct_pack(nd,bd,profile,state,parts,chunk)
+        if (sha256_bytes(dump_json_bytes(inputs))!=chunk["input_sha"]
+            or sha256_file(path.parent/"input.md")!=chunk["pack_sha"]
+            or read_utf8_strict(batch._chunk_path(bd,chunk["prefix"]))!=inputs["style"]):
+            raise NWUError(EXIT_CONFLICT,"CHUNK_INPUT_CHANGED","Reopen affected text and reissue this chunk")
+        data = read_bytes_strict(path)
+        text = data.decode("utf-8")
+        src = inputs["source"]
+        if not text.strip() or "\ufffd" in text or _detect_chinese_content(text)["is_chinese"]:
+            raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(path))
+        sections = parse_chapters_from_bytes(data,profile)
+        expected = [] if chunk.get("lines",[1])[0]>1 else chunk["chapters"]
+        if [s.chapter_num for s in sections]!=expected or (sections and data[:sections[0].start_byte].strip()):
+            raise NWUError(EXIT_CONFLICT,"WRONG_CHAPTERS",str(expected))
+        title_only = {int(r["canonical_chapter"]) for r in cm.read_chapter_map(nd)
+                      if r["edition_id"].casefold() == state["edition_id"].casefold() and r["status"] == "TITLE_ONLY"}
+        for section in sections:
+            if not section.body_text.strip() and (section.chapter_num in title_only or section.chapter_num in state.get("title_only",[])):
+                continue
+            if chunk.get("lines"):
+                if not b"".join(src.encode().splitlines(True)[1:]).strip():
                     continue
-                if nk.get("scope") in {"batch", "global"}:
-                    global_allow_cjk.append(sx)
-                elif nk["chapter_id"] in ch_set and nk.get("scope") in {"line", "chapter"}:
-                    per_ch_nks.setdefault(nk["chapter_id"], []).append(nk)
+            if not section.body_text.strip():
+                raise NWUError(EXIT_CONFLICT,"MISSING_BODY",str(section.chapter_num))
+            if not chunk.get("lines"):
+                if (_detect_chinese_content(section.body_text)["is_chinese"]
+                        or _assess_vietnamese_density(section.body_text)["lang_status"] == "NON_VI_FAIL"):
+                    raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(section.chapter_num))
+        warnings = []
+        from workflow.helpers.inline_notes import without_note_markup
+        def quotes(s):
+            return re.findall(r"""[“”「」『』"]|‘|(?<!\w)’|’(?!\w)""",without_note_markup(s,body=True))
+        def dialogue(s):
+            return len(quotes(s))
+        left, right = ([x for x in t.splitlines() if x.strip()] for t in (src,text))
+        if len(left)==len(right):
+            offsets = [i for i,(x,y) in enumerate(zip(left,right),1) if dialogue(x)!=dialogue(y)]
+            if offsets:
+                warnings.append(dict(check="dialogue by paragraph",paragraphs=offsets))
+        for side,lines in (("source",left),("target",right)):
+            uneven = [i for i,line in enumerate(lines,1) if dialogue(line)%2]
+            if uneven:
+                warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
+        if str(profile.get("target_language","vi")).lower().startswith(("vi","en")):
+            marks = [i for i,line in enumerate(right,1) if re.search(r"【[^】]+】|《[^》]+》",without_note_markup(line,body=True))]
+            if marks:
+                warnings.append(dict(check="check target bracket convention",paragraphs=marks))
+        if re.search(r"(?:\r?\n){3}",text):
+            warnings.append(dict(check="extra blank lines"))
+        for label,fn in (("dialogue",dialogue),
+                         ("paragraphs",lambda s:sum(bool(p.strip()) for p in s.splitlines()))):
+            if fn(src)!=fn(text):
+                warnings.append(dict(check=label,source=fn(src),target=fn(text)))
+        if count_cjk_chars(text):
+            warnings.append(dict(check="source script",count=count_cjk_chars(text)))
+        if len(src) and not 0.5<len(text)/len(src)<6:
+            warnings.append(dict(check="length",source=len(src),target=len(text)))
+        for items in _check_w3_repetition_source_aware(src,text):
+            warnings.extend(items)
+        terms = []
+        if args.newterms:
+            terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(check_input_path(args.newterms,workspace,nd.name)),
+                                                      read_json_file(nd/"MASTER_GLOSSARY.json"))
+            if errors:
+                raise NWUError(EXIT_CONFLICT,"NEWTERMS_ERROR",str(errors))
+            _, alerts = _proposal_notes([dict(chunk,newterms=terms)],parts,
+                                        read_json_file(nd/"MASTER_GLOSSARY.json")["terms"],state.get("edition_id"))
+            warnings.extend(alerts)
+        if record:
+            chunk.update(status="validated", output_sha256=sha256_bytes(data),newterms=terms,warnings=warnings)
+            state.pop("w3_merged_sha",None)
+            atomic_write_json(bd/"BATCH_STATE.json",state)
+        return dict(recorded=record,chapters=chunk["chapters"],warnings=warnings,newterms=terms)
 
-            leftover_cjk: list[str] = []
-            if is_sub and sub_idx > 0 and expected_chs:
-                # Continuation subchunk belongs strictly to single chapter expected_chs[0]
-                ch_nks_sub = sorted(
-                    per_ch_nks.get(expected_chs[0], []),
-                    key=lambda x: len(str(x.get("source_exact") or "")),
-                    reverse=True,
-                )
-                sub_lines = out_text.splitlines()
-                orig_sub_lines = list(sub_lines)
-                resolved_sub_lines: list[tuple[int, str]] = []
-                for nk in ch_nks_sub:
-                    if nk.get("scope") == "line" and nk.get("coord_mode") == "anchor_quote":
-                        ri_s = _resolve_nk_line_in_slice(nk, None, orig_sub_lines)
-                        if ri_s is not None:
-                            resolved_sub_lines.append((ri_s, str(nk["source_exact"])))
-                for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
-                    sub_lines = [ln.replace(ex, "") for ln in sub_lines]
-                for ri_s, sx in resolved_sub_lines:
-                    sub_lines[ri_s] = sub_lines[ri_s].replace(sx, "")
-                for nk in ch_nks_sub:
-                    if nk.get("scope") == "chapter":
-                        sx = str(nk["source_exact"])
-                        sub_lines = [ln.replace(sx, "") for ln in sub_lines]
-                leftover_cjk = CJK_RE.findall("\n".join(sub_lines))
-                if leftover_cjk:
-                    hard_errors.append(f"W3_LEFTOVER_CJK:count={len(leftover_cjk)}:sample={''.join(leftover_cjk[:12])}")
-            elif parsed_out:
-                for sl in parsed_out:
-                    ch_lines = (sl.heading_line + "\n" + sl.body_text).splitlines()
-                    orig_ch_lines = list(ch_lines)
-                    ch_nks_sorted = sorted(
-                        per_ch_nks.get(sl.chapter_num, []),
-                        key=lambda x: len(str(x.get("source_exact") or "")),
-                        reverse=True,
-                    )
-                    # Resolve ALL line-scoped NEGATIVE_KEEP anchors on unmodified lines BEFORE scrubbing
-                    resolved_line_scrubs: list[tuple[int, str]] = []
-                    for nk in ch_nks_sorted:
-                        if nk.get("scope") == "line":
-                            rel_idx = _resolve_nk_line_in_slice(nk, sl, orig_ch_lines)
-                            if rel_idx is not None:
-                                resolved_line_scrubs.append((rel_idx, str(nk["source_exact"])))
-                    # Scrub global allows across chapter lines
-                    for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
-                        ch_lines = [ln.replace(ex, "") for ln in ch_lines]
-                    # Apply line-scoped then chapter-scoped NEGATIVE_KEEP strictly in longest-match order
-                    for rel_idx, sx in resolved_line_scrubs:
-                        ch_lines[rel_idx] = ch_lines[rel_idx].replace(sx, "")
-                    for nk in ch_nks_sorted:
-                        if nk.get("scope") == "chapter":
-                            sx = str(nk["source_exact"])
-                            ch_lines = [ln.replace(sx, "") for ln in ch_lines]
-                    ch_leftover = CJK_RE.findall("\n".join(ch_lines))
-                    if ch_leftover:
-                        leftover_cjk.extend(ch_leftover)
-                        hard_errors.append(
-                            f"W3_LEFTOVER_CJK:ch={sl.chapter_num}:count={len(ch_leftover)}:sample={''.join(ch_leftover[:12])}"
-                        )
+
+def cmd_merge_w3_direct(workspace,args):
+    from workflow.helpers import batch, _common as cm
+    nd = get_novel_dir(workspace,args.novel)
+    bd = get_batch_dir(workspace,args.novel,args.batch)
+    with novel_commit_lock(nd):
+        state = load_batch_state(workspace,bd)
+        profile = load_novel_profile(workspace,nd)
+        raw = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
+        if (bd/"RAW0.txt").exists() or state.get("w3_adapter")!="agent_direct" or sha256_bytes(raw)!=state.get("source_clean_sha"):
+            raise NWUError(EXIT_CONFLICT,"CHECK_MERGE_INPUT",str(bd))
+        parts = cm.indexed_chapters(raw,profile,"source")
+        active = state["active_chapters"]
+        chunks = sorted(state.get("w3_chunks",[]),key=lambda c:(c["chapters"][0],c.get("lines",[1])[0]))
+        covered, notes, outputs, issues = [],[],[],[]
+        start = 1
+        for c in chunks:
+            if c["status"]!="validated":
+                raise NWUError(EXIT_CONFLICT,"CHUNK_PENDING",c["chunk_id"])
+            first = c["chapters"][0]
+            if c.get("lines"):
+                i,j = c["lines"]
+                if i!=start or (start>1 and first!=covered[-1]):
+                    raise NWUError(EXIT_CONFLICT,"MISSING_OR_OVERLAPPING_LINES",c["chunk_id"])
+                if i==1:
+                    covered.append(first)
+                start = 1 if j==len(parts[first].raw_bytes.splitlines()) else j+1
+            elif start>1:
+                raise NWUError(EXIT_CONFLICT,"MISSING_LINES",str(covered[-1]))
             else:
-                scrubbed = out_text
-                for ex in sorted(set(global_allow_cjk), key=len, reverse=True):
-                    scrubbed = scrubbed.replace(ex, "")
-                leftover_cjk = CJK_RE.findall(scrubbed)
-                if leftover_cjk:
-                    hard_errors.append(f"W3_LEFTOVER_CJK:count={len(leftover_cjk)}:sample={''.join(leftover_cjk[:12])}")
+                covered.extend(c["chapters"])
+            outputs.append(batch._read_output(bd,c))
 
-            # 4. Source-aware repetition guard (per-chapter when multi-chapter chunk so Ch2 repeat cannot excuse Ch1 loop!)
-            rep_fails: list[dict[str, Any]] = []
-            rep_warns: list[dict[str, Any]] = []
-            if multi_ch_aligned:
-                src_by_ch = {sl.chapter_num: sl.body_text for sl in src_slices_parsed}
-                out_by_ch = {sl.chapter_num: sl.body_text for sl in parsed_out}
-                for ch in expected_chs:
-                    cfails, cwarns = _check_w3_repetition_source_aware(src_by_ch.get(ch, ""), out_by_ch.get(ch, ""))
-                    for rf in cfails:
-                        rf_c = dict(rf, chapter=ch)
-                        rep_fails.append(rf_c)
-                        hard_errors.append(f"W3_REPETITION_LOOP_FAIL:ch={ch}:count={rf['count']}:src_max={rf['max_source_repeat']}")
-                    for rw in cwarns:
-                        rw_c = dict(rw, chapter=ch)
-                        rep_warns.append(rw_c)
-                        warnings.append(f"W3_REPETITION_WARN:ch={ch}:count={rw['count']}:src_max={rw['max_source_repeat']}")
+            if c.get("check_seam"):
+                issues.append(dict(chapters=c["chapters"][:1], **({"lines":c["lines"]} if c.get("lines") else {}), signals=[{"check":"Đối chiếu chỗ nối với đoạn dịch trước"}]))
+            if c.get("warnings"):
+                issues.append(dict(chapters=c["chapters"],signals=c["warnings"]))
+        notes, alerts = _proposal_notes(chunks,parts,read_json_file(nd/"MASTER_GLOSSARY.json")["terms"],state.get("edition_id"))
+        for alert in alerts:
+            if not any(alert in issue["signals"] for issue in issues):
+                issues.append(dict(chapters=[alert["chapter"]] if "chapter" in alert else alert.get("chapters",[]),signals=[alert]))
+        if covered!=active or start!=1:
+            raise NWUError(EXIT_CONFLICT,"CHUNK_COVERAGE",f"Found {covered}, need {active} in order")
+        gap = 1 if profile.get("blank_line_policy") in ("zero_blank_lines","compact") else 2
+        pieces = [s.replace("\r\n","\n").replace("\r","\n") for s in outputs]
+        merged = pieces[0]
+        for piece in pieces[1:]:
+            spacing = len(merged)-len(merged.rstrip("\n"))+len(piece)-len(piece.lstrip("\n"))
+            if spacing>gap and profile.get("blank_line_policy")!="preserve":
+                merged = merged.rstrip("\n")+"\n"*gap+piece.lstrip("\n")
             else:
-                rep_fails, rep_warns = _check_w3_repetition_source_aware(src_text, out_text)
-                for rf in rep_fails:
-                    hard_errors.append(f"W3_REPETITION_LOOP_FAIL:count={rf['count']}:src_max={rf['max_source_repeat']}")
-                for rw in rep_warns:
-                    warnings.append(f"W3_REPETITION_WARN:count={rw['count']}:src_max={rw['max_source_repeat']}")
-
-            # 5. Optional newterms_<chunk_id>.tsv strict single-read validation (zero TOCTOU)
-            nt_rel = cobj.get("newterms_relpath")
-            nt_path: Path | None = None
-            if getattr(args, "newterms", None):
-                nt_path = assert_no_junction_escape(check_input_path(args.newterms, workspace, novel_id=novel_id), batch_dir / "staging")
-            elif isinstance(nt_rel, str) and (batch_dir / nt_rel).is_file():
-                nt_path = assert_no_junction_escape(batch_dir / nt_rel, batch_dir / "staging")
-            nt_items: list[dict[str, str]] = []
-            nt_sha: str | None = None
-            if nt_path is not None:
-                mg_doc = read_json_file(novel_dir / "MASTER_GLOSSARY.json")
-                nt_bytes = read_bytes_strict(nt_path)
-                nt_sha = sha256_bytes(nt_bytes)
-                nt_items, nt_errs = _validate_newterms_tsv_bytes(nt_bytes, mg_doc)
-                hard_errors.extend(nt_errs)
-                nt_rel = nt_path.relative_to(resolve_real(batch_dir)).as_posix()
-
-            existing_metrics = dict(cobj.get("metrics") or {}) if isinstance(cobj.get("metrics"), dict) else {}
-            existing_pin = existing_metrics.get("continuity_pin") if isinstance(existing_metrics.get("continuity_pin"), dict) else None
-            updated_pin = {k: (list(v) if isinstance(v, list) else v) for k, v in existing_pin.items()} if existing_pin else None
-
-            cont_stale, cont_reason = check_w3_continuity_stale(chunks, tidx, lane_gen)
-            if cont_stale:
-                is_unvalidated_continuous_prereq = (
-                    isinstance(updated_pin, dict)
-                    and updated_pin.get("seam_mode") == "continuous_session_in_order"
-                    and existing_metrics.get("continuity_stale") is not True
-                    and tidx > 0
-                    and chunks[tidx - 1].get("lane_generation") == lane_gen
-                    and chunks[tidx - 1].get("status") in {"pending", "claimed"}
-                )
-                if is_unvalidated_continuous_prereq:
-                    if not check_only:
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "W3_CONTINUITY_PREREQ_UNVALIDATED",
-                            f"Chunk {cid} cannot be canonically validated before predecessor {chunks[tidx - 1]['chunk_id']} ({cont_reason})",
-                        )
-                else:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_CONTINUITY_STALE",
-                        f"Chunk {cid} continuity pin is stale: {cont_reason}",
-                    )
-
-            if not check_only and isinstance(updated_pin, dict) and updated_pin.get("seam_mode") == "continuous_session_in_order" and tidx > 0:
-                prev_c = chunks[tidx - 1]
-                if updated_pin.get("prev_chunk_output_sha256") is None:
-                    updated_pin["prev_chunk_output_sha256"] = prev_c.get("output_sha256")
-                if "provisional_newterms_digest_sha256" in updated_pin or "provisional_newterms_pins" not in updated_pin:
-                    p_dig, p_up, p_cnt = compute_provisional_newterms_digest(chunks, tidx, lane_gen)
-                    updated_pin["provisional_newterms_digest_sha256"] = p_dig
-                    updated_pin["provisional_newterms_pinned_up_to"] = p_up
-                    updated_pin["provisional_newterms_count"] = p_cnt
-                    updated_pin.pop("provisional_newterms_pins", None)
-                else:
-                    existing_pins = list(updated_pin.get("provisional_newterms_pins") or [])
-                    existing_pin_cids = {str(e.get("chunk_id") or "") for e in existing_pins if isinstance(e, dict)}
-                    for pc in chunks[:tidx]:
-                        if pc.get("status") == "validated" and pc.get("lane_generation") == lane_gen and pc["chunk_id"] not in existing_pin_cids:
-                            existing_pins.append({"chunk_id": pc["chunk_id"], "newterms_sha256": pc.get("newterms_sha256")})
-                            existing_pin_cids.add(pc["chunk_id"])
-                    updated_pin["provisional_newterms_pins"] = existing_pins
-
-            # High-precision W3 advisory sentinels (<1% FP: odd straight quote, trailing bracket truncation, large para delta)
-            _w3_sentinel_pairs: list[tuple[str, str, str]] = []
-            if multi_ch_aligned:
-                for _ch_s in expected_chs:
-                    if _ch_s not in title_only_chs:
-                        _w3_sentinel_pairs.append((f"ch={_ch_s}", src_by_ch.get(_ch_s, ""), out_by_ch.get(_ch_s, "")))
-            elif not all_title_only and body_for_ratio.strip():
-                _w3_sentinel_pairs.append((f"chunk={cid}", src_for_ratio, body_for_ratio))
-            for _lbl_s, _sb, _ob in _w3_sentinel_pairs:
-                _dq_cnt = _ob.count('"')
-                if _dq_cnt % 2 == 1:
-                    warnings.append(f"W3_ODD_DOUBLE_QUOTE_ADVISORY:{_lbl_s}:count={_dq_cnt}")
-                _sb_ne = [ln.strip() for ln in _sb.splitlines() if ln.strip()]
-                _ob_ne = [ln.strip() for ln in _ob.splitlines() if ln.strip()]
-                if _sb_ne and _ob_ne:
-                    _src_tail = _sb_ne[-1]
-                    _out_tail = _ob_ne[-1]
-                    if _src_tail and _src_tail[-1] in {"】", "」", "』", "》"}:
-                        if not any(_out_tail.endswith(ch_end) for ch_end in ("]", '"', "'", "”", "’", ")", ".", "!", "?", "…", "】", "」", "』", "》")):
-                            warnings.append(f"W3_TRAILING_BRACKET_TRUNCATION_ADVISORY:{_lbl_s}")
-                    _sn, _on = len(_sb_ne), len(_ob_ne)
-                    if abs(_on - _sn) > max(3, int(_sn * 0.15)):
-                        warnings.append(f"W3_LARGE_PARAGRAPH_DELTA_ADVISORY:{_lbl_s}:src={_sn}:out={_on}")
-
-            metrics = {
-                "zh_cjk": zh_cjk,
-                "vi_nonws": vi_nonws,
-                "vi_to_zh_ratio": ratio,
-                "per_chapter": per_chapter_metrics,
-                "leftover_cjk_count": len(leftover_cjk),
-                "repetition_fails": len(rep_fails),
-                "repetition_warns": len(rep_warns),
-                "newterms_count": len(nt_items),
-                "warnings": warnings,
-                "validator_receipt": {
-                    "lane_generation": lane_gen,
-                    "attempt_id": attempt_id,
-                    "input_pack_sha256": cobj.get("input_pack_sha256"),
-                    "output_sha256": out_sha,
-                    "newterms_sha256": nt_sha,
-                },
-            }
-            if updated_pin is not None:
-                metrics["continuity_pin"] = updated_pin
-
-            if hard_errors:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W3_CHUNK_VALIDATION_FAILED",
-                    f"W3 chunk {cid} failed validation: {hard_errors[0]}",
-                    {"chunk_id": cid, "errors": hard_errors, "warnings": warnings, "metrics": metrics},
-                )
-
-            if check_only:
-                verbose_out = bool(getattr(args, "verbose", False))
-                co_metrics = metrics
-                if not verbose_out and "continuity_pin" in metrics:
-                    co_metrics = {k: v for k, v in metrics.items() if k != "continuity_pin"}
-                    cp = metrics["continuity_pin"]
-                    if isinstance(cp, dict):
-                        co_metrics["continuity_pin_summary"] = {
-                            "seam_mode": cp.get("seam_mode"),
-                            "w4_seam_check_required": cp.get("w4_seam_check_required"),
-                            "provisional_newterms_count": cp.get(
-                                "provisional_newterms_count",
-                                len(cp.get("provisional_newterms_pins") or []),
-                            ),
-                        }
-                return {
-                    "status": "PASS",
-                    "gate": "W3_CHUNK_VALIDATE_CHECK_ONLY",
-                    "check_only": True,
-                    "novel_id": novel_id,
-                    "batch_id": batch_id,
-                    "chunk_id": cid,
-                    "attempt_id": attempt_id,
-                    "w3_lane_generation": lane_gen,
-                    "output_sha256": out_sha,
-                    "newterms_sha256": nt_sha,
-                    "metrics": co_metrics,
-                    "warnings": warnings,
-                }
-
-            was_validated = cobj.get("status") == "validated"
-            old_out_sha = cobj.get("output_sha256")
-            old_nt_sha = cobj.get("newterms_sha256")
-            now = utc_now_iso()
-            cobj["status"] = "validated"
-            cobj["output_relpath"] = out_real.relative_to(resolve_real(batch_dir)).as_posix()
-            cobj["output_sha256"] = out_sha
-            cobj["newterms_relpath"] = nt_rel
-            cobj["newterms_sha256"] = nt_sha
-            cobj["metrics"] = metrics
-            cobj["updated_at"] = now
-            chunks[tidx] = cobj
-
-            if was_validated and (old_out_sha != out_sha or old_nt_sha != nt_sha):
-                for d_idx in range(tidx + 1, len(chunks)):
-                    dc = chunks[d_idx]
-                    if dc.get("lane_generation") != lane_gen or dc.get("status") not in {"claimed", "validated"}:
-                        continue
-                    dm = dict(dc.get("metrics") or {}) if isinstance(dc.get("metrics"), dict) else {}
-                    dp = dm.get("continuity_pin") if isinstance(dm.get("continuity_pin"), dict) else {}
-                    d_prov = [str(p.get("chunk_id") or "") for p in (dp.get("provisional_newterms_pins") or []) if isinstance(p, dict)]
-                    if dp.get("seam_mode") in {"validated_vi_tail", "continuous_session_in_order"} or dp.get("provisional_newterms_digest_sha256") is not None or cid in d_prov:
-                        dm["continuity_stale"] = True
-                        dm["continuity_stale_reason"] = f"upstream chunk {cid} output or provisional_newterms changed after validation"
-                        dc["metrics"] = dm
-
-            updated_bs = dict(bs)
-            updated_bs["w3_chunks"] = chunks
-            # Invalidate any stale pre-existing merge pin atomically whenever a chunk is validated/re-validated
-            updated_bs["w3_merged_raw0_sha"] = None
-            updated_bs["w3_merged_chunks_fingerprint"] = None
-            if updated_bs.get("current_gate") == "W3_DIRECT_MERGED":
-                updated_bs["current_gate"] = "W3_DIRECT_IN_PROGRESS"
-            updated_bs["updated_at"] = now
-            bs_errs = vs.validate_json_schema(updated_bs, vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json"))
-            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
-            if bs_errs:
-                raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
-
-            manifest_doc = {
-                "schema_version": 1,
-                "novel_id": novel_id,
-                "batch_id": batch_id,
-                "w3_lane": "agent_direct",
-                "w3_lane_generation": lane_gen,
-                "chunks": chunks,
-                "updated_at": now,
-            }
-            tx = execute_write_ahead_transaction(
-                novel_dir,
-                batch_dir / "history",
-                operation="integrity.validate-w3-chunk",
-                batch_id=batch_id,
-                targets=[
-                    (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
-                    (batch_dir / "staging" / "w3_chunks" / "W3_MANIFEST.json", dump_json_bytes(manifest_doc)),
-                ],
-            )
-            return {
-                "status": "PASS",
-                "gate": "W3_CHUNK_VALIDATE",
-                "novel_id": novel_id,
-                "batch_id": batch_id,
-                "chunk_id": cid,
-                "attempt_id": attempt_id,
-                "w3_lane_generation": lane_gen,
-                "output_sha256": out_sha,
-                "newterms_sha256": nt_sha,
-                "metrics": metrics,
-                "warnings": warnings,
-                "transaction": tx,
-            }
-
-
-def cmd_merge_w3_direct(workspace: Path, args: Any) -> dict[str, Any]:
-    """TOCTOU-verified merge of all validated W3_DIRECT chunks (incl. a/b/c subchunks), newterms & idempotent feedback."""
-    with helper_system_lease(workspace, "integrity:merge-w3-direct"):
-        novel_id = validate_identifier(args.novel, "--novel")
-        batch_id = validate_identifier(args.batch, "--batch")
-        novel_dir = get_novel_dir(workspace, novel_id)
-        batch_dir = get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
-
-        with novel_commit_lock(novel_dir):
-            if not batch_dir.is_dir():
-                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            profile = load_novel_profile(workspace, novel_dir)
-            ab_doc = load_active_batches(workspace, novel_dir)
-            bs = load_batch_state(workspace, batch_dir)
-            if (
-                bs.get("stage") == "CLOSED"
-                or bs.get("current_gate") in {"CLOSED", "ABANDONED"}
-                or not any(isinstance(s, dict) and s.get("batch_id") == batch_id for s in ab_doc.get("active_batches", []))
-            ):
-                raise NWUError(EXIT_CONFLICT, "BATCH_NOT_ACTIVE", f"Batch {batch_id} is not active")
-            if bs.get("raw0_sha") is not None or (batch_dir / "RAW0.txt").is_file():
-                raise NWUError(EXIT_CONFLICT, "W3_ALREADY_BOUND_RAW0", f"RAW0 already bound for batch {batch_id}")
-            if bs.get("w3_lane") != "agent_direct":
-                raise NWUError(EXIT_GATE_BLOCKED, "W3_LANE_NOT_DIRECT", f"Batch {batch_id} is not on agent_direct lane")
-
-            lane_gen = int(bs.get("w3_lane_generation") or 1)
-            chunks = [dict(c) for c in (bs.get("w3_chunks") or [])]
-            if not chunks:
-                raise NWUError(EXIT_GATE_BLOCKED, "W3_NO_CHUNKS_PLANNED", "No W3_DIRECT chunks planned")
-
-            not_val = [c["chunk_id"] for c in chunks if c.get("status") != "validated" or c.get("lane_generation") != lane_gen]
-            if not_val:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W3_CHUNKS_INCOMPLETE",
-                    f"Cannot merge W3_DIRECT: chunk(s) not validated in lane_generation {lane_gen}: {not_val}",
-                    {"incomplete_chunks": not_val},
-                )
-
-            mg_doc = read_json_file(novel_dir / "MASTER_GLOSSARY.json")
-            trans_sessions: list[str] = [
-                s.strip() for s in (bs.get("w3_translator_sessions") or []) if isinstance(s, str) and s.strip()
-            ]
-            stitched_segments: list[str] = []
-            merged_newterms: dict[str, dict[str, Any]] = {}
-            new_feedback_items: list[dict[str, Any]] = []
-            now = utc_now_iso()
-
-            seam_chunks: list[dict[str, Any]] = []
-            prefix_digests = build_provisional_newterms_prefix_digests(chunks, lane_gen)
-            for tidx_m, cobj in enumerate(chunks):
-                cid = cobj["chunk_id"]
-                cont_stale, cont_reason = check_w3_continuity_stale(
-                    chunks,
-                    tidx_m,
-                    lane_gen,
-                    _precomputed_prefix=prefix_digests[tidx_m],
-                )
-                if cont_stale:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "W3_CONTINUITY_STALE",
-                        f"Chunk {cid} continuity pin is stale: {cont_reason}",
-                    )
-                c_pin = (cobj.get("metrics") or {}).get("continuity_pin") if isinstance(cobj.get("metrics"), dict) else None
-                if isinstance(c_pin, dict) and (c_pin.get("w4_seam_check_required") is True or c_pin.get("seam_mode") == "parallel_frozen_source_tail"):
-                    seam_chunks.append(
-                        {
-                            "chunk_id": cid,
-                            "chapters": list(cobj.get("chapters") or []),
-                            "prev_chunk_id": c_pin.get("prev_chunk_id"),
-                            "seam_mode": c_pin.get("seam_mode"),
-                        }
-                    )
-                if isinstance(cobj.get("worker_session_ref"), str) and cobj["worker_session_ref"].strip():
-                    wref = cobj["worker_session_ref"].strip()
-                    if wref not in trans_sessions:
-                        trans_sessions.append(wref)
-                tr_rel = cobj.get("task_result_relpath")
-                if isinstance(tr_rel, str) and (batch_dir / tr_rel).is_file():
-                    tr_p = assert_no_junction_escape(batch_dir / tr_rel, batch_dir / "staging")
-                    with contextlib.suppress(Exception):
-                        tr_doc = read_json_file(tr_p)
-                        if isinstance(tr_doc, dict) and isinstance(tr_doc.get("session_handle"), str) and tr_doc["session_handle"].strip():
-                            sh = tr_doc["session_handle"].strip()
-                            if sh not in trans_sessions:
-                                trans_sessions.append(sh)
-                vrcpt = (cobj.get("metrics") or {}).get("validator_receipt") if isinstance(cobj.get("metrics"), dict) else None
-                if (
-                    not isinstance(vrcpt, dict)
-                    or vrcpt.get("lane_generation") != lane_gen
-                    or vrcpt.get("attempt_id") != cobj.get("attempt_id")
-                    or vrcpt.get("input_pack_sha256") != cobj.get("input_pack_sha256")
-                    or vrcpt.get("output_sha256") != cobj.get("output_sha256")
-                    or vrcpt.get("newterms_sha256") != cobj.get("newterms_sha256")
-                ):
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W3_CHUNK_NOT_VALIDATED_BY_GATE",
-                        f"Chunk {cid} lacks matching validate-w3-chunk receipt; run integrity.py validate-w3-chunk before merging",
-                    )
-                attr_sessions = extract_valid_chunk_translator_sessions(cobj, expected_lane_gen=lane_gen)
-                if not attr_sessions:
-                    raise NWUError(
-                        EXIT_GATE_BLOCKED,
-                        "W3_CHUNK_MISSING_TRANSLATOR_ATTRIBUTION",
-                        f"Chunk {cid} lacks valid per-attempt translator attribution from batch.py w3-record; run w3-record --status validated before merging",
-                    )
-                for s_item in attr_sessions:
-                    if s_item not in trans_sessions:
-                        trans_sessions.append(s_item)
-                out_rel = cobj.get("output_relpath")
-                if not isinstance(out_rel, str):
-                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Chunk {cid} missing output_relpath")
-                out_p = assert_no_junction_escape(batch_dir / out_rel, batch_dir / "staging")
-                if not out_p.is_file():
-                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Missing validated chunk output {cid}: {out_rel}")
-                out_bytes = read_bytes_strict(out_p)
-                if sha256_bytes(out_bytes) != cobj.get("output_sha256"):
-                    raise NWUError(EXIT_CONFLICT, "CHUNK_SHA_DRIFT", f"Post-validation SHA drift on chunk {cid}: {out_rel}")
-                try:
-                    chunk_text = out_bytes.decode("utf-8", errors="strict").strip()
-                except UnicodeDecodeError as exc:
-                    raise NWUError(EXIT_IO, "INVALID_UTF8", f"Chunk output {cid} is not valid UTF-8: {exc}") from exc
-
-                # Single-read TOCTOU check on newterms file (catching modified, missing, OR newly appeared unvalidated TSV)
-                nt_rel = cobj.get("newterms_relpath")
-                expected_nt_sha = cobj.get("newterms_sha256")
-                nt_exists = isinstance(nt_rel, str) and (batch_dir / nt_rel).is_file()
-                if expected_nt_sha is None:
-                    if nt_exists:
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "NEWTERMS_SHA_DRIFT",
-                            f"Unvalidated newterms file appeared after validation for {cid}: {nt_rel}",
-                        )
-                else:
-                    if not nt_exists:
-                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Validated newterms file missing for {cid}: {nt_rel}")
-                    nt_p = assert_no_junction_escape(batch_dir / str(nt_rel), batch_dir / "staging")
-                    nt_bytes = read_bytes_strict(nt_p)
-                    if sha256_bytes(nt_bytes) != expected_nt_sha:
-                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_SHA_DRIFT", f"Post-validation SHA drift on newterms for {cid}: {nt_rel}")
-                    nt_items, nt_errs = _validate_newterms_tsv_bytes(nt_bytes, mg_doc)
-                    if nt_errs:
-                        raise NWUError(EXIT_CONFLICT, "NEWTERMS_VALIDATION_DRIFT", f"Newterms invalid on merge for {cid}: {nt_errs[0]}")
-                    for item in nt_items:
-                        src_k = item["source"]
-                        if src_k in merged_newterms and merged_newterms[src_k]["target"] != item["target"]:
-                            raise NWUError(
-                                EXIT_CONFLICT,
-                                "W3_NEWTERMS_CONFLICT",
-                                f"Cross-chunk newterms conflict for {src_k!r}: {merged_newterms[src_k]['target']!r} vs {item['target']!r}",
-                                {
-                                    "recurring_or_conflicting_newterms": [
-                                        {
-                                            "source": src_k,
-                                            "reason": "conflicting_targets",
-                                            "targets": [merged_newterms[src_k]["target"], item["target"]],
-                                            "chunks": sorted(set(merged_newterms[src_k]["chunks"]) | {cid}),
-                                        }
-                                    ]
-                                },
-                            )
-                        if src_k not in merged_newterms:
-                            merged_newterms[src_k] = {
-                                "source": src_k,
-                                "target": item["target"],
-                                "category": item["category"],
-                                "chunks": [cid],
-                            }
-                        elif cid not in merged_newterms[src_k]["chunks"]:
-                            merged_newterms[src_k]["chunks"].append(cid)
-                    if nt_items and not cobj.get("feedback_emitted"):
-                        samples = [x["source"] for x in nt_items[:5]]
-                        suffix = "..." if len(nt_items) > 5 else ""
-                        new_feedback_items.append(
-                            {
-                                "feedback_id": f"W3NT_{batch_id}_g{lane_gen}_{cid}",
-                                "source_stage": "W3_DIRECT",
-                                "target_stage": "W4",
-                                "status": "PENDING",
-                                "summary": f"W3_DIRECT discovered {len(nt_items)} candidate term(s): {', '.join(samples)}{suffix}",
-                                "batch_id": batch_id,
-                                "chunk_id": cid,
-                                "w3_lane_generation": lane_gen,
-                                "newterms_count": len(nt_items),
-                                "sample_terms": samples,
-                                "created_at": now,
-                            }
-                        )
-                        cobj["feedback_emitted"] = True
-
-                # Seamless stitch: sub-chunks b/c/... append onto the same chapter without duplicating heading
-                if cobj.get("is_subchunk") and int(cobj.get("subchunk_index") or 0) > 0 and stitched_segments:
-                    stitched_segments[-1] = stitched_segments[-1].rstrip() + "\n\n" + chunk_text
-                else:
-                    stitched_segments.append(chunk_text)
-
-            merged_text = "\n\n".join(stitched_segments).rstrip() + "\n"
-            merged_bytes = merged_text.encode("utf-8")
-            merged_sha = sha256_bytes(merged_bytes)
-            chunks_fingerprint = compute_w3_chunks_fingerprint(chunks, lane_gen)
-            qpath = batch_dir / "staging" / "WORKFLOW_FEEDBACK_QUEUE.jsonl"
-            arch_qpath = batch_dir / "history" / "WORKFLOW_FEEDBACK_QUEUE_ARCHIVE.jsonl"
-            if seam_chunks:
-                seam_chunks.sort(key=lambda s: str(s.get("chunk_id") or ""))
-                seam_sig = sha256_bytes(
-                    json.dumps(
-                        {"seam_chunks": seam_chunks, "merged_fingerprint": chunks_fingerprint},
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ).encode("utf-8")
-                )[:8]
-                base_seam_id = f"W3SEAM_{batch_id}_g{lane_gen}"
-                seen_base_seam = False
-                existing_base_seam_chunks: list[dict[str, Any]] | None = None
-                existing_base_fp: str | None = None
-                for scan_q, scan_root in ((arch_qpath, batch_dir), (qpath, batch_dir / "staging")):
-                    if not scan_q.is_file():
-                        continue
-                    assert_no_junction_escape(scan_q, scan_root, code="PATH_CONTAINMENT_VIOLATION")
-                    for ln in read_utf8_strict(scan_q).splitlines():
-                        s = ln.strip()
-                        if not s:
-                            continue
-                        with contextlib.suppress(Exception):
-                            qobj = strict_json_loads(s)
-                            if isinstance(qobj, dict) and str(qobj.get("feedback_id") or "").strip() == base_seam_id:
-                                seen_base_seam = True
-                                if isinstance(qobj.get("seam_chunks"), list):
-                                    existing_base_seam_chunks = sorted(
-                                        qobj["seam_chunks"], key=lambda sc: str(sc.get("chunk_id") or "")
-                                    )
-                                if isinstance(qobj.get("merged_fingerprint"), str) and qobj["merged_fingerprint"].strip():
-                                    existing_base_fp = qobj["merged_fingerprint"].strip()
-                same_seam = (
-                    existing_base_seam_chunks == seam_chunks
-                    and existing_base_fp == chunks_fingerprint
-                )
-                seam_fid = base_seam_id if (not seen_base_seam or same_seam) else f"{base_seam_id}_{seam_sig}"
-                new_feedback_items.append(
-                    {
-                        "feedback_id": seam_fid,
-                        "source_stage": "W3_DIRECT",
-                        "target_stage": "W4",
-                        "status": "PENDING",
-                        "batch_id": batch_id,
-                        "w3_lane_generation": lane_gen,
-                        "merged_fingerprint": chunks_fingerprint,
-                        "seam_signature": seam_sig,
-                        "seam_chunks": seam_chunks,
-                        "created_at": now,
-                    }
-                )
-
-            # Verify merged chapters match active_chapters 1-to-1 with 0 duplicates
-            merged_slices = parse_chapters_from_bytes(merged_bytes, profile, mode="reader")
-            merged_nums = [sl.chapter_num for sl in merged_slices]
-            expected_active = sorted(bs["active_chapters"])
-            if merged_nums != expected_active:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W3_MERGED_CHAPTER_PARITY_MISMATCH",
-                    f"Merged W3_DIRECT chapters {merged_nums} != expected active_chapters {expected_active}",
-                    {"expected": expected_active, "parsed": merged_nums},
-                )
-
-            merged_out_path = check_output_path(
-                batch_dir / "staging" / "W3_DIRECT_MERGED_RAW0.txt",
-                batch_dir / "staging",
-                workspace,
-                novel_id=novel_id,
-            )
-            newterms_merged_path = check_output_path(
-                batch_dir / "staging" / "w3_newterms_merged.json",
-                batch_dir / "staging",
-                workspace,
-                novel_id=novel_id,
-            )
-            # S8: deterministic recurring (>=2 chunks) or target-colliding newterms for early W4 --wave-hints triage
-            target_to_sources: dict[str, list[str]] = {}
-            for src_k in sorted(merged_newterms.keys()):
-                tgt_cf = str(merged_newterms[src_k].get("target") or "").strip().casefold()
-                if tgt_cf:
-                    target_to_sources.setdefault(tgt_cf, []).append(src_k)
-            recurring_or_conflicting_newterms: list[dict[str, Any]] = []
-            for src_k in sorted(merged_newterms.keys()):
-                entry_m = merged_newterms[src_k]
-                reasons: list[str] = []
-                if len(entry_m.get("chunks") or []) >= 2:
-                    reasons.append("recurring_multi_chunk")
-                tgt_cf = str(entry_m.get("target") or "").strip().casefold()
-                if tgt_cf and len(target_to_sources.get(tgt_cf, [])) >= 2:
-                    reasons.append("shared_target_across_sources")
-                if reasons:
-                    recurring_or_conflicting_newterms.append(
-                        {
-                            "source": src_k,
-                            "target": entry_m["target"],
-                            "category": entry_m["category"],
-                            "chunks": list(entry_m["chunks"]),
-                            "reasons": reasons,
-                        }
-                    )
-
-            newterms_doc = {
-                "schema_version": 1,
-                "novel_id": novel_id,
-                "batch_id": batch_id,
-                "w3_lane_generation": lane_gen,
-                "term_count": len(merged_newterms),
-                "terms": [merged_newterms[k] for k in sorted(merged_newterms.keys())],
-                "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
-                "merged_at": now,
-            }
-
-            if not trans_sessions:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "W3_MISSING_TRANSLATOR_SESSION_PROVENANCE",
-                    "Cannot merge W3_DIRECT chunks without recorded translator session provenance in w3_translator_sessions",
-                )
-            updated_bs = dict(bs)
-            updated_bs["w3_chunks"] = chunks
-            updated_bs["w3_translator_sessions"] = trans_sessions
-            updated_bs["w3_merged_raw0_sha"] = merged_sha
-            updated_bs["w3_merged_chunks_fingerprint"] = chunks_fingerprint
-            updated_bs["current_gate"] = "W3_DIRECT_MERGED"
-            updated_bs["updated_at"] = now
-            bs_errs = vs.validate_json_schema(updated_bs, vs.load_schema(schemas_dir(workspace), "BATCH_STATE.schema.json"))
-            bs_errs.extend(vs.validate_batch_state_invariants(updated_bs))
-            if bs_errs:
-                raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", bs_errs[0], {"errors": bs_errs})
-
-            tx_targets: list[tuple[Path, bytes | None]] = [
-                (merged_out_path, merged_bytes),
-                (newterms_merged_path, dump_json_bytes(newterms_doc)),
-                (batch_dir / "BATCH_STATE.json", dump_json_bytes(updated_bs)),
-            ]
-            fb_added = 0
-            if new_feedback_items:
-                qbytes, fb_added, _ = prepare_idempotent_feedback_queue_bytes(qpath, batch_dir, new_feedback_items)
-                if fb_added > 0:
-                    tx_targets.append((qpath, qbytes))
-
-            tx = execute_write_ahead_transaction(
-                novel_dir,
-                batch_dir / "history",
-                operation="integrity.merge-w3-direct",
-                batch_id=batch_id,
-                targets=tx_targets,
-            )
-            return {
-                "status": "PASS",
-                "gate": "W3_DIRECT_MERGE",
-                "novel_id": novel_id,
-                "batch_id": batch_id,
-                "w3_lane_generation": lane_gen,
-                "merged_raw0_relpath": "staging/W3_DIRECT_MERGED_RAW0.txt",
-                "merged_raw0_sha256": merged_sha,
-                "chapters_merged": merged_nums,
-                "chunks_merged": len(chunks),
-                "newterms_merged_count": len(merged_newterms),
-                "recurring_or_conflicting_newterms": recurring_or_conflicting_newterms,
-                "feedback_items_added": fb_added,
-                "transaction": tx,
-            }
-
-
-def cmd_bridge_guard(workspace: Path, args: Any) -> dict[str, Any]:
-    with helper_system_lease(workspace, "integrity:bridge-guard"):
-        novel_dir = get_novel_dir(workspace, args.novel)
-        profile = load_novel_profile(workspace, novel_dir)
-        edition_id = args.edition if args.edition else profile["primary_edition_id"]
-        validate_identifier(edition_id, "--edition", max_edition=True)
-        chapter_range = parse_chapter_range(args.range) if args.range else None
-        res = verify_bridge_guard(
-            workspace,
-            args.novel,
-            profile,
-            edition_id,
-            chapter_range=chapter_range,
-            allow_unresolved_source=bool(getattr(args, "allow_unresolved_source", False)),
-            override_reason=getattr(args, "reason", None),
-        )
-        res["novel_id"] = args.novel
-        res["gate"] = "BRIDGE_GUARD"
-        return res
-
-
-def cmd_check_a51(workspace: Path, args: Any) -> dict[str, Any]:
-    with helper_system_lease(workspace, "integrity:check-a51"):
-        novel_dir = get_novel_dir(workspace, args.novel)
-        batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
-        scope_chs: set[int] | None = (
-            set(parse_chapter_selection(args.chapters)) if getattr(args, "chapters", None) else None
-        )
-        with novel_commit_lock(novel_dir):
-            if not batch_dir.is_dir():
-                raise NWUError(EXIT_IO, "BATCH_NOT_FOUND", f"Batch directory not found: {batch_dir}")
-            return check_a51_gate(workspace, novel_dir, batch_dir, scope_chapters=scope_chs)
-
-
-def cmd_system_stage(workspace: Path, args: Any) -> dict[str, Any]:
-    with helper_system_lease(workspace, "integrity:system-stage"):
-        proposal_path = check_input_path(args.proposal, workspace)
-        proposal = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
-        if not isinstance(proposal, dict):
-            raise NWUError(EXIT_USAGE, "INVALID_PROPOSAL", "Proposal must be a JSON object")
-
-        patch_id = proposal.get("patch_id")
-        if not isinstance(patch_id, str):
-            raise NWUError(EXIT_USAGE, "MISSING_PATCH_ID", "Proposal missing string patch_id")
-        validate_identifier(patch_id, "patch_id")
-
-        summary = proposal.get("summary")
-        if not isinstance(summary, str) or not summary.strip():
-            raise NWUError(EXIT_USAGE, "MISSING_SUMMARY", "Proposal missing non-empty summary")
-
-        raw_changes = proposal.get("changes")
-        if not isinstance(raw_changes, list) or not raw_changes:
-            raise NWUError(EXIT_USAGE, "MISSING_CHANGES", "Proposal must contain a non-empty changes[] array")
-
-        ws_real = resolve_real(workspace)
-        pending_root = ws_real / "shared" / "system_patches" / "pending"
-        applied_file = ws_real / "shared" / "system_patches" / "applied" / f"{patch_id}.json"
-        if applied_file.is_file():
-            raise NWUError(
-                EXIT_CONFLICT,
-                "PATCH_ID_ALREADY_APPLIED",
-                f"Patch ID {patch_id!r} was already applied; choose a new unique patch_id",
-            )
-        patch_dir = check_output_path(pending_root / patch_id, pending_root, ws_real)
-
-        seen_targets_cf: set[str] = set()
-        normalized_changes: list[dict[str, Any]] = []
-        staged_payloads: list[tuple[Path, bytes]] = []
-
-        for idx, ch in enumerate(raw_changes):
-            if not isinstance(ch, dict):
-                raise NWUError(EXIT_USAGE, "INVALID_CHANGE_ITEM", f"changes[{idx}] must be an object")
-
-            target_rel = ch.get("target_relpath")
-            if not isinstance(target_rel, str) or not _is_tracked_core_target(target_rel):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "CORE_ALLOWLIST_VIOLATION",
-                    f"changes[{idx}].target_relpath escapes Core allowlist: {target_rel!r}",
-                )
-            norm_target = target_rel.replace("\\", "/")
-            if norm_target.casefold() in seen_targets_cf:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "DUPLICATE_TARGET_RELPATH",
-                    f"Duplicate target_relpath in changes[]: {norm_target}",
-                )
-            seen_targets_cf.add(norm_target.casefold())
-
-            live_target = _assert_resolved_core_target(ws_real, norm_target)
-
-            base_sha = ch.get("base_sha256")
-            if base_sha is None:
-                if live_target.exists():
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "TARGET_ALREADY_EXISTS",
-                        f"changes[{idx}] declares base_sha256=null but {norm_target} already exists",
-                    )
-            else:
-                if not isinstance(base_sha, str) or not HEX64_RE.match(base_sha):
-                    raise NWUError(EXIT_USAGE, "INVALID_BASE_SHA", f"changes[{idx}] has invalid base_sha256")
-                if not live_target.is_file():
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "BASE_TARGET_MISSING",
-                        f"Live target missing for changes[{idx}]: {norm_target}",
-                    )
-                actual_base = sha256_file(live_target)
-                if actual_base != base_sha:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "BASE_SHA_MISMATCH",
-                        f"Base SHA mismatch for {norm_target}: expected {base_sha}, live {actual_base}",
-                    )
-
-            result_sha = ch.get("result_sha256")
-            if not isinstance(result_sha, str) or not HEX64_RE.match(result_sha):
-                raise NWUError(EXIT_USAGE, "INVALID_RESULT_SHA", f"changes[{idx}] has invalid result_sha256")
-
-            cand_rel = ch.get("candidate_relpath")
-            if not isinstance(cand_rel, str) or not vs.is_safe_relative_path(cand_rel):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "PATH_CONTAINMENT_VIOLATION",
-                    f"Unsafe candidate_relpath in changes[{idx}]: {cand_rel!r}",
-                )
-            cand_path = resolve_real(ws_real / cand_rel)
-            if not cand_path.is_file():
-                alt_path = resolve_real(proposal_path.parent / cand_rel)
-                if is_within(alt_path, ws_real) and alt_path.is_file():
-                    cand_path = alt_path
-            if not is_within(cand_path, ws_real):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "PATH_CONTAINMENT_VIOLATION",
-                    f"candidate_relpath resolves outside workspace: {cand_rel}",
-                )
-
-            cand_bytes = read_bytes_strict(cand_path)
-            actual_res_sha = sha256_bytes(cand_bytes)
-            if actual_res_sha != result_sha:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "CANDIDATE_SHA_MISMATCH",
-                    f"Candidate SHA mismatch for {norm_target}: expected {result_sha}, got {actual_res_sha}",
-                )
-
-            _check_candidate_purity(ws_real, norm_target, cand_bytes)
-
-            staged_cand_rel = f"candidates/{norm_target}"
-            staged_cand_path = check_output_path(patch_dir / staged_cand_rel, pending_root, ws_real)
-            staged_payloads.append((staged_cand_path, cand_bytes))
-            normalized_changes.append(
-                {
-                    "target_relpath": norm_target,
-                    "base_sha256": base_sha,
-                    "result_sha256": result_sha,
-                    "candidate_relpath": cand_rel.replace("\\", "/"),
-                    "staged_candidate_relpath": staged_cand_rel,
-                }
-            )
-
-        bundle_sha = _compute_candidate_bundle_sha(normalized_changes)
-        staged_proposal = {
-            "schema_version": 1,
-            "patch_id": patch_id,
-            "summary": summary.strip(),
-            "status": "QUEUED",
-            "staged_at": utc_now_iso(),
-            "candidate_bundle_sha256": bundle_sha,
-            "changes": normalized_changes,
-        }
-
-        # Stage into temp sibling dir first so a mid-write failure never destroys prior pending proposal
-        tmp_dir = pending_root / f".{patch_id}.staging.{uuid.uuid4().hex[:8]}"
-        old_dir = pending_root / f".{patch_id}.old.{uuid.uuid4().hex[:8]}"
-        if tmp_dir.exists():
-            shutil.rmtree(tmp_dir)
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        try:
-            for spath, data in staged_payloads:
-                rel_inside = spath.relative_to(patch_dir)
-                atomic_write_bytes(tmp_dir / rel_inside, data, verify_readback=True)
-            atomic_write_json(tmp_dir / "proposal.json", staged_proposal)
-            if patch_dir.exists():
-                atomic_replace(patch_dir, old_dir)
-            atomic_replace(tmp_dir, patch_dir)
-            if old_dir.exists():
-                shutil.rmtree(old_dir, ignore_errors=True)
-        except Exception:
-            if old_dir.exists() and not patch_dir.exists():
-                with contextlib.suppress(OSError):
-                    atomic_replace(old_dir, patch_dir)
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            raise
-
-        return {
-            "status": "QUEUED",
-            "patch_id": patch_id,
-            "pending_dir": str(patch_dir),
-            "candidate_bundle_sha256": bundle_sha,
-            "change_count": len(normalized_changes),
-            "changes": normalized_changes,
-        }
-
-
-def cmd_system_apply(workspace: Path, args: Any) -> dict[str, Any]:
-    """Promoter-role Tier-3 patch apply (NO helper_system_lease)."""
-    patch_id = validate_identifier(args.patch_id, "--patch-id")
-    ws_real = resolve_real(workspace)
-    sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
-    pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
-    pending_dir = assert_no_junction_escape(pending_root / patch_id, pending_root)
-    applied_root = assert_no_junction_escape(sp_dir / "applied", sp_dir)
-    proposal_path = assert_no_junction_escape(pending_dir / "proposal.json", pending_dir)
-    applied_path = assert_no_junction_escape(applied_root / f"{patch_id}.json", applied_root)
-
-    qa_receipt_path = check_input_path(args.qa_receipt, ws_real)
-    qa_receipt = read_json_file(qa_receipt_path, exit_on_bad_json=EXIT_USAGE)
-    qa_receipt_sha = sha256_file(qa_receipt_path)
-
-    def _targets_match_applied(doc: dict[str, Any]) -> bool:
-        ch_list = doc.get("changes")
-        if not isinstance(ch_list, list) or not ch_list:
-            return False
-        for item in ch_list:
-            rel_t = item.get("target_relpath")
-            res_t = item.get("result_sha256")
-            if not isinstance(rel_t, str) or not _is_tracked_core_target(rel_t):
-                return False
-            tpath = _assert_resolved_core_target(ws_real, rel_t)
-            if res_t is None:
-                if tpath.exists():
-                    return False
-            elif not tpath.is_file() or sha256_file(tpath) != res_t:
-                return False
-        return True
-
-    # Early idempotency check whenever applied/<patch_id>.json exists (even if pending/<patch_id> lingered after crash)
-    if applied_path.is_file():
-        with NonBlockingFileLock(_system_lock_path(ws_real)):
-            reap_stale_helper_leases(ws_real)
-            applied_doc = read_json_file(applied_path, exit_on_bad_json=EXIT_USAGE)
-            if proposal_path.is_file():
-                pend_doc = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
-                applied_ch = applied_doc.get("changes") or []
-                applied_bundle = (
-                    _compute_candidate_bundle_sha(applied_ch)
-                    if isinstance(applied_ch, list) and applied_ch
-                    else applied_doc.get("candidate_bundle_sha256")
-                )
-                if (
-                    isinstance(pend_doc, dict)
-                    and applied_bundle
-                    and pend_doc.get("candidate_bundle_sha256") != applied_bundle
-                ):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "PATCH_ID_REPLAY_CONFLICT",
-                        f"Pending proposal {patch_id!r} differs from already-applied patch; refusing silent overwrite/discard",
-                    )
-            live_now_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
-            if live_now_sha == applied_doc.get("post_patch_manifest_sha256") or _targets_match_applied(applied_doc):
-                if pending_dir.is_dir():
-                    shutil.rmtree(pending_dir, ignore_errors=True)
-                return {
-                    "status": "NOOP",
-                    "patch_id": patch_id,
-                    "message": "Patch already applied and target Core files verified",
-                    "post_patch_manifest_sha256": live_now_sha,
-                }
-            raise NWUError(
-                EXIT_CONFLICT,
-                "PATCH_ALREADY_APPLIED_MANIFEST_DRIFT",
-                f"Patch {patch_id} is marked applied, but its target Core files drifted from applied result_sha256",
-            )
-
-    if not proposal_path.is_file():
-        raise NWUError(EXIT_IO, "STAGED_PATCH_NOT_FOUND", f"Staged proposal not found: {proposal_path}")
-
-    proposal = read_json_file(proposal_path, exit_on_bad_json=EXIT_USAGE)
-    if not isinstance(proposal, dict) or proposal.get("patch_id") != patch_id:
-        raise NWUError(EXIT_USAGE, "INVALID_STAGED_PROPOSAL", "Staged proposal.json is invalid or mismatched")
-
-    changes = proposal.get("changes")
-    if not isinstance(changes, list) or not changes:
-        raise NWUError(EXIT_USAGE, "INVALID_STAGED_PROPOSAL", "Staged proposal has no changes[]")
-
-    # Verify QA receipt strictly before staging/test/swap
-    qa_meta = _verify_qa_receipt(ws_real, patch_id, proposal, qa_receipt)
-
-    # Require explicit --approve-presets --reason whenever any Tier-3 change targets presets/** (Adaptive Harness D1)
-    touches_presets = any(str(ch.get("target_relpath", "")).replace("\\", "/").startswith("presets/") for ch in changes)
-    preset_approve_reason = str(getattr(args, "reason", None) or "").strip()
-    if touches_presets:
-        if not (bool(getattr(args, "approve_presets", False)) and preset_approve_reason):
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "PRESET_HUMAN_REVIEW_REQUIRED",
-                "Tier-3 changes under presets/ require explicit --approve-presets --reason \"...\"",
-            )
-
-    # Load and re-verify staged candidates
-    staged_bytes_by_target: dict[str, bytes] = {}
-    for ch in changes:
-        rel = ch["target_relpath"].replace("\\", "/")
-        if not _is_tracked_core_target(rel):
-            raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Target outside Core allowlist: {rel}")
-        sc_rel = ch.get("staged_candidate_relpath")
-        if not isinstance(sc_rel, str) or not vs.is_safe_relative_path(sc_rel):
-            raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Invalid staged_candidate_relpath: {sc_rel!r}")
-        sc_path = assert_no_junction_escape(pending_dir / sc_rel, pending_dir)
-        if not sc_path.is_file():
-            raise NWUError(EXIT_IO, "STAGED_CANDIDATE_MISSING", f"Staged candidate missing: {sc_path}")
-        cbytes = read_bytes_strict(sc_path)
-        if sha256_bytes(cbytes) != ch["result_sha256"]:
-            raise NWUError(EXIT_CONFLICT, "STAGED_CANDIDATE_TAMPERED", f"Staged candidate SHA mismatch for {rel}")
-        _check_candidate_purity(ws_real, rel, cbytes)
-        staged_bytes_by_target[rel] = cbytes
-
-    # Record pre-patch Core manifest and verify live Core matches SYSTEM_VERSIONS.json BEFORE staging
-    pre_tracked = collect_tracked_core_files(ws_real)
-    pre_manifest_sha = compute_core_manifest_sha(pre_tracked)
-    sv_check_path = sp_dir / "SYSTEM_VERSIONS.json"
-    if sv_check_path.is_file():
-        sv_pre_doc = read_json_file(sv_check_path, exit_on_bad_json=EXIT_USAGE)
-        sv_tracked = sv_pre_doc.get("tracked_files")
-        if isinstance(sv_tracked, dict) and compute_core_manifest_sha(sv_tracked) != pre_manifest_sha:
-            raise NWUError(
-                EXIT_CONFLICT,
-                "TIER3_PRE_MANIFEST_DRIFT",
-                "Live Core files drifted from SYSTEM_VERSIONS.json prior to Tier-3 staging/apply",
-            )
-
-    for ch in changes:
-        rel = ch["target_relpath"]
-        live_target = _assert_resolved_core_target(ws_real, rel)
-        base_sha = ch["base_sha256"]
-        if base_sha is None:
-            if live_target.exists():
-                raise NWUError(EXIT_CONFLICT, "TARGET_ALREADY_EXISTS", f"Target already exists on disk: {rel}")
-        else:
-            if not live_target.is_file() or sha256_file(live_target) != base_sha:
-                raise NWUError(EXIT_CONFLICT, "BASE_SHA_MISMATCH", f"Live target {rel} does not match base_sha256")
-
-    with tempfile.TemporaryDirectory(prefix=f"nwu_t3_stage_{patch_id}_") as tmp_dir:
-        staging_root = resolve_real(tmp_dir)
-        _copy_core_to_staging(ws_real, staging_root)
-        for ch in changes:
-            rel = ch["target_relpath"]
-            st_target = resolve_real(staging_root / rel)
-            if not is_within(st_target, staging_root):
-                raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Staging target escapes root: {rel}")
-            atomic_write_bytes(st_target, staged_bytes_by_target[rel], verify_readback=True)
-
-        post_tracked = collect_tracked_core_files(staging_root)
-        post_manifest_sha = compute_core_manifest_sha(post_tracked)
-        is_doc_only = _is_pure_doc_tier3_patch(changes)
-        test_info = _run_staging_test_suite(
-            staging_root,
-            doc_only=is_doc_only,
-            include_parity=(is_doc_only and _has_behavioral_doc_tier3_patch(changes)),
-        )
-
-    # Acquire .system.lock as role="promoter"
-    with NonBlockingFileLock(_system_lock_path(ws_real)):
-        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
-        if journal_path.exists():
-            raise NWUError(
-                EXIT_LOCK_BUSY,
-                "TIER3_RECOVERY_PENDING",
-                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' first.",
-            )
-
-        live_leases, reaped_leases = reap_stale_helper_leases(ws_real)
-
-        # Idempotency check under lock
-        if applied_path.is_file():
-            applied_doc = read_json_file(applied_path, exit_on_bad_json=EXIT_USAGE)
-            live_now_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
-            if live_now_sha == applied_doc.get("post_patch_manifest_sha256") or _targets_match_applied(applied_doc):
-                return {
-                    "status": "NOOP",
-                    "patch_id": patch_id,
-                    "message": "Patch already applied and target Core files verified",
-                    "post_patch_manifest_sha256": live_now_sha,
-                }
-
-        # TOCTOU verification: re-verify candidate bundle digest over exact in-memory bytes + live Core manifest (Astra P1-5)
-        in_memory_manifest = [
-            {
-                "target_relpath": ch["target_relpath"].replace("\\", "/"),
-                "base_sha256": ch["base_sha256"],
-                "result_sha256": sha256_bytes(staged_bytes_by_target[ch["target_relpath"].replace("\\", "/")]),
-            }
-            for ch in changes
-        ]
-        live_bundle_sha = _compute_candidate_bundle_sha(in_memory_manifest)
-        if live_bundle_sha != proposal.get("candidate_bundle_sha256") or live_bundle_sha != qa_receipt.get("candidate_bundle_sha256"):
-            raise NWUError(
-                EXIT_CONFLICT,
-                "TIER3_TOCTOU_CANDIDATE_DRIFT",
-                "In-memory candidate bundle digest does not match approved proposal/QA receipt",
-            )
-
-        live_tracked_now = collect_tracked_core_files(ws_real)
-        live_manifest_now = compute_core_manifest_sha(live_tracked_now)
-        if live_manifest_now != pre_manifest_sha:
-            raise NWUError(
-                EXIT_CONFLICT,
-                "TIER3_TOCTOU_MANIFEST_DRIFT",
-                "Live Core manifest changed between staging and lock acquisition",
-                {"pre_patch_manifest_sha256": pre_manifest_sha, "live_manifest_sha256": live_manifest_now},
-            )
-        for ch in changes:
-            rel = ch["target_relpath"]
-            live_target = _assert_resolved_core_target(ws_real, rel)
-            base_sha = ch["base_sha256"]
-            if base_sha is None:
-                if live_target.exists():
-                    raise NWUError(EXIT_CONFLICT, "TIER3_TOCTOU_TARGET_DRIFT", f"Target created concurrently: {rel}")
-            else:
-                if not live_target.is_file() or sha256_file(live_target) != base_sha:
-                    raise NWUError(EXIT_CONFLICT, "TIER3_TOCTOU_TARGET_DRIFT", f"Target drifted concurrently: {rel}")
-
-        # 3-Level capability-based Tier-3 quiescence (Adaptive Harness D1):
-        # Level 1 (Non-blocking): pure descriptive docs OR presets/genres/<slug>.md unused by any active batch's novel.
-        # Level 2 (Behavioral .md): behavioral contracts/rules/skills/stages/subagents -> check affected active batches/leases/WAL.
-        # Level 3 (Code/Schema/Active Contract): .py, .schema.json, templates, or actively used presets -> require scoped quiescence.
-        all_rels = [str(ch["target_relpath"]).replace("\\", "/").lower() for ch in changes]
-        has_code_or_schema = any(
-            r.endswith((".py", ".schema.json"))
-            or r.startswith("novels/_template/")
-            or r == "workflow/benchmark_protocol_g08.md"
-            for r in all_rels
-        )
-        preset_slugs_touched = {
-            Path(r).stem
-            for r in all_rels
-            if r.startswith("presets/genres/") and r.endswith(".md")
-        }
-        has_non_preset_behavioral = _has_behavioral_doc_tier3_patch(changes)
-        is_pure_descriptive_only = _is_pure_doc_tier3_patch(changes) and not has_non_preset_behavioral
-        is_presets_only = bool(preset_slugs_touched) and all(
-            r.startswith("presets/genres/") and r.endswith(".md") for r in all_rels
-        )
-
-        in_progress_all = _find_in_progress_batches(ws_real)
-        affected_in_progress: list[dict[str, str]] = []
-        if has_code_or_schema:
-            quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
-            affected_in_progress = list(in_progress_all)
-        elif is_presets_only:
-            for bp_item in in_progress_all:
-                nd_p = ws_real / "novels" / bp_item["novel_id"]
-                prof_p = nd_p / "NOVEL_PROFILE.json"
-                used_slugs: set[str] = set()
-                if prof_p.is_file():
-                    try:
-                        pdoc = read_json_file(prof_p, exit_on_bad_json=EXIT_GATE_BLOCKED)
-                        if isinstance(pdoc.get("primary_genre"), str):
-                            used_slugs.add(pdoc["primary_genre"].strip().lower())
-                        for sm in pdoc.get("secondary_mixins") or []:
-                            if isinstance(sm, str):
-                                used_slugs.add(sm.strip().lower())
-                        eff = pdoc.get("effective_config")
-                        if isinstance(eff, dict):
-                            sf = eff.get("seeded_from")
-                            if isinstance(sf, str) and sf.strip():
-                                used_slugs.add(sf.strip().lower())
-                            elif isinstance(sf, dict):
-                                if isinstance(sf.get("primary_genre"), str) and sf["primary_genre"].strip():
-                                    used_slugs.add(sf["primary_genre"].strip().lower())
-                                for sm in sf.get("secondary_mixins") or []:
-                                    if isinstance(sm, str) and sm.strip():
-                                        used_slugs.add(sm.strip().lower())
-                                for sm in sf.get("presets") or []:
-                                    if isinstance(sm, str) and sm.strip():
-                                        used_slugs.add(sm.strip().lower())
-                            elif isinstance(sf, list):
-                                for sm in sf:
-                                    if isinstance(sm, str) and sm.strip():
-                                        used_slugs.add(sm.strip().lower())
-                    except NWUError:
-                        used_slugs.update(preset_slugs_touched)
-                else:
-                    # Missing NOVEL_PROFILE.json in an active novel must fail conservatively like unreadable profile
-                    used_slugs.update(preset_slugs_touched)
-                if used_slugs & preset_slugs_touched:
-                    affected_in_progress.append(bp_item)
-            quiescence_level = (
-                "LEVEL_3_CODE_OR_ACTIVE_CONTRACT" if affected_in_progress else "LEVEL_1_NON_BLOCKING"
-            )
-        elif has_non_preset_behavioral:
-            quiescence_level = "LEVEL_2_BEHAVIORAL_DOC"
-            # If only stage-specific workflow/stages/W<n>_*.md files are touched, check active batches; global behavioral docs affect all active batches
-            stage_only = all(r.startswith("workflow/stages/") and r.endswith(".md") for r in all_rels)
-            if stage_only:
-                touched_stage_prefixes = {
-                    Path(r).name.split("_", 1)[0].upper() for r in all_rels if Path(r).name.upper().startswith("W")
-                }
-                for bp_item in in_progress_all:
-                    bdir_p = ws_real / "novels" / bp_item["novel_id"] / "batches" / bp_item["batch_id"]
-                    bstage = ""
-                    if (bdir_p / "BATCH_STATE.json").is_file():
-                        try:
-                            bstage = str(read_json_file(bdir_p / "BATCH_STATE.json").get("stage") or "").upper()
-                        except NWUError:
-                            bstage = ""
-                    if not bstage or not touched_stage_prefixes or any(bstage.startswith(spfx) for spfx in touched_stage_prefixes):
-                        affected_in_progress.append(bp_item)
-            else:
-                affected_in_progress = list(in_progress_all)
-        elif is_pure_descriptive_only:
-            quiescence_level = "LEVEL_1_NON_BLOCKING"
-        else:
-            quiescence_level = "LEVEL_3_CODE_OR_ACTIVE_CONTRACT"
-            affected_in_progress = list(in_progress_all)
-
-        needs_quiescence = quiescence_level != "LEVEL_1_NON_BLOCKING"
-        if needs_quiescence:
-            live_helpers = [l for l in live_leases if l.get("role") == "helper"]
-            # Check pending WAL intents (scoped to affected novels when presets-only, otherwise workspace-wide)
-            from workflow.helpers._common import _iter_intent_files
-            pending_intents: list[str] = []
-            affected_novels = {b["novel_id"] for b in affected_in_progress} if is_presets_only else None
-            novels_dir = ws_real / "novels"
-            if novels_dir.is_dir():
-                for child in sorted(novels_dir.iterdir()):
-                    if child.is_dir() and child.name != "_template":
-                        if affected_novels is not None and child.name not in affected_novels:
-                            continue
-                        for ip in _iter_intent_files(child):
-                            pending_intents.append(ip.relative_to(ws_real).as_posix())
-            if affected_in_progress or live_helpers or pending_intents:
-                raise NWUError(
-                    EXIT_GATE_BLOCKED,
-                    "TIER3_QUIESCENT_BOUNDARY_BLOCKED",
-                    f"Cannot promote {quiescence_level} patch while affected batches are in_progress, helper leases are live, or WAL intents are pending",
-                    {
-                        "quiescence_level": quiescence_level,
-                        "in_progress_batches": affected_in_progress,
-                        "live_helper_leases": live_helpers,
-                        "pending_wal_intents": pending_intents,
-                    },
-                )
-
-        # Back up originals to shared/system_patches/backups/<patch_id>/
-        backups_dir = sp_dir / "backups" / patch_id
-        assert_no_junction_escape(sp_dir / "backups", sp_dir)
-        assert_no_junction_escape(backups_dir, sp_dir)
-        if backups_dir.exists():
-            shutil.rmtree(backups_dir)
-        backups_dir.mkdir(parents=True, exist_ok=True)
-
-        journal_changes: list[dict[str, Any]] = []
-        for ch in changes:
-            rel = ch["target_relpath"]
-            live_target = _assert_resolved_core_target(ws_real, rel)
-            existed = live_target.is_file()
-            backup_rel: str | None = None
-            if existed:
-                orig_bytes = read_bytes_strict(live_target)
-                backup_rel = rel
-                atomic_write_bytes(backups_dir / backup_rel, orig_bytes, verify_readback=True)
-            journal_changes.append(
-                {
-                    "target_relpath": rel,
-                    "existed_before": existed,
-                    "base_sha256": ch["base_sha256"],
-                    "result_sha256": ch["result_sha256"],
-                    "backup_relpath": backup_rel,
-                }
-            )
-
-        # Compute deterministic target rules_version BEFORE writing swap journal so system-recover never double-bumps
-        sv_path = sp_dir / "SYSTEM_VERSIONS.json"
-        cur_rules_ver = int(read_json_file(sv_path, exit_on_bad_json=EXIT_USAGE).get("rules_version", 0)) if sv_path.is_file() else 0
-        target_rules_ver = max(1, cur_rules_ver + 1)
-
-        # Write durable crash-recovery swap journal BEFORE first live swap
-        journal_doc = {
-            "schema_version": 1,
-            "patch_id": patch_id,
-            "status": "SWAPPING",
-            "summary": proposal.get("summary", ""),
-            "target_rules_version": target_rules_ver,
-            "pre_patch_manifest_sha256": pre_manifest_sha,
-            "post_patch_manifest_sha256": post_manifest_sha,
-            "backups_relpath": f"shared/system_patches/backups/{patch_id}",
-            "pending_relpath": f"shared/system_patches/pending/{patch_id}",
-            "qa_meta": qa_meta,
-            "qa_receipt_sha256": qa_receipt_sha,
-            "started_at": utc_now_iso(),
-            "changes": journal_changes,
-        }
-        atomic_write_json(journal_path, journal_doc)
-
-        # Optional test-only crash hook (active strictly when NWU_TEST_MODE=1)
-        crash_after = None
-        if os.environ.get("NWU_TEST_MODE") == "1":
-            crash_env = os.environ.get("NWU_TEST_T3_CRASH_AFTER_INDEX")
-            if crash_env is not None and crash_env.strip().lstrip("-").isdigit():
-                crash_after = int(crash_env)
-        if crash_after is not None and crash_after < 0:
-            os._exit(99)
-
-        # Atomic swap of every target file (re-verifying resolved Core allowlist!)
-        for idx, ch in enumerate(changes):
-            rel = ch["target_relpath"]
-            live_target = _assert_resolved_core_target(ws_real, rel)
-            actual_sha = atomic_write_bytes(live_target, staged_bytes_by_target[rel], verify_readback=True)
-            if actual_sha != ch["result_sha256"]:
-                raise NWUError(EXIT_IO, "TIER3_SWAP_SHA_MISMATCH", f"Readback SHA mismatch after swap for {rel}")
-            if crash_after is not None and idx == crash_after:
-                os._exit(99)
-
-        # Post-swap Core manifest verification
-        after_tracked = collect_tracked_core_files(ws_real)
-        after_manifest_sha = compute_core_manifest_sha(after_tracked)
-        if after_manifest_sha != post_manifest_sha:
-            raise NWUError(
-                EXIT_IO,
-                "TIER3_POST_SWAP_MANIFEST_MISMATCH",
-                f"Post-swap Core manifest {after_manifest_sha} != expected {post_manifest_sha}",
-            )
-
-        new_rules_ver = _update_system_versions_and_changelog(
-            ws_real,
-            patch_id=patch_id,
-            summary=str(proposal.get("summary", "")),
-            pre_manifest_sha=pre_manifest_sha,
-            post_manifest_sha=post_manifest_sha,
-            tracked_files=after_tracked,
-            changes=changes,
-            qa_meta=qa_meta,
-            qa_receipt_sha=qa_receipt_sha,
-            target_rules_version=target_rules_ver,
-        )
-
-        # Remove swap journal & pending dir after full verification
-        try:
-            journal_path.unlink()
-            _fsync_dir(journal_path.parent)
-        except OSError as exc:
-            raise NWUError(
-                EXIT_IO,
-                "TIER3_JOURNAL_UNLINK_FAILED",
-                f"Failed removing Tier-3 swap journal {journal_path}: {exc}",
-            ) from exc
-        shutil.rmtree(pending_dir, ignore_errors=True)
-        hydration_refresh = maybe_refresh_core_hydration_zip(ws_real)
-
-        return {
-            "status": "APPLIED_VERIFIED",
-            "patch_id": patch_id,
-            "rules_version": new_rules_ver,
-            "pre_patch_manifest_sha256": pre_manifest_sha,
-            "post_patch_manifest_sha256": post_manifest_sha,
-            "quiescence_level": quiescence_level,
-            "quiescent_boundary_checked": needs_quiescence,
-            "affected_in_progress_batches": affected_in_progress,
-            "reaped_stale_leases": len(reaped_leases),
-            "staging_tests": test_info,
-            "changes_applied": len(changes),
-            "core_hydration_zip_refresh": hydration_refresh,
-        }
-
-
-def cmd_system_recover(workspace: Path, args: Any) -> dict[str, Any]:
-    """Promoter-role crash recovery for an interrupted Tier-3 swap journal."""
-    patch_id = validate_identifier(args.patch_id, "--patch-id")
-    ws_real = resolve_real(workspace)
-    sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
-    pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
-    applied_root = assert_no_junction_escape(sp_dir / "applied", sp_dir)
-    applied_path = assert_no_junction_escape(applied_root / f"{patch_id}.json", applied_root)
-
-    with NonBlockingFileLock(_system_lock_path(ws_real)):
-        reap_stale_helper_leases(ws_real)
-        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
-        if not journal_path.is_file():
-            return {
-                "status": "NOOP",
-                "patch_id": patch_id,
-                "message": "No incomplete Tier-3 swap journal present",
-            }
-
-        journal = read_json_file(journal_path, exit_on_bad_json=EXIT_USAGE)
-        if not isinstance(journal, dict):
-            raise NWUError(EXIT_USAGE, "INVALID_SWAP_JOURNAL", "Swap journal is not a JSON object")
-        if journal.get("patch_id") != patch_id:
-            raise NWUError(
-                EXIT_CONFLICT,
-                "JOURNAL_PATCH_ID_MISMATCH",
-                f"Active swap journal belongs to patch {journal.get('patch_id')!r}, not {patch_id!r}",
-            )
-
-        live_tracked = collect_tracked_core_files(ws_real)
-        live_manifest_sha = compute_core_manifest_sha(live_tracked)
-        post_manifest_sha = journal.get("post_patch_manifest_sha256")
-        pre_manifest_sha = journal.get("pre_patch_manifest_sha256")
-        changes = journal.get("changes", [])
-        is_upgrade_zip = journal.get("kind") == "upgrade_zip"
-
-        if is_upgrade_zip:
-            sv_live_path = assert_no_junction_escape(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
-            sv_res_sha = journal.get("sv_result_sha256")
-            sv_matches_post = (
-                isinstance(sv_res_sha, str)
-                and sv_live_path.is_file()
-                and sha256_file(sv_live_path) == sv_res_sha
-            )
-            extras_match_post = True
-            for ch in changes:
-                if ch.get("is_extra_doc") and not ch.get("removed"):
-                    erel = str(ch.get("target_relpath", "")).replace("\\", "/")
-                    if not _stdlib_is_upgrade_target(erel):
-                        extras_match_post = False
-                        break
-                    ep = assert_no_junction_escape(ws_real / erel, ws_real)
-                    if not ep.is_file() or sha256_file(ep) != ch.get("result_sha256"):
-                        extras_match_post = False
-                        break
-            if live_manifest_sha == post_manifest_sha and sv_matches_post and extras_match_post:
-                try:
-                    journal_path.unlink()
-                    _fsync_dir(journal_path.parent)
-                except OSError as exc:
-                    raise NWUError(EXIT_IO, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {journal_path}: {exc}") from exc
-                return {
-                    "status": "RECOVERED_FINALIZED",
-                    "action": "finalized",
-                    "kind": "upgrade_zip",
-                    "patch_id": patch_id,
-                    "manifest_sha256": live_manifest_sha,
-                }
-        elif live_manifest_sha == post_manifest_sha:
-            # All files were already swapped cleanly before crash: idempotently finalize metadata
-            rules_ver: int | None = None
-            if not applied_path.is_file():
-                rules_ver = _update_system_versions_and_changelog(
-                    ws_real,
-                    patch_id=patch_id,
-                    summary=str(journal.get("summary", "")),
-                    pre_manifest_sha=str(pre_manifest_sha),
-                    post_manifest_sha=str(post_manifest_sha),
-                    tracked_files=live_tracked,
-                    changes=changes,
-                    qa_meta=journal.get("qa_meta") or {},
-                    qa_receipt_sha=journal.get("qa_receipt_sha256"),
-                    target_rules_version=journal.get("target_rules_version"),
-                )
-            try:
-                journal_path.unlink()
-                _fsync_dir(journal_path.parent)
-            except OSError as exc:
-                raise NWUError(EXIT_IO, "TIER3_JOURNAL_UNLINK_FAILED", f"Failed removing Tier-3 swap journal {journal_path}: {exc}") from exc
-            expected_pdir = assert_no_junction_escape(pending_root / patch_id, pending_root)
-            if expected_pdir != pending_root and expected_pdir.is_dir():
-                shutil.rmtree(expected_pdir, ignore_errors=True)
-            return {
-                "status": "RECOVERED_FINALIZED",
-                "action": "finalized",
-                "patch_id": patch_id,
-                "rules_version": rules_ver,
-                "manifest_sha256": live_manifest_sha,
-            }
-
-        # Roll back partial swap from backups/<patch_id>/ and delete newly created files
-        backups_root = assert_no_junction_escape(sp_dir / "backups", sp_dir)
-        backups_rel = journal.get("backups_relpath")
-        if not isinstance(backups_rel, str) or not vs.is_safe_relative_path(backups_rel):
-            raise NWUError(EXIT_IO, "INVALID_BACKUPS_RELPATH", "Swap journal has invalid backups_relpath")
-        backups_dir = assert_no_junction_escape(ws_real / backups_rel, backups_root)
-
-        # Pre-validate ALL backups, expected base_sha256, AND live target SHAs in memory BEFORE first live write!
-        validated_restores: list[tuple[Path, bytes | None]] = []
-        for ch in reversed(changes):
-            rel = ch["target_relpath"].replace("\\", "/")
-            if is_upgrade_zip:
-                if not _stdlib_is_upgrade_target(rel):
-                    raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside upgrade allowlist: {rel}")
-                live_target = assert_no_junction_escape(ws_real / rel, ws_real)
-            else:
-                if not _is_tracked_core_target(rel):
-                    raise NWUError(EXIT_CONFLICT, "CORE_ALLOWLIST_VIOLATION", f"Journal target outside Core allowlist: {rel}")
-                live_target = _assert_resolved_core_target(ws_real, rel)
-            live_exists = live_target.is_file()
-            live_sha = sha256_file(live_target) if live_exists else None
-            if ch.get("existed_before"):
-                if ch.get("removed"):
-                    if live_exists and live_sha != ch.get("base_sha256"):
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                            f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
-                        )
-                else:
-                    if not live_exists or live_sha not in {ch.get("base_sha256"), ch.get("result_sha256")}:
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                            f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to overwrite during Tier-3 recovery",
-                        )
-                brel = ch.get("backup_relpath")
-                if not isinstance(brel, str) or not vs.is_safe_relative_path(brel):
-                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Missing backup path for {rel}")
-                bpath = assert_no_junction_escape(backups_dir / brel, backups_dir)
-                if not bpath.is_file():
-                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Backup file not found: {bpath}")
-                bbytes = read_bytes_strict(bpath)
-                expected_base = ch.get("base_sha256")
-                if not isinstance(expected_base, str) or sha256_bytes(bbytes) != expected_base:
-                    raise NWUError(
-                        EXIT_IO,
-                        "TIER3_BACKUP_SHA_MISMATCH",
-                        f"Backup for {rel} does not match expected base_sha256 {expected_base!r}",
-                    )
-                validated_restores.append((live_target, bbytes))
-            else:
-                if live_exists and live_sha != ch.get("result_sha256"):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                        f"Live target {rel} has unexpected out-of-band SHA {live_sha!r}; refusing to delete during Tier-3 recovery",
-                    )
-                validated_restores.append((live_target, None))
-
-        if is_upgrade_zip:
-            sv_live_path = assert_no_junction_escape(sp_dir / "SYSTEM_VERSIONS.json", sp_dir)
-            sv_exists = sv_live_path.is_file()
-            sv_live_sha = sha256_file(sv_live_path) if sv_exists else None
-            if journal.get("sv_existed_before"):
-                sv_base = journal.get("sv_base_sha256")
-                sv_res = journal.get("sv_result_sha256")
-                if not sv_exists or sv_live_sha not in {sv_base, sv_res}:
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                        f"SYSTEM_VERSIONS.json has unexpected out-of-band SHA {sv_live_sha!r}",
-                    )
-                sv_brel = journal.get("sv_backup_relpath")
-                if not isinstance(sv_brel, str) or not vs.is_safe_relative_path(sv_brel):
-                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", "Missing backup path for SYSTEM_VERSIONS.json")
-                sv_bpath = assert_no_junction_escape(backups_dir / sv_brel, backups_dir)
-                if not sv_bpath.is_file():
-                    raise NWUError(EXIT_IO, "MISSING_BACKUP_FILE", f"Backup file not found: {sv_bpath}")
-                sv_bbytes = read_bytes_strict(sv_bpath)
-                if not isinstance(sv_base, str) or sha256_bytes(sv_bbytes) != sv_base:
-                    raise NWUError(EXIT_IO, "TIER3_BACKUP_SHA_MISMATCH", "Backup for SYSTEM_VERSIONS.json SHA mismatch")
-                validated_restores.append((sv_live_path, sv_bbytes))
-            else:
-                if sv_exists and sv_live_sha != journal.get("sv_result_sha256"):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "TIER3_RECOVERY_UNEXPECTED_LIVE_SHA",
-                        f"SYSTEM_VERSIONS.json has unexpected out-of-band SHA {sv_live_sha!r}",
-                    )
-                validated_restores.append((sv_live_path, None))
-
-        for live_target, bbytes in validated_restores:
-            if bbytes is not None:
-                atomic_write_bytes(live_target, bbytes, verify_readback=True)
-            elif live_target.is_file():
-                live_target.unlink()
-                _fsync_dir(live_target.parent)
-
-        restored_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
-        if restored_manifest_sha != pre_manifest_sha:
-            raise NWUError(
-                EXIT_IO,
-                "TIER3_RECOVERY_MANIFEST_MISMATCH",
-                f"Rolled-back Core manifest {restored_manifest_sha} != expected pre_patch_manifest_sha256 {pre_manifest_sha}",
-                {"expected": pre_manifest_sha, "actual": restored_manifest_sha},
-            )
-
-        try:
-            journal_path.unlink()
-            _fsync_dir(journal_path.parent)
-        except OSError as exc:
-            raise NWUError(
-                EXIT_IO,
-                "TIER3_JOURNAL_UNLINK_FAILED",
-                f"Failed removing Tier-3 swap journal {journal_path}: {exc}",
-            ) from exc
-
-        return {
-            "status": "RECOVERED_ROLLED_BACK",
-            "action": "rolled_back",
-            "patch_id": patch_id,
-            "manifest_sha256": restored_manifest_sha,
-        }
-
-
-def verify_egress_consent_for_files(
-    novel_dir: Path,
-    novel_id: str,
-    service: str,
-    target_files: list[Path],
-) -> tuple[dict[str, Any], str, list[tuple[str, bytes, str]]]:
-    """Offline code-enforced Data-Egress consent check for external/cloud uploads (e.g. nlm)."""
-    staging_raw = novel_dir / "staging"
-    if staging_raw.is_symlink():
-        raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Novel staging/ cannot be a symlink/junction: {staging_raw}")
-    staging_root = assert_no_junction_escape(staging_raw, novel_dir)
-    consent_path = assert_no_junction_escape(staging_root / "egress_consent.json", novel_dir)
-    if not consent_path.is_file():
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "EGRESS_CONSENT_REQUIRED",
-            f"Missing explicit Data-Egress consent receipt at {consent_path}. Cloud upload/staging blocked.",
-        )
-    consent_raw = read_bytes_strict(consent_path)
-    consent_sha = sha256_bytes(consent_raw)
+                merged += "\n"*max(0,gap-spacing)+piece
+        if profile.get("trailing_eol",True) and not merged.endswith("\n"):
+            merged += "\n"
+        elif not profile.get("trailing_eol",True):
+            merged = merged.rstrip("\n")
+        data = merged.encode()
+        if list(cm.indexed_chapters(data,profile))!=active:
+            raise NWUError(EXIT_CONFLICT,"MERGE_ORDER",str(active))
+        sha = sha256_bytes(data)
+        file = assert_no_junction_escape(bd/"staging"/f"merged_{sha[:16]}.txt",bd)
+        if not file.exists():
+            atomic_write_bytes(file,data,create_only=True)
+        if read_bytes_strict(file)!=data:
+            raise NWUError(EXIT_CONFLICT,"MERGE_OUTPUT_CHANGED",str(file))
+        notes_path = assert_no_junction_escape(bd/"staging"/"w3_newterms_merged.json",bd)
+        if notes or issues or notes_path.exists():
+            atomic_write_json(notes_path,dict(terms=notes,check=issues))
+        state.update(w3_merged_sha=sha)
+        atomic_write_json(bd/"BATCH_STATE.json",state)
+        return dict(output=str(file),chapters=active,newterms=notes,check=issues)
+
+
+def cmd_upgrade_recover(workspace: Path, args: Any) -> dict[str, Any]:
     try:
-        consent_text = consent_raw.decode("utf-8", errors="strict")
-    except UnicodeDecodeError as exc:
-        raise NWUError(EXIT_IO, "UTF8_DECODE_ERROR", f"Invalid UTF-8 in {consent_path}: {exc}") from exc
-    if "\ufffd" in consent_text:
-        raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", f"U+FFFD found in {consent_path}")
-    try:
-        receipt = strict_json_loads(consent_text)
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise NWUError(EXIT_USAGE, "INVALID_EGRESS_CONSENT", f"Invalid JSON in {consent_path.name}: {exc}") from exc
-    if (
-        not isinstance(receipt, dict)
-        or receipt.get("schema_version") != 1
-        or not isinstance(receipt.get("novel_id"), str)
-        or not isinstance(receipt.get("service"), str)
-        or not receipt["service"].strip()
-        or not isinstance(receipt.get("approved_at"), str)
-        or not receipt["approved_at"].strip()
-        or not isinstance(receipt.get("purpose"), str)
-        or not receipt["purpose"].strip()
-        or not isinstance(receipt.get("allowed_files"), list)
-        or not receipt["allowed_files"]
-    ):
-        raise NWUError(
-            EXIT_USAGE,
-            "INVALID_EGRESS_CONSENT",
-            "egress_consent.json must specify schema_version=1, novel_id, approved, service, approved_at, purpose, and non-empty allowed_files[].",
-        )
-    if receipt["novel_id"] != novel_id or receipt.get("approved") is not True:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "EGRESS_CONSENT_REQUIRED",
-            "Data-Egress consent receipt is not approved for this novel.",
-        )
-    if receipt["service"] != service:
-        raise NWUError(
-            EXIT_GATE_BLOCKED,
-            "EGRESS_SCOPE_MISMATCH",
-            f"Consent service mismatch: receipt allows {receipt['service']!r}, requested {service!r}.",
-        )
+        return _emergency_stdlib_system_recover(["--workspace", str(workspace), "--patch-id", args.patch_id])
+    except _EmergencyRecoverError as exc:
+        raise NWUError(exc.exit_code, exc.code, exc.message) from exc
 
-    allowed_map: dict[str, str] = {}
-    for entry in receipt["allowed_files"]:
-        if (
-            not isinstance(entry, dict)
-            or not isinstance(entry.get("relpath"), str)
-            or not vs.is_safe_relative_path(entry["relpath"])
-            or not isinstance(entry.get("sha256"), str)
-            or not HEX64_RE.match(entry["sha256"])
-        ):
-            raise NWUError(
-                EXIT_USAGE,
-                "INVALID_EGRESS_CONSENT",
-                "Each allowed_files[] entry must have safe relative relpath and 64-hex sha256.",
-            )
-        rel_norm = Path(entry["relpath"].replace("\\", "/")).as_posix()
-        allowed_map[rel_norm] = entry["sha256"]
-
-    verified: list[dict[str, str]] = []
-    snapshots: list[tuple[str, bytes, str]] = []
-    nd_real = resolve_real(novel_dir)
-    for tf in target_files:
-        resolved = assert_no_junction_escape(tf, novel_dir)
-        if not resolved.is_file():
-            raise NWUError(EXIT_IO, "EGRESS_FILE_MISSING", f"Requested egress file missing: {resolved}")
-        rel = resolved.relative_to(nd_real).as_posix()
-        if rel not in allowed_map:
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "EGRESS_SCOPE_MISMATCH",
-                f"File {rel!r} is NOT in allowed_files of egress_consent.json.",
-            )
-        raw_bytes = read_bytes_strict(resolved)
-        live_sha = sha256_bytes(raw_bytes)
-        if live_sha != allowed_map[rel]:
-            raise NWUError(
-                EXIT_GATE_BLOCKED,
-                "EGRESS_SCOPE_MISMATCH",
-                f"SHA-256 drift detected on {rel!r}: expected {allowed_map[rel]}, live {live_sha}.",
-            )
-        verified.append({"relpath": rel, "sha256": live_sha})
-        snapshots.append((rel, raw_bytes, live_sha))
-    return {"status": "OK", "service": service, "novel_id": novel_id, "verified_files": verified}, consent_sha, snapshots
-
-
-_EGRESS_RESERVED_NAMES = frozenset({
-    "WORKFLOW_FEEDBACK_QUEUE.jsonl",
-    "QA_LEDGER.jsonl",
-    "egress_consent.json",
-    "slice_manifest.json",
-    "W3_MANIFEST.json",
-    "review_pkg_manifest.json",
-})
-
-
-def cmd_check_egress_consent(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    novel_id = validate_identifier(args.novel, "--novel")
-    service = str(args.service or "").strip()
-    if not service:
-        raise NWUError(EXIT_USAGE, "INVALID_SERVICE", "--service must be non-empty.")
-    nd = get_novel_dir(workspace, novel_id)
-    targets = [check_input_path(f, workspace, novel_id=novel_id) for f in args.files]
-
-    def _run_egress() -> dict[str, Any]:
-        res, consent_sha, snapshots = verify_egress_consent_for_files(nd, novel_id, service, targets)
-        staging_raw = nd / "staging"
-        if staging_raw.is_symlink():
-            raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"Novel staging/ cannot be a symlink/junction: {staging_raw}")
-        staging_root = assert_no_junction_escape(staging_raw, nd)
-        target_reals = [resolve_real(t) for t in targets]
-
-        # Pre-validate ALL output paths BEFORE any delete or write!
-        chunks_dir: Path | None = None
-        if args.stage_chunks_dir:
-            chunks_raw = Path(args.stage_chunks_dir) if Path(args.stage_chunks_dir).is_absolute() else (workspace / args.stage_chunks_dir)
-            chunks_dir = assert_no_junction_escape(chunks_raw, staging_root)
-            if os.path.normcase(os.fspath(resolve_real(chunks_dir))) == os.path.normcase(os.fspath(resolve_real(staging_root))):
-                raise NWUError(
-                    EXIT_USAGE,
-                    "EGRESS_STAGE_DIR_INVALID",
-                    "--stage-chunks-dir must point to a dedicated subdirectory inside staging/, not staging/ itself.",
-                )
-            if chunks_dir.exists() or os.path.islink(chunks_dir):
-                if chunks_dir.is_symlink() or not chunks_dir.is_dir():
-                    raise NWUError(EXIT_CONFLICT, "PATH_CONTAINMENT_VIOLATION", f"--stage-chunks-dir is not a clean directory: {chunks_dir}")
-                assert_no_junction_escape(chunks_dir, staging_root)
-            chunks_real = resolve_real(chunks_dir)
-            for tr in target_reals:
-                if is_within(tr, chunks_real):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "EGRESS_STAGE_OVERLAPS_INPUT",
-                        f"--stage-chunks-dir {chunks_dir} overlaps consented input file {tr}; choose a disjoint staging subdirectory.",
-                    )
-
-        bind_path: Path | None = None
-        if args.write_binding:
-            bp_raw = Path(args.write_binding) if Path(args.write_binding).is_absolute() else (workspace / args.write_binding)
-            bind_path = assert_no_junction_escape(bp_raw, staging_root)
-            if bind_path.name in _EGRESS_RESERVED_NAMES:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "EGRESS_BINDING_OVERWRITES_PROTECTED",
-                    f"--write-binding cannot overwrite reserved workflow file: {bind_path.name}",
-                )
-            bind_real = resolve_real(bind_path)
-            for tr in target_reals:
-                if os.path.normcase(os.fspath(bind_real)) == os.path.normcase(os.fspath(tr)):
-                    raise NWUError(
-                        EXIT_CONFLICT,
-                        "EGRESS_BINDING_OVERLAPS_INPUT",
-                        "--write-binding cannot overwrite a consented source file.",
-                    )
-            if bind_path.is_dir():
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "EGRESS_BINDING_IS_DIRECTORY",
-                    "--write-binding cannot target an existing directory.",
-                )
-            if chunks_dir is not None and (
-                is_within(bind_real, resolve_real(chunks_dir)) or is_within(resolve_real(chunks_dir), bind_real)
-            ):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "EGRESS_BINDING_INSIDE_STAGE_DIR",
-                    "--write-binding cannot overlap or be an ancestor of --stage-chunks-dir.",
-                )
-
-        existing_doc: dict[str, Any] = {}
-        if bind_path is not None and bind_path.is_file():
-            try:
-                parsed_prev = read_json_file(bind_path, exit_on_bad_json=EXIT_IO)
-            except NWUError as exc:
-                raise NWUError(
-                    EXIT_IO,
-                    "INVALID_EXISTING_EGRESS_BINDING",
-                    f"Existing egress binding is corrupt or unreadable ({bind_path}): {exc.message}",
-                ) from exc
-            if not isinstance(parsed_prev, dict):
-                raise NWUError(
-                    EXIT_IO,
-                    "INVALID_EXISTING_EGRESS_BINDING",
-                    f"Existing egress binding must be a JSON object: {bind_path}",
-                )
-            if parsed_prev.get("archived_bindings") is not None and not isinstance(parsed_prev.get("archived_bindings"), list):
-                raise NWUError(
-                    EXIT_IO,
-                    "INVALID_EXISTING_EGRESS_BINDING",
-                    f"Existing egress binding has non-list archived_bindings: {bind_path}",
-                )
-            if parsed_prev.get("remote_sources") is not None and not isinstance(parsed_prev.get("remote_sources"), dict):
-                raise NWUError(
-                    EXIT_IO,
-                    "INVALID_EXISTING_EGRESS_BINDING",
-                    f"Existing egress binding has non-object remote_sources: {bind_path}",
-                )
-            if parsed_prev.get("query_receipts") is not None and not isinstance(parsed_prev.get("query_receipts"), list):
-                raise NWUError(
-                    EXIT_IO,
-                    "INVALID_EXISTING_EGRESS_BINDING",
-                    f"Existing egress binding has non-list query_receipts: {bind_path}",
-                )
-            prev_nid = parsed_prev.get("novel_id")
-            prev_svc = parsed_prev.get("service")
-            if (prev_nid is not None and prev_nid != novel_id) or (prev_svc is not None and prev_svc != service):
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "EGRESS_BINDING_SCOPE_CONFLICT",
-                    f"Existing egress binding {bind_path} belongs to ({prev_nid!r}, {prev_svc!r}), refusing to overwrite with ({novel_id!r}, {service!r}). Use a separate binding file path.",
-                )
-            existing_doc = parsed_prev
-
-        if chunks_dir is not None:
-            if chunks_dir.is_dir():
-                existing_entries = sorted(chunks_dir.iterdir(), key=lambda p: p.name)
-                if existing_entries:
-                    for cur_root, dirs, files in os.walk(chunks_dir, followlinks=False):
-                        cp = Path(cur_root)
-                        for nm in (*dirs, *files):
-                            assert_no_junction_escape(cp / nm, chunks_dir)
-                        for fn in files:
-                            if fn in _EGRESS_RESERVED_NAMES:
-                                raise NWUError(
-                                    EXIT_CONFLICT,
-                                    "EGRESS_STAGE_CONTAINS_PROTECTED",
-                                    f"Refusing to clean --stage-chunks-dir containing reserved workflow file: {fn}",
-                                )
-                    if not getattr(args, "clean_stage", False):
-                        raise NWUError(
-                            EXIT_CONFLICT,
-                            "EGRESS_STAGE_DIR_NOT_EMPTY",
-                            f"--stage-chunks-dir {chunks_dir} contains unapproved leftover entries; use a fresh directory or pass --clean-stage.",
-                            {"existing_entries": [e.name for e in existing_entries[:50]]},
-                        )
-                    for entry in existing_entries:
-                        if entry.is_dir():
-                            shutil.rmtree(entry)
-                        else:
-                            entry.unlink()
-            chunks_dir.mkdir(parents=True, exist_ok=True)
-            basenames = [Path(rel).name for rel, _raw, _sha in snapshots]
-            has_dup_basename = len({b.lower() for b in basenames}) != len(basenames)
-            staged_targets: list[str] = []
-            staged_manifest: list[dict[str, Any]] = []
-            expected_staged_map: dict[str, tuple[str, int]] = {}
-            for idx, (rel, raw_bytes, f_sha) in enumerate(snapshots):
-                rel_dest = Path(rel) if has_dup_basename else Path(Path(rel).name)
-                dest = assert_no_junction_escape(chunks_dir / rel_dest, chunks_dir)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_bytes(dest, raw_bytes, verify_readback=True)
-                staged_rel = rel_dest.as_posix()
-                expected_staged_map[os.path.normcase(staged_rel)] = (f_sha, len(raw_bytes))
-                res["verified_files"][idx]["staged_relpath"] = staged_rel
-                staged_targets.append(staged_rel)
-                staged_manifest.append(
-                    {"relpath": rel, "staged_relpath": staged_rel, "sha256": f_sha, "bytes": len(raw_bytes)}
-                )
-            actual_entries = [p for p in chunks_dir.rglob("*") if p.is_file() or p.is_symlink()]
-            actual_map: dict[str, tuple[str, int]] = {}
-            for ap in actual_entries:
-                if ap.is_symlink() or not ap.is_file():
-                    raise NWUError(EXIT_CONFLICT, "EGRESS_STAGE_DIR_CONTAMINATED", f"Non-regular file inside stage dir: {ap.name}")
-                ap_rel = os.path.normcase(ap.relative_to(chunks_dir).as_posix())
-                ap_bytes = read_bytes_strict(ap)
-                actual_map[ap_rel] = (sha256_bytes(ap_bytes), len(ap_bytes))
-            if actual_map != expected_staged_map:
-                raise NWUError(
-                    EXIT_CONFLICT,
-                    "EGRESS_STAGE_DIR_CONTAMINATED",
-                    f"Staged directory contents/digests drifted from verified manifest (expected {len(expected_staged_map)}, found {len(actual_map)}).",
-                )
-            res["staged_chunks_dir"] = str(chunks_dir)
-            res["staged_files"] = staged_targets
-            res["staged_manifest"] = staged_manifest
-        if bind_path is not None:
-            req_nb_id = str(args.notebook_id or "").strip()
-            prev_same_scope = (
-                existing_doc.get("novel_id") == novel_id
-                and existing_doc.get("service") == service
-            )
-            prev_nb_id = str(existing_doc.get("notebook_id") or "").strip() if prev_same_scope else ""
-            effective_nb_id = req_nb_id or prev_nb_id
-            remote_sources: dict[str, Any] = {}
-            query_receipts: list[Any] = []
-            archived_bindings: list[Any] = list(existing_doc.get("archived_bindings") or []) if prev_same_scope else []
-            if prev_same_scope:
-                prev_remote = existing_doc.get("remote_sources")
-                prev_queries = existing_doc.get("query_receipts")
-                if not prev_nb_id or not req_nb_id or prev_nb_id == req_nb_id:
-                    if isinstance(prev_remote, dict):
-                        remote_sources = dict(prev_remote)
-                    if isinstance(prev_queries, list):
-                        query_receipts = list(prev_queries)
-                elif isinstance(prev_remote, dict) or isinstance(prev_queries, list):
-                    archived_bindings.append({
-                        "notebook_id": prev_nb_id,
-                        "bound_at": existing_doc.get("bound_at"),
-                        "remote_sources": dict(prev_remote) if isinstance(prev_remote, dict) else {},
-                        "query_receipts": list(prev_queries) if isinstance(prev_queries, list) else [],
-                    })
-            binding_doc: dict[str, Any] = dict(existing_doc) if prev_same_scope else {}
-            binding_doc.update(
-                {
-                    "schema_version": 1,
-                    "novel_id": novel_id,
-                    "service": service,
-                    "notebook_id": effective_nb_id,
-                    "consent_sha256": consent_sha,
-                    "verified_files": res["verified_files"],
-                    "remote_sources": remote_sources,
-                    "query_receipts": query_receipts,
-                    "bound_at": utc_now_iso(),
-                }
-            )
-            if archived_bindings:
-                binding_doc["archived_bindings"] = archived_bindings
-            bind_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_json(bind_path, binding_doc)
-            res["binding_path"] = str(bind_path)
-            res["binding_merged_existing"] = bool(prev_same_scope and (remote_sources or query_receipts))
-        return res
-
-    if args.stage_chunks_dir or args.write_binding:
-        with novel_commit_lock(nd):
-            return _run_egress()
-    return _run_egress()
-
-
-# ---------------------------------------------------------------------------
-# CLI Argument Parser & Entrypoint
-# ---------------------------------------------------------------------------
 
 def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     """In-place zero-novel-copy Core upgrade from an official Release ZIP using SYSTEM_VERSIONS.json allowlist.
@@ -5198,6 +1456,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     check_only = bool(getattr(args, "check_only", False))
 
     raw_members: dict[str, bytes] = {}
+    seen: set[str] = set()
     budget_state: dict[str, int] = {"total": 0}
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
@@ -5211,6 +1470,10 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                         f"Symlink entry forbidden in Release ZIP: {info.filename!r}",
                     )
                 norm_raw = info.filename.replace("\\", "/")
+                if (norm_raw.casefold() in seen or ":" in norm_raw or
+                        any(not part or part in (".", "..") or part.rstrip(" .") != part for part in norm_raw.split("/"))):
+                    raise NWUError(EXIT_CONFLICT, "UPGRADE_ZIP_PATH_CONFLICT", f"Duplicate or ambiguous archive path: {info.filename!r}")
+                seen.add(norm_raw.casefold())
                 raw_members[norm_raw] = safe_zip_read(zf, info, budget_state=budget_state)
     except zipfile.BadZipFile as exc:
         raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_CORRUPT", f"Corrupt Release ZIP {zip_path}: {exc}") from exc
@@ -5250,6 +1513,14 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     if not isinstance(inc_sv, dict) or not isinstance(inc_sv.get("tracked_files"), dict) or not inc_sv["tracked_files"]:
         raise NWUError(EXIT_USAGE, "UPGRADE_ZIP_INVALID_MANIFEST", "Incoming SYSTEM_VERSIONS.json missing tracked_files map")
 
+    errors = vs.validate_json_schema(inc_sv, vs.load_schema(Path(__file__).resolve().parents[1] / "schemas", "SYSTEM_VERSIONS.schema.json"))
+    if errors or "nwu.py" not in inc_sv["tracked_files"]:
+        raise NWUError(EXIT_CONFLICT, "UPGRADE_ZIP_INVALID_MANIFEST", errors[0] if errors else "Product launcher missing from manifest.")
+    if "pyproject.toml" in members:
+        import tomllib
+        project = tomllib.loads(members["pyproject.toml"].decode("utf-8-sig")).get("project", {})
+        if project.get("name") != "novel-workflow-unified" or not project.get("version"):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Check the release product and version.")
     inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
     incoming_payloads: dict[str, bytes] = {}
     for rel, meta in sorted(inc_tracked.items()):
@@ -5268,6 +1539,8 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             )
         exp_sha = meta.get("sha256") if isinstance(meta, dict) else None
         actual_bytes = members[norm_rel]
+        if norm_rel != rel or not _cache_path_allowed(rel) or meta.get("bytes") != len(actual_bytes):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_MANIFEST_ENTRY", f"Unexpected path or size for {rel!r}")
         actual_sha = sha256_bytes(actual_bytes)
         if not isinstance(exp_sha, str) or actual_sha != exp_sha:
             raise NWUError(
@@ -5291,7 +1564,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     for erel in sorted(members):
         if erel in incoming_payloads:
             continue
-        if erel in _UPGRADE_EXTRA_CORE_DOCS or (erel.startswith("docs/") and _stdlib_is_upgrade_target(erel)):
+        if erel in _UPGRADE_EXTRA_CORE_DOCS:
             extra_updates[erel] = members[erel]
 
     sp_dir = assert_no_junction_escape(ws_real / "shared" / "system_patches", ws_real)
@@ -5305,33 +1578,46 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             o_sv = read_json_file(sv_live_path, exit_on_bad_json=EXIT_USAGE)
             if isinstance(o_sv, dict):
                 o_tracked = o_sv.get("tracked_files") if isinstance(o_sv.get("tracked_files"), dict) else {}
-                o_release = o_sv.get("release_version")
-        a_files: list[str] = []
-        u_files: list[str] = []
-        uc_files: list[str] = []
-        for rel, payload in sorted(incoming_payloads.items()):
-            live_p = _assert_resolved_core_target(ws_real, rel)
-            if not live_p.exists():
-                a_files.append(rel)
-            elif sha256_file(live_p) != sha256_bytes(payload):
-                u_files.append(rel)
-            else:
+                o_release = o_sv.get("rules_version")
+        incoming = incoming_payloads | extra_updates
+        if not o_tracked or "nwu.py" not in o_tracked:
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_BASE_MISSING", "Use a clean installation beside this workspace. Its installed base is unknown.")
+        base_dir = Path(args.base_dir).resolve(strict=True) if getattr(args, "base_dir", None) else None
+        if base_dir and (base_dir == ws_real.resolve() or not (base_dir / sv_rel).is_file()
+                         or sha256_file(base_dir / sv_rel) != sha256_file(sv_live_path)):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_BASE_MISMATCH", "Supply the matching original distribution, separate from this installation.")
+        a_files, u_files, uc_files, r_files, conflicts = [], [], [], [], []
+        paths = set(incoming) | {k for k in o_tracked if _is_tracked_core_target(k) and _cache_path_allowed(k)}
+        if len(paths) != len({k.casefold() for k in paths}):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_PATH_ALIAS", "Incoming and installed names differ only by case.")
+        for rel in sorted(paths):
+            live = assert_no_junction_escape(ws_real / rel, ws_real)
+            actual = sha256_file(live) if live.is_file() else None
+            wanted = sha256_bytes(incoming[rel]) if rel in incoming else None
+            prior = o_tracked.get(rel, {}).get("sha256")
+            if prior is None and base_dir:
+                old = assert_no_junction_escape(base_dir / rel, base_dir)
+                if old.is_file():
+                    prior = sha256_file(old)
+            if live.exists() and not live.is_file():
+                conflicts.append(rel)
+            elif actual is not None and actual == wanted:
                 uc_files.append(rel)
-        for rel, payload in sorted(extra_updates.items()):
-            live_p = assert_no_junction_escape(ws_real / rel, ws_real)
-            if not live_p.exists():
+            elif actual != prior or (rel in o_tracked and not prior):
+                conflicts.append(rel)
+            elif wanted is None:
+                r_files.append(rel)
+            elif actual is None:
                 a_files.append(rel)
-            elif sha256_file(live_p) != sha256_bytes(payload):
-                u_files.append(rel)
             else:
-                uc_files.append(rel)
-        r_files = sorted(
-            rel
-            for rel in o_tracked
-            if rel not in incoming_payloads
-            and _is_tracked_core_target(rel)
-            and (ws_real / rel).is_file()
-        )
+                u_files.append(rel)
+        if conflicts:
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_LOCAL_CONFLICT",
+                "Keep local changes. Compare with --base-dir pointing to the previous clean distribution or install separately.",
+                {"conflicts": conflicts, "added": a_files, "updated": u_files, "removed": r_files})
+        if r_files and not check_only and not getattr(args, "allow_retire", False):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_RETIRE_CONFIRMATION", "Review --check-only before authorizing --allow-retire.",
+                {"removed_files": r_files})
         return o_tracked, o_release, a_files, u_files, uc_files, r_files
 
     if check_only:
@@ -5342,33 +1628,31 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             "operation": "integrity.upgrade-zip",
             "zip_path": str(zip_path),
             "zip_sha256": sha256_file(zip_path),
-            "from_release_version": old_release,
-            "to_release_version": inc_sv.get("release_version"),
+            "from_rules_version": old_release,
+            "to_rules_version": inc_sv["rules_version"],
             "incoming_manifest_sha256": inc_manifest_sha,
             "added_count": len(added_files),
             "updated_count": len(updated_files),
             "removed_count": len(removed_files),
             "unchanged_count": len(unchanged_files),
-            "added_files": added_files[:50],
-            "updated_files": updated_files[:50],
-            "removed_files": removed_files[:50],
+            "added_files": added_files,
+            "updated_files": updated_files,
+            "removed_files": removed_files,
             "novels_copied": 0,
             "user_data_untouched": True,
         }
 
     with NonBlockingFileLock(_system_lock_path(ws_real)):
-        old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
         live_leases, _reaped_leases = reap_stale_helper_leases(ws_real)
         live_helpers = [l for l in live_leases if l.get("role") == "helper"]
         pending_root = assert_no_junction_escape(sp_dir / "pending", sp_dir)
-        journal_path = assert_no_junction_escape(tier3_swap_journal_path(ws_real), pending_root)
+        journal_path = assert_no_junction_escape(upgrade_journal_path(ws_real), pending_root)
         if journal_path.exists():
             raise NWUError(
                 EXIT_LOCK_BUSY,
-                "TIER3_RECOVERY_PENDING",
-                "Incomplete Tier-3 swap journal detected; run 'integrity.py system-recover' before upgrading.",
+                "UPGRADE_RECOVERY_PENDING",
+                "Incomplete upgrade swap journal detected; run 'integrity.py upgrade-recover' before upgrading.",
             )
-        in_progress = _find_in_progress_batches(ws_real)
         from workflow.helpers._common import _iter_intent_files
         pending_intents: list[str] = []
         novels_dir = ws_real / "novels"
@@ -5377,25 +1661,25 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 if child.is_dir() and child.name != "_template":
                     for ip in _iter_intent_files(child):
                         pending_intents.append(ip.relative_to(ws_real).as_posix())
-        if in_progress or live_helpers or pending_intents:
+        if live_helpers or pending_intents:
             raise NWUError(
                 EXIT_GATE_BLOCKED,
                 "UPGRADE_QUIESCENCE_BLOCKED",
-                "Cannot upgrade Core files while batches are in_progress, helper leases are live, or WAL intents are pending.",
+                "Cannot upgrade Core files while helper leases are live, or WAL intents are pending.",
                 {
-                    "in_progress_batches": in_progress,
                     "live_helper_leases": live_helpers,
                     "pending_wal_intents": pending_intents,
                 },
             )
 
+        old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
         pre_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
         now = utc_now_iso()
         ts_compact = now.replace("-", "").replace(":", "").replace("T", "_").split(".")[0].rstrip("Z")
         backup_id = f"upgrade_{ts_compact}_{inc_manifest_sha[:8]}"
         backups_root = assert_no_junction_escape(sp_dir / "backups", sp_dir)
         backup_dir = assert_no_junction_escape(backups_root / backup_id, backups_root)
-        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_dir.mkdir(parents=True, exist_ok=False)
 
         # Back up ONLY replaced/removed Core/extra files + SYSTEM_VERSIONS.json (zero novel bytes copied!)
         sv_existed_before = sv_live_path.is_file()
@@ -5460,8 +1744,8 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             "kind": "upgrade_zip",
             "patch_id": backup_id,
             "status": "SWAPPING",
-            "from_release_version": old_release,
-            "to_release_version": inc_sv.get("release_version"),
+            "from_rules_version": old_release,
+            "to_rules_version": inc_sv["rules_version"],
             "pre_patch_manifest_sha256": pre_manifest_sha,
             "post_patch_manifest_sha256": inc_manifest_sha,
             "backups_relpath": f"shared/system_patches/backups/{backup_id}",
@@ -5505,8 +1789,14 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             raise NWUError(
                 EXIT_IO,
                 "UPGRADE_POST_MANIFEST_MISMATCH",
-                f"Post-upgrade Core manifest ({after_manifest_sha}) != incoming ({inc_manifest_sha}); run 'integrity.py system-recover --patch-id {backup_id}'",
+                f"Post-upgrade Core manifest ({after_manifest_sha}) != incoming ({inc_manifest_sha}); run 'integrity.py upgrade-recover --patch-id {backup_id}'",
             )
+        for rel, payload in (incoming_payloads | extra_updates).items():
+            live = assert_no_junction_escape(ws_real / rel, ws_real)
+            if not live.is_file() or sha256_file(live) != sha256_bytes(payload):
+                raise NWUError(EXIT_CONFLICT, "UPGRADE_READBACK_FAILED", f"Check {rel}. Retain the journal for recovery.")
+        if sv_live_path.read_bytes() != members[sv_rel] or any((ws_real / rel).exists() for rel in removed_files):
+            raise NWUError(EXIT_CONFLICT, "UPGRADE_READBACK_FAILED", "Verify the manifest and retired files before recovery.")
         if crash_stage == "before_journal_unlink":
             os._exit(99)
 
@@ -5516,7 +1806,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
         except OSError as exc:
             raise NWUError(
                 EXIT_IO,
-                "TIER3_JOURNAL_UNLINK_FAILED",
+                "UPGRADE_JOURNAL_UNLINK_FAILED",
                 f"Failed removing upgrade swap journal {journal_path}: {exc}",
             ) from exc
 
@@ -5527,8 +1817,8 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
             "patch_id": backup_id,
             "zip_path": str(zip_path),
             "zip_sha256": sha256_file(zip_path),
-            "from_release_version": old_release,
-            "to_release_version": inc_sv.get("release_version"),
+            "from_rules_version": old_release,
+            "to_rules_version": inc_sv["rules_version"],
             "post_upgrade_manifest_sha256": after_manifest_sha,
             "backup_relpath": f"shared/system_patches/backups/{backup_id}",
             "added_count": len(added_files),
@@ -5548,38 +1838,19 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
 _CORE_HYDRATION_META_NAME = "_CORE_HYDRATION_META.json"
 _CORE_HYDRATION_MAX_FILE_BYTES = 20 * 1024 * 1024
 _CORE_HYDRATION_MAX_TOTAL_BYTES = 64 * 1024 * 1024
-_CORE_HYDRATION_SKIP_TOP = frozenset({
-    ".git",
-    "user_config",
-    "assets",
-    "releases",
-    "_drive_superseded",
-    "_gemini_tasks",
-    "__pycache__",
-    ".pytest_cache",
-    ".mypy_cache",
-})
-_CORE_HYDRATION_SKIP_PARTS = frozenset({
-    "__pycache__",
-    ".git",
-    ".tmp.driveupload",
-    ".tmp.drivedownload",
-    "_drive_superseded",
-    "_gemini_tasks",
-})
-_CORE_HYDRATION_SKIP_NAMES = frozenset({
-    "desktop.ini",
-    "thumbs.db",
-    ".ds_store",
-    ".gitignore",
-    ".gitattributes",
-    ".active_helpers.json",
-    ".system.lock",
-})
+def _cache_path_allowed(name):
+    parts = name.split("/")
+    return (name.casefold() not in {_CORE_HYDRATION_META_NAME.casefold(), "workspace.json",
+                                    "shared/system_patches/system_versions.json"}
+            and not any(x in {"", ".", ".."} or x.rstrip(" .") != x for x in parts)
+            and not any(ch in name for ch in ("\\", ":", "\x00"))
+            and parts[0].casefold() not in {"user_config", "_gemini_tasks", "_drive_superseded", ".git", "releases"}
+            and (parts[0].casefold() != "novels" or parts[1:2] == ["_template"]))
+
 
 
 def collect_core_hydration_files(workspace: Path) -> tuple[dict[str, Any], str, dict[str, bytes], int, int]:
-    """Collect 100% of SYSTEM_VERSIONS tracked files + static operational non-manifest files."""
+    """Use the installed distribution manifest only. Workspace state is supplied separately."""
     ws_real = resolve_real(workspace)
     sv_rel = "shared/system_patches/SYSTEM_VERSIONS.json"
     sv_path = assert_no_junction_escape(ws_real / sv_rel, ws_real)
@@ -5594,46 +1865,19 @@ def collect_core_hydration_files(workspace: Path) -> tuple[dict[str, Any], str, 
 
     collected: dict[str, bytes] = {}
     for rel, meta in sorted(tracked_meta.items()):
-        if not _stdlib_is_safe_rel(rel) or not isinstance(meta, dict):
+        if not _is_tracked_core_target(rel) or not _cache_path_allowed(rel) or not isinstance(meta, dict):
             raise NWUError(EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", f"Invalid tracked_files entry: {rel!r}")
         fp = assert_no_junction_escape(ws_real / rel, ws_real)
         if not fp.is_file() or fp.is_symlink():
             raise NWUError(EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file missing on disk: {rel}")
         raw = read_bytes_strict(fp)
-        if sha256_bytes(raw) != meta.get("sha256"):
+        if sha256_bytes(raw) != meta.get("sha256") or len(raw) != meta.get("bytes"):
             raise NWUError(EXIT_CONFLICT, "SYSTEM_MANIFEST_DRIFT", f"Tracked file SHA drift for {rel}")
         collected[rel] = raw
     tracked_count = len(collected)
 
-    for fp in sorted(ws_real.rglob("*")):
-        if not fp.is_file() or fp.is_symlink():
-            continue
-        rel_p = fp.relative_to(ws_real)
-        parts = rel_p.parts
-        if not parts:
-            continue
-        if parts[0] in _CORE_HYDRATION_SKIP_TOP:
-            continue
-        if any(pt in _CORE_HYDRATION_SKIP_PARTS for pt in parts):
-            continue
-        if parts[0] == "novels" and (len(parts) < 2 or parts[1] != "_template"):
-            continue
-        if parts[0] == ".github" and len(parts) >= 2 and parts[1] == "workflows":
-            continue
-        if fp.name.lower() in _CORE_HYDRATION_SKIP_NAMES or fp.suffix.lower() in {".pdf", ".pyc", ".pyo"}:
-            continue
-        rel = rel_p.as_posix()
-        if rel in collected:
-            continue
-        if rel.startswith(("shared/system_patches/backups/", "shared/system_patches/applied/", "shared/system_patches/pending/")):
-            if fp.name != ".gitkeep":
-                continue
-        if fp.name.startswith(".") and ".tmp." in fp.name:
-            continue
-        assert_no_junction_escape(fp, ws_real)
-        collected[rel] = read_bytes_strict(fp)
-
-    extra_count = len(collected) - tracked_count
+    collected[sv_rel] = sv_bytes
+    extra_count = 1
     return sv_doc, sv_sha, dict(sorted(collected.items())), tracked_count, extra_count
 
 
@@ -5644,7 +1888,9 @@ def build_core_hydration_zip(workspace: Path, out_zip: Path | None = None) -> di
     target_zip = out_zip if out_zip is not None else (ws_real / "_gemini_tasks" / "CORE_HYDRATION.zip")
     if not target_zip.is_absolute():
         target_zip = ws_real / target_zip
-    assert_no_junction_escape(target_zip, ws_real)
+    target_zip = assert_no_junction_escape(target_zip, ws_real)
+    if target_zip.suffix.lower() != ".zip" or target_zip in {ws_real / name for name in files_map}:
+        raise NWUError(EXIT_CONFLICT, "CORE_ZIP_UNSAFE_PATH", "Choose a separate .zip output.")
     target_zip.parent.mkdir(parents=True, exist_ok=True)
 
     meta_files = {
@@ -5674,7 +1920,20 @@ def build_core_hydration_zip(workspace: Path, out_zip: Path | None = None) -> di
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, raw)
     zip_bytes = buf.getvalue()
-    zip_sha = atomic_write_bytes(target_zip, zip_bytes, verify_readback=True)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as check:
+        if check.testzip() is not None:
+            raise NWUError(EXIT_IO, "CORE_ZIP_CRC_FAILED", "Invalid cache. Previous copy preserved.")
+    if target_zip == ws_real / "_gemini_tasks" / "CORE_HYDRATION.zip":
+        zip_sha = atomic_write_bytes(target_zip, zip_bytes, verify_readback=True)
+    else:
+        try:
+            with target_zip.open("xb") as stream:
+                stream.write(zip_bytes)
+        except FileExistsError as exc:
+            raise NWUError(EXIT_CONFLICT, "OUTPUT_ALREADY_EXISTS", f"Choose a new cache filename. Preserved {target_zip}.") from exc
+        zip_sha = sha256_file(target_zip)
+        if zip_sha != sha256_bytes(zip_bytes):
+            raise NWUError(EXIT_IO, "READBACK_SHA_MISMATCH", f"Readback SHA mismatch for {target_zip}")
     with zipfile.ZipFile(target_zip, mode="r") as zf:
         bad = zf.testzip()
         if bad is not None:
@@ -5708,23 +1967,26 @@ def extract_core_hydration_zip(zip_path: Path, target_dir: Path, *, live_system_
     if not isinstance(live_tracked, dict) or not live_tracked:
         raise NWUError(EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", "Live SYSTEM_VERSIONS.json missing tracked_files")
 
+    import unicodedata
+    import zlib
     members: dict[str, bytes] = {}
     total_uncompressed = 0
     try:
         with zipfile.ZipFile(zip_path, mode="r") as zf:
             seen_names: set[str] = set()
             seen_norm_names: set[str] = set()
-            for info in zf.infolist():
+            infos = zf.infolist()
+            for info in infos:
                 name = info.filename
-                if info.is_dir():
-                    continue
-                norm_key = PurePosixPath(name.replace("\\", "/")).as_posix().casefold()
+                if info.is_dir() or name != info.orig_filename or info.flag_bits & 1:
+                    raise NWUError(EXIT_CONFLICT, "CORE_ZIP_UNSAFE_PATH", f"Unsupported member: {name}")
+                norm_key = unicodedata.normalize("NFC", name).casefold()
                 if name in seen_names or norm_key in seen_norm_names:
                     raise NWUError(EXIT_CONFLICT, "CORE_ZIP_DUPLICATE_MEMBER", f"Duplicate or case-colliding ZIP member: {name}")
                 seen_names.add(name)
                 seen_norm_names.add(norm_key)
                 unix_mode = (info.external_attr >> 16) & 0o170000
-                if unix_mode == stat.S_IFLNK:
+                if unix_mode not in (0, stat.S_IFREG) or info.external_attr & 0x400:
                     raise NWUError(EXIT_CONFLICT, "CORE_ZIP_SYMLINK_FORBIDDEN", f"Symlink member forbidden in Core ZIP: {name}")
                 if name != _CORE_HYDRATION_META_NAME:
                     if not _stdlib_is_safe_rel(name):
@@ -5740,16 +2002,29 @@ def extract_core_hydration_zip(zip_path: Path, target_dir: Path, *, live_system_
                 total_uncompressed += info.file_size
                 if total_uncompressed > _CORE_HYDRATION_MAX_TOTAL_BYTES:
                     raise NWUError(EXIT_CONFLICT, "CORE_ZIP_DECOMPRESSION_LIMIT", "Core ZIP exceeds total uncompressed budget")
+            sv_rel = "shared/system_patches/SYSTEM_VERSIONS.json"
+            if sv_rel in seen_names and zf.read(sv_rel) != live_sv_bytes:
+                raise NWUError(EXIT_CONFLICT, "MIXED_GENERATION_CACHE_STALE", "Use a clean copy of the selected distribution.")
+            if seen_names != set(live_tracked) | {sv_rel, _CORE_HYDRATION_META_NAME} or any(
+                    not _cache_path_allowed(path) for path in live_tracked):
+                raise NWUError(EXIT_CONFLICT, "CORE_ZIP_INCOMPLETE_OR_DRIFT", "Cache members differ from the selected distribution.")
+            for info in infos:
+                name = info.filename
                 data = zf.read(info)
                 if len(data) > _CORE_HYDRATION_MAX_FILE_BYTES:
                     raise NWUError(EXIT_CONFLICT, "CORE_ZIP_DECOMPRESSION_LIMIT", f"Actual member size exceeds limit: {name}")
                 members[name] = data
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, EOFError, RuntimeError, ValueError, zlib.error) as exc:
         raise NWUError(EXIT_CONFLICT, "CORE_ZIP_CORRUPT", f"Corrupt Core hydration ZIP: {exc}") from exc
 
     if _CORE_HYDRATION_META_NAME not in members:
         raise NWUError(EXIT_CONFLICT, "CORE_ZIP_MISSING_META", "Core hydration ZIP missing _CORE_HYDRATION_META.json")
-    meta_doc = strict_json_loads(members.pop(_CORE_HYDRATION_META_NAME).decode("utf-8", errors="strict"))
+    try:
+        meta_doc = strict_json_loads(members.pop(_CORE_HYDRATION_META_NAME).decode("utf-8", errors="strict"))
+        if not isinstance(meta_doc, dict):
+            raise ValueError("Invalid metadata object")
+    except (ValueError, NWUError) as exc:
+        raise NWUError(EXIT_CONFLICT, "CORE_ZIP_CORRUPT", "Invalid cache metadata. Get a fresh copy.") from exc
     if meta_doc.get("system_versions_sha256") != live_sv_sha:
         raise NWUError(
             EXIT_CONFLICT,
@@ -5775,17 +2050,20 @@ def extract_core_hydration_zip(zip_path: Path, target_dir: Path, *, live_system_
             {"missing_tracked": missing_tracked[:20], "drifted_tracked": drifted_tracked[:20]},
         )
 
+    if any(x.is_symlink() or getattr(x, "is_junction", lambda: False)() for x in (target_dir, *target_dir.parents)):
+        raise NWUError(EXIT_CONFLICT, "CORE_ZIP_UNSAFE_PATH", "Choose a local directory without links.")
+    if target_dir.exists() and (not target_dir.is_dir() or any(target_dir.iterdir())):
+        raise NWUError(EXIT_CONFLICT, "CORE_ZIP_TARGET_NOT_EMPTY", "Extract into a fresh directory. Existing files are untouched.")
     target_dir.mkdir(parents=True, exist_ok=True)
     target_real = resolve_real(target_dir)
-    for rel, raw in sorted(members.items()):
+    # Publish the exact verified manifest last. A partial copy is not usable.
+    for rel in [*sorted(live_tracked), sv_rel]:
         dest = assert_no_junction_escape(target_real / rel, target_real)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(dest, raw, verify_readback=True)
-
-    # Always write exact live SYSTEM_VERSIONS.json bytes
-    sv_dest = assert_no_junction_escape(target_real / "shared/system_patches/SYSTEM_VERSIONS.json", target_real)
-    sv_dest.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_bytes(sv_dest, live_sv_bytes, verify_readback=True)
+        with dest.open("xb") as stream:
+            stream.write(members[rel])
+        if read_bytes_strict(dest) != members[rel]:
+            raise NWUError(EXIT_CONFLICT, "CORE_ZIP_CORRUPT", f"Readback mismatch at {rel}")
 
     return {
         "status": "OK",
@@ -5816,6 +2094,8 @@ def check_live_manifest_parity(workspace: Path, *, live_system_versions_path: Pa
             f"Sandbox SYSTEM_VERSIONS.json ({sandbox_sha}) drifted from live Drive SYSTEM_VERSIONS.json ({live_sha}); halt write and re-hydrate.",
             {"sandbox_sv_sha256": sandbox_sha, "live_sv_sha256": live_sha},
         )
+    # A matching manifest alone cannot vouch for a changed file.
+    collect_core_hydration_files(ws_real)
     return {
         "status": "MATCH",
         "action": "check-live-manifest",
@@ -5851,20 +2131,19 @@ def cmd_core_hydration_zip(workspace: Path | None, args: Any) -> dict[str, Any]:
         if not getattr(args, "zip", None) or not getattr(args, "target_dir", None) or not getattr(args, "live_system_versions", None):
             raise NWUError(EXIT_USAGE, "MISSING_EXTRACT_ARGS", "extract requires --zip, --target-dir, and --live-system-versions")
         return extract_core_hydration_zip(
-            Path(args.zip).resolve(),
-            Path(args.target_dir).resolve(),
-            live_system_versions_path=Path(args.live_system_versions).resolve(),
+            Path(args.zip).absolute(),
+            Path(args.target_dir).absolute(),
+            live_system_versions_path=Path(args.live_system_versions).absolute(),
         )
     if action == "check-live-manifest":
         assert workspace is not None
         if not getattr(args, "live_system_versions", None):
             raise NWUError(EXIT_USAGE, "MISSING_LIVE_SV", "check-live-manifest requires --live-system-versions")
-        return check_live_manifest_parity(workspace, live_system_versions_path=Path(args.live_system_versions).resolve())
+        return check_live_manifest_parity(workspace, live_system_versions_path=Path(args.live_system_versions).absolute())
     raise NWUError(EXIT_USAGE, "INVALID_ACTION", f"Unsupported core-hydration-zip action: {action}")
 
-
 def build_parser() -> NWUArgumentParser:
-    parser = NWUArgumentParser(prog="integrity.py", description="NWU Integrity, Gates & Tier-3 System Patch CLI")
+    parser = NWUArgumentParser(prog="integrity.py", description="NWU Integrity, Gates & upgrade System Patch CLI")
     add_global_flags(parser, suppress_defaults=False)
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
@@ -5872,14 +2151,6 @@ def build_parser() -> NWUArgumentParser:
     add_global_flags(p_sha, suppress_defaults=True)
     p_sha.add_argument("--file", required=True, help="Target file path")
     p_sha.add_argument("--expect", default=None, help="Expected 64-char hex SHA-256")
-
-    p_w2 = sub.add_parser("verify-w2-zip", help="Verify W2 3-file ZIP, lineage, ceo_lock, and watchlist")
-    add_global_flags(p_w2, suppress_defaults=True)
-    p_w2.add_argument("--novel", required=True, help="Novel ID")
-    p_w2.add_argument("--batch", required=True, help="Batch ID")
-    p_w2.add_argument("--zip", required=True, help="W2 3-file ZIP path")
-    p_w2.add_argument("--delivery-receipt", required=True, help="Delivery receipt JSON path (in batch deliveries/)")
-    p_w2.add_argument("--w2-decisions", required=True, help="W2 decisions JSON path")
 
     p_pw2 = sub.add_parser("project-w2-delivery", help="Serialize W2 delivery bundle for any external adapter or agent_direct")
     add_global_flags(p_pw2, suppress_defaults=True)
@@ -5895,8 +2166,8 @@ def build_parser() -> NWUArgumentParser:
     p_w2d.add_argument("--novel", required=True, help="Novel ID")
     p_w2d.add_argument("--batch", required=True, help="Batch ID")
     p_w2d.add_argument("--out-dir", required=True, help="Target delivery folder inside batches/<id>/deliveries/")
-    p_w2d.add_argument("--delivery-receipt", required=True, help="Delivery receipt JSON path (in batch deliveries/)")
-    p_w2d.add_argument("--w2-decisions", required=True, help="W2 decisions JSON path")
+    p_w2d.add_argument("--w2-decisions")
+    p_w2d.add_argument("--zip",help="Compare existing ZIP to actual folder")
     p_w2d.add_argument("--out-zip", default=None, help="Optional W2 ZIP path inside batch deliveries/")
     p_w2d.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"], help="Optional explicit W3 adapter ID")
 
@@ -5905,70 +2176,28 @@ def build_parser() -> NWUArgumentParser:
     p_raw0.add_argument("--novel", required=True, help="Novel ID")
     p_raw0.add_argument("--batch", required=True, help="Batch ID")
     p_raw0.add_argument("--raw0", required=True, help="Incoming RAW0 UTF-8 text file")
-    p_raw0.add_argument("--delivery-id", required=True, help="Verified W2 delivery_id")
+    p_raw0.add_argument("--delivery-id", help="Verified W2 delivery ID for external app returns")
     p_raw0.add_argument("--origin", default=None, choices=["external_tbl", "external_adapter", "w3_direct"], help="Optional explicit RAW0 origin lane")
-    p_raw0.add_argument("--session", default=None, help="Optional W4 session ID for W3->W4 contamination guard")
 
-    p_vw3 = sub.add_parser("validate-w3-chunk", help="Validate W3_DIRECT zh->vi chunk output (ratio, headings, 0 CJK, repetition, newterms)")
-    add_global_flags(p_vw3, suppress_defaults=True)
-    p_vw3.add_argument("--novel", required=True, help="Novel ID")
-    p_vw3.add_argument("--batch", required=True, help="Batch ID")
-    p_vw3.add_argument("--chunk-id", required=True, help="Target chunk_id")
-    p_vw3.add_argument("--attempt-id", type=int, required=True, help="Active attempt_id")
-    p_vw3.add_argument("--lane-generation", type=int, required=True, help="Active w3_lane_generation")
-    p_vw3.add_argument("--output", default=None, help="Optional chunk output path inside batch staging/")
-    p_vw3.add_argument("--newterms", default=None, help="Optional 3-col newterms TSV path inside batch staging/")
-    p_vw3.add_argument("--allow-cjk-terms", default=None, help="Optional comma-separated allowed CJK exception strings")
-    p_vw3.add_argument("--check-only", action="store_true", help="Validate chunk output read-only without mutating BATCH_STATE or W3_MANIFEST")
-    p_vw3.add_argument("--verbose", action="store_true", help="Include full continuity_pin metadata in --check-only stdout")
+    for name in ("validate-w3-chunk","merge-w3-direct"):
+        sp = sub.add_parser(name)
+        add_global_flags(sp,suppress_defaults=True)
+        sp.add_argument("--novel",required=True)
+        sp.add_argument("--batch",required=True)
+        if name=="validate-w3-chunk":
+            sp.add_argument("--chunk-id",required=True)
+            sp.add_argument("--output",required=True)
+            sp.add_argument("--newterms")
 
-    p_mw3 = sub.add_parser("merge-w3-direct", help="Re-hash, stitch validated W3_DIRECT chunks into staging RAW0, merge newterms & queue feedback")
-    add_global_flags(p_mw3, suppress_defaults=True)
-    p_mw3.add_argument("--novel", required=True, help="Novel ID")
-    p_mw3.add_argument("--batch", required=True, help="Batch ID")
-
-    p_bg = sub.add_parser("bridge-guard", help="Check Bridge Guard for UNRESOLVED/WITNESS source authority")
-    add_global_flags(p_bg, suppress_defaults=True)
-    p_bg.add_argument("--novel", required=True, help="Novel ID")
-    p_bg.add_argument("--edition", default=None, help="Edition ID (defaults to primary_edition_id)")
-    p_bg.add_argument("--range", default=None, help="Optional chapter range expression")
-    p_bg.add_argument("--allow-unresolved-source", action="store_true", help="Explicit owner override to proceed on UNRESOLVED/WITNESS source (requires --reason)")
-    p_bg.add_argument("--reason", default=None, help="Explicit CEO/user reason paired with --allow-unresolved-source")
-
-    p_eg = sub.add_parser("check-egress-consent", help="Verify Data-Egress consent receipt before external/cloud upload")
-    add_global_flags(p_eg, suppress_defaults=True)
-    p_eg.add_argument("--novel", required=True, help="Novel ID")
-    p_eg.add_argument("--service", required=True, help="Target external/cloud service name (e.g. nlm)")
-    p_eg.add_argument("--files", nargs="+", required=True, help="Files inside novels/<id>/ requested for egress")
-    p_eg.add_argument("--stage-chunks-dir", default=None, help="Optional empty subdirectory under staging/ to copy verified files")
-    p_eg.add_argument("--clean-stage", action="store_true", help="Explicitly remove stale entries inside --stage-chunks-dir before staging")
-    p_eg.add_argument("--write-binding", default=None, help="Optional binding receipt path under staging/")
-    p_eg.add_argument("--notebook-id", default=None, help="Optional external notebook/session ID")
-
-    p_a51 = sub.add_parser("check-a51", help="Verify Gate A51 before closing W4")
-    add_global_flags(p_a51, suppress_defaults=True)
-    p_a51.add_argument("--novel", required=True, help="Novel ID")
-    p_a51.add_argument("--batch", required=True, help="Batch ID")
-    p_a51.add_argument("--chapters", default=None, help="Optional chapter subset for scoped A51 verification (e.g. '1-3,5')")
-
-    p_stage = sub.add_parser("system-stage", help="Stage multi-file Tier-3 Core patch proposal")
-    add_global_flags(p_stage, suppress_defaults=True)
-    p_stage.add_argument("--proposal", required=True, help="Tier-3 proposal JSON path")
-
-    p_apply = sub.add_parser("system-apply", help="Test and atomically promote a staged Tier-3 Core patch")
-    add_global_flags(p_apply, suppress_defaults=True)
-    p_apply.add_argument("--patch-id", required=True, help="Staged patch_id")
-    p_apply.add_argument("--qa-receipt", required=True, help="Pre-promotion QA receipt JSON path")
-    p_apply.add_argument("--approve-presets", action="store_true", help="Explicit owner approval when modifying presets/ (requires --reason)")
-    p_apply.add_argument("--reason", default=None, help="Explicit CEO/user reason paired with --approve-presets")
-
-    p_rec = sub.add_parser("system-recover", help="Recover or roll back an interrupted Tier-3 swap journal")
+    p_rec = sub.add_parser("upgrade-recover", help="Recover or roll back an interrupted upgrade swap journal")
     add_global_flags(p_rec, suppress_defaults=True)
     p_rec.add_argument("--patch-id", required=True, help="Interrupted patch_id")
 
     p_upg = sub.add_parser("upgrade-zip", help="In-place zero-novel-copy Core upgrade from an official Release ZIP")
     add_global_flags(p_upg, suppress_defaults=True)
     p_upg.add_argument("--zip", required=True, help="Path to downloaded NWU Release ZIP")
+    p_upg.add_argument("--base-dir", help="Matching clean previous distribution for files outside the old manifest")
+    p_upg.add_argument("--allow-retire", action="store_true", help="Allow removal of unchanged obsolete managed files after preview")
     p_upg.add_argument("--check-only", action="store_true", help="Read-only dry-run verifying ZIP manifest and diffing Core files (0 writes)")
 
     p_chz = sub.add_parser("core-hydration-zip", help="Build, safely extract, or check live manifest for Gemini Tasks _gemini_tasks/CORE_HYDRATION.zip")
@@ -5992,17 +2221,11 @@ def _dispatch(raw_argv: list[str]) -> tuple[dict[str, Any], bool]:
     handlers = {
         "sha256": cmd_sha256,
         "project-w2-delivery": cmd_project_w2_delivery,
-        "verify-w2-zip": cmd_verify_w2_zip,
         "verify-w2-delivery": cmd_verify_w2_delivery,
         "intake-raw0": cmd_intake_raw0,
-        "validate-w3-chunk": cmd_validate_w3_chunk,
+        "validate-w3-chunk": validate_chunk,
         "merge-w3-direct": cmd_merge_w3_direct,
-        "bridge-guard": cmd_bridge_guard,
-        "check-egress-consent": cmd_check_egress_consent,
-        "check-a51": cmd_check_a51,
-        "system-stage": cmd_system_stage,
-        "system-apply": cmd_system_apply,
-        "system-recover": cmd_system_recover,
+        "upgrade-recover": cmd_upgrade_recover,
         "upgrade-zip": cmd_upgrade_zip,
         "core-hydration-zip": cmd_core_hydration_zip,
     }

@@ -1,4 +1,4 @@
-"""Block 1 Adaptive Harness tests: crash-safe upgrade-zip, seeded_from quiescence, aliases, Drive hygiene & CEO Delta docs."""
+"""Adaptive Harness & Core maintenance tests: upgrade-zip/upgrade-recover, core-hydration-zip, split-source & current W2/W4 guards."""
 
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ if str(NWU_ROOT) not in sys.path:
     sys.path.insert(0, str(NWU_ROOT))
 
 from workflow.helpers import _common as cm
-from workflow.helpers import batch, export, integrity, tool_obligations
+from workflow.helpers import batch, integrity
 
 
 def _copy_min_workspace(tmp: Path) -> Path:
-    ws = tmp / "ws"
+    ws = Path(os.path.realpath(tmp)) / "ws"
     ws.mkdir(parents=True, exist_ok=True)
     for rel in (
         "WORKSPACE.json",
@@ -37,12 +37,13 @@ def _copy_min_workspace(tmp: Path) -> Path:
         "NOTICE",
         "CONTRIBUTING.md",
         "THIRD_PARTY_LICENSES.md",
+        "THIRD_PARTY_NOTICES.json",
         "pyproject.toml",
     ):
         src = NWU_ROOT / rel
         if src.is_file():
             shutil.copy2(src, ws / rel)
-    for drel in (".agents", "capabilities", "presets", "workflow", "novels/_template", "docs"):
+    for drel in (".agents", "assets", "capabilities", "presets", "workflow", "novels/_template", "docs"):
         src_d = NWU_ROOT / drel
         if src_d.is_dir():
             shutil.copytree(
@@ -50,6 +51,12 @@ def _copy_min_workspace(tmp: Path) -> Path:
                 ws / drel,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".tmp.*"),
             )
+    for extra_rel in ("shared/system_patches/CHANGELOG.md", "tools/export_public_nwu.py"):
+        src_e = NWU_ROOT / extra_rel
+        if src_e.is_file():
+            dst_e = ws / extra_rel
+            dst_e.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_e, dst_e)
     sp = ws / "shared" / "system_patches"
     for sub in ("pending", "backups", "applied"):
         (sp / sub).mkdir(parents=True, exist_ok=True)
@@ -57,7 +64,7 @@ def _copy_min_workspace(tmp: Path) -> Path:
     # Seed a private novel + user_config to prove 0 bytes touched
     nd = ws / "novels" / "DEMO_NOVEL"
     nd.mkdir(parents=True, exist_ok=True)
-    ab_tpl = json.loads((NWU_ROOT / "novels" / "_template" / "ACTIVE_BATCHES.json").read_text(encoding="utf-8"))
+    ab_tpl = {"active_batches":[]}
     ab_tpl["novel_id"] = "DEMO_NOVEL"
     (nd / "ACTIVE_BATCHES.json").write_text(json.dumps(ab_tpl, indent=2) + "\n", encoding="utf-8")
     (nd / "KEEP_ME.txt").write_text("private novel data\n", encoding="utf-8")
@@ -77,25 +84,23 @@ def _copy_min_workspace(tmp: Path) -> Path:
 
 
 def _build_upgrade_zip(ws: Path, zip_path: Path) -> dict[str, str]:
-    """Build a valid Release ZIP that updates 1 Core file + 1 docs/* file, adds 1 Core file, and removes 1 obsolete Core file."""
-    tracked = cm.collect_tracked_core_files(ws)
-    # Add an obsolete file in ws first so upgrade removes it
+    """Build a valid Release ZIP that updates 1 Core file + 1 tracked doc file, adds 1 Core file, and retires 1 obsolete Core file."""
+    # Add an obsolete file in ws first so upgrade retires it
     obs_rel = "presets/genres/_obsolete_test_preset.md"
     (ws / obs_rel).write_text("# Obsolete preset\n", encoding="utf-8")
     # Re-seal ws SYSTEM_VERSIONS.json with obsolete file included
     tracked_pre = cm.collect_tracked_core_files(ws)
     sv_pre = {
         "schema_version": 1,
-        "release_version": "1.6.0",
+        "updated_at": "2026-12-12",
         "rules_version": 21,
-        "core_manifest_sha256": cm.compute_core_manifest_sha(tracked_pre),
         "tracked_files": tracked_pre,
     }
     (ws / "shared" / "system_patches" / "SYSTEM_VERSIONS.json").write_text(
         json.dumps(sv_pre, indent=2) + "\n", encoding="utf-8"
     )
 
-    # Construct incoming payloads
+    # Construct incoming payloads (docs/GEMINI_TASK_USER_SKILL.md is in CORE_TRACKED_ROOTS)
     inc_tracked = dict(tracked_pre)
     inc_tracked.pop(obs_rel)
     upd_rel = "CLAUDE.md"
@@ -106,12 +111,17 @@ def _build_upgrade_zip(ws: Path, zip_path: Path) -> dict[str, str]:
     inc_tracked[add_rel] = {"sha256": hashlib.sha256(add_bytes).hexdigest(), "bytes": len(add_bytes)}
     doc_rel = "docs/GEMINI_TASK_USER_SKILL.md"
     doc_bytes = b"# Upgraded skill doc v1.6.1\n"
+    inc_tracked[doc_rel] = {"sha256": hashlib.sha256(doc_bytes).hexdigest(), "bytes": len(doc_bytes)}
+
+    base = zip_path.parent / "previous"
+    for rel in ("shared/system_patches/SYSTEM_VERSIONS.json", doc_rel):
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_bytes((ws / rel).read_bytes())
 
     inc_sv = {
         "schema_version": 1,
-        "release_version": "1.6.1",
+        "updated_at": "2026-12-14",
         "rules_version": 22,
-        "core_manifest_sha256": cm.compute_core_manifest_sha(inc_tracked),
         "tracked_files": dict(sorted(inc_tracked.items())),
     }
     sv_bytes = (json.dumps(inc_sv, indent=2) + "\n").encode("utf-8")
@@ -122,14 +132,15 @@ def _build_upgrade_zip(ws: Path, zip_path: Path) -> dict[str, str]:
                 zf.writestr(f"NWU-1.6.1/{rel}", upd_bytes)
             elif rel == add_rel:
                 zf.writestr(f"NWU-1.6.1/{rel}", add_bytes)
+            elif rel == doc_rel:
+                zf.writestr(f"NWU-1.6.1/{rel}", doc_bytes)
             else:
                 zf.writestr(f"NWU-1.6.1/{rel}", (ws / rel).read_bytes())
-        zf.writestr(f"NWU-1.6.1/{doc_rel}", doc_bytes)
         zf.writestr("NWU-1.6.1/shared/system_patches/SYSTEM_VERSIONS.json", sv_bytes)
 
     return {
-        "pre_manifest_sha": sv_pre["core_manifest_sha256"],
-        "post_manifest_sha": inc_sv["core_manifest_sha256"],
+        "pre_manifest_sha": cm.compute_core_manifest_sha(tracked_pre),
+        "post_manifest_sha": cm.compute_core_manifest_sha(inc_tracked),
         "obs_rel": obs_rel,
         "upd_rel": upd_rel,
         "add_rel": add_rel,
@@ -138,6 +149,25 @@ def _build_upgrade_zip(ws: Path, zip_path: Path) -> dict[str, str]:
 
 
 class TestAdaptiveHarnessBlock1(unittest.TestCase):
+    def test_pin_source_uses_observed_line_format_before_w1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_min_workspace(Path(tmp))
+            src = ws / "river.txt"
+            for name, text, eol, trailing, spacing in (
+                ("RIVER", "第1章 河岸\r\n\r\n阿宁在门外。", "CRLF", False, "single_blank_between_paragraphs"),
+                ("BANK", "第1章 河岸\n阿宁在门外。\n", "LF", True, "zero_blank_lines"),
+            ):
+                src.write_bytes(text.encode("utf-8"))
+                batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", name,
+                                 "--pin-primary-source", "--primary-source-file", str(src)])
+                nd = ws / "novels" / name
+                profile = json.loads((nd / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+                self.assertEqual((profile["source_eol"], profile["trailing_eol"], profile["blank_line_policy"]),
+                                 (eol, trailing, spacing))
+                self.assertEqual(batch._check_profile_format(text, profile), [])
+                self.assertTrue(batch._check_profile_format(text + "\r\n\n", profile))
+                self.assertEqual((nd / "SOURCE/ORIGINAL/river.txt").read_bytes(), src.read_bytes())
+
     def test_upgrade_zip_crash_rollback_and_finalize_and_emergency_stdlib(self) -> None:
         for stage, expected_status in (
             ("after_added", "RECOVERED_ROLLED_BACK"),
@@ -145,8 +175,9 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             ("before_journal_unlink", "RECOVERED_FINALIZED"),
         ):
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmp:
-                ws = _copy_min_workspace(Path(tmp))
-                zip_p = Path(tmp) / "release.zip"
+                tmp_real = Path(os.path.realpath(tmp))
+                ws = _copy_min_workspace(tmp_real)
+                zip_p = tmp_real / "release.zip"
                 info = _build_upgrade_zip(ws, zip_p)
                 pre_novel = (ws / "novels" / "DEMO_NOVEL" / "KEEP_ME.txt").read_bytes()
                 pre_prefs = (ws / "user_config" / "USER_PREFERENCES.json").read_bytes()
@@ -158,13 +189,25 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 env["NWU_TEST_UPGRADE_CRASH_STAGE"] = stage
                 env["PYTHONDONTWRITEBYTECODE"] = "1"
                 proc = subprocess.run(
-                    [sys.executable, "-B", str(ws / "workflow" / "helpers" / "integrity.py"),
-                     "--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p), "--json"],
+                    [
+                        sys.executable,
+                        "-B",
+                        str(ws / "workflow" / "helpers" / "integrity.py"),
+                        "--workspace",
+                        str(ws),
+                        "upgrade-zip",
+                        "--zip",
+                        str(zip_p),
+                        "--base-dir",
+                        str(zip_p.parent / "previous"),
+                        "--allow-retire",
+                        "--json",
+                    ],
                     env=env,
                     capture_output=True,
                     text=True,
                 )
-                self.assertEqual(proc.returncode, 99)
+                self.assertEqual(proc.returncode, 99, proc.stderr)
 
                 jpath = ws / "shared" / "system_patches" / "pending" / ".tier3_swap_journal.json"
                 self.assertTrue(jpath.is_file())
@@ -172,7 +215,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 self.assertEqual(jdoc["kind"], "upgrade_zip")
                 pid = jdoc["patch_id"]
 
-                # diagnose reports tier3_recovery_pending + TIER3_SWAP_JOURNAL_PENDING
+                # diagnose reports upgrade_recovery_pending + UPGRADE_SWAP_JOURNAL_PENDING
                 diag = subprocess.run(
                     [sys.executable, "-B", str(ws / "nwu.py"), "diagnose", "--workspace", str(ws), "--json"],
                     capture_output=True,
@@ -180,26 +223,35 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 )
                 self.assertEqual(diag.returncode, 0, diag.stderr)
                 diag_doc = json.loads(diag.stdout)
-                self.assertTrue(diag_doc["tier3_recovery_pending"])
-                self.assertIn("TIER3_SWAP_JOURNAL_PENDING", diag_doc["issues"])
+                self.assertTrue(diag_doc["upgrade_recovery_pending"])
+                self.assertIn("UPGRADE_SWAP_JOURNAL_PENDING", diag_doc["issues"])
 
                 # Normal upgrade-zip fails closed while journal pending
                 blocked = subprocess.run(
-                    [sys.executable, "-B", str(ws / "workflow" / "helpers" / "integrity.py"),
-                     "--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p), "--json"],
+                    [
+                        sys.executable,
+                        "-B",
+                        str(ws / "workflow" / "helpers" / "integrity.py"),
+                        "--workspace",
+                        str(ws),
+                        "upgrade-zip",
+                        "--zip",
+                        str(zip_p),
+                        "--json",
+                    ],
                     capture_output=True,
                     text=True,
                 )
                 self.assertEqual(blocked.returncode, cm.EXIT_LOCK_BUSY)
 
-                # Recover via normal system-recover (and test stdlib emergency path on before_sv)
+                # Recover via normal upgrade-recover (and test stdlib emergency path on before_sv)
                 if stage == "before_sv":
                     rec = integrity._emergency_stdlib_system_recover(
-                        ["system-recover", "--workspace", str(ws), "--patch-id", pid]
+                        ["upgrade-recover", "--workspace", str(ws), "--patch-id", pid]
                     )
                 else:
                     rec, _ = integrity._dispatch(
-                        ["--workspace", str(ws), "system-recover", "--patch-id", pid]
+                        ["--workspace", str(ws), "upgrade-recover", "--patch-id", pid]
                     )
                 self.assertEqual(rec["status"], expected_status)
                 self.assertFalse(jpath.exists())
@@ -218,37 +270,110 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                     self.assertEqual(cm.compute_core_manifest_sha(cm.collect_tracked_core_files(ws)), info["post_manifest_sha"])
                     self.assertFalse((ws / info["obs_rel"]).exists())
                     self.assertTrue((ws / info["add_rel"]).is_file())
+                    self.assertEqual((ws / info["doc_rel"]).read_bytes(), b"# Upgraded skill doc v1.6.1\n")
 
-    def test_upgrade_zip_blocked_by_live_helper_lease(self) -> None:
+    def test_upgrade_zip_data_loss_guards_paused_batch_and_hydration_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
-            zip_p = Path(tmp) / "release.zip"
-            _build_upgrade_zip(ws, zip_p)
-            # Register a live helper lease in OS-local lock dir
+            tmp_real = Path(os.path.realpath(tmp))
+            ws = _copy_min_workspace(tmp_real)
+            zip_p = tmp_real / "release.zip"
+            info = _build_upgrade_zip(ws, zip_p)
+
+            # A cleanly paused active batch (no live helper, no pending WAL intent) must NOT block upgrade
+            ab_path = ws / "novels" / "DEMO_NOVEL" / "ACTIVE_BATCHES.json"
+            ab_doc = json.loads(ab_path.read_text(encoding="utf-8"))
+            ab_doc["active_batches"] = [
+                {"batch_id": "C1_2", "edition_id": "default", "reserved_range": {"start": 1, "end": 2}}
+            ]
+            ab_path.write_text(json.dumps(ab_doc, indent=2) + "\n", encoding="utf-8")
+            pre_ab = ab_path.read_bytes()
+            pre_novel = (ws / "novels" / "DEMO_NOVEL" / "KEEP_ME.txt").read_bytes()
+            pre_prefs = (ws / "user_config" / "USER_PREFERENCES.json").read_bytes()
+
+            # Read-only --check-only previews changes with 0 disk writes
+            chk, _ = integrity._dispatch([
+                "--workspace", str(ws), "upgrade-zip",
+                "--zip", str(zip_p), "--check-only",
+            ])
+            self.assertEqual(chk["status"], "OK")
+            self.assertTrue(chk["check_only"])
+            self.assertEqual(chk["removed_files"], [info["obs_rel"]])
+            self.assertEqual(chk["added_files"], [info["add_rel"]])
+
+            # Retiring obsolete managed files requires explicit --allow-retire
+            with self.assertRaises(cm.NWUError) as e_retire:
+                integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p)])
+            self.assertEqual(e_retire.exception.code, "UPGRADE_RETIRE_CONFIRMATION")
+            self.assertTrue((ws / info["obs_rel"]).is_file())
+
+            # Local customization conflict fails closed and preserves local edits
+            claude_p = ws / "CLAUDE.md"
+            orig_claude = claude_p.read_bytes()
+            claude_p.write_bytes(b"# Local custom CLAUDE\n")
+            try:
+                with self.assertRaises(cm.NWUError) as e_conf:
+                    integrity._dispatch([
+                        "--workspace", str(ws), "upgrade-zip",
+                        "--zip", str(zip_p), "--allow-retire",
+                    ])
+                self.assertEqual(e_conf.exception.code, "UPGRADE_LOCAL_CONFLICT")
+                self.assertIn("CLAUDE.md", e_conf.exception.details.get("conflicts", []))
+                self.assertEqual(claude_p.read_bytes(), b"# Local custom CLAUDE\n")
+            finally:
+                claude_p.write_bytes(orig_claude)
+
+            # Pending WAL intent blocks upgrade fail-closed
+            hist_dir = ws / "novels" / "DEMO_NOVEL" / "history"
+            hist_dir.mkdir(parents=True, exist_ok=True)
+            intent_p = hist_dir / "intent_OP_TEST_01.json"
+            intent_p.write_text("{}\n", encoding="utf-8")
+            try:
+                with self.assertRaises(cm.NWUError) as e_wal:
+                    integrity._dispatch([
+                        "--workspace", str(ws), "upgrade-zip",
+                        "--zip", str(zip_p), "--allow-retire",
+                    ])
+                self.assertEqual(e_wal.exception.code, "UPGRADE_QUIESCENCE_BLOCKED")
+                self.assertTrue(e_wal.exception.details.get("pending_wal_intents"))
+            finally:
+                if intent_p.exists():
+                    intent_p.unlink()
+
+            # Live helper lease blocks upgrade fail-closed
             lease_path = cm.get_os_lock_dir(ws) / "active_helpers.json"
             lease_path.write_text(
                 json.dumps({"leases": [{"pid": os.getpid(), "role": "helper", "command": "test", "started_at": cm.utc_now_iso()}]}),
                 encoding="utf-8",
             )
             try:
-                with self.assertRaises(cm.NWUError) as ctx:
-                    integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p)])
-                self.assertEqual(ctx.exception.code, "UPGRADE_QUIESCENCE_BLOCKED")
-                self.assertTrue(ctx.exception.details.get("live_helper_leases"))
+                with self.assertRaises(cm.NWUError) as e_lease:
+                    integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p), "--allow-retire"])
+                self.assertEqual(e_lease.exception.code, "UPGRADE_QUIESCENCE_BLOCKED")
+                self.assertTrue(e_lease.exception.details.get("live_helper_leases"))
             finally:
                 if lease_path.exists():
                     lease_path.unlink()
 
-    def test_tool_obligations_new_aliases_and_drive_superseded_exclusion(self) -> None:
-        self.assertEqual(tool_obligations.normalize_tool_id("gemini-tasks"), "gemini-tasks")
-        self.assertEqual(tool_obligations.normalize_tool_id("gemini_tasks"), "gemini-tasks")
-        self.assertEqual(tool_obligations.normalize_tool_id("google-gemini-tasks"), "gemini-tasks")
-        self.assertEqual(tool_obligations.normalize_tool_id("antigravity-remote-control"), "antigravity-remote-control")
-        self.assertEqual(tool_obligations.normalize_tool_id("remote-control"), "antigravity-remote-control")
-        self.assertEqual(tool_obligations.normalize_tool_id("agy-remote"), "antigravity-remote-control")
+            # Cleanly paused batch upgrades cleanly and refreshes _gemini_tasks/CORE_HYDRATION.zip when present
+            (ws / "_gemini_tasks").mkdir()
+            upg_res, _ = integrity._dispatch([
+                "--workspace", str(ws), "upgrade-zip",
+                "--zip", str(zip_p), "--allow-retire",
+            ])
+            self.assertEqual(upg_res["status"], "UPGRADED_VERIFIED")
+            self.assertEqual(upg_res["novels_copied"], 0)
+            self.assertTrue(upg_res["user_data_untouched"])
+            self.assertTrue(upg_res["core_hydration_zip_refresh"]["refreshed"])
+            self.assertEqual(upg_res["core_hydration_zip_refresh"]["rules_version"], 22)
+            self.assertTrue((ws / "_gemini_tasks" / "CORE_HYDRATION.zip").is_file())
+            self.assertEqual(ab_path.read_bytes(), pre_ab)
+            self.assertEqual((ws / "novels" / "DEMO_NOVEL" / "KEEP_ME.txt").read_bytes(), pre_novel)
+            self.assertEqual((ws / "user_config" / "USER_PREFERENCES.json").read_bytes(), pre_prefs)
 
+    def test_drive_superseded_exclusion_and_stdlib_manifest_parity(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
+            tmp_real = Path(os.path.realpath(tmp))
+            ws = _copy_min_workspace(tmp_real)
             sup = ws / "workflow" / "_drive_superseded"
             sup.mkdir(parents=True, exist_ok=True)
             (sup / "old.py").write_text("# superseded\n", encoding="utf-8")
@@ -257,149 +382,38 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             self.assertEqual(tracked_main, tracked_std)
             self.assertFalse(any("_drive_superseded" in k for k in tracked_main))
 
-    def test_block1_doc_drifts_fixed_and_ceo_delta_present(self) -> None:
+    def test_skill_headers(self):
+        for path in (NWU_ROOT/".agents/skills").glob("*/SKILL.md"):
+            start,header,_ = path.read_text(encoding="utf8").split("---",2)
+            self.assertFalse(start.strip())
+            self.assertIn("name: "+path.parent.name,header.splitlines())
+            self.assertRegex(header,r"(?m)^description: +\S")
+            for line in header.splitlines():
+                if line.strip():
+                    self.assertRegex(line,r"^(?:[\w-]+:|#|\s)")
+
+    def test_block1_doc_hygiene_and_skill_contract(self) -> None:
         agents_p = NWU_ROOT / "AGENTS.md"
-        self.assertLessEqual(agents_p.stat().st_size, 24000)
+        self.assertIn("workflow/stages/W1_SOURCE.md", agents_p.read_text(encoding="utf-8"))
         w1 = (NWU_ROOT / "workflow" / "stages" / "W1_SOURCE.md").read_text(encoding="utf-8")
         self.assertNotIn("bridge receipt", w1.lower())
-        self.assertIn("Antigravity và Gemini", w1)
         w6 = (NWU_ROOT / "workflow" / "stages" / "W6_LEARNING.md").read_text(encoding="utf-8")
         self.assertNotIn("shared/system_patches/.system.lock", w6)
-        self.assertIn("effective_config.seeded_from", w6)
         skill = (NWU_ROOT / "docs" / "GEMINI_TASK_USER_SKILL.md").read_text(encoding="utf-8")
-        for tok in ("Variant A", "Variant B", "application/octet-stream", "_drive_superseded/", "NEVER trust `readOnly`"):
+        for tok in (
+            "Variant A",
+            "Variant B",
+            "application/octet-stream",
+            "integrity core-hydration-zip",
+            "integrity upgrade-zip",
+            "without unpacking directly into Drive",
+        ):
             self.assertIn(tok, skill)
-        readme = (NWU_ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("Mobile-Only", readme)
 
-    def test_r10_code_fixes_c04_c06_c07_c08_and_retired_prefs(self) -> None:
-        # C-08: retired preference keys stripped even on corrupt-date fallback
+    def test_split_source_encodings_prologue_staleness_and_data_loss_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
-            prefs_p = ws / "user_config" / "USER_PREFERENCES.json"
-            prefs_p.write_text(
-                json.dumps({
-                    "schema_version": 1,
-                    "adaptive_level": "veteran",
-                    "guidance_level": "beginner",
-                    "lang_proficiency": "basic",
-                    "last_update_check_utc": "NOT_A_DATE",
-                }),
-                encoding="utf-8",
-            )
-            loaded = cm.load_user_preferences(ws)
-            self.assertNotIn("adaptive_level", loaded)
-            self.assertNotIn("guidance_level", loaded)
-            self.assertEqual(loaded["lang_proficiency"], "basic")
-            rem = cm.check_offline_update_reminder(ws)
-            self.assertIn("should_remind", rem)
-            self.assertNotIn("adaptive_level", rem)
-            self.assertNotIn("guidance_level", rem)
-            # Corrupt field triggers except NWUError fallback in check_offline_update_reminder — must STILL exclude retired keys
-            prefs_p.write_text(
-                json.dumps({
-                    "schema_version": 1,
-                    "adaptive_level": "veteran",
-                    "guidance_level": "beginner",
-                    "lang_proficiency": 999,
-                    "last_update_reminder_at": "2020-01-01",
-                }),
-                encoding="utf-8",
-            )
-            rem_fb = cm.check_offline_update_reminder(ws)
-            self.assertIn("should_remind", rem_fb)
-            prefs_after_fb = json.loads(prefs_p.read_text(encoding="utf-8"))
-            self.assertNotIn("adaptive_level", prefs_after_fb)
-            self.assertNotIn("guidance_level", prefs_after_fb)
-            with self.assertRaises((SystemExit, cm.NWUError)):
-                batch._dispatch(["--workspace", str(ws), "prefs-set", "--guidance-level", "veteran"])
-
-            # C-04: reduce-staging fail-closed on semantic_reviewed, conflicting type/record_type, bad task_result, and line_anchor < 1
-            nd = ws / "novels" / "R10_N"
-            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "R10_N", "--primary-genre", "xianxia_cultivation"])
-            src = nd / "SOURCE" / "ORIGINAL" / "src.txt"
-            src.parent.mkdir(parents=True, exist_ok=True)
-            src.write_text("第1章 开端\n第一行内容。\n\n第2章 继续\n第二行内容。\n", encoding="utf-8")
-            batch._dispatch(["--workspace", str(ws), "start", "--novel", "R10_N", "--range", "1-2", "--session", "s1", "--allow-unresolved-source", "--reason", "r10 unit test"])
-            bd = nd / "batches" / "C1_2"
-            stg = bd / "staging"
-            stg.mkdir(parents=True, exist_ok=True)
-
-            bad_sem = stg / "bad_sem.jsonl"
-            bad_sem.write_text(json.dumps({"record_type": "semantic_reviewed", "chapter": 1, "status": "PASS"}) + "\n", encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as e1:
-                batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10_N", "--batch", "C1_2", "--stage", "w4-qa", "--inputs", str(bad_sem), "--out", str(stg / "out1.json")])
-            self.assertEqual(e1.exception.code, "INVALID_RECORD_TYPE")
-
-            bad_conflict = stg / "bad_conflict.jsonl"
-            bad_conflict.write_text(json.dumps({"record_type": "finding", "type": "task_result", "chapter": 1}) + "\n", encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as e2:
-                batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10_N", "--batch", "C1_2", "--stage", "w4-qa", "--inputs", str(bad_conflict), "--out", str(stg / "out2.json")])
-            self.assertEqual(e2.exception.code, "INVALID_RECORD_TYPE")
-
-            bad_tr = stg / "bad_tr.jsonl"
-            bad_tr.write_text(json.dumps({"record_type": "TASK_RESULT", "task_id": "t1"}) + "\n", encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as e3:
-                batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10_N", "--batch", "C1_2", "--stage", "w4-qa", "--inputs", str(bad_tr), "--out", str(stg / "out3.json")])
-            self.assertEqual(e3.exception.code, "INVALID_TASK_RESULT")
-
-            bad_anchor = stg / "bad_anchor.jsonl"
-            bad_anchor.write_text(
-                json.dumps({"record_type": "finding", "session_id": "s1", "finding_id": "F1", "chapter": 1, "line_anchor": 0, "severity": "P1", "category": "meaning", "message": "bad"}) + "\n",
-                encoding="utf-8",
-            )
-            with self.assertRaises(cm.NWUError) as e4:
-                batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10_N", "--batch", "C1_2", "--stage", "w4-qa", "--inputs", str(bad_anchor), "--out", str(stg / "out4.json")])
-            self.assertIn("ANCHOR", e4.exception.code)
-
-            # C-06: verify-w2-delivery writes delivery_id, delivery_dir_relpath, and member relpath
-            (bd / "SOURCE_CLEAN.txt").write_text("第1章 开端\n\n第一行内容。\n\n第2章 继续\n\n第二行内容。\n", encoding="utf-8", newline="\n")
-            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "R10_N", "--batch", "C1_2", "--source", str(bd / "SOURCE_CLEAN.txt")])
-            (bd / "BATCH_GLOSSARY.json").write_text(json.dumps({"name": "R10_N_C1_2", "source_lang": "zh-CN", "target_lang": "vi-VN", "terms": []}) + "\n", encoding="utf-8", newline="\n")
-            (bd / "STYLE.yaml").write_text("translation: |-\n  - Giu giong van tu nhien.\n", encoding="utf-8", newline="\n")
-            dec_p = stg / "w2_decisions.json"
-            dec_p.write_text(json.dumps({"decisions": []}) + "\n", encoding="utf-8")
-            rcpt_p = bd / "deliveries" / "DEL_R10_01_receipt.json"
-            rcpt_p.parent.mkdir(parents=True, exist_ok=True)
-            rcpt_p.write_text(
-                json.dumps({
-                    "delivery_id": "DEL_R10_01",
-                    "novel_id": "R10_N",
-                    "edition_id": "default",
-                    "batch_id": "C1_2",
-                    "lineage_proven": True,
-                    "verified_pass": False,
-                    "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
-                    "source_clean_sha": cm.sha256_file(bd / "SOURCE_CLEAN.txt"),
-                    "batch_glossary_sha": cm.sha256_file(bd / "BATCH_GLOSSARY.json"),
-                    "style_yaml_sha": cm.sha256_file(bd / "STYLE.yaml"),
-                    "w4_watchlist": [],
-                }) + "\n",
-                encoding="utf-8",
-            )
-            ddir = bd / "deliveries" / "DEL_R10_01"
-            res_del, _ = integrity._dispatch([
-                "--workspace", str(ws), "verify-w2-delivery",
-                "--novel", "R10_N", "--batch", "C1_2",
-                "--out-dir", str(ddir),
-                "--delivery-receipt", str(rcpt_p),
-                "--w2-decisions", str(dec_p),
-            ])
-            self.assertEqual(res_del["delivery_id"], "DEL_R10_01")
-            self.assertIn("deliveries/DEL_R10_01", res_del["delivery_dir_relpath"])
-            for member_info in res_del["delivered_files"].values():
-                self.assertIn("relpath", member_info)
-            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            self.assertEqual(bs.get("delivery_id"), "DEL_R10_01")
-
-            # C-07: verify export.py does not conflate CEO_ADJUDICATED_OVERRIDE with independent_verified
-            exp_src = (NWU_ROOT / "workflow" / "helpers" / "export.py").read_text(encoding="utf-8")
-            self.assertIn('verification_level_exp == "INDEPENDENT_VERIFIED"', exp_src)
-            self.assertNotIn('in {"INDEPENDENT_VERIFIED", "CEO_ADJUDICATED_OVERRIDE"}', exp_src)
-
-    def test_r10_split_source_wp_d(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
+            tmp_real = Path(os.path.realpath(tmp))
+            ws = _copy_min_workspace(tmp_real)
             nd = ws / "novels" / "SPLIT_N"
             batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SPLIT_N", "--primary-genre", "xianxia_cultivation"])
             ch_blocks = [f"第{i}章 测试标题{i}\n" + ("正文内容测试。" * 40) + "\n" for i in range(1, 7)]
@@ -429,7 +443,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                     "--check-only",
                 ])
                 self.assertEqual(chk["status"], "FRESH")
-                # Exact range slice preserves chapter ordinals & BOM/encoding
+                # Exact range slice preserves chapter ordinals & BOM/encoding and reports exclusions
                 rng_out = corr_dir / f"range_{enc_name}.txt"
                 rng_res, _ = batch._dispatch([
                     "--workspace", str(ws), "split-source",
@@ -438,6 +452,8 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                     "--out", str(rng_out),
                 ])
                 self.assertEqual(rng_res["chapter_count"], 2)
+                self.assertEqual(rng_res["excluded_chapters"], 4)
+                self.assertGreater(rng_res["excluded_bytes"], 0)
                 dec = rng_out.read_bytes().decode(enc_py)
                 self.assertIn("第3章", dec)
                 self.assertIn("第4章", dec)
@@ -453,7 +469,55 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 ])
                 self.assertEqual(chk_stale["status"], "STALE")
 
-            # Protected-path guard: cannot write into SOURCE/ORIGINAL/
+            # Prologue/preamble preservation: Mode B keeps prologue in part_001 (0 bytes lost); Mode A reports excluded_preamble_bytes
+            prologue = "楔子 序幕\n这是序章内容。\n\n"
+            pro_raw = (prologue + raw_text).encode("utf-8")
+            pro_src = corr_dir / "src_prologue.txt"
+            pro_src.write_bytes(pro_raw)
+            pro_dir = corr_dir / "parts_prologue"
+            pro_res, _ = batch._dispatch([
+                "--workspace", str(ws), "split-source",
+                "--source", str(pro_src),
+                "--out-dir", str(pro_dir),
+                "--chapters-per-part", "3",
+            ])
+            self.assertEqual(pro_res["status"], "OK")
+            joined_parts = b"".join((pro_dir / p["filename"]).read_bytes() for p in pro_res["parts"])
+            self.assertEqual(joined_parts, pro_raw)
+            pro_rng_out = corr_dir / "range_prologue.txt"
+            pro_rng, _ = batch._dispatch([
+                "--workspace", str(ws), "split-source",
+                "--source", str(pro_src),
+                "--range", "2-3",
+                "--out", str(pro_rng_out),
+            ])
+            self.assertEqual(pro_rng["excluded_preamble_bytes"], len(prologue.encode("utf-8")))
+            self.assertNotIn("楔子 序幕", pro_rng_out.read_text(encoding="utf-8"))
+
+            # T1-F01 & T1-F03: truncated manifest (parts:[]) -> STALE; user-edited stale part is preserved while unedited stale part is cleaned
+            sp_src = corr_dir / "src_guard.txt"
+            sp_src.write_text(raw_text, encoding="utf-8")
+            sp_dir = corr_dir / "split_qa"
+            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1"])
+            sp_man = sp_dir / "source_parts_manifest.json"
+            mdoc = json.loads(sp_man.read_text(encoding="utf-8"))
+            mdoc["parts"] = []
+            sp_man.write_text(json.dumps(mdoc, indent=2) + "\n", encoding="utf-8")
+            chk_trunc, _ = batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1", "--check-only"])
+            self.assertEqual(chk_trunc["status"], "STALE")
+
+            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1"])
+            p1_path = sp_dir / "part_001_O0001_0001_C0001_0001.txt"
+            p2_path = sp_dir / "part_002_O0002_0002_C0002_0002.txt"
+            self.assertTrue(p1_path.is_file())
+            self.assertTrue(p2_path.is_file())
+            p2_path.write_text("USER EDITED", encoding="utf-8")
+            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "2"])
+            self.assertFalse(p1_path.exists())
+            self.assertTrue(p2_path.is_file())
+            self.assertEqual(p2_path.read_text(encoding="utf-8"), "USER EDITED")
+
+            # Protected-path guard: cannot write into SOURCE/ORIGINAL/ or overwrite --source in place
             orig = nd / "SOURCE" / "ORIGINAL" / "orig.txt"
             orig.parent.mkdir(parents=True, exist_ok=True)
             orig.write_text(raw_text, encoding="utf-8")
@@ -465,29 +529,40 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                     "--out", str(nd / "SOURCE" / "ORIGINAL" / "overwrite.txt"),
                 ])
             self.assertEqual(e_prot.exception.code, "FORBIDDEN_OUTPUT_PATH")
+            with self.assertRaises(cm.NWUError) as e_inplace:
+                batch._dispatch([
+                    "--workspace", str(ws), "split-source",
+                    "--source", str(sp_src),
+                    "--range", "1-2",
+                    "--out", str(sp_src),
+                ])
+            self.assertEqual(e_inplace.exception.code, "INPLACE_OVERWRITE_FORBIDDEN")
+
             # 0 batches opened
-            ab = json.loads((nd / "ACTIVE_BATCHES.json").read_text(encoding="utf-8"))
-            self.assertEqual(ab["active_batches"], [])
+            self.assertFalse(list((nd/"batches").glob("*/BATCH_STATE.json")))
 
-    def test_r10_core_hydration_zip_wp_e(self) -> None:
-        # Live repo root operational count must be exact 158 (135 tracked + 23 non-manifest operational)
-        _sv, _sv_sha, live_entries, tr_cnt, extra_cnt = integrity.collect_core_hydration_files(NWU_ROOT)
-        self.assertEqual((len(live_entries), tr_cnt, extra_cnt), (158, 135, 23))
-
+    def test_core_hydration_zip_integrity_and_anti_mixed_generation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            # Build clean copy of all 158 operational files into a temp workspace so --zip stays inside workspace (F14)
-            ws_src = Path(tmp) / "ws_src"
-            for rel in sorted(live_entries):
-                dst = ws_src / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(NWU_ROOT / rel, dst)
-            # Also plant excluded directories to prove exclusion
+            tmp_real = Path(os.path.realpath(tmp))
+            ws_src = _copy_min_workspace(tmp_real)
+            _sv, _sv_sha, live_entries, tr_cnt, extra_cnt = integrity.collect_core_hydration_files(ws_src)
+            self.assertEqual(set(live_entries), set(_sv["tracked_files"]) | {"shared/system_patches/SYSTEM_VERSIONS.json"})
+            self.assertEqual((tr_cnt, extra_cnt), (len(_sv["tracked_files"]), 1))
+
+            # Plant non-Core and excluded files/directories to prove exclusion
+            (ws_src / "personal.md").write_text("private", encoding="utf-8")
             (ws_src / "_drive_superseded").mkdir(parents=True, exist_ok=True)
             (ws_src / "_drive_superseded" / "old.txt").write_text("old", encoding="utf-8")
-            (ws_src / "user_config").mkdir(parents=True, exist_ok=True)
-            (ws_src / "user_config" / "USER_PREFERENCES.json").write_text('{"schema_version":1}\n', encoding="utf-8")
             (ws_src / "novels" / "PRIVATE_STORY").mkdir(parents=True, exist_ok=True)
             (ws_src / "novels" / "PRIVATE_STORY" / "secret.txt").write_text("secret", encoding="utf-8")
+
+            self.assertFalse(integrity._cache_path_allowed("Workspace.JSON"))
+            backup = ws_src / "previous.zip"
+            backup.write_bytes(b"retained")
+            with self.assertRaises(cm.NWUError) as collision:
+                integrity.build_core_hydration_zip(ws_src, backup)
+            self.assertEqual(collision.exception.code, "OUTPUT_ALREADY_EXISTS")
+            self.assertEqual(backup.read_bytes(), b"retained")
 
             zip_out = ws_src / "_gemini_tasks" / "CORE_HYDRATION.zip"
             build_res, _ = integrity._dispatch([
@@ -495,15 +570,21 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "core-hydration-zip", "--action", "build",
                 "--zip", str(zip_out),
             ])
-            self.assertEqual(build_res["total_files"], 158)
+            self.assertEqual(build_res["total_files"], len(live_entries))
             self.assertTrue(zip_out.is_file())
             with zipfile.ZipFile(zip_out, "r") as zf:
                 names = zf.namelist()
+                self.assertEqual(
+                    set(names),
+                    set(_sv["tracked_files"]) | {"shared/system_patches/SYSTEM_VERSIONS.json", "_CORE_HYDRATION_META.json"},
+                )
                 self.assertFalse(any("_gemini_tasks/" in n or "_drive_superseded/" in n or n.startswith("user_config/") for n in names))
                 self.assertFalse(any(n.startswith("novels/") and not n.startswith("novels/_template/") for n in names))
+                self.assertNotIn("WORKSPACE.json", names)
+                self.assertNotIn("personal.md", names)
 
             # Extract into clean sandbox with live SYSTEM_VERSIONS.json parity (Point-1)
-            sandbox = Path(tmp) / "sandbox"
+            sandbox = tmp_real / "sandbox"
             sandbox.mkdir(parents=True, exist_ok=True)
             live_sv = ws_src / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
             ext_res, _ = integrity._dispatch([
@@ -513,7 +594,10 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "--live-system-versions", str(live_sv),
             ])
             self.assertEqual(ext_res["status"], "OK")
-            self.assertEqual(ext_res["extracted_files"], 158)
+            self.assertEqual(ext_res["extracted_files"], len(live_entries))
+            self.assertFalse((sandbox / "WORKSPACE.json").exists())
+            shutil.copy2(ws_src / "WORKSPACE.json", sandbox / "WORKSPACE.json")
+
             # Point-2 check-live-manifest passes
             chk_res, _ = integrity._dispatch([
                 "--workspace", str(sandbox),
@@ -521,16 +605,67 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "--live-system-versions", str(live_sv),
             ])
             self.assertEqual(chk_res["status"], "MATCH")
-            # diagnose OK (9/9) inside fresh hydrated sandbox
+
+            # Non-empty target dir fails closed without overwriting existing files
+            with self.assertRaises(cm.NWUError) as busy:
+                integrity.extract_core_hydration_zip(zip_out, sandbox, live_system_versions_path=live_sv)
+            self.assertEqual(busy.exception.code, "CORE_ZIP_TARGET_NOT_EMPTY")
+
+            # Rogue extra member rejected before touching target dir
+            rogue = tmp_real / "extra.zip"
+            shutil.copy2(zip_out, rogue)
+            with zipfile.ZipFile(rogue, "a") as zf:
+                zf.writestr("rogue.py", b"unexpected")
+            untouched = tmp_real / "untouched"
+            with self.assertRaises(cm.NWUError) as extra:
+                integrity.extract_core_hydration_zip(rogue, untouched, live_system_versions_path=live_sv)
+            self.assertEqual(extra.exception.code, "CORE_ZIP_INCOMPLETE_OR_DRIFT")
+            self.assertFalse(untouched.exists())
+
+            # Same-version tampered file content rejected fail-closed
+            tampered = tmp_real / "tampered_same_ver.zip"
+            with zipfile.ZipFile(zip_out, "r") as src, zipfile.ZipFile(tampered, "w", compression=zipfile.ZIP_DEFLATED) as dst:
+                for name in src.namelist():
+                    dst.writestr(name, b"# tampered same version\n" if name == "CLAUDE.md" else src.read(name))
+            with self.assertRaises(cm.NWUError) as e_tamp:
+                integrity.extract_core_hydration_zip(tampered, untouched, live_system_versions_path=live_sv)
+            self.assertEqual(e_tamp.exception.code, "CORE_ZIP_INCOMPLETE_OR_DRIFT")
+            self.assertFalse(untouched.exists())
+
+            # Corrupt metadata object rejected before touching target dir
+            malformed = tmp_real / "metadata.zip"
+            with zipfile.ZipFile(zip_out, "r") as src, zipfile.ZipFile(malformed, "w") as dst:
+                for name in src.namelist():
+                    dst.writestr(name, b"[]" if name == "_CORE_HYDRATION_META.json" else src.read(name))
+            with self.assertRaises(cm.NWUError) as bad_meta:
+                integrity.extract_core_hydration_zip(malformed, untouched, live_system_versions_path=live_sv)
+            self.assertEqual(bad_meta.exception.code, "CORE_ZIP_CORRUPT")
+            self.assertFalse(untouched.exists())
+
+            # Post-extraction runtime drift detected by check-live-manifest
+            runtime = sandbox / "nwu.py"
+            original = runtime.read_bytes()
+            runtime.write_bytes(original + b"# drift")
+            with self.assertRaises(cm.NWUError) as e_drift:
+                integrity._dispatch([
+                    "--workspace", str(sandbox),
+                    "core-hydration-zip", "--action", "check-live-manifest",
+                    "--live-system-versions", str(live_sv),
+                ])
+            self.assertEqual(e_drift.exception.code, "SYSTEM_MANIFEST_DRIFT")
+            runtime.write_bytes(original)
+
+            # diagnose OK inside fresh hydrated sandbox
             diag = subprocess.run(
                 [sys.executable, "-B", str(sandbox / "nwu.py"), "diagnose", "--workspace", str(sandbox), "--json"],
-                capture_output=True, text=True,
+                capture_output=True,
+                text=True,
             )
             self.assertEqual(diag.returncode, 0, diag.stderr)
             self.assertEqual(json.loads(diag.stdout)["status"], "OK")
 
-            # Point-1 & Point-2 fail closed on drifted live manifest
-            drifted_sv = Path(tmp) / "drifted_sv.json"
+            # Point-1 & Point-2 fail closed on drifted live manifest (both version bump and same-version content drift)
+            drifted_sv = tmp_real / "drifted_sv.json"
             sv_obj = json.loads(live_sv.read_text(encoding="utf-8"))
             sv_obj["rules_version"] = int(sv_obj["rules_version"]) + 99
             drifted_sv.write_text(json.dumps(sv_obj, indent=2) + "\n", encoding="utf-8")
@@ -538,7 +673,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 integrity._dispatch([
                     "core-hydration-zip", "--action", "extract",
                     "--zip", str(zip_out),
-                    "--target-dir", str(Path(tmp) / "sb2"),
+                    "--target-dir", str(tmp_real / "sb2"),
                     "--live-system-versions", str(drifted_sv),
                 ])
             self.assertEqual(e_p1.exception.code, "MIXED_GENERATION_CACHE_STALE")
@@ -551,20 +686,21 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             self.assertEqual(e_p2.exception.code, "MIXED_GENERATION_DRIFT")
 
             # Path traversal zip rejected
-            bad_zip = Path(tmp) / "evil.zip"
+            bad_zip = tmp_real / "evil.zip"
             with zipfile.ZipFile(bad_zip, "w") as zf:
                 zf.writestr("../escape.txt", "boom")
                 zf.writestr("shared/system_patches/SYSTEM_VERSIONS.json", live_sv.read_bytes())
-            with self.assertRaises(cm.NWUError):
+            with self.assertRaises(cm.NWUError) as e_trav:
                 integrity._dispatch([
                     "core-hydration-zip", "--action", "extract",
                     "--zip", str(bad_zip),
-                    "--target-dir", str(Path(tmp) / "sb3"),
+                    "--target-dir", str(tmp_real / "sb3"),
                     "--live-system-versions", str(live_sv),
                 ])
+            self.assertEqual(e_trav.exception.code, "CORE_ZIP_UNSAFE_PATH")
 
             # T1-F02: Case-insensitive duplicate ZIP member rejected on Windows
-            case_zip = Path(tmp) / "case_collision.zip"
+            case_zip = tmp_real / "case_collision.zip"
             with zipfile.ZipFile(case_zip, "w") as zf:
                 zf.writestr("A.txt", "1")
                 zf.writestr("a.txt", "2")
@@ -573,7 +709,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 integrity._dispatch([
                     "core-hydration-zip", "--action", "extract",
                     "--zip", str(case_zip),
-                    "--target-dir", str(Path(tmp) / "sb_cc"),
+                    "--target-dir", str(tmp_real / "sb_cc"),
                     "--live-system-versions", str(live_sv),
                 ])
             self.assertEqual(e_cc.exception.code, "CORE_ZIP_DUPLICATE_MEMBER")
@@ -590,203 +726,177 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             self.assertTrue(r_ref["refreshed"])
             self.assertTrue((sandbox / "_gemini_tasks" / "CORE_HYDRATION.zip").is_file())
 
-    def test_r10_s1_hardening_and_schema_parity(self) -> None:
-        # Schema parity: NWU TASK_RESULT.schema.json includes all 7 roles incl. w4-blind-reader
-        tr_schema = json.loads((NWU_ROOT / "workflow" / "schemas" / "TASK_RESULT.schema.json").read_text(encoding="utf-8"))
-        roles = tr_schema["properties"]["role"]["enum"]
-        self.assertEqual(len(roles), 7)
-        self.assertIn("w4-blind-reader", roles)
-
+    def test_current_w2_delivery_reduce_staging_and_w4_slice_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_min_workspace(Path(tmp))
-            nd = ws / "novels" / "R10S1_N"
-            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "R10S1_N", "--primary-genre", "xianxia_cultivation"])
-            batch._dispatch(["--workspace", str(ws), "start", "--novel", "R10S1_N", "--range", "1-2", "--session", "s1", "--allow-unresolved-source", "--reason", "r10-s1 unit test"])
+            tmp_real = Path(os.path.realpath(tmp))
+            ws = _copy_min_workspace(tmp_real)
+            nd = ws / "novels" / "FLOW_N"
+            batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "FLOW_N", "--primary-genre", "xianxia_cultivation"])
+            batch._dispatch(["--workspace", str(ws), "start", "--novel", "FLOW_N", "--range", "1-2", "--w3-lane", "external_tbl"])
             bd = nd / "batches" / "C1_2"
             stg = bd / "staging"
             stg.mkdir(parents=True, exist_ok=True)
-            (bd / "SOURCE_CLEAN.txt").write_text("第1章 开端\n\n星核出现于此。\n\n第2章 继续\n\n第二章正文。\n", encoding="utf-8", newline="\n")
-            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "R10S1_N", "--batch", "C1_2", "--source", str(bd / "SOURCE_CLEAN.txt")])
-            rdr_txt = "Chương 1: Khởi đầu\n\nTinh Hạch xuất hiện tại đây.\n\nChương 2: Tiếp tục\n\nNội dung chương hai.\n"
-            (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
-            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
-            (bd / "BATCH_GLOSSARY.json").write_text(json.dumps({"name": "R10S1", "source_lang": "zh-CN", "target_lang": "vi-VN", "terms": []}) + "\n", encoding="utf-8", newline="\n")
 
-            # --- W2 positive: valid proposal ("1-2" chapters, int chapter, HOLD, needs_research:true, empty+populated variants, zero-term window) ---
-            w2_win = stg / "w2_ok"
-            w2_win.mkdir(parents=True, exist_ok=True)
-            w2_in = w2_win / "w2.jsonl"
+            src = nd / "SOURCE" / "ORIGINAL" / "src.txt"
+            src.write_text("第1章 开端\n\n星核出现于此。\n\n第2章 继续\n\n第二章正文。\n", encoding="utf-8", newline="\n")
+            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "FLOW_N", "--batch", "C1_2", "--source", str(src), "--build-map"])
+
+            # reduce-staging: rejects non-dict rows; surfaces W2 conflicts/unknown ops without silent drop; refuses overwrite
+            bad_item = stg / "bad_item.jsonl"
+            bad_item.write_text('["not_a_dict"]\n', encoding="utf-8")
+            with self.assertRaises(cm.NWUError) as e_item:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging",
+                    "--novel", "FLOW_N", "--batch", "C1_2", "--stage", "w2",
+                    "--inputs", str(bad_item), "--out", str(stg / "bad_out.jsonl"),
+                ])
+            self.assertEqual(e_item.exception.code, "INVALID_ITEM")
+
+            w2_in = stg / "w2_in.jsonl"
             w2_in.write_text(
                 "\n".join([
-                    json.dumps({"op": "new_term", "term_cn": "星核", "proposed_target": "Tinh Hạch", "branch": "A", "chapters": "1-2", "variants": [], "source_variants": ["星核体"], "needs_research": False, "anchor": "L3", "anchor_quote": "星核出现于此。"}),
-                    json.dumps({"op": "new_term", "term_cn": "玄门", "branch": "HOLD", "chapters": 2}),
-                    json.dumps({"op": "new_term", "term_cn": "古神", "needs_research": True, "chapter_id": 1}),
-                    json.dumps({"record_type": "task_result", "work_order_id": "WO_W2_1", "role": "w2-glossary-miner", "status": "DONE", "covered_scope": "1-2"}),
+                    json.dumps({"op": "new_term", "term_cn": "星核", "proposed_target": "Tinh Hạch"}),
+                    json.dumps({"op": "master_adjustment", "term_cn": "星核", "proposed_target": "Hạch Sao"}),
+                    json.dumps({"op": "unknown_op", "term_cn": "玄门"}),
                 ]) + "\n",
                 encoding="utf-8",
             )
-            w2_out = stg / "w2_reduced.json"
-            w2_res, _ = batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w2", "--inputs", str(w2_in), "--out", str(w2_out)])
-            self.assertEqual(w2_res["summary"]["total_new_term_rows"], 3)
-            self.assertEqual(w2_res["summary"]["needs_research_count"], 2)
-            self.assertEqual(w2_res["summary"]["single_window_count"], 1)
-            w2_doc = json.loads(w2_out.read_text(encoding="utf-8"))
-            sw_item = w2_doc["single_window"][0]
-            self.assertEqual(sw_item["chapters"], [1, 2])
-            self.assertEqual(sw_item["variants"], ["星核体"])
+            w2_chk, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging",
+                "--novel", "FLOW_N", "--batch", "C1_2", "--stage", "w2",
+                "--inputs", str(w2_in), "--check-only",
+            ])
+            self.assertFalse(w2_chk["written"])
+            self.assertEqual(w2_chk["items"], 3)
+            self.assertEqual(len(w2_chk["resolve_first"]), 2)
 
-            # Zero-term W2 window
-            w2_zero = stg / "w2_zero.jsonl"
-            w2_zero.write_text(json.dumps({"record_type": "task_result", "work_order_id": "WO_W2_Z", "role": "w2-glossary-miner", "status": "DONE", "covered_scope": "1-2"}) + "\n", encoding="utf-8")
-            w2_zout = stg / "w2_zero_out.json"
-            w2_zres, _ = batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w2", "--inputs", str(w2_zero), "--out", str(w2_zout)])
-            self.assertEqual(w2_zres["summary"]["total_new_term_rows"], 0)
-            w2_zdoc = json.loads(w2_zout.read_text(encoding="utf-8"))
-            self.assertEqual(w2_zdoc["covered_scope"], [1, 2])
+            w2_out = stg / "w2_reduced.jsonl"
+            w2_res, _ = batch._dispatch([
+                "--workspace", str(ws), "reduce-staging",
+                "--novel", "FLOW_N", "--batch", "C1_2", "--stage", "w2",
+                "--inputs", str(w2_in), "--out", str(w2_out),
+            ])
+            self.assertTrue(w2_res["written"])
+            self.assertEqual(len(w2_res["resolve_first"]), 2)
+            reduced_rows = [json.loads(ln) for ln in w2_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            self.assertEqual(reduced_rows[1]["op"], "adjust_master")
+            # create_only=True prevents silent overwrite of existing staging output
+            with self.assertRaises(cm.NWUError) as e_overwrite:
+                batch._dispatch([
+                    "--workspace", str(ws), "reduce-staging",
+                    "--novel", "FLOW_N", "--batch", "C1_2", "--stage", "w2",
+                    "--inputs", str(w2_in), "--out", str(w2_out),
+                ])
+            self.assertEqual(e_overwrite.exception.code, "ATOMIC_WRITE_ERROR")
 
-            # Round-trip --provisional from reduce-staging -> slice-window
-            sl_w2_res, _ = batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w2-source", "--chapters", "1-2", "--out-dir", str(stg / "w2_sl_ok"), "--provisional", str(w2_out)])
-            self.assertEqual(sl_w2_res["provisional_handoff"]["matched_count"], 1)
+            # Current project-w2-delivery + verify-w2-delivery (no delivery receipt) + honest app_import status
+            ddir = bd / "deliveries" / "DEL_TBL_01"
+            proj_res, _ = integrity._dispatch([
+                "--workspace", str(ws), "project-w2-delivery",
+                "--novel", "FLOW_N", "--batch", "C1_2",
+                "--out-dir", str(ddir),
+            ])
+            self.assertEqual(proj_res["adapter_id"], "tbl")
+            self.assertEqual(proj_res["external_gui_status"], "App import unverified")
 
-            # Malformed nested provisional_handoff & _validate_provisional_terms conflicts
-            bad_prov_env = stg / "bad_prov_env.json"
-            bad_prov_env.write_text(json.dumps({"novel_id": "R10S1_N", "batch_id": "C1_2", "authority_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"), "provisional_handoff": "not_a_dict", "terms": []}), encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as ep_env:
-                batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w2-source", "--chapters", "1-2", "--out-dir", str(stg / "w2_sl_b1"), "--provisional", str(bad_prov_env)])
-            self.assertEqual(ep_env.exception.code, "INVALID_PROVISIONAL_FORMAT")
+            ver_res, _ = integrity._dispatch([
+                "--workspace", str(ws), "verify-w2-delivery",
+                "--novel", "FLOW_N", "--batch", "C1_2",
+                "--out-dir", str(ddir),
+                "--out-zip", str(bd / "deliveries" / "DEL_TBL_01.zip"),
+            ])
+            self.assertEqual(ver_res["delivery_id"], "DEL_TBL_01")
+            self.assertEqual(ver_res["app_import"], "unverified")
+            self.assertEqual(sorted(ver_res["files"]), ["BATCH_GLOSSARY.json", "SOURCE_CLEAN.txt", "STYLE.yaml"])
+            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            self.assertEqual(bs.get("delivery_id"), "DEL_TBL_01")
+            self.assertEqual(bs.get("stage"), "W3")
 
-            with self.assertRaises(cm.NWUError) as ep_src:
-                batch._validate_provisional_terms([{"term_cn": "甲", "source": "乙"}])
-            self.assertEqual(ep_src.exception.code, "INVALID_PROVISIONAL_FORMAT")
-            with self.assertRaises(cm.NWUError) as ep_var:
-                batch._validate_provisional_terms([{"term_cn": "甲", "variants": ["X"], "source_variants": ["Y"]}])
-            self.assertEqual(ep_var.exception.code, "INVALID_PROVISIONAL_FORMAT")
-            with self.assertRaises(cm.NWUError) as ep_vt:
-                batch._validate_provisional_terms([{"term_cn": "甲", "variants": [], "source_variants": "bad"}])
-            self.assertEqual(ep_vt.exception.code, "INVALID_PROVISIONAL_FORMAT")
-            ok_prov = batch._validate_provisional_terms([{"term_cn": "甲", "variants": [], "source_variants": ["X"]}])
-            self.assertEqual(ok_prov[0]["variants"], ["X"])
-
-            # --- W2 negative controls ---
-            w2_neg_cases = [
-                ("bad_rt.jsonl", {"record_type": 123}, "INVALID_RECORD_TYPE"),
-                ("bad_op.jsonl", {"op": 123, "term_cn": "甲"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_src_conf.jsonl", {"op": "new_term", "term_cn": "甲", "source": "乙"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_tvi.jsonl", {"op": "new_term", "term_cn": "甲", "target_vi": "Giáp"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_tvi_conf.jsonl", {"op": "new_term", "term_cn": "甲", "proposed_target": "Giáp", "target_vi": "Ất"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_tgt_conf.jsonl", {"op": "new_term", "term_cn": "甲", "proposed_target": "Giáp", "target": "Ất"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_var_str.jsonl", {"op": "new_term", "term_cn": "甲", "proposed_target": "Giáp", "variants": "A|B"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_var_conf.jsonl", {"op": "new_term", "term_cn": "甲", "proposed_target": "Giáp", "variants": ["A"], "source_variants": ["B"]}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_nr_str.jsonl", {"op": "new_term", "term_cn": "甲", "needs_research": "false"}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_br.jsonl", {"op": "new_term", "term_cn": "甲", "branch": 99}, "INVALID_W2_PROPOSAL_FIELD"),
-                ("bad_ch_bool.jsonl", {"op": "new_term", "term_cn": "甲", "proposed_target": "Giáp", "chapters": True}, "INVALID_COVERED_SCOPE"),
-            ]
-            for fn, row_obj, exp_code in w2_neg_cases:
-                fp = stg / fn
-                fp.write_text(
-                    json.dumps(row_obj) + "\n" + json.dumps({"record_type": "task_result", "work_order_id": "WO_N", "role": "w2-glossary-miner", "status": "DONE", "covered_scope": "1"}) + "\n",
-                    encoding="utf-8",
-                )
-                with self.assertRaises(cm.NWUError, msg=fn) as exc_ctx:
-                    batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w2", "--inputs", str(fp), "--out", str(stg / f"out_{fn}.json")])
-                self.assertEqual(exc_ctx.exception.code, exp_code, fn)
-
-            # --- W4 positive: anchor+anchor_quote+reason+evidence preserved + zero-finding + wave-hints round-trip ---
-            w4_in = stg / "w4_ok.jsonl"
-            w4_in.write_text(
-                "\n".join([
-                    json.dumps({"record_type": "chapter_done", "chapter_id": 1, "state": "semantic_reviewed"}),
-                    json.dumps({"record_type": "finding", "finding_id": "F1", "chapter_id": 1, "coord_mode": "abs_line", "anchor": "L3", "anchor_quote": "Tinh Hạch xuất hiện tại đây.", "before": "Tinh Hạch xuất hiện tại đây.", "after": "Tinh Hạch hiện ra tại đây.", "reason": "Natural phrasing", "evidence": "Source line 3", "family_id": "FAM_STYLE", "blocking_level": "C"}),
-                    json.dumps({"record_type": "task_result", "work_order_id": "WO_W4_1", "role": "w4-chunk-semantic-reviewer", "status": "DONE", "covered_scope": "1-2"}),
-                ]) + "\n",
+            # Tampered delivery file blocks intake-raw0 fail-closed
+            cand_raw0 = stg / "raw0_in.txt"
+            cand_raw0.write_text(
+                "Chương 1: Khởi đầu\n\nTinh Hạch xuất hiện tại đây một cách rõ ràng và đầy đủ chi tiết.\n\n"
+                "Chương 2: Tiếp tục\n\nNội dung chương hai kể tiếp diễn biến câu chuyện rất tự nhiên.\n",
                 encoding="utf-8",
+                newline="\n",
             )
-            w4_out = stg / "w4_reduced.json"
-            w4_res, _ = batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w4", "--inputs", str(w4_in), "--out", str(w4_out)])
-            w4_doc = json.loads(w4_out.read_text(encoding="utf-8"))
-            locus0 = w4_doc["families"][0]["loci"][0]
-            self.assertEqual(locus0["anchor"], "L3")
-            self.assertEqual(locus0["anchor_quote"], "Tinh Hạch xuất hiện tại đây.")
-            self.assertEqual(locus0["reason"], "Natural phrasing")
+            style_p = ddir / "STYLE.yaml"
+            orig_style = style_p.read_bytes()
+            style_p.write_bytes(orig_style + b"  - tampered\n")
+            try:
+                with self.assertRaises(cm.NWUError) as e_del:
+                    integrity._dispatch([
+                        "--workspace", str(ws), "intake-raw0",
+                        "--novel", "FLOW_N", "--batch", "C1_2",
+                        "--delivery-id", "DEL_TBL_01",
+                        "--raw0", str(cand_raw0),
+                    ])
+                self.assertEqual(e_del.exception.code, "DELIVERY_CHANGED")
+            finally:
+                style_p.write_bytes(orig_style)
 
-            # Zero-finding W4 window
-            w4_zero = stg / "w4_zero.jsonl"
-            w4_zero.write_text(
-                json.dumps({"record_type": "chapter_done", "chapter_id": 1, "state": "semantic_reviewed"}) + "\n"
-                + json.dumps({"record_type": "task_result", "work_order_id": "WO_W4_Z", "role": "w4-chunk-semantic-reviewer", "status": "DONE", "covered_scope": "1"}) + "\n",
-                encoding="utf-8",
-            )
-            w4_zout = stg / "w4_zero_out.json"
-            w4_zres, _ = batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w4", "--inputs", str(w4_zero), "--out", str(w4_zout)])
-            self.assertEqual(w4_zres["summary"]["total_findings"], 0)
-            w4_zdoc = json.loads(w4_zout.read_text(encoding="utf-8"))
-            self.assertEqual(w4_zdoc["wave_hints_handoff"]["families"], [])
+            # Clean intake-raw0 binds RAW0.txt without mutating/creating Reader_CURRENT.txt
+            raw_res, _ = integrity._dispatch([
+                "--workspace", str(ws), "intake-raw0",
+                "--novel", "FLOW_N", "--batch", "C1_2",
+                "--delivery-id", "DEL_TBL_01",
+                "--raw0", str(cand_raw0),
+            ])
+            self.assertTrue(raw_res["reader_unchanged"])
+            self.assertTrue((bd / "RAW0.txt").is_file())
+            self.assertFalse((bd / "Reader_CURRENT.txt").exists())
 
-            # Wave-hints round-trip + explicit families: [] + missing families + malformed nested envelope + blind guard
-            sl_w4_ok, _ = batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w4-semantic", "--chapters", "1-2", "--out-dir", str(stg / "w4_sl_ok"), "--wave-hints", str(w4_out)])
-            self.assertEqual(sl_w4_ok["wave_hints"]["family_count"], 1)
+            # slice-window w4-semantic requires active staging/W4.txt draft (begin-w4); retired w4-blind-vi rejected
+            with self.assertRaises(cm.NWUError) as e_nodraft:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window",
+                    "--novel", "FLOW_N", "--batch", "C1_2",
+                    "--mode", "w4-semantic", "--chapters", "1-2",
+                    "--out-dir", str(stg / "w4_before_begin"),
+                ])
+            self.assertEqual(e_nodraft.exception.code, "NO_W4_DRAFT")
 
-            rdr_sha = cm.sha256_file(bd / "Reader_CURRENT.txt")
-            wh_empty = stg / "wh_empty.json"
-            wh_empty.write_text(json.dumps({"novel_id": "R10S1_N", "batch_id": "C1_2", "authority_version": 1, "reader_sha256": rdr_sha, "families": []}), encoding="utf-8")
-            sl_w4_emp, _ = batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w4-semantic", "--chapters", "1-2", "--out-dir", str(stg / "w4_sl_emp"), "--wave-hints", str(wh_empty)])
-            self.assertEqual(sl_w4_emp["wave_hints"]["family_count"], 0)
+            batch._dispatch(["--workspace", str(ws), "begin-w4", "--novel", "FLOW_N", "--batch", "C1_2"])
+            self.assertTrue((stg / "W4.txt").is_file())
+            self.assertFalse((bd / "Reader_CURRENT.txt").exists())
 
-            wh_nofam = stg / "wh_nofam.json"
-            wh_nofam.write_text(json.dumps({"novel_id": "R10S1_N", "batch_id": "C1_2", "authority_version": 1, "reader_sha256": rdr_sha}), encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as ew_nf:
-                batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w4-semantic", "--chapters", "1-2", "--out-dir", str(stg / "w4_sl_nf"), "--wave-hints", str(wh_nofam)])
-            self.assertEqual(ew_nf.exception.code, "INVALID_WAVE_HINTS_FORMAT")
-            self.assertIn("reduce-staging --stage w4", str(ew_nf.exception))
+            sl_w4, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window",
+                "--novel", "FLOW_N", "--batch", "C1_2",
+                "--mode", "w4-semantic", "--chapters", "1-2",
+                "--out-dir", str(stg / "w4_sl_ok"),
+            ])
+            w4_pack = json.loads(Path(sl_w4["out"]).read_text(encoding="utf-8"))
+            self.assertEqual(sorted(w4_pack["chapters"].keys()), ["1", "2"])
+            self.assertIn("target", w4_pack["chapters"]["1"])
+            self.assertIn("source", w4_pack["chapters"]["1"])
 
-            wh_badenv = stg / "wh_badenv.json"
-            wh_badenv.write_text(json.dumps({"novel_id": "R10S1_N", "batch_id": "C1_2", "authority_version": 1, "reader_sha256": rdr_sha, "wave_hints_handoff": "bad", "families": []}), encoding="utf-8")
-            with self.assertRaises(cm.NWUError) as ew_be:
-                batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w4-semantic", "--chapters", "1-2", "--out-dir", str(stg / "w4_sl_be"), "--wave-hints", str(wh_badenv)])
-            self.assertEqual(ew_be.exception.code, "INVALID_WAVE_HINTS_FORMAT")
+            sl_w2, _ = batch._dispatch([
+                "--workspace", str(ws), "slice-window",
+                "--novel", "FLOW_N", "--batch", "C1_2",
+                "--mode", "w2-source", "--chapters", "1-2",
+                "--out-dir", str(stg / "w2_sl_ok"),
+            ])
+            w2_pack = json.loads(Path(sl_w2["out"]).read_text(encoding="utf-8"))
+            self.assertNotIn("target", w2_pack["chapters"]["1"])
 
-            with self.assertRaises(cm.NWUError) as ew_bl:
-                batch._dispatch(["--workspace", str(ws), "slice-window", "--novel", "R10S1_N", "--batch", "C1_2", "--mode", "w4-blind-vi", "--chapters", "1-2", "--out-dir", str(stg / "w4_sl_blind"), "--wave-hints", str(w4_out)])
-            self.assertEqual(ew_bl.exception.code, "BLIND_CONTEXT_CONTAMINATED")
+            with self.assertRaises(cm.NWUError) as e_oob:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window",
+                    "--novel", "FLOW_N", "--batch", "C1_2",
+                    "--mode", "w4-semantic", "--chapters", "1-3",
+                    "--out-dir", str(stg / "w4_sl_oob"),
+                ])
+            self.assertEqual(e_oob.exception.code, "CHAPTER_NOT_IN_BATCH")
 
-            # --- W4 negative controls (verbatim before/before_line, after/after_line, non-str family_id, chapter_done.state, T1-F04/F05/F06) ---
-            w4_neg_cases = [
-                ("bad_rt_null.jsonl", {"record_type": None, "chapter_id": 1}, "INVALID_RECORD_TYPE"),
-                ("bad_type_cd_state.jsonl", {"type": "chapter_done", "chapter_id": 1, "state": []}, "INVALID_RECORD_TYPE"),
-                ("bad_cd_state.jsonl", {"record_type": "chapter_done", "chapter_id": 1, "state": 123}, "INVALID_RECORD_TYPE"),
-                ("bad_ch_list.jsonl", {"record_type": "finding", "chapter_id": [1], "reason": "x"}, "INVALID_W4_FINDING_FIELD"),
-                ("bad_bef_ws.jsonl", {"record_type": "finding", "chapter_id": 1, "before": " abc", "before_line": "abc"}, "INVALID_W4_FINDING_FIELD"),
-                ("bad_aft_conf.jsonl", {"record_type": "finding", "chapter_id": 1, "after": "x", "after_line": "y"}, "INVALID_W4_FINDING_FIELD"),
-                ("bad_fam_int.jsonl", {"record_type": "finding", "chapter_id": 1, "family_id": 42}, "INVALID_W4_FINDING_FIELD"),
-            ]
-            for fn, row_obj, exp_code in w4_neg_cases:
-                fp = stg / fn
-                fp.write_text(
-                    json.dumps(row_obj) + "\n" + json.dumps({"record_type": "task_result", "work_order_id": "WO_4N", "role": "w4-chunk-semantic-reviewer", "status": "DONE", "covered_scope": "1"}) + "\n",
-                    encoding="utf-8",
-                )
-                with self.assertRaises(cm.NWUError, msg=fn) as exc_ctx:
-                    batch._dispatch(["--workspace", str(ws), "reduce-staging", "--novel", "R10S1_N", "--batch", "C1_2", "--stage", "w4", "--inputs", str(fp), "--out", str(stg / f"out_{fn}.json")])
-                self.assertEqual(exc_ctx.exception.code, exp_code, fn)
-
-            # T1-F01 & T1-F03: split-source rejects truncated manifest (parts:[]) as STALE and preserves user-edited stale part
-            sp_dir = stg / "split_qa"
-            sp_src = bd / "SOURCE_CLEAN.txt"
-            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1"])
-            sp_man = sp_dir / "source_parts_manifest.json"
-            mdoc = json.loads(sp_man.read_text(encoding="utf-8"))
-            mdoc["parts"] = []
-            sp_man.write_text(json.dumps(mdoc, indent=2) + "\n", encoding="utf-8")
-            chk_trunc, _ = batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1", "--check-only"])
-            self.assertEqual(chk_trunc["status"], "STALE")
-            # Re-generate cleanly with 1 ch/part, edit part_002, then regenerate with 2 ch/part -> edited part_002 MUST NOT be deleted
-            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "1"])
-            p2_path = sp_dir / "part_002_O0002_0002_C0002_0002.txt"
-            self.assertTrue(p2_path.is_file())
-            p2_path.write_text("USER EDITED", encoding="utf-8")
-            batch._dispatch(["--workspace", str(ws), "split-source", "--source", str(sp_src), "--out-dir", str(sp_dir), "--chapters-per-part", "2"])
-            self.assertTrue(p2_path.is_file())
-            self.assertEqual(p2_path.read_text(encoding="utf-8"), "USER EDITED")
+            with self.assertRaises(cm.NWUError) as e_retired_mode:
+                batch._dispatch([
+                    "--workspace", str(ws), "slice-window",
+                    "--novel", "FLOW_N", "--batch", "C1_2",
+                    "--mode", "w4-blind-vi", "--chapters", "1-2",
+                    "--out-dir", str(stg / "w4_sl_retired"),
+                ])
+            self.assertEqual(e_retired_mode.exception.code, "CLI_USAGE_ERROR")
 
 
 if __name__ == "__main__":

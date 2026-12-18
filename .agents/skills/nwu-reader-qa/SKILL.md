@@ -1,19 +1,33 @@
 ---
 name: nwu-reader-qa
-description: "Executes NWU Stage W4 and Stage W5 (JOB3_REVIEW_ONLY) zh->vi quality review: 4-layer W4 QA (radar.py scan/compact-view w/ explicit_profanity advisory, 100% adaptive semantic read under Q3 Workload-Aware Warm-Reuse, optional strict target-only Blind VI Reader, sweep-family with NO blind Replace All, Single Independent QA ON/OFF, Q2 objective-defect firewall, anti-spin Fix-Loop escalation on non-progressing attempts, BEFORE/AFTER traceability, grilling) plus W5 narrowed feedback diagnosis, explicit_profanity_hits consumer, and 3-tier post-export maintenance. Delegates file ops to nwu-file-integrity and root-cause promotion to nwu-lesson-repair."
+description: "Thực thi biên tập song ngữ W4 (begin-w4, radar scan --draft, slice-window --mode w4-semantic tích hợp góc nhìn độc giả thuần Việt, sweep-family, patch apply-reader --draft, Independent QA phương án A với build-review-pkg và accept-w4) và sửa theo lượt W5 cho bản dịch Trung–Việt. Giao thao tác tệp cho nwu-file-integrity và học rút kinh nghiệm cho nwu-lesson-repair."
 ---
 
-# `nwu-reader-qa` (`W4` & `W5` / `JOB3_REVIEW_ONLY`)
+Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương. Cách tra này cũng áp dụng cho independent.json.
 
-Follow canonical contracts [workflow/stages/W4_READER_QA.md](../../../workflow/stages/W4_READER_QA.md) and [workflow/stages/W5_CORRECTION_EXPORT.md](../../../workflow/stages/W5_CORRECTION_EXPORT.md):
-1. **Boundary:** Review-only on 5 Quality Pillars (`NC-Q5`: Fidelity, Natural Vietnamese, Text Integrity, Contextual Terminology, Continuous Learning). Never draft raw translations from scratch, never run blind `Replace All`, never equate `FORMAT_PASS`/`SELF_REVIEW`/`BLIND_VI_READER`/`REDTEAM_CHALLENGE` with `INDEPENDENT`.
-2. **W4 4-Layer Pipeline:**
-   - **L1:** `radar.py scan` (+ lossless worker view `radar.py compact-view`, incl. policy-driven `explicit_profanity` advisory; `radar_done` != `semantic_reviewed`).
-   - **L2:** 100% adaptive semantic read via `batch.py slice-window --mode w4-semantic [--radar <radar.jsonl>] [--wave-hints <file>]` (`radar_window_index.json` is `INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE` with honest `anchor_unverified`; under **Q3 Workload-Aware Warm-Reuse**, prefer medium cold windows for L2 sweeps while checking `nwu.py context-budget --json`; verify staging read-only via `reduce-staging --stage w4 --check-only`); optional strict target-only `w4-blind-reader` (`--mode w4-blind-vi`, `Reader_CURRENT_slice.txt` only, `0` `CANON_STYLE`/`NEGATIVE_KEEP`/`--radar`/`--wave-hints`).
-   - **L3:** Contextual `radar.py sweep-family` (Single/Multi/Cross-family; 2–3 sentences context; honor `NEGATIVE_KEEP`/`ceo_lock` and WP-4 slang/profanity fidelity; classify `FIX | KEEP | UNRESOLVED`; prefer **continuous warm reuse** of `w4-failure-family-hunter` across sequential families via `send_message` while context stays healthy).
-   - **L4:** Guarded patches (`nwu-file-integrity`), **Single Independent Blind QA (`F08`: `ON` default in `full_mode` -> `INDEPENDENT_VERIFIED`, `OFF` -> `FULL_SEMANTIC_MAIN_ONLY`, `light_mode` forces `OFF`)** via `build-review-pkg` (1 continuous warm reviewer reused via `send_message`, Compact 1-Record-Per-Line JSON `shared_authority_compact.json`, `reduce-staging --stage w4-qa` + `line_anchor`, genuine T11 falsification, `Q2 = A` firewall banning `OBJECTIVE_DEFECT` overrides, anti-spin escalation on consecutive non-progressing loops per `W4_READER_QA.md`), `render-gate-report --stage w4`, `F09` substantive chat summary, `grilling`, `F06` 2-path closeout notice, and `0 PENDING` `W4` feedback ack before `check-a51`.
-3. **W5 Narrowed Mode:** Read full reported chapter + related family sweep; apply Export-only or 3-Tier Maintenance (`micro_fix`, `batch_patch`, `canon_revision` with `freeze-exports`), handle non-blocking `explicit_profanity_hits` pre-export advisories explicitly before delivery, surgical `POSTED` errata (`--ceo-override-posted`), and non-blocking `W6` feedback capture (`w6_signals_summary`).
+# `nwu-reader-qa` (W4 & W5 — Biên tập và kiểm chất lượng)
 
-Severity rubrics, `NEGATIVE_KEEP`, Independent QA checklists, and `BEFORE/AFTER` templates: [qa-evidence-negative-keep.md](./references/qa-evidence-negative-keep.md).
+Sửa Reader đã chốt theo workflow/stages/W5_CORRECTION_EXPORT.md. Dùng cách đọc cảnh của W4 cho chỗ cần sửa, không tự mở lại cả W4.
 
-**Inline notes.** Check each `[[note: explanation]]` against the source and its anchor in context. Flag missing, ambiguous or duplicated references and malformed delimiters. Preserve intentional source-language quotations inside notes. Send approved corrections to `nwu-file-integrity`. Reader QA never submits a remote change.
+Làm theo đúng hợp đồng chuẩn tại [W4_READER_QA.md](../../../workflow/stages/W4_READER_QA.md) và [W5_CORRECTION_EXPORT.md](../../../workflow/stages/W5_CORRECTION_EXPORT.md):
+
+1. **Nguyên tắc nền:** Chỉ soát và sửa từ bản nền có sẵn — không dịch mới từ đầu, không sửa `SOURCE`/`RAW0`, không thay hàng loạt mù (`Replace All`), không suy radar sạch là đã soát, và không đổi tên tự kiểm thành kiểm độc lập.
+2. **Luồng W4 (biên tập trên nháp + kiểm độc lập phương án A):**
+   - Mở phiên mới sau W3, chạy `python -B nwu.py batch begin-w4 [--chapters]` tạo `staging/W4.txt` và giữ nguyên bản nháp đến khi chốt.
+   - Quét tín hiệu bằng `radar scan --draft`; cắt cửa sổ đọc song ngữ đủ 100% phạm vi bằng `batch slice-window --mode w4-semantic` (mặc định đọc nháp), tích hợp trọn vẹn góc nhìn độc giả thuần Việt ngay trong lần đọc song ngữ (đã bỏ Blind Reviewer riêng).
+   - Khi thấy lỗi lặp, dò hai chiều nguồn–đích bằng `radar.py sweep-family`; Main tổng hợp và áp sửa trên nháp qua `patch apply-reader --draft`.
+   - Dựng gói kiểm độc lập phương án A bằng `batch build-review-pkg --keep staging/keep.json --out-dir <mới trong staging>` (sinh `independent.json`), giao cho người kiểm thực sự tách khỏi người sửa.
+   - Trình kết quả thực trong trao đổi để **người dùng chốt thật** theo phạm vi, rồi AI chạy guard kỹ thuật `batch accept-w4 --accept <candidate_sha của bản user nhận>`.
+3. **Luồng W5 (sửa qua nhiều lượt & kiểm trước xuất):**
+   - Áp dụng cùng phương pháp đọc–sửa của W4 nhưng giữ đúng phạm vi yêu cầu của W5; mỗi lượt đọc từ tệp mới nhất, không tự rà lại toàn lô và không gọi Independent QA như W4.
+   - Với yêu cầu chỉ xuất (`export-only`), giữ nguyên Reader; kiểm tra lời tác giả, cảnh báo tục/nhạy cảm và thành phẩm sau khi xuất.
+4. **Inline note `[[note: ...]]`:** Đối chiếu từng chú thích với nguyên tác và điểm neo trong ngữ cảnh; phát hiện neo thiếu/trùng hoặc dấu ngoặc hỏng; bảo toàn trích dẫn nguyên ngữ có chủ ý. Giao sửa tệp cho `nwu-file-integrity`; QA không tự gửi thay đổi lên trang đăng.
+
+Phân loại lỗi, quy tắc `NEGATIVE_KEEP` hẹp, tiêu chí chọn `--keep`, trình bày trước/sau và ma trận W5: xem [qa-evidence-negative-keep.md](./references/qa-evidence-negative-keep.md).
+
+
+Phiên mới, soát song ngữ toàn phạm vi. Đọc đích rồi nguồn ngay từng cảnh. Nếu mất ý hoặc đảo trật tự, dựng lại diễn tiến từ nguồn. Khi cuối chương đổi người nghe, mở tới lời đáp hoặc hành động. Người nghe có tham gia chính hành động này không? Cùng phe vẫn có thể phải dùng “chúng tôi”. So cả ca đối lập và các vị trí cùng họ. Bản đã chốt vẫn đọc và xuất được khi soát lại.
+
+Independent nhận independent.json từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
+
+W4 dùng cửa sổ w4-native trước Independent theo stage. Main đọc stage một lần, người soát chỉ mở gói, role và ngữ cảnh cần đối chiếu.

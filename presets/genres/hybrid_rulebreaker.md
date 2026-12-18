@@ -1,6 +1,6 @@
 # Genre Seed: Truyện Lai Thể Loại / Phá Khuôn / Đa Tuyến / Phản Sáo Lộ (`hybrid_rulebreaker`)
 
-> **Phạm vi:** Các bộ tiểu thuyết cố tình pha trộn nhiều dòng thể loại đối nghịch (ví dụ: *Tu tiên + Livestream diễn đàn*, *Cổ đại cung đình + Kinh dị quy tắc*, *Đô thị hiện đại + Thần thoại Cthulhu*, *Khoái xuyên qua nhiều thế giới khác biệt hoàn toàn*), hoặc tác phẩm chủ động bẻ ngược sáo lộ (phản sáo lộ / giải cấu trúc / meta-fiction / người kể chuyện không đáng tin cậy). Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
+> **Phạm vi:** Các bộ tiểu thuyết cố tình pha trộn nhiều dòng thể loại đối nghịch (ví dụ: *Tu tiên + Livestream diễn đàn*, *Cổ đại cung đình + Kinh dị quy tắc*, *Đô thị hiện đại + Thần thoại Cthulhu*, *Khoái xuyên qua nhiều thế giới khác biệt hoàn toàn*), hoặc tác phẩm chủ động bẻ ngược sáo lộ (phản sáo lộ / giải cấu trúc / meta-fiction / người kể chuyện không đáng tin cậy). Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
 > **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
@@ -9,7 +9,7 @@
 
 Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins`), sai lầm lớn nhất của AI là **áp một giọng văn "trung bình cộng" nhạt nhẽo cho toàn bộ truyện**, hoặc để giọng của tuyến này tràn sang phá hỏng tuyến kia.
 
-1. **`[HARD]` Bắt buộc Lấy Mẫu Phân Tầng Mở Rộng Tại `/new` (`R2–R3`):**
+1. **`[HARD]` Bắt buộc Lấy Mẫu Phân Tầng Mở Rộng Tại `NEW` (`R2–R3`):**
    - Đọc tối thiểu 3–4 điểm cắt đại diện (`đầu ~5–10%`, `chuyển arc ~30%`, `giữa ~60%`, `muộn ~85–90%` của `Source Tổng`) để kiểm chứng xem bộ truyện đổi thể loại theo **cảnh xen kẽ trong cùng chương** hay đổi theo **từng đại thế giới / phó bản (`快穿 / 诸天流`)**.
 2. **`[HARD]` Kiến Trúc Tách Thanh Ghi Theo Ranh Giới Tuyến (`Register Partitioning`):**
    - Trong `CANON_STYLE.md#S01_VOICE_AND_PRONOUNS`, KHÔNG viết một đoạn mô tả giọng văn chung chung. Phải kẻ bảng tách rõ từng tuyến/thế giới:
@@ -38,7 +38,7 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
 
 ## 3. Rào Chống Phình `STYLE.yaml` (`Anti-Frankenstein Guard`) & Khai Thác Tri Thức Đường Dài
 
-- **`[HARD]` Không nhồi 3 preset vào 1 file:** Khi khởi tạo `/new`, chỉ trích lọc đúng các quy tắc đã được chứng minh xuất hiện trong giai đoạn hiện tại vào `CANON_STYLE.md`.
+- **`[HARD]` Không nhồi 3 preset vào 1 file:** Khi khởi tạo `NEW`, chỉ trích lọc đúng các quy tắc đã được chứng minh xuất hiện trong giai đoạn hiện tại vào `CANON_STYLE.md`.
 - **`[DEFAULT]` Truy xuất tri thức theo chặng (`Cold-Shelf Reference` tại `W2`):** Nếu truyện dài 1.500 chương đến chương 500 mới mở một tuyến thể loại hoàn toàn mới (ví dụ đang Đô thị bỗng mở arc Cung đấu hoặc Pháp y), ở bước `W2` của lô mới, Agent chủ động tra cứu chỉ-đọc preset thể loại tương ứng trong `presets/genres/` để rút đúng bộ thuật ngữ/xưng hô cần thiết cho lô mới mà **không** phải nhồi toàn bộ từ chương 1!
 
 ---

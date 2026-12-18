@@ -21,7 +21,10 @@
       "pattern": "^(__NOVEL_ID__|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?)$"
     },
     "updated_at": {
-      "type": ["string", "null"]
+      "type": [
+        "string",
+        "null"
+      ]
     },
     "terms": {
       "type": "array",
@@ -33,25 +36,10 @@
           "source",
           "source_variants",
           "target",
-          "senses",
           "category",
-          "subcategory",
           "gender",
           "scope",
-          "authority_tier",
-          "target_lock",
-          "first_use",
-          "occurrences_by_batch",
-          "witness",
-          "source_context_short",
-          "negative_guards",
-          "source_version",
-          "decision_status",
-          "owner",
-          "provenance",
-          "version",
-          "change_history",
-          "remark"
+          "decision_status"
         ],
         "properties": {
           "canonical_id": {
@@ -108,8 +96,7 @@
           },
           "category": {
             "type": "string",
-            "pattern": "^(entity|lore|mechanic|object|media|language|ui)\\.[a-z0-9_]+$",
-            "description": "Strict semantic-only entity taxonomy (<domain>.<type>); workflow status, scope, and lock state belong strictly to decision_status, scope, authority_tier, and target_lock."
+            "pattern": "^(entity|lore|mechanic|object|media|language|ui)\\.[a-z0-9_]+$"
           },
           "subcategory": {
             "type": "string"
@@ -133,41 +120,19 @@
               "contextual"
             ]
           },
-          "authority_tier": {
-            "type": "string",
-            "enum": [
-              "ceo_locked",
-              "canon_verified",
-              "batch_derived",
-              "provisional"
-            ]
-          },
-          "target_lock": {
-            "type": "string",
-            "enum": [
-              "ceo_lock",
-              "open"
-            ]
-          },
           "first_use": {
-            "type": ["integer", "string", "null"],
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
             "minimum": 1
           },
-          "occurrences_by_batch": {
-            "type": "object",
-            "propertyNames": {
-              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$"
-            },
-            "additionalProperties": {
-              "type": "array",
-              "items": {
-                "type": "integer",
-                "minimum": 1
-              }
-            }
-          },
           "witness": {
-            "type": ["string", "null"]
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source_context_short": {
             "type": "string"
@@ -184,11 +149,22 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["stale_target", "replacement"],
+              "required": [
+                "stale_target",
+                "replacement"
+              ],
               "properties": {
-                "stale_target": { "type": "string", "minLength": 1 },
-                "replacement": { "type": "string", "minLength": 1 },
-                "rationale": { "type": "string" }
+                "stale_target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "replacement": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "rationale": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -204,58 +180,47 @@
               "deprecated"
             ]
           },
-          "owner": {
-            "type": "string",
-            "enum": [
-              "JOB2_TERMINOLOGY",
-              "CEO"
-            ]
-          },
           "provenance": {
             "type": "string"
           },
-          "version": {
-            "type": "integer",
-            "minimum": 1
+          "remark": {
+            "type": "string"
           },
-          "change_history": {
+          "uses": {
             "type": "array",
             "items": {
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "version",
-                "timestamp",
-                "actor",
-                "delta_id",
-                "summary"
+                "target"
               ],
               "properties": {
-                "version": {
+                "edition_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "condition": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sense_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from_chapter": {
                   "type": "integer",
                   "minimum": 1
                 },
-                "timestamp": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "actor": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "delta_id": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "summary": {
-                  "type": "string",
-                  "minLength": 1
+                "through_chapter": {
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }
-          },
-          "remark": {
-            "type": "string"
           }
         }
       }

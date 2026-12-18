@@ -1,6 +1,6 @@
 # DOMAIN_ERRORS_AND_LORE — `__NOVEL_ID__`
 
-> **Novel-Specific Error Catalog & Lore Traps (Tier 2).** Every entry MUST carry a unique `(section_id, rule_id)` so `guarded_patch.py` can append safely without free-prose auto-merge. Do NOT copy rules from other novels here.
+> Edit the relevant passage directly. Record a recurring trap with the cue that distinguishes it, the right reading and a contrasting case. Use evidence from this novel. Describe the meaning or effect at risk. Do not turn one possible phrasing into a ban on other valid choices.
 
 ## Section `D01_SOURCE_AND_PARSER_TRAPS` — Source & Parser Traps (W1 / Radar)
 <!-- Document novel-specific OCR/digit noise patterns, false in-body headings, prefix-attached chapter markers, section markers, and edition/chapter offsets. -->

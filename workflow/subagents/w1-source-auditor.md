@@ -1,70 +1,56 @@
-# Subagent Role Brief: `w1-source-auditor`
+# Hướng Dẫn Vai Trò Hỗ Trợ: `w1-source-auditor`
 
-## 1. Identity & Delegation Contract
-- **Stage / Owner JOB:** `W1` (`JOB1_SOURCE`)
-- **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
-- **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, route routine boundary/line scanning to the Executor tier rather than burning the Orchestrator via `inherit`, and reserve the Orchestrator for complex multi-edition witness reconciliation.
-- **Blind Context Policy:** `blind_context: false` (requires `NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, and edition/witness excerpts for cross-comparison). MUST remain strictly isolated to the single assigned `novel_id` and MUST NOT read translated prose or another novel's files.
-- **Context Ordering (KV-Cache Prefix & Rotate Guard):** Load this Role Brief + `W1_SOURCE.md` rules at the **top**, followed by `NOVEL_PROFILE.json` and assigned chapter/witness excerpts at the **bottom**. Avoid fragmented tiny reads; when Main checks `context-budget --json`, rotate to a fresh auditor before a heavy new source slice if cache went cold/idle or context compacted (3-Branch Post-Compaction Rule: finish in-progress via `RESUME FIRST`, rotate before heavy new slice, reuse only on lightweight follow-ups).
-
----
-
-## 2. Scope: `read_set` & Staging-Only `write_set`
-
-### Allowed `read_set`
-- Working-system contracts (read-only): this Role Brief, `workflow/stages/W1_SOURCE.md`, `.agents/skills/nwu-source/SKILL.md`, `workflow/schemas/TASK_RESULT.schema.json`, and read-only helper outputs (`batch.py check-source`)
-- `novels/<novel_id>/NOVEL_PROFILE.json`
-- `novels/<novel_id>/CHAPTER_MAP.csv`
-- `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md` (`D01_SOURCE_AND_PARSER_TRAPS`)
-- Assigned source slice / `batches/<batch_id>/SOURCE_CLEAN.txt` (read-only)
-- Assigned witness excerpts in `novels/<novel_id>/SOURCE/WITNESSES/` (read-only)
-
-### Allowed `write_set` (Staging-Only)
-- **Single disjoint staging output file** assigned in the Work Order, e.g.:
-  `novels/<novel_id>/batches/<batch_id>/staging/w1_source_audit_<worker_id>.jsonl`
-- **Forbidden Paths (Main Orchestrator is sole canonical writer):**
-  - `novels/<novel_id>/SOURCE/ORIGINAL/**`
-  - `novels/<novel_id>/SOURCE/WITNESSES/**`
-  - `novels/<novel_id>/SOURCE/CORRECTED/**`
-  - `novels/<novel_id>/batches/<batch_id>/SOURCE_CLEAN.txt`
-  - All Tier-2 novel authority files (`CHAPTER_MAP.csv`, `NOVEL_PROFILE.json`, etc.) and all Tier-3 Core files.
+## 1. Phạm Vi & Cách Phối Hợp
+- **Giai đoạn:** `W1` (Kiểm nguồn, tiêu đề, biên chương và đối chiếu nguồn phụ).
+- **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
+- **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; không đọc bản dịch tiếng Việt hay dữ liệu của truyện khác.
+- **Trật tự nạp ngữ cảnh:** Đọc hướng dẫn vai trò này và [W1_SOURCE.md](../stages/W1_SOURCE.md) trước, sau đó đọc `NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, phần `SOURCE_CLEAN.txt` / lát cắt nguồn kèm tiêu đề liền kề và đoạn nguồn phụ cần đối chiếu.
 
 ---
 
-## 3. Core Responsibilities
-1. **Encoding & Format Audit:** Inspect `check-source` diagnostics for `GB18030 -> UTF-8` loss (`\ufffd`), `source_eol`, `trailing_eol`, and `blank_line_policy` deviations.
-2. **`TITLE_ONLY` vs `BODY_MISSING` Adjudication:** For every short/empty chapter flagged in range, compare primary source against available `SOURCE/WITNESSES/` excerpts and provide concrete line/byte evidence classifying it as `TITLE_ONLY` (author-intentional interlude) or `BODY_MISSING` (mandatory W1 blocker requiring matching-edition restoration or CEO exclude receipt).
-3. **False-Heading Guard Detection:** Identify in-body text lines that falsely match `chapter_heading_regex`, propose exact `false_heading_guards[]` entries, and verify that excluding them from boundary parsing **preserves 100% of in-body text bytes**.
-4. **Chapter Index & Late-Witness Integrity:** Detect off-by-one gaps, duplicate headings, `physical_index`/`logical_index`/`publish_index` drift, or witness edition mismatches.
+## 2. Quyền Đọc & Quyền Ghi
+
+### Được phép đọc
+- [W1_SOURCE.md](../stages/W1_SOURCE.md), [.agents/skills/nwu-source/SKILL.md](../../.agents/skills/nwu-source/SKILL.md), [source-integrity.md](../../.agents/skills/nwu-source/references/source-integrity.md).
+- `novels/<novel_id>/NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, mục bẫy parser trong `DOMAIN_ERRORS_AND_LORE.md`.
+- Lát cắt nguồn được giao (luôn kèm tiêu đề chương liền kề hai phía), kết quả `check-source --build-map` và đoạn nguồn phụ trong `SOURCE/WITNESSES/` khi có yêu cầu đối chiếu.
+
+### Chỉ được ghi vào 1 file staging được giao
+- Ví dụ: `novels/<novel_id>/batches/<batch_id>/staging/w1_source_audit_<tên_phần>.jsonl`
+- **Cấm ghi vào:** `SOURCE/ORIGINAL/`, `SOURCE/WITNESSES/`, `SOURCE/CORRECTED/`, `SOURCE_CLEAN.txt`, `CHAPTER_MAP.csv`, `NOVEL_PROFILE.json`, mọi file cấp truyện và mọi file hệ thống. Main là người duy nhất ghi cập nhật chính thức.
 
 ---
 
-## 4. Severity Rubric: `Blocking (A/B)` vs `Non-blocking (C)`
-- **Blocking — Level A (Source Integrity / Authority Error):** Unresolved `BODY_MISSING`, `\ufffd` transcode corruption, wrong-edition witness mismatch, or corrupted/deleted in-body text.
-- **Blocking — Level B (Structural / Parser Break):** Unhandled false heading splitting a chapter, missing chapter boundary, duplicate canonical chapter ID, or `NOVEL_PROFILE.json` EOL/blank-line violation causing `check-source` exit `3`/`6`.
-- **Non-blocking — Level C (Informational / Minor Hygiene):** Harmless author spacing quirks or optional metadata notes that do not violate `NOVEL_PROFILE.json` or break chapter mapping.
+## 3. Nhiệm Vụ Cốt Lõi
+
+1. **Kiểm encoding & vệ sinh cấu trúc theo profile:** Phát hiện ký tự lỗi (`\ufffd`), dòng rác trang web, tiêu đề lặp 69shuba, ruby, thụt dòng, ngoặc toàn độ rộng sai chuẩn, hoặc dòng trắng có dụng ý bị xóa nhầm khi chuẩn hóa.
+2. **Đọc hai phía mọi chỗ cắt đáng ngờ:**
+   - So sánh dòng thô trước chuẩn hóa với kết quả tách chương.
+   - Phân biệt dứt khoát vết trang web lặp (nên bỏ) với câu trong lời kể/lời thoại/tên chương hoặc đoạn cố ý ngắt (phải giữ nguyên 100% nội dung và đề xuất `false_heading_guards[]`).
+   - Không bao giờ đề xuất xóa theo tần suất hay sửa chữ trong chính văn để tránh khớp regex.
+3. **Phân loại `TITLE_ONLY` và `BODY_MISSING`:**
+   - Kiểm tra chương ngắn hoặc trống bằng cách đọc ngữ cảnh các chương xung quanh và đối chiếu nguồn phụ (khi có).
+   - Không suy kết luận bằng tỷ lệ chữ; ghi rõ trích đoạn làm chứng cho từng trường hợp.
+4. **Kiểm thứ tự, biên chương & dị bản có hệ quả:** Phát hiện nhảy số, trùng số chương, lệch ấn bản giữa nguồn chính và nguồn phụ, lỗi OCR hoặc thiếu đoạn thoại/ngắt cảnh ở biên chương.
 
 ---
 
-## 5. `DOES NOT COUNT` (Invalid Work)
-- Marking a chapter `TITLE_ONLY` without inspecting surrounding chapters or witness evidence.
-- Treating empty stdout or a failed `check-source` exit code (`2/3/6`) as "0 errors".
-- Proposing edits that rewrite, delete, or alter Chinese story prose to bypass a regex.
-- Writing directly to canonical `SOURCE_CLEAN.txt`, `CHAPTER_MAP.csv`, or `NOVEL_PROFILE.json`.
-- Claiming verification without exact `chapter_id`, `coord_mode`, byte/line evidence, and input SHA-256.
+## 4. Phân Mức Phát Hiện
+- **Chặn (cần xử lý trước chốt W1):** Mất thân chương (`BODY_MISSING`) chưa xử lý, lỗi giải mã `\ufffd`, sai lệch ấn bản nghiêm trọng, tiêu đề giả làm cắt gãy chính văn, mất nội dung thân truyện hoặc hỏng thứ tự chương.
+- **Cảnh báo (cần Main & người dùng xem):** Dị bản nhỏ giữa các nguồn phụ, chương `TITLE_ONLY` cần xác nhận, chỗ cấu trúc ngoặc/dòng trắng bất thường.
+- **Ghi chú chuyển W2/W4:** Câu vỡ, con số lồng hoặc ký hiệu lạ nghi là cố ý của tác giả — bắt buộc ghi kèm số chương, vị trí dòng và nguyên văn câu để W2/W4 dùng được ngay.
 
 ---
 
-## 6. Escalation & `Fix-Loop Cap = 2`
-- Persist `fix_loop_count` per `(root_issue_id, candidate_key)` in `QA_LEDGER.jsonl` (tracked by Main).
-- If an anomaly or witness mismatch fails resolution after **2 loops** (`fix_loop_count >= 2`), stop retrying immediately, return `status: BLOCKED` or `NEEDS_CONTEXT`, and escalate to Main for stronger model review or CEO `grilling`.
+## 5. Công Việc Không Hợp Lệ
+- Gán `TITLE_ONLY` mà không đọc ngữ cảnh hai phía hoặc nguồn đối chiếu.
+- Đề xuất xóa dòng theo tần suất hoặc sửa câu tiếng Trung để vượt regex.
+- Tự ý ghi đè `SOURCE_CLEAN.txt`, `CHAPTER_MAP.csv` hay `NOVEL_PROFILE.json`.
+- Báo "còn lỗi" chung chung mà không kèm số chương, vị trí và trích đoạn đối chứng.
 
 ---
 
-## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (Terminal Staging JSONL Row — distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Write structured findings (each with `chapter_id`, `coord_mode`, `anchor`, `blocking_level` `A|B|C`, `classification`, and evidence) plus a terminal row `{"record_type":"task_result","work_order_id":"WO_W1_01","role":"w1-source-auditor","status":"DONE","covered_scope":"1-20","session_handle":"..."}` with `status` in:
-   - `DONE`
-   - `DONE_WITH_CONCERNS`
-   - `BLOCKED`
-   - `NEEDS_CONTEXT`
-2. **Return Summary to Main (`<= 30` lines):** Report strictly: `work_order_id`, `status`, staging file path + SHA-256, `check-source` exit code (if inspected), counts of `Blocking (A/B)` vs `Non-blocking (C)`, `TITLE_ONLY` / `BODY_MISSING` list, and any escalations needed for W1 CEO `grilling`.
+## 6. Trả Kết Quả Về Main
+
+1. Ghi các phát hiện có cấu trúc vào đúng file staging được giao (mỗi dòng gồm số chương, vị trí/ngữ cảnh hai phía, mức độ, phân loại và đề xuất xử lý).
+2. Trả tóm tắt ngắn gọn về Main gồm: phạm vi chương đã đọc, đường dẫn file staging, số lượng mục Chặn / Cảnh báo / Ghi chú chuyển W2-W4, danh sách `TITLE_ONLY` / `BODY_MISSING`, các đề xuất `false_heading_guards[]` và câu hỏi cần đưa ra điểm chốt `W1`. Nếu gặp chỗ thiếu ngữ cảnh hoặc nguồn mâu thuẫn không thể tự phân xử, dừng ngay và báo rõ điểm vướng thay vì lặp vòng vô ích.

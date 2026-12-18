@@ -1,7 +1,7 @@
 # Genre Seed: Lịch Sử / Quân Sự / Quyền Mưu / Khoa Kỹ Xuyên Không (`historical_scitech`)
 
-> **Phạm vi:** Tiểu thuyết lịch sử giá không hoặc chính sử (Đường, Tống, Minh, Thanh, Tam Quốc, Dân Quốc), quân sự chiến tranh cổ – cận đại, quyền mưu triều chính, và **dòng Xuyên không cải tạo khoa kỹ / Công nghiệp hóa (`种田基建 / 工业党`)**. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết lịch sử giá không hoặc chính sử (Đường, Tống, Minh, Thanh, Tam Quốc, Dân Quốc), quân sự chiến tranh cổ – cận đại, quyền mưu triều chính, và **dòng Xuyên không cải tạo khoa kỹ / Công nghiệp hóa (`种田基建 / 工业党`)**. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

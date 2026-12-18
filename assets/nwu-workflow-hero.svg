@@ -78,7 +78,7 @@
 <text class="badge-txt" x="404" y="149.5" text-anchor="middle">02</text>
 <g class="ico" transform="translate(629.0,132.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/><path d="M9 7h7M9 11h5"/><circle cx="15.5" cy="12.5" r="2"/></g>
 <text class="t-title" x="385" y="192">Nhất quán thuật ngữ &amp; Xưng hô</text>
-<text class="t-body" x="385" y="220">Khóa tên riêng, chiêu thức, môn phái</text>
+<text class="t-body" x="385" y="220">Chốt tên riêng, chiêu thức, môn phái</text>
 <text class="t-body" x="385" y="242">Chuẩn xưng hô từng cặp, tách đa nghĩa</text>
 <path class="chev" d="M 683.0 196.0 L 691.5 203.0 L 683.0 210.0"/>
 <rect class="tile-hi" x="702" y="114" width="306" height="178" rx="14"/>
@@ -100,16 +100,16 @@
 <rect class="badge" x="50" y="354" width="38" height="26" rx="8"/>
 <text class="badge-txt" x="69" y="371.5" text-anchor="middle">04</text>
 <g class="ico" transform="translate(294.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5L4.5 5.5v6c0 5 3.2 8.7 7.5 10 4.3-1.3 7.5-5 7.5-10v-6L12 2.5z"/><path d="M8.8 12.2l2.2 2.2 4.4-4.6"/></g>
-<text class="t-title" x="50" y="414">Soát 4 tầng &amp; Kiểm định độc lập</text>
+<text class="t-title" x="50" y="414">Hậu kiểm bản dịch</text>
 <text class="t-body" x="50" y="442">Đối chiếu nguyên tác, bắt sót &amp; sai ý</text>
-<text class="t-body" x="50" y="464">Gỡ văn sượng, giữ trọn Hán–Việt hay</text>
+<text class="t-body" x="50" y="464">Kiểm độc lập trước khi bạn chốt</text>
 <path class="chev" d="M 348.0 418.0 L 356.5 425.0 L 348.0 432.0"/>
 <rect class="tile" x="367" y="336" width="306" height="178" rx="14"/>
 <rect class="badge" x="385" y="354" width="38" height="26" rx="8"/>
 <text class="badge-txt" x="404" y="371.5" text-anchor="middle">05</text>
 <g class="ico" transform="translate(629.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1.5"/><path d="M12 15V4"/><path d="M8 8l4-4 4 4"/><path d="M8 17h8"/></g>
 <text class="t-title" x="385" y="414">Hiệu đính &amp; Xuất bản đa dạng</text>
-<text class="t-body" x="385" y="442">Sửa góp ý gọn, bảo vệ chương đã đăng</text>
+<text class="t-body" x="385" y="442">Đọc góp ý, sửa đúng phạm vi</text>
 <text class="t-body" x="385" y="464">Xuất TXT Hako (chia cụm), MD &amp; EPUB 3</text>
 <path class="chev" d="M 683.0 418.0 L 691.5 425.0 L 683.0 432.0"/>
 <rect class="tile-loop" x="702" y="336" width="306" height="178" rx="14"/>
@@ -117,8 +117,8 @@
 <text class="badge-txt-inv" x="739" y="371.5" text-anchor="middle">06</text>
 <g class="ico-loop" transform="translate(964.0,354.0) scale(1.0417)" fill="none" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.2-4.8L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.2 4.8L20 16"/><path d="M20 20v-4h-4"/></g>
 <text class="t-title-loop" x="720" y="414">Đúc kết bài học cho lô sau</text>
-<text class="t-body-loop" x="720" y="442">Gói lỗi hay lặp thành luật cho lô sau</text>
-<text class="t-body-loop" x="720" y="464">Lô sau mượt hơn, tách bạch từng bộ</text>
-<text class="footer" x="34" y="543">100% trên máy · Không cài gói phụ · Dùng trên mọi AI IDE phổ biến</text>
+<text class="t-body-loop" x="720" y="442">Giữ cách dùng và ngoại lệ theo cảnh</text>
+<text class="t-body-loop" x="720" y="464">Áp dụng riêng cho từng truyện</text>
+<text class="footer" x="34" y="543">Tệp trên máy · Chọn ứng dụng AI phù hợp</text>
 <text class="footer" x="1006" y="543" text-anchor="end">Mã nguồn mở · AGPL-3.0-only</text>
 </svg>

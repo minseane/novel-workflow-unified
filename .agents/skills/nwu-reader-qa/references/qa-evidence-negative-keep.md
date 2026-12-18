@@ -1,56 +1,59 @@
-# QA Evidence, `NEGATIVE_KEEP` & Independent Review Reference (`nwu-reader-qa`)
+# Tài liệu tra cứu QA, `NEGATIVE_KEEP` hẹp và bàn giao KEEP (`nwu-reader-qa`)
 
-Detailed rubrics, schemas, and adjudication protocols for NWU Stages W4 and W5 (`JOB3_REVIEW_ONLY`).
+Tài liệu tra cứu nhanh đi kèm [W4_READER_QA.md](../../../../workflow/stages/W4_READER_QA.md) và [W5_CORRECTION_EXPORT.md](../../../../workflow/stages/W5_CORRECTION_EXPORT.md).
 
-## 1. Severity Classification & Autonomy Matrix
+---
 
-| Level | Category | Examples (Generic) | Autonomy & Gate Rule |
+## 1. Phân loại mức ảnh hưởng khi biên tập
+
+| Mức | Nhóm vấn đề | Ví dụ điển hình | Cách xử lý |
 |---|---|---|---|
-| **A (Blocking)** | Fidelity, Integrity & Lock Safety | Missing/duplicated paragraph, hallucination, reversed negation/causality, wrong speaker/character identity, narrative-layer bleed, leftover CJK, broken chapter heading, corrupted number/unit, violated `ceo_lock` term. | Routine clear-cut fixes applied via `nwu-file-integrity`; MUST pass `review_mode == "INDEPENDENT"` matching `finding_id` + `input_sha256` before `A51`. |
-| **B (Blocking)** | Terminology, Polysemy, Pronouns & Basic Prose Integrity | Branch B over-applied on an ordinary noun; Branch C proper noun translated literally; half-translated term in same paragraph (`inconsistent`); **silent pair-wise pronoun/register drift** (`speaker <-> listener` shifting mid-scene/chapter or bleeding across interlocutors without a source shift trigger); stiff MT calque distorting tone or dialogue flow. | Fix via contextual adjudication (never blind `Replace All`); silent pronoun drift MUST also trigger a Layer-3 multi-family sweep across the batch; MUST pass `review_mode == "INDEPENDENT"` before `A51`. |
-| **C (Non-blocking)** | Style Polish & Optional Flow | Minor rhythm tweak, optional synonym preference where meaning and tone are already accurate and natural. | Apply only if clearly improving readability without altering locked meaning; never churn clean prose or inflate fix loops. |
+| **Nặng (sai nghĩa / toàn vẹn / khóa)** | Đổi nghĩa, bỏ/thêm đoạn, sai nhân vật hoặc phe, đảo phủ định/nhân quả, nhầm lớp tường thuật, sót CJK, hỏng tiêu đề/số/đơn vị, phá quyết định đã chốt hoặc `NEGATIVE_KEEP`. | Đổi *"Hội Đấu Giá Stars chúng tôi"* thành *"chúng ta"* kéo khách ngoài hội vào trong hội; bỏ sót lời thoại sau câu dẫn (như C840); nhầm chủ thể của `自己`. | Sửa ngay trên bản nháp theo ngữ cảnh; nếu đụng quyết định đã chốt hoặc hai cách hiểu ngang nhau thì nêu rõ để người dùng quyết. |
+| **Trung bình (thuật ngữ / xưng hô / văn cứng rõ)** | Áp sai thuật ngữ đa nghĩa sang nghĩa thường; dịch nửa vời; trượt cặp xưng hô hoặc giới tính trong cảnh; cụm Hán–Việt dày đặc hoặc cụm ghép tự mâu thuẫn / nhầm đồng âm; văn dịch sát gây cứng, đứt nhịp rõ. | Lọt 7 dòng xưng hô không có tên nhân vật; dịch cứng *"gắt gao nhìn chằm chằm"*, *"sinh mệnh thể"*, *"lối tuyến đường"*; lỗi lặp theo họ kiểu `何止百倍`. | Mở từng cảnh phân xử `SỬA` / `GIỮ`, dò họ lỗi hai chiều khi có dấu hiệu lặp; không thay hàng loạt mù. |
+| **Thuần gu (không ép sửa)** | Hai cách diễn đạt đều đúng nghĩa, đúng giọng nhân vật và tự nhiên với độc giả Việt. | Đổi từ đồng nghĩa theo sở thích cá nhân hoặc tìm cách xóa từ theo mật độ. | **Giữ nguyên** để tránh nhiễu diff và tránh sửa oan cách nói có chủ ý. |
 
-## 2. Contextual Adjudication & `NEGATIVE_KEEP.jsonl` Protocol
-Every `radar.py scan` or `radar.py sweep-family` hit MUST pass a 4-step contextual check:
-1. **Read 2–3 full sentences** of both `SOURCE_CLEAN.txt` and `Reader_CURRENT.txt` around the hit.
-2. **Apply longest-match first:** Check whether the hit is a substring of a longer compound term or idiomatic phrase before evaluating the shorter stem.
-3. **Check locks & keep records:**
-   - If the target matches a `ceo_lock` entry: do NOT alter without CEO approval via `grilling`.
-   - If the occurrence is a **legitimate exception** (e.g., Branch B term used in its literal ordinary sense, or intentional dialogue quirk): classify as `KEEP` and stage a `NEGATIVE_KEEP.jsonl` record keyed by `(chapter_id, source_exact)` with a crisp `reason` so future scans/patches do not regress it.
-4. **Emit terminal status:** Every radar warning MUST close in `QA_LEDGER.jsonl` as `FIX` (with applied patch `readback_sha`), `KEEP` (with evidence/keep entry), or `UNRESOLVED` (with signed CEO receipt). Zero open warnings may remain at `check-a51`.
+---
 
-## 3. Three Family-Sweep Modes (`radar.py sweep-family`)
-1. **Single-Family Sweep:** Locate all occurrences of one confirmed defect pattern (e.g., a mistranslated sect title or misrendered foreign loanword) across the batch.
-2. **Multi-Family Sweep:** Bundle morphological, capitalization, hyphenation, or pronoun variants of the same root issue in `--pattern-file <json>` so partial fixes do not leave sibling variants behind.
-3. **Cross-Family Sweep (`VI -> CN` Reverse Lookup):** When a Vietnamese prose error appears (e.g., an unnatural calque or wrong rank), map it back to candidate Chinese expressions and sweep `SOURCE_CLEAN.txt` + `Reader_CURRENT.txt` to catch alternate Vietnamese renderings of the same Chinese phrase.
+## 2. Quy tắc `NEGATIVE_KEEP` hẹp (tách 3 việc)
 
-## 4. Independent Blind-Context Review & `Fix-Loop Cap = 2`
-- **What qualifies as `INDEPENDENT`:**
-  - Invoked with `blind_context: true` using `workflow/WORK_ORDER_TEMPLATE.md` and `workflow/subagents/independent-qa-reviewer.md`.
-  - Receives only the exact `SOURCE_CLEAN` excerpt, `RAW0` excerpt, `Reader_CURRENT` before/after excerpts, `finding_id`, `input_sha256`, and relevant sliced glossary/keep rules — **zero** author/fixer persuasion chat history.
-  - Emits `TASK_RESULT` (`DONE | DONE_WITH_CONCERNS | BLOCKED | NEEDS_CONTEXT`) with explicit `review_mode: "INDEPENDENT"`, `finding_id`, and `input_sha256`.
-- **What NEVER qualifies as `INDEPENDENT`:**
-  - `SELF_REVIEW` (the same agent/context that drafted the fix).
-  - `BLIND_VI_READER` (Vietnamese-only readability pass without source verification).
-  - Unverified clean `radar.py scan` (`FORMAT_PASS != SEMANTIC_PASS`).
-- **Fix-Loop Cap = 2 Escalation:**
-  - Increment `fix_loop_count` in `QA_LEDGER.jsonl` keyed by `(root_issue_id, candidate_key)` on every rejected fix.
-  - At `fix_loop_count == 2` without pass: stop immediately, set `status: "BLOCKED"`, and escalate to Main Orchestrator review or CEO `grilling`. Never burn turn loops on a stuck disagreement.
+Tránh lặp lại ca thực tế **NC (`NK-NC-001 / NK-NC-003`)** (lưu nguyên câu Việt vừa dễ làm tưởng nhầm cảnh báo đã tắt, vừa khóa oan vế khác khi W5 cần sửa đúng quyền):
 
-## 5. Mandatory `BEFORE/AFTER` Edit Traceability Format
-Every report of canonical Reader or Glossary modifications MUST include this exact 5-column table:
+1. **Bảo vệ đúng đoạn nhỏ nhất có nghĩa:** Ghi đúng đoạn đích cần bảo vệ kèm chương, bản, phạm vi và ngữ cảnh; chỉ khóa cả câu khi chính cả câu đó phải giữ nguyên. Đối chiếu lý do giữ với câu hiện tại. Làm theo yêu cầu mới đã rõ, chỉ hỏi nếu còn hai cách hiểu dẫn tới kết quả khác nhau.
+2. **Định vị tách riêng chương và dòng:** Ghi chương tách riêng, tọa độ dòng dạng `L594` theo mode hiện có — không ghép kiểu `C1008:L594` dễ khiến bộ đọc nới sang cả chương hoặc lấy nhầm chữ số `1008`. Khi gặp bản ghi cũ dạng ghép, phải đối chiếu chương và đoạn thật; nếu đã chèn/xóa dòng thì tìm lại bằng đoạn kề duy nhất; còn mơ hồ thì giữ nguyên đoạn rủi ro và báo xem riêng.
+3. **Khớp tín hiệu radar đúng lần xuất hiện & đúng điều kiện:** Một đoạn có thể chứa nhiều lần xuất hiện và có lỗi thật ngay cạnh ngoại lệ; số đoạn hai phía bằng nhau cũng không chứng minh hai câu tương ứng. Chỉ bỏ qua cảnh báo gắn chắc vào đúng lần xuất hiện được miễn, giữ cảnh báo ở các lần khác. Với cảnh báo thiếu đích ở cấp chương chưa ánh xạ chắc sang câu nguồn, giữ nghi vấn kèm ngoại lệ để AI tự đối chiếu. Không dùng `reason` hay `verdict_tag` làm từ khóa khớp.
 
-| Location | BEFORE (full sentence) | AFTER (full sentence) | Reason + Evidence | Status |
-|---|---|---|---|---|
-| `C214:L048` (`absolute_line`) | `<full sentence before edit>` | `<full sentence after edit>` | `<CN source quote + rule/glossary/evidence ref>` | `APPLIED + VERIFIED` (`sha256:<8-hex>`) / `PROPOSED` / `HOLD` |
+---
 
-**Viewer/PDF Quirk Rule:** Never silently warp canonical UTF-8 `Reader_CURRENT.txt` spacing, punctuation, or line breaks to work around a downstream viewer or PDF renderer quirk. Log rendering issues separately.
+## 3. Tiêu chí chọn KEEP có hệ quả cho `build-review-pkg --keep`
 
-## 6. W5 Narrowed Mode Decision Matrix
+Truyền mảng JSON `[{"chapter_id": ..., "line": ..., "text": "..."}]` vào `batch build-review-pkg --keep ... --out-dir <mới trong staging>`:
 
-| CEO Request Type | Required Reading Scope | Family Sweep? | Patch & Export Behavior |
+| Nên đưa vào `--keep` | Không đổ vào `--keep` |
+|---|---|
+| Câu bị đề nghị khôi phục/sửa lời thoại sau câu dẫn nhưng bên biên tập quyết giữ (như nghi cụt thoại kiểu **C840**). | Mọi dòng không chỉnh sửa trong chương. |
+| Dấu câu, chơi chữ hoặc cách gọi hai vai cùng một người có chủ ý nhưng dễ bị hiểu nhầm là lỗi (như dấu nháy chơi chữ **C949**). | Mọi cảnh báo máy vô hại đã rõ ràng (không ảnh hưởng cách hiểu). |
+| Ngoại lệ giữ nguyên một cụm/câu có nguy cơ đổi sắc thái, người nói hoặc quan hệ nhân vật. | Nhận định, phán quyết hay lý lẽ biện hộ của bên sửa (tuyệt đối không nhét vào gói trung lập). |
+
+*Lưu ý:* Giữ nguyên một thuật ngữ không bảo chứng phần còn lại của câu đó đã đúng; luôn để nguyên câu thật để người kiểm tự đối chiếu nguồn và cảnh.
+
+---
+
+## 4. Quy tắc trình bày thay đổi trước/sau
+
+- Khi nêu ví dụ trong chat hoặc kiểm `independent.json`:
+  - Trình bày **đủ câu** (`before` và `after`), kèm vị trí chương/dòng và lý do ngắn gắn với `SOURCE`/tri thức.
+  - Giữ nguyên ký tự `|`, xuống dòng và câu trích; đặt các điểm cần người dùng chốt lên đầu.
+  - **Không** gán cặp trước/sau giả cho câu giữ nguyên.
+  - **Không** bóp méo khoảng trắng, dấu câu hay xuống dòng của `Reader_CURRENT.txt` chỉ để né lỗi hiển thị của một trình đọc hoặc trình xuất PDF riêng lẻ — xử lý riêng ở khâu render.
+
+---
+
+## 5. Ma trận xử lý nhanh các yêu cầu W5
+
+| Yêu cầu của người dùng | Phạm vi đọc bắt buộc | Dò họ lỗi? | Hành động sửa & xuất |
 |---|---|---|---|
-| **Export-only** ("export current batch") | Verify `BATCH_STATE.json` + `CHAPTER_MAP.csv` `POSTED` status only. | No | Delegate immediately to `nwu-file-integrity` (`export.py w5-export` / `w5-zip`). Zero prose edits. |
-| **Targeted W5 defect** (user flags chapter/line) | Read **100% of reported chapter** (`SOURCE_CLEAN` + `Reader_CURRENT`). | Yes — sweep related family across unposted batch chapters (no blind `Replace All`). | Patch via `nwu-file-integrity`, log W6 lesson/feedback candidate non-blockingly, export 2 loose TXTs (`--out-zip` optional). |
-| **Defect inside `POSTED` chapter** | Read full chapter + check `CHAPTER_MAP.csv` `posted=true` and `chapter_byte_sha256`. | Sweep unposted chapters normally; flag `POSTED` hit separately. | **STOP** before mutating `POSTED` chapter; invoke `grilling` to confirm `--ceo-override-posted` or defer. |
-| **Scope expands to `ceo_lock` or novel-wide convention** | Read reported chapter + affected family hits. | Yes | Invoke `grilling` before modifying locked term; log lesson for W6. |
+| **Chỉ xuất bản** (`export-only`) | Kiểm bản Reader hiện hành, edition, pending và phạm vi chương. | Không | Chạy thẳng `w5-export --chapters` đúng định dạng yêu cầu; không sửa văn. |
+| **Đổi câu này** | Mở đủ chương được báo + nguồn + cảnh kề (từ bản mới nhất). | Chỉ khi thấy dấu hiệu lặp rõ | Sửa cục bộ bằng `apply-reader`, đọc lại đoạn sửa và biên rồi mới báo. |
+| **Sửa cả họ trong lô** | Mở chương báo + từng cảnh khớp từ `sweep-family` hai chiều. | Có (nguồn + đích + biến thể) | Phân xử từng cảnh (`SỬA`/`GIỮ`); chỗ ngoài phạm vi chỉ báo, không tự sửa. |
+| **Đổi cách dịch từ đây** | Rà quy ước hiện tại, tên ghép (như họ *Madara*) và chương trong phạm vi. | Có (kèm cụm ghép dài nhất) | Cập nhật tri thức project ngay trong quyền, áp sửa phần liên quan; tránh lệch giữa `MASTER` và `BATCH`. |
+| **Lỗi ở bản đã giao / đã đăng trước đó** | Mở đúng edition và bản đã giao/remote thật. | So sánh không sửa lịch sử | Sửa Reader trước trong phạm vi; chỉ chạm bản đăng khi được giao rõ remote, dựng sửa trên nền remote hiện thời. |

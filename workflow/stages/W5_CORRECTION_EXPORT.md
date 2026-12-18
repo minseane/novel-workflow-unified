@@ -1,145 +1,90 @@
-# Stage Contract: W5 — CEO Feedback Correction & 2-TXT Release Export
+# W5 · Sửa qua nhiều lượt, xuất đúng bản và thao tác Hako
 
-- **Primary Owner JOBs:** `JOB3_REVIEW_ONLY` + `JOB4_FILE_OPS`
-- **Session Cadence:** Session 3 (paired with `W6`)
-- **Mandatory NWU Skills:** `.agents/skills/nwu-reader-qa/SKILL.md` (W5 mode), `.agents/skills/nwu-file-integrity/SKILL.md`
-- **Preferred-Host Global Skills *(Fallback: Core Contracts)*:** `zh-vi-novel-translation`, `verification-before-completion` (plus `grilling` when scope expands beyond CEO note or touches `ceo_lock` / `NEGATIVE_KEEP` / `POSTED`)
-- **Core Helpers:** `workflow/helpers/radar.py`, `workflow/helpers/guarded_patch.py`, `workflow/helpers/export.py`, `workflow/helpers/batch.py`
+Dò toàn dải Reader hiện làm, mở rộng khi có căn cứ cùng lỗi, chỉ sửa trong quyền. Đọc lại bản mới nhất sau ghi. Chỉ thêm --use-publish-index vào w5-export khi đã xác nhận số hiển thị theo edition, từng chương tương ứng, không gộp/tách. Reader gốc vẫn dùng số nguồn.
 
----
 
-## 1. Purpose & Hard Prohibitions
+Main sửa trực tiếp. Lấy Reader_CURRENT của từng project chương đúng ấn bản trong phạm vi. Tìm câu duy nhất, nếu trùng thêm câu trước hoặc sau. So lại câu kề và ca không được sửa. Đổi văn bản không tự đổi canon. Quyết định bền ghi đúng phạm vi. Lần đọc, sửa và xuất tiếp dùng ngay bản mới. Giữ lịch sử và bản xuất cũ. Không tạo bản sao mỗi lượt, không tự đăng. Chỉ xuất thì dùng w5-export ngay, mở thành phẩm kiểm thứ tự và chính văn.
 
-**Purpose:** Apply targeted post-review corrections from CEO feedback with full-chapter context and family sweep hygiene, record candidate lessons/feedback for `W6`, and export **canonical `FULL_Reader.txt` + publish output directly into `exports/<export_id>/`** (`hako_txt` default, or `plain_txt`/`markdown`/`epub` + optional 3rd companion `FULL_Reader.{md,epub}`; `--out-zip` optional) while preserving `POSTED` chapter bytes.
+`python -B nwu.py patch apply-reader --novel demo --chapter 1 --before "Anh gật đầu." --after "Anh lắc đầu."`
 
-**Hard Prohibitions:**
-- **NO blind `Replace All`** during W5 family sweeps.
-- **NEVER** re-run full W4 or rewrite surrounding prose during an Export-only request.
-- **NEVER** edit a `POSTED` chapter or re-export it inside `Hako` without explicit `--ceo-override-posted`.
-- **NEVER** use `***` prefix alone to distinguish `Reader` vs `Hako`.
-- **NEVER** auto-retranslate or mutate any batch that already has a bound `RAW0.txt`.
+
+> **Phạm vi:** Tiếp nhận phản hồi đọc/sửa theo từng lượt, xuất đúng chương và định dạng người dùng chọn, và thực hiện thao tác đăng/sửa/xóa trên Hako khi được giao quyền rõ ràng.
+> **Phương pháp sửa nền:** Dùng chung quy trình đọc và sửa ở [W4_READER_QA.md](W4_READER_QA.md) (§2), nhưng giữ đúng phạm vi yêu cầu của W5 — không tự ý rà lại toàn lô hay gọi Independent QA phương án A như W4.
 
 ---
 
-## 2. Entry Criteria
+## 1. Hiểu đúng yêu cầu và giữ mạch qua nhiều lượt
 
-1. Target batch has cleared W4 Gate `A51` (`SEMANTIC_VERIFIED` or opt-in `SPOT_CHECKED`) with `Reader_CURRENT.txt` SHA-256 pinned in `BATCH_STATE.json`.
-2. **Unsynced Manual Edit Check (`/save-edits`):** On W5 start, if `batch.py resume` emits `unsynced_manual_edit_warning` (or `Reader_CURRENT.txt` SHA differs from `BATCH_STATE.json#reader_current_sha`), ask 1 concise question and run `guarded_patch.py sync-manual-edit` (`/save-edits`) before patching or exporting.
-3. On Session 3 entry, rotate batch ownership from Session 2 via `python workflow/helpers/batch.py resume --novel <novel_id> --batch <batch_id> --session <session3_id> --from-session <session2_id> --json` so Session 3 owns the slot for W5 and W6 `batch.py close`.
-4. Requested export range (`--hako-range` or discrete `--chapters 102,107,144`) and/or CEO feedback notes are provided in natural language (zero intake form required).
+1. **Phân biệt bốn loại yêu cầu trước khi chạm vào tệp:**
+   - **Đổi câu này:** Sửa cục bộ đúng câu/cảnh được chỉ.
+   - **Sửa cả họ trong lô:** Dò họ lỗi và mở từng cảnh trong phạm vi được phép.
+   - **Đổi cách dịch từ đây:** Cập nhật quy ước lâu dài của truyện và rà tên ghép/chỗ chịu ảnh hưởng.
+   - **Chỉ định dạng / xuất bản đăng:** Giữ nguyên Reader đã duyệt; nếu kênh đăng cần ngoặc kép hay ngắt cảnh khác, xử lý ở bước render.
+2. **Giữ mạch hiểu người đọc qua nhiều lượt:**
+   - Mỗi lượt luôn đọc từ **nội dung mới nhất trên đĩa**, không dùng lại bản đã nạp từ lượt đầu.
+   - Khi đổi phiên, kế thừa các quyết định còn hiệu lực và phần việc đang làm dở.
+   - Không bắt người đọc nhớ số chương: từ câu nhớ gần đúng, tự tìm đoạn đích và chương thật, sau đó đối chiếu nguyên tác, giọng điệu, người nghe, từ điển và ngoại lệ khi liên quan đến nghĩa.
+   - Nếu nhiều chỗ tương tự có thể dẫn tới hai cách sửa khác nhau, hỏi làm rõ ngắn gọn. Nếu ý sửa của người dùng trái với canon đã chốt, giải thích ngắn điểm trái, đề nghị phương án hợp lý rồi tôn trọng lựa chọn có đủ thông tin của người dùng.
+3. **Nghi ngờ bản gốc:** Không tự ý phỏng đoán hay sửa nguồn gốc; luôn mở nguồn đối chiếu để phân biệt lỗi dịch, khác biệt gu, đổi canon và lỗi thật của nguyên tác.
 
 ---
 
-## 3. Execution Procedure
+## 2. Sửa tại chỗ chính xác (nghề Trung–Việt và thao tác công cụ)
 
-### 3-Tier Post-Export Maintenance & Upgrade Model (`W5` / `W6`)
-Classify post-export fixes cleanly into 3 proportional tiers so minor edits stay fast while canon-level changes never overwrite prior releases:
+### 2.1 Bẫy dịch Trung–Việt thường gặp khi sửa W5
+- **Xác định lại người nói, người nghe và chủ thể ở từng mệnh đề:** Trong `“他叫她慢一点”`, người bảo và người được bảo chậm lại là hai người khác nhau — không thể lấy danh xưng kính trọng của người trước thay tự động cho cả hai đại từ.
+- **Tránh lặp danh xưng khi sửa tên:** Với yêu cầu kiểu *"sửa tên thầy Lâm"*, phải kiểm tra chữ *"thầy"* đang chỉ quan hệ, thuộc danh xưng đi kèm tên, hay nằm trong đoạn trích dẫn tên; đọc thành tiếng cả câu sau sửa để chắc không bị lặp danh xưng.
+- **Phân biệt cùng gốc nhưng khác nhịp và chủ ý:** *"Thế này mẹ kiếp"* và *"cái này mẹ kiếp"* có thể bắt nguồn từ cùng một câu Trung nhưng khác nhịp nói và sắc thái nhân vật — **không** thay hàng loạt theo cụm.
+- **Rà cụm tên ghép khi đổi cách gọi lâu dài:** Khi người dùng chốt đổi một tên/thuật ngữ lâu dài (ví dụ họ **Madara**), phải rà luôn các tên ghép và chiếu lại phần còn dùng, cập nhật thẳng tri thức project trong quyền — không sửa `MASTER_GLOSSARY.json` và `BATCH_GLOSSARY.json` như hai sự thật độc lập, và không chờ đến W6 mới sửa để tiếp tục đẻ lỗi.
 
-| Tier | Scope | Procedure & Safeguards |
-|---|---|---|
-| **Level 1 (`Micro-Fix`)** | 1–few isolated local typos or phrasing slips (`--maintenance-tier micro_fix`). | Patch via `guarded_patch.py apply-reader`, refresh patched chapters via `batch.py mark-reviewed`, and re-export immediately (`0` extra ceremony; close W6 as `NO_PROMOTION` if one-off). |
-| **Level 2 (`Batch Patch`)** | Glossary, title, or pronoun update across 1 batch (`--maintenance-tier batch_patch`). | Run `radar.py sweep-family` across the batch, adjudicate every hit with 2–3 sentences of context (NO blind `Replace All`), patch via `guarded_patch.py apply-reader`, re-verify (`INDEPENDENT` if `Blocking`), commit Tier-2 deltas, and re-export. |
-| **Level 3 (`Canon/Arc Revision`)** | Major convention shift affecting already-exported chapters (`--maintenance-tier canon_revision`). | **Freeze prior exports first** (`export.py freeze-exports --novel <id> --batch <batch_id> --json` or pass `--maintenance-tier canon_revision` on `export.py w5-export` — blocks overwriting frozen `exports/<old_export_id>/` or frozen `.zip` with exit `5` `FROZEN_EXPORT_IMMUTABLE`, and preserves them under `guarded_patch.py compact-history --prune-old-exports`). Present a **Glossary & Character Impact Delta Table** and obtain CEO approval via `grilling` BEFORE writing the new sibling export (`exports/<new_export_id>/`; any `POSTED` byte change requires `--ceo-override --reason "..."`). |
+### 2.2 Dùng công cụ đúng thứ tự (xác minh rồi mới báo)
 
-### Mode A — CEO Feedback Correction + Export
-1. **Read the Full Reported Chapter:** Load the entire CEO-reported chapter (`SOURCE_CLEAN.txt` + `RAW0.txt` + `Reader_CURRENT.txt`) to understand full narrative context — never patch from an isolated quote alone.
-2. **Sweep Related Failure Family in Batch:** Treat CEO feedback as a diagnostic signal. Collect related occurrences across the active batch:
-   ```bash
-   python workflow/helpers/radar.py sweep-family \
-     --novel <novel_id> --batch <batch_id> \
-     --pattern-file novels/<novel_id>/batches/<batch_id>/staging/w5_family_pattern.json \
-     --out novels/<novel_id>/batches/<batch_id>/staging/w5_family_hits.jsonl --json
-   ```
-   - Adjudicate **every hit with 2–3 sentences of context** (**NO blind `Replace All`**).
-   - Apply **longest-match before substrings** and respect `NEGATIVE_KEEP.jsonl`, `ceo_lock`, and `POSTED` chapter markers.
-   - If the error scope expands meaningfully beyond CEO's note or touches a `ceo_lock`, `NEGATIVE_KEEP`, or `POSTED` chapter, invoke **`grilling`** with concrete options + one reader-oriented recommendation.
-3. **Guarded Patch to `Reader_CURRENT.txt` (`JOB4_FILE_OPS`):**
-   ```bash
-   python workflow/helpers/guarded_patch.py apply-reader \
-     --novel <novel_id> --batch <batch_id> \
-     --patch-file novels/<novel_id>/batches/<batch_id>/staging/w5_patch.json [--ceo-override-posted] --json
-   ```
-   - Enforces non-blocking `msvcrt` lock, `expected_before_sha`, write-ahead intent in `history/`, atomic swap, and readback SHA verification.
-   - Report every edit using the mandatory **`BEFORE/AFTER` Edit Traceability Table** (`Location | BEFORE (full sentence) | AFTER (full sentence) | Reason + Evidence | Status`).
-4. **Refresh Verification State on Patched Chapters (`JOB3_REVIEW_ONLY`):**
-   - For any patched chapter, refresh chapter state from `patched` back to `verified` (and attach independent verification if any `Blocking` fix touched that chapter):
-     ```bash
-     python workflow/helpers/batch.py mark-reviewed \
-       --novel <novel_id> --batch <batch_id> \
-       --chapters "<patched_chapters>" --input-sha <raw0_sha> --json
-     ```
-5. **Record W6 Lesson Candidates & Feedback Queue (Non-Blocking):**
-   - Append concise lesson candidates (symptom, suspected root cause, `family_id`, affected chapters, isolated vs systemic hint) to `batches/<batch_id>/staging/w6_lesson_candidates.jsonl`, and queue any mid-run W5 workflow observations to `batches/<batch_id>/staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`, `status: "PENDING"`), for Session 3 `W6` triage. Do not stall export to finish W6 analysis.
-6. **Export 2 Loose TXT Files (Optional ZIP)** (Step below).
+Nếu người dùng yêu cầu soát toàn bộ theo quy ước, lấy những mục thực sự xuất hiện trong nguồn thuộc dải đó và các quy ước văn phong liên quan làm phạm vi dò. So cả biến thể hai chiều với từng Reader mới nhất. Ví dụ người dùng nêu là điểm bắt đầu. Làm theo §2 W4 trên từng họ đã phát hiện. Tách họ mới ngoài quyền sửa để báo, nêu phần chưa đối chiếu được khi thiếu nguồn.
+- **Dò họ lỗi hai chiều:** Dùng `radar.py sweep-family` (nhận mẫu trực tiếp hoặc đọc từ file, trả gọn ra màn hình và lưu khi cần) cùng `glossary-query` (dùng chung parser thực của chương, trả vị trí kèm nguồn/đích, đoạn kề, phân biệt số lần xuất hiện với số dòng, báo rõ nếu còn kết quả bị cắt và cách xem tiếp — không bỏ qua phần phía sau).
+  - Phân biệt cùng chữ với cùng nghĩa. Giữ nguyên tên riêng và nghĩa khác nếu yêu cầu chỉ nhắm một nghĩa. Chỉ báo thêm khi thật sự có lỗi liên quan ngoài phạm vi, không bắt chốt lại những chỗ rõ ràng cần giữ.
+- **Áp sửa chính xác:**
+  - Dùng `guarded_patch.py apply-reader` (hỗ trợ hunk nhiều dòng và đích do người dùng chỉ rõ). Luôn nhớ các lần sửa trước đó trên chính dòng ấy, khớp đúng `before` hiện hành, giữ `NEGATIVE_KEEP.jsonl`, pending và sửa hợp lệ đã có.
+  - Chỉ dùng `guarded_patch.py bulk-replace` cho biến đổi rõ ràng, không mơ hồ (tên riêng chắc chắn, lỗi chính tả xác nhận) sau khi xem trước và đối chiếu ngoại lệ.
+  - **Thứ tự bắt buộc:** Áp sửa → mở lại tệp đọc đoạn đã sửa, câu kề, phạm vi và tác dụng thực → **rồi mới báo số chỗ đã sửa**.
+- Sửa văn cục bộ hoàn tất có thể kết thúc ngay tại câu. Không cần chép nhật ký từng lượt chỉ để chứng minh đã lắng nghe.
 
-### Mode B — Export-Only & Loose Release Export (`export.py w5-export` / optional `w5-zip`)
-```bash
-python workflow/helpers/export.py w5-export \
-  --novel <novel_id> --batch <batch_id> \
-  --hako-range "<range_expr>" \
-  [--hako-split-chapters <N>] \
-  --out-dir novels/<novel_id>/batches/<batch_id>/exports/<export_id> [--out-zip <output_zip_path>] [--publish-format <fmt>] [--reader-format <fmt>] [--maintenance-tier <micro_fix|batch_patch|canon_revision>] [--ceo-override --reason "<reason>"] --json
+---
+
+## 3. Xuất đúng bản được chọn (`w5-export --chapters`)
+
+```text
+python -B nwu.py export w5-export --chapters <dải hoặc danh sách chương>
 ```
-- Optional `--hako-split-chapters <N>` partitions `Publish` (`Hako_*.txt`, `Plain_*.txt`, or `Publish_*.{md,epub}`) into `N`-chapter parts (`C<a>_<b>`, or `C<a>_to_C<b>_n<k>` if gapped) while keeping **`1× FULL_Reader.txt`** canonical and tracking `hako_parts` in `export_receipt.json` and optional flat `--out-zip`.
-- For between-batch novel-level authority maintenance when `ACTIVE_BATCHES == []`, use `guarded_patch.py commit-deltas --novel <novel_id> --stage-context maintenance --deltas <file>`.
-- Supports flexible output formats via `NOVEL_PROFILE.json#export_profile` or explicit flags (`--publish-format` `hako_txt|plain_txt|markdown|epub`, `--reader-format` `txt|markdown|epub`; defaults remain 2 loose `.txt` files) while always enforcing canonical `POSTED` byte SHA-256 verification on `Reader_CURRENT.txt` first. Stdlib EPUB outputs ship with dark-mode-friendly `OEBPS/style.css`, `<hr class="scene-break" />` scene breaks, and `OEBPS/toc.ncx` alongside `nav.xhtml` (plain UTF-8 `SOURCE_CLEAN.txt` intentionally strips raw source inline HTML/color spans so external `TBL` translation, glossary matching, and `POSTED` byte locks remain reliable).
-
-### Early-Close W5 & Optional W6 Skip
-- Operators are NEVER forced to read 100% of a batch before closing W5. If the operator asks to close W5 early (or only export selected chapters and finish), export the requested range cleanly, log any queued `target_stage: "W6"` lessons on disk, and ask concisely whether to run `/w6` now (or in a fresh `/w6` session) or skip `W6` — allowing an explicit skip even when W5 applied chapter fixes if the operator wants immediate batch close via `batch.py close`.
-- Acquires the **shared novel commit lock** (shared with `batch.py mark-posted` and `guarded_patch.py`; recovers any pending write-ahead intent first; enforces `--out-dir` and optional `--out-zip` inside `batches/<batch_id>/exports/`).
-- Reads `Reader_CURRENT.txt` once and pins `reader_current_sha`.
-- Validates every requested `Hako` chapter is in `releasable_chapters` — rejects exporting any `HOLD` or W1-excluded chapter in `Hako` (exit `3`).
-- Uses the shared canonical chapter-slice byte boundary to verify **100% byte and `chapter_byte_sha256` preservation** of every `POSTED` `(edition_id, canonical_chapter)` in `FULL Reader` (exit `5` on drift; exporting modified `POSTED` bytes requires explicit `--ceo-override --reason "..."`, while still guarding every other `POSTED` chapter). For `--publish-only --chapters`, runs scoped `check_a51_gate(scope_chapters=...)` (`export_scope: "SCOPED_PUBLISH_ONLY"`, `unrelated_batch_warnings`) without letting unrelated unverified chapters block clean chapters and without falsely promoting batch-wide `release_ready`. Records explicit representation of any excluded/`HOLD` chapters in `FULL Reader` inside the export receipt.
-- Rejects re-exporting any `POSTED` chapter inside `Hako` (exit `5`) unless `--ceo-override-posted` is passed explicitly.
-- Strips author notes and separators for `Hako` strictly per `NOVEL_PROFILE.json -> author_note_policy` (`strip_for_hako`, `separator_patterns`, `preserve_in_full_reader`). Never distinguishes Reader vs Hako by `***` prefix alone (`distinguish_reader_vs_hako_by_prefix_alone: false`).
-- Writes canonical loose output files directly inside `batches/<batch_id>/exports/<export_id>/` (plus optional CRC-verified `--out-zip` ONLY when requested; legacy `w5-zip` remains supported):
-  1. `FULL_Reader.txt` *(canonical `POSTED`-guarded TXT)* + optional companion `FULL_Reader.md` / `FULL_Reader.epub` when `--reader-format` is `markdown` or `epub`
-  2. `Hako` / publish output (`Hako_<range>.txt` default, or `Plain_<range>.txt` / `Publish_<range>.{md,epub}`)
-  plus an export receipt JSON recording `reader_current_sha`, exported file SHAs (and optional ZIP SHA-256), honest `verification_level` (`INDEPENDENT_VERIFIED | FULL_SEMANTIC_MAIN_ONLY | SPOT_CHECKED`), `adjudicated_subjective_exception`, `explicit_profanity_hits`, `releasable_chapters`, and excluded/`HOLD` representation.
-- **Active Main Consumer for Pre-Export `explicit_profanity_hits` (`WP-4`, Non-Blocking — 0 Hard Gate / 0 Extra Subsystem):** Whenever `export.py w5-export` returns `explicit_profanity_hits.total_hits > 0`, Main MUST inspect the flagged hits BEFORE handing over the publish files: either apply the novel's chosen profanity strategy (`uppercase_explicit`, `euphemism_or_pun`, `masked_asterisk`, or `equivalent_intensity` — keeping the stylistic ALL-CAPS convention strictly distinct from platform censorship-filter evasion, which ALL-CAPS does NOT guarantee) OR explicitly report the remaining exceptions directly in chat alongside the substantive W5 delivery summary (`COMMUNICATION_PROTOCOL.md` `F09`: changes made, scope, affected posted, export/posted status; never force full-batch reading or create a new gate).
-
-### 2-Scope Surgical `POSTED` Errata (`P21` — Zero Manual Receipt Ceremony)
-- **Auto-Backup, Unified Direct Override & Intentional Bulk Replace:** Whenever `guarded_patch.py apply-reader`, `bulk-replace`, or `sync-manual-edit` runs with `--ceo-override --reason "<concise reason>"` on a `POSTED` chapter, NWU automatically saves the untouched pre-edit snapshot into `novels/<novel_id>/history/posted_readers/`, syncs `CHAPTER_MAP.csv#chapter_byte_sha256`, and promotes `ADOPTED_EXTERNAL_POSTED -> NORMAL` while preserving the `adopted_external:` prefix in `notes` (NO manual JSON chat-consent receipt required). For unambiguous proper nouns/typos/fixed terms, run `guarded_patch.py bulk-replace` directly in Python (callable anytime, not locked strictly to W5); for potentially ambiguous terms, reuse existing W2/W4 classifications first before re-reading context.
-- **Scope 1 (Within Active / Authorized Range):** Apply surgical line edits (`apply-reader`) or bulk replacements (`bulk-replace`) atomically via `--ceo-override --reason "..."`, refresh patched chapters (`batch.py mark-reviewed`), and export only the affected discrete chapters via `export.py w5-export --chapters 102,107,144 --publish-only --ceo-override --reason "..."` (`export_scope: "SCOPED_PUBLISH_ONLY"`, skipping redundant `FULL_Reader.txt` while preserving canonical `reader_current_sha` in `export_receipt.json`).
-- **Scope 2 (Older Out-of-Range `POSTED` Chapters):** Run read-only `radar.py sweep-posted --novel <id> --pattern-file <file> [--edition <ed>] [--chapters <sel>]` (or `radar.py sweep-family --posted-history ...`) FIRST (`0` file mutations). Show the hit list and ask explicit CEO confirmation BEFORE expanding any edits into historical batches so subagents never burn tokens scanning history blindly.
-
-### Opt-In Browser-Assisted Publishing (`P22` — Docs-Only, 0 Runtime Browser Deps)
-- **Single Non-Blocking Offer:** Right after `export.py w5-export` succeeds, you may append **at most 1 short question** asking whether the user wants to use their IDE/agent's own browser tool to help publish the exported chapters.
-- **If No:** User copies/pastes manually as usual (`0` extra friction).
-- **If Yes (Mandatory Safeguards):**
-  1. **Zero Auto-Login / Zero Credentials / Zero CAPTCHA Bypass:** User MUST log into their publishing site manually in the browser pane. NEVER ask for passwords, save credentials, or attempt to bypass CAPTCHAs/anti-bot checks.
-  2. **1-Chapter Pilot First:** Upload & verify **1 chapter** first before batching remaining chapters.
-  3. **Anti-Duplicate Check:** Verify the target chapter number and title do not already exist on the site before submitting (unless explicitly performing an errata edit on that chapter).
-  4. **Live Verification Before `mark-posted`:** Only run `batch.py mark-posted` after verifying the published chapter is live (or confirmed by user). On any UI error, timeout, or HTTP 429 rate-limit, stop cleanly and fall back to manual copy-paste.
-
-### Marking Chapters `POSTED` (Explicit Post-Publication Only)
-After the operator/CEO confirms publication of exported chapters (never auto-inferred at export time):
-```bash
-python workflow/helpers/batch.py mark-posted \
-  --novel <novel_id> --batch <batch_id> \
-  [--range "<posted_range>" | --chapters "102,107,144"] \
-  --reader <exported_reader_file> [--ceo-override --reason "<reason>"] --json
-```
-Under the shared novel commit lock with multi-target write-ahead intent covering `CHAPTER_MAP.csv` + `BATCH_STATE.json`: records `posted=true`, `edition_id`, `posted_reader_relpath`, and per-chapter `chapter_byte_sha256` keyed by composite **`(edition_id, canonical_chapter)`**. Re-marking an already-`POSTED` chapter with identical SHA is `NOOP` (exit `0`); differing SHA exits `5` (`CONFLICT`) unless `--ceo-override --reason "..."` is passed (archiving prior SHA evidence in `history/` and promoting `ADOPTED_EXTERNAL_POSTED -> NORMAL` while preserving `adopted_external:` in `notes`).
+- **Chọn chương linh hoạt ở cấp truyện hoặc một batch:** `w5-export --chapters` nhận dải hoặc danh sách chương ở cấp truyện (đồng thời giữ đường xuất một batch cũ). Ví dụ yêu cầu **C590–610** sẽ lấy phần cuối đợt C361–600 ghép cùng phần đầu đợt C601–700 ngay trong một lần render.
+- **Kiểm tra trước khi xuất:** Đối chiếu đúng edition, chương thiếu, chương trùng, chương đang pending và bản khác nội dung. Không tự ý gửi cả bộ; chỉ sinh đúng đích người dùng yêu cầu (không tạo bản đăng khi chỉ lấy Reader, không ghi đè ZIP cũ).
+- **Định dạng & tính năng:** Hỗ trợ TXT, Markdown, EPUB, custom, chương cắt, ZIP và note theo khả năng từng định dạng. Với yêu cầu chỉ xuất (export-only), **không** ép chạy lại W4/W6 và **không** tự chỉnh văn.
+- **Lời tác giả, inline note và cảnh báo tục/nhạy cảm:**
+  - Reader luôn giữ nguyên nội dung. Khi xuất đăng, **mặc định giữ lời tác giả**, chỉ lược bỏ khi truyện hoặc kênh có lựa chọn riêng đã chốt.
+  - **Không** cắt mù từ dấu vạch ngang đầu tiên đến hết chương: phải nhận diện đúng khối lời tác giả thật, giữ nguyên ngắt cảnh và phần chính văn đứng sau nó; dấu vạch mơ hồ thì giữ lại và báo người dùng.
+  - Phân biệt lời tác giả với inline note `[[note: ...]]` của người dịch, giữ đúng kiểu hiển thị từng đích.
+  - Kiểm tra cảnh báo tục/nhạy cảm trong ngữ cảnh, tôn trọng cường độ/cách che đã chọn của truyện, nêu rủi ro nếu còn — không tự ý kiểm duyệt khi chỉ được giao xuất tệp.
+- **Xác minh thực bằng mở tệp sau ghi:** Mở kiểm tra trực tiếp tệp đã xuất (và các tệp bên trong ZIP): thứ tự chương, ranh giới đầu/cuối và chỗ cắt chương, encoding, mục lục EPUB, liên kết note, ngắt cảnh và hướng chữ RTL (khi áp dụng). Tự kiểm ngầm. Chỉ liên kết thành phẩm người đọc cần mở và nói rõ chương, điểm còn thiếu, tình trạng mục lục và phần nào chưa đăng.
 
 ---
 
-## 4. Four Mandatory W5 Safeguards
+## 4. Thao tác Hako (`publishers/hako.py`)
 
-1. **Export-Only Exception (`G11`):** When CEO requests an export without content fixes, execute **zero prose edits, zero rewrites, and zero full-W4 re-scans**. Run integrity/SHA checks and `export.py w5-export` (or `w5-zip` when ZIP is requested) directly, and **do NOT re-read `RAW0.txt` when `sha256(RAW0) == sha256(Reader_CURRENT.txt)`**. When no Tier-2 rule/glossary update is warranted, close cleanly as **`NO_PROMOTION`** (`0` authority mutations, `0` redundant Independent QA calls).
-2. **Zero-Ceremony & Non-Blocking:** Accept free-form CEO feedback with zero mandatory forms, zero user-supplied ticket IDs, and zero turn quotas. Running W5 or recording W6 lesson candidates / `WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W6"`) items NEVER blocks opening or progressing the next disjoint batch.
-3. **`POSTED` Protection (`batch.py mark-posted` — Keyed by `(edition_id, canonical_chapter)`):**
-   - `FULL Reader` exports MUST verify exact `chapter_byte_sha256` preservation for every `POSTED` chapter; exporting modified `POSTED` bytes requires explicit `--ceo-override --reason "..."`, while every non-overridden `POSTED` chapter remains byte-locked.
-   - Editing (`guarded_patch.py apply-reader` / `bulk-replace` / `sync-manual-edit`), rolling back (`guarded_patch.py rollback`), mutating `POSTED` map rows (`guarded_patch.py commit-deltas`), or re-exporting a `POSTED` chapter inside `Hako` (`export.py w5-export` / `w5-zip`) is **hard-blocked (exit `5`)** unless `--ceo-override --reason "..."` is explicitly authorized by the owner.
-   - If a defect is discovered in an already-`POSTED` chapter and the CEO declines override, log an errata entry in `ISSUES_AND_LESSONS.csv` and apply the correction strictly to unposted and future chapters. When the CEO authorizes fixing or exporting old `POSTED` errata, **patch/export surgically ONLY the confirmed lines and chapters** — NEVER open wide multi-chapter batches or fan out subagents to broadly re-scan old published chapters.
-4. **Multi-Batch Blast Radius:** Authority improvements triggered by W5 findings (glossary, style, lore, profile) produce **successor projections for future batches only**. NWU NEVER auto-retranslates a batch that already has a bound `RAW0.txt` and NEVER mutates its frozen `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, or `STYLE.yaml`.
+Với bản đã đăng, nói ngay bản nào sẽ được sửa, khác biệt có chủ ý giữa hai bản và lý do có lúc phải chờ. Dùng một luồng theo từng tập. Kiểm nội dung trước khi gửi, rồi đối chiếu câu đã đọc lại trên Hako với câu đã duyệt, kể cả tiêu đề, ảnh và chú thích. Báo riêng số chương đã đối soát, các nhóm đã kiểm nghĩa, ca còn treo và phần local khác bản đăng.
 
----
+Ưu tiên ngang nhau cho **xóa chương**, **đăng một/nhiều chương** và **sửa lỗi đã đăng**; tiếp đến là **di chuyển** và **gắn note đúng vị trí**. Luôn tách bạch khâu chuẩn bị/xem trước (`sync --packet`, `manage` preview) với khâu ghi thật (`--apply` chỉ chạy khi người dùng đồng ý rõ đúng đích và phạm vi).
 
-## 5. Exit Criteria & Session 3 Handoff to W6
+| Yêu cầu | Cách thực hiện trên `publishers/hako.py` |
+|---|---|
+| **Đăng** | Lấy đúng bản người dùng giao, đúng truyện, tập, thứ tự và chương. Dùng `inspect`, `export-bundle` khi cần, `manage create` / `batch` theo quyền. Phân biệt gói local, yêu cầu đã gửi và chương đã xuất hiện thật trên trang. Đối chiếu ID và kết quả từng phần; không đăng lại chỉ vì thiếu hồi đáp. |
+| **Sửa lỗi đã đăng** | Sửa Reader trước trong phạm vi. Chỉ khi được giao sửa remote mới lấy nội dung editor thật trên Hako và tìm đúng lỗi. Nếu remote đã đúng thì báo không cần sửa. Nếu khác, chỉ thay đoạn sai trên **nền remote hiện thời**, giữ nguyên note, định dạng và phần còn lại. Kể cả khi API đòi gửi cả body, dựng từ bản remote, so phần ngoài đoạn sửa bằng tool và đọc lại **đoạn vừa sửa** — không dùng toàn Reader ghi đè và không bắt AI QA lại cả chương. |
+| **Xóa** | Phải rõ quyền và đúng truyện, tập, ID chương. Dùng preview / kế hoạch xóa để khớp đích trước khi chạy `manage delete` thật. Nếu lệch thứ tự hoặc tên chương, dừng phần mâu thuẫn. Xác minh đúng chương đã biến mất, giữ nguyên Reader và các chương khác. |
+| **Di chuyển, ghi chú** | Dùng `move` hoặc thao tác note sẵn có. Gắn đúng câu được chỉ; hỏi lại nếu có nhiều vị trí giống nhau. Kiểm tra lại vị trí và nội dung sau thao tác. |
 
-`W5` is complete ONLY when ALL conditions pass:
-1. All requested CEO corrections (if any) are applied via `guarded_patch.py apply-reader` with verified `readback_sha` and reported in a `BEFORE/AFTER` Edit Traceability table.
-2. `export.py w5-export` exits `0`, delivering canonical `FULL_Reader.txt` + publish output (`hako_txt` default, or `plain_txt`/`markdown`/`epub`) plus optional companion `FULL_Reader.md`/`.epub` directly into `exports/<export_id>/` via BOTH clickable `file://` IDE links AND the plain folder path (`exports/<export_id>/`), plus export receipt (`RELEASE_READY`; `POSTED` only after explicit `batch.py mark-posted`). *(Add `--out-zip` to `w5-export` if a ZIP archive is also wanted; legacy `w5-zip` writes a 2-TXT ZIP-only archive with zero loose files.)*
-3. W6 lesson candidates & any queued `target_stage: "W6"` feedback items (or explicit note of zero candidates) are staged and handed off in the same **Session 3** to `workflow/stages/W6_LEARNING.md`.
-4. **Offline Update Reminder:** When closing a batch (`batch.py close`, e.g., under `fast_publish_after_w4` or at end of W6) returns `update_reminder.should_remind == true`, append that single offline reminder line at the end of your reply (`0` network calls; never shown during `/new` or `/w2`–`/w4`).
+### Sửa trên Hako, hoàn tác đúng phần AI sửa và dọn dữ liệu tạm
+- Áp dụng cho cả `sync --packet` và `manage edit` khi sửa nội dung: có thể dùng toàn văn editor tạm thời để thực hiện và xác minh, nhưng chỉ giữ **delta trước/sau của chính bản remote** ở lần sửa gần nhất kèm đúng đích và ngữ cảnh nhận diện từng đoạn đã sửa (không dùng delta của Reader thay thế).
+- **Khi được giao hoàn tác:** Đọc bản đăng hiện tại trên remote, chỉ đảo những phần còn xác định chắc chắn, giữ nguyên note và các chỉnh sửa khác. Câu đã bị đổi tiếp hoặc trùng lặp không phân biệt được thì hỏi người dùng bằng đoạn trích thật. Lượt NOOP không được ghi đè delta hữu ích trước đó.
+- **Xử lý lỗi mạng / 429 / trạng thái mơ hồ:** Tôn trọng thời gian chờ hợp lệ khi gặp `429`. Không gửi lại mù thao tác đăng, sửa hay xóa. Khi chưa rõ kết quả, giữ đúng dữ liệu cần cho `reconcile`, đối chiếu remote trước khi thử lại và xử lý từng phần đã rõ.
+- **Dọn sạch sau xác minh:** Xác minh xong thì dọn toàn văn tạm, kể cả trong gói gửi và các bản trùng ở `remote_before`, `remote_backups` hay lượt quản trị đã hoàn tất. Không xây kho lịch sử hay nhận cứu chương đã xóa mất. Giữ ánh xạ đích, phiên đăng nhập cục bộ, quyền truyền dữ liệu thật và phần còn treo.
+- **Ràng buộc môi trường:** Nếu host hiện tại thiếu công cụ, phiên đăng nhập hoặc bị chặn, chuyển sang PC / Remote Control được phép hoặc chuẩn bị bản sẵn đăng thủ công cho Mobile-only. **Không** truyền cookie, **không** lách giới hạn và **không** báo đã đăng khi mới tạo tệp local.
+
+Khi có bài học dùng lại được, đề nghị lưu cho lô sau. Trước khi gửi liên kết hiện hành, kiểm lại ID Drive.

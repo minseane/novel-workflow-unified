@@ -1,20 +1,22 @@
 # Genre Seed: Đồng Nhân Game / Hệ Thống / Livestream / Võng Du / Đệ Tứ Thiên Tai (`game_fanfic_system`)
 
-> **Phạm vi:** Đồng nhân (fanfic) game/anime/ACG, truyện Hệ thống (System), Võng du (VRMMO/Esports), Livestream dị giới và Đệ Tứ Thiên Tai (người chơi coi thế giới thật là game). Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Đồng nhân (fanfic) game/anime/ACG, truyện Hệ thống (System), Võng du (VRMMO/Esports), Livestream dị giới và Đệ Tứ Thiên Tai (người chơi coi thế giới thật là game). Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 
-## 1. Kiến Trúc 7 Tầng Thực Tại & Thanh Ghi Giọng Văn (Cốt Lõi Bắt Buộc)
+## 1. Ai đang nói và ở đâu?
 
-Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san phẳng mọi lớp văn bản thành một giọng duy nhất** hoặc nhầm lẫn sự kiện trong game/trailer với thực tại cốt truyện. Ngay tại `/new`, tách rõ trong `CANON_STYLE.md` các tầng thực sự có trong `Source Tổng`:
+Trong cảnh gọt táo, 刀子 là con dao. Sau đoạn nhân vật hi sinh, người bình luận kêu 发刀 có thể đang trách tác giả ngược tâm. Đối chiếu với lời kể, hộp thoại và người nhận trước khi chọn cách diễn đạt. Tên người chơi trùng tiếng reo cũng cần được phân biệt theo cảnh.
+
+Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san phẳng mọi lớp văn bản thành một giọng duy nhất** hoặc nhầm lẫn sự kiện trong game/trailer với thực tại cốt truyện. Ngay tại `NEW`, tách rõ trong `CANON_STYLE.md` các tầng thực sự có trong `Source Tổng`:
 
 | Tầng thực tại | Dấu hiệu nhận diện trong nguồn `zh` | Thanh ghi tiếng Việt & Quy tắc bảo toàn |
 |---|---|---|
 | **1. Thế giới thực (`REAL`)** | Tương tác đời thường, cốt truyện chính của nhân vật | Nhịp văn tự nhiên hiện đại (hoặc cổ phong nếu là xuyên không cổ đại). |
 | **2. Nội dung Game / Phó bản (`IN_GAME`)** | Nhiệm vụ, chiến đấu kỹ năng, lời thoại NPC | Bám sát giọng nhân vật/bối cảnh game gốc; giữ chuẩn tên kỹ năng/vật phẩm canon. |
 | **3. Khung UI / Hệ thống (`SYSTEM_UI`)** | `【...】`, `[...]`, `叮！`, bảng chỉ số, log sát thương | Ngắn gọn, chuẩn cấu trúc giao diện game, nhất quán nhãn (`HP`, `MP`, `CD`, `Cấp`, `Độ hảo cảm`, `Nhiệm vụ`). Không văn hoa hóa bảng hệ thống! |
-| **4. Diễn đàn / Bình luận / Đạn mạc (`FORUM / DANMU`)** | `1L / 2L / 楼主`, `弹幕`, `直播间`, tin nhắn chat | Tốc độ nhanh, khẩu ngữ mạng sắc bén, giàu sắc thái cà khịa/phấn khích; **cấm tuyệt đối** dùng giọng cổ trang hoặc ngữ điệu trang trọng để dịch comment người chơi! |
+| **4. Diễn đàn / Bình luận / Đạn mạc (`FORUM / DANMU`)** | `1L / 2L / 楼主`, `弹幕`, `直播间`, tin nhắn chat | Tốc độ nhanh, khẩu ngữ mạng sắc bén, giàu sắc thái cà khịa/phấn khích; tách chat đồng đội với lúc người chơi đang diễn vai trước NPC. Một người vừa gọi bạn là “ông” có thể quay sang chắp tay thưa “tiền bối”. Giữ cách nhại cổ phong có chủ ý trong chat. |
 | **5. Trailer / PV / Cắt cảnh (`PV / CUTSCENE`)** | Kịch bản dựng phim, hồi ức mô phỏng, màn hình quảng bá | Tách rõ là cảnh chiếu/mô phỏng; không biến cái chết hay biến cố trong PV thành sự thật đã xảy ra ngoài đời thực. |
 | **6. Ký ức / Ảo cảnh / Mộng (`DREAM / MEMORY`)** | Chuyển cảnh không gian tâm trí | Giữ dấu hiệu chuyển tầng (nghiêng/ngắt cảnh/từ nối) không làm nhòe ranh giới thực – ảo. |
 | **7. Lời tác giả (`AUTHOR_NOTE`)** | `PS`, `作者说`, `本章完`, xin phiếu | Tách biệt hoàn toàn khỏi chính văn theo `author_note_policy`. |
@@ -25,14 +27,14 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 
 1. **Nguyên tắc đối chiếu Canon IP (W2 Bắt buộc):**
    - Nếu là đồng nhân của game/anime/tiểu thuyết có bản Việt hóa chính thức hoặc bản dịch cộng đồng ổn định: tra cứu xác minh **tên nhân vật, phe phái, địa danh, kỹ năng, vật phẩm, tên bản cập nhật/PV** trước khi chốt `MASTER_GLOSSARY.json`.
-   - Không tự chế bản dịch Hán–Việt cho tên/khái niệm đã có dạng chính thức quen thuộc (trừ khi Operator chủ động chọn thuần Hán–Việt ở `/new`).
+   - Không tự chế bản dịch Hán–Việt cho tên/khái niệm đã có dạng chính thức quen thuộc (trừ khi Operator chủ động chọn thuần Hán–Việt ở `NEW`).
 2. **Giữ nguyên 3 lớp định danh (KHÔNG gộp phẳng):**
    - **Tên chính thức (Canon):** Dùng trong lời kể trung tính, giao diện chính thức, đối thoại trang trọng.
    - **Biệt danh thân mật / Cộng đồng / Cà khịa (`爱称 / 外号`):** Ví dụ cách gọi thân mật kiểu `阿X`, `小X`, hay biệt danh fan đặt cho nhân vật game — giữ sắc thái riêng, không thay bằng tên đầy đủ làm mất chất hài hoặc mức độ thân thiết!
    - **Tên nhại / Parody cố ý:** Nhiều truyện hệ thống/võng du cố ý nhại tên nhân vật nổi tiếng bằng chữ gần âm — giữ nguyên chủ ý nhại (không tự "sửa lỗi chính tả" về tên IP thật nếu tác giả cố tình né bản quyền hoặc gây cười).
 3. **Ký hiệu Game / Gacha / Esports (Giữ chuẩn cộng đồng Việt):**
    - Giữ nguyên: `HP`, `MP`, `EXP`, `DPS`, `Tank`, `Support`, `Buff`, `Debuff`, `CD`, `AOE`, `DOT`, `Boss`, `NPC`, `GM`, `PVP`, `PVE`, `SSR/SR`, `Gacha`, `Roll`, `Pity`, `648` (mức nạp cao nhất), `0+0` / `2+1` / `6+5` (số tinh hồn/cung mệnh + vũ khí), `AFK`, `GG`, `OP`, `Nerf`, `Bug`.
-   - Giữ nguyên kaomoji/ký hiệu mạng có dụng ý: `(doge)`, `666`, `2333` (có thể chuyển thành `haha` hoặc giữ `233` tùy gu khóa ở `/new`), `QAQ`, `Orz`, `草` (tiếng cười/chửi thề nhẹ mạng — KHÔNG dịch thành *"cỏ"*!).
+   - Giữ nguyên kaomoji/ký hiệu mạng có dụng ý: `(doge)`, `666`, `2333` (có thể chuyển thành `haha` hoặc giữ `233` tùy gu khóa ở `NEW`), `QAQ`, `Orz`, `草` (cỏ khi tả bãi cỏ, tiếng cười trong một số cộng đồng, cũng có thể là lời chửi). Đọc câu đáp kế tiếp và mức tục đã chốt.
 4. **Rào Chống Spoiler Dòng Thời Gian (`Anti-Spoiler Canon Lock`):**
    - Không dùng tên thật/thân phận tương lai của nhân vật canon (chưa được tiết lộ tại chương hiện tại của truyện) để ghi đè tên giả/mật danh ở chương đầu!
 
@@ -58,14 +60,14 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 | `沙发 / 板凳` | "ghế sofa / ghế dài" | `tem / #1` / `#2` |
 | `吃瓜 / 吃瓜群众` | "ăn dưa / quần chúng ăn dưa" (chỉ giữ khi đã khóa kiểu slang vui) | `hóng biến / dân hóng hớt / đội hóng drama` |
 | `破防` | "phá phòng ngự" (chỉ đúng khi đang đánh nhau thật!) | `cay cú / chạm nọc / sụp đổ tâm lý / gãy tinh thần` (khi là slang mạng) |
-| `草 / 卧槽` | "cỏ" / "nằm máng" | `vãi / đệt / trời đất ơi / má ơi` (tùy mức độ khóa) |
+| `草 / 卧槽 khi cảm thán` | "cỏ" / "nằm máng" | `vãi / đệt / trời đất ơi / má ơi` (tùy mức độ khóa) |
 | `有毒` *(Branch C!)* | Lúc nào cũng dịch "có độc" | Đời thường/game: `bị ngáo / khó đỡ / có vấn đề / gây nghiện`; chỉ dịch `có độc` khi trúng độc thật! |
 | `背锅` | "vác nồi" | `đổ vỏ / gánh tội thay / chịu trận` |
 | `吃独食` | "ăn cơm một mình" | `ăn mảnh / giấu anh em hưởng riêng` |
 | `论坛炸了` | "diễn đàn phát nổ" | `diễn đàn nổ tung / bùng nổ tranh cãi` (khác với `服务器炸了` = *sập server*!) |
-| `欧皇 / 非酋` | "hoàng đế châu Âu / tù trưởng châu Phi" | `thánh nhân phẩm / đại gia nhân phẩm` (hoặc giữ `Âu Hoàng / Phi Tù` nếu độc giả ACG quen — khóa ở `/new`) |
+| `欧皇 / 非酋` | "hoàng đế châu Âu / tù trưởng châu Phi" | `thánh nhân phẩm / đại gia nhân phẩm` (hoặc giữ `Âu Hoàng / Phi Tù` nếu độc giả ACG quen — khóa ở `NEW`) |
 | `氪金 / 肝帝` | "khắc kim / hoàng đế gan" | `nạp tiền / nạp VIP` (`đại gia nạp tiền`), `thánh cày cuốc` |
-| `刀子 / 发刀` | "con dao / phát dao" | `ngược tâm / biên kịch thả dao / nhét hành` |
+| `刀子 / 发刀 trong lời bình truyện` | "con dao / phát dao" | `ngược tâm / biên kịch thả dao / nhét hành` |
 | `工具人` | "người công cụ" | `chân sai vặt / người làm nền / công cụ sống` |
 | `牛B / 装B` | Dịch nhầm hai sắc thái giống nhau | `ngầu vãi / đỉnh thật` (`牛B`) ≠ `làm màu / ra vẻ / tinh tướng` (`装B`) |
 | `第四天灾` | "thiên tai thứ tư" (đúng khi là danh xưng chính) | `Đệ Tứ Thiên Tai` (danh từ riêng chỉ tập thể người chơi bất tử/phá game) |
@@ -94,5 +96,5 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 - [ ] **Canon IP & Biệt danh:** 100% tên nhân vật, kỹ năng, phe phái khớp `MASTER_GLOSSARY.json`; các biệt danh/parody có bị ghi đè phẳng không?
 - [ ] **Rào `Branch C`:** Rà toàn bộ từ ngắn trùng nghĩa thường và nick người chơi — không lỗi khóa nhầm toàn cục.
 - [ ] **Số gacha / `W` / `亿`:** Kiểm tra mọi con số kinh tế game, sát thương, danh vọng (`W = 10.000`, `亿 = 100 triệu`), ký hiệu `2+1`, `648`.
-- [ ] **Slang & Chửi thề:** Đúng chức năng giao tiếp, không dịch đen `草`, `楼主`, `破防`, `吃独食`; `0` chú thích giải thích meme của AI chen vào chính văn.
+- [ ] **Slang & Chửi thề:** Đúng chức năng giao tiếp, xét nghĩa đen và nghĩa lóng của `草`, `楼主`, `破防`, `吃独食`; `0` chú thích giải thích meme của AI chen vào chính văn.
 - [ ] **Xưng hô kép:** Kiểm từng cặp khi MC chuyển giữa vai NPC/thế giới thực và chat người chơi/hệ thống.

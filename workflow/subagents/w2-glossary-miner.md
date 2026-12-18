@@ -1,79 +1,91 @@
-# Subagent Role Brief: `w2-glossary-miner`
+# Hướng Dẫn Vai Trò Hỗ Trợ: `w2-glossary-miner`
 
-## 1. Identity & Delegation Contract
-- **Stage / Owner JOB:** `W2` (`JOB2_TERMINOLOGY`)
-- **Delegation Depth:** `depth = 1` strictly (NEVER spawn nested child subagents).
-- **Model Policy:** Default to `Model: "inherit"` in Standard mode; when Orchestrator split mode is ON, route purely mechanical frequency deduplication to the Executor tier rather than burning the Orchestrator via `inherit`, and reserve the Orchestrator for lore-dense/high-polysemy arcs.
-- **Blind Context Policy:** `blind_context: false` (must cross-reference `MASTER_GLOSSARY.json`, previous approved `Reader`, and `SOURCE_CLEAN.txt` for continuity). Strictly isolated to the single assigned `novel_id` — zero cross-novel reads or borrowing.
-- **Context Ordering (KV-Cache Prefix & Pipelined Warm Reuse Guard):** Load this Role Brief + `W2_TERMINOLOGY.md` + `CANON_STYLE.md` at the **top** (static prefix), followed by `MASTER_GLOSSARY.json` subset, `pending-terms` JSON, and the assigned `SOURCE_CLEAN.txt` slice at the **bottom**. When Main reuses your warm session across multiple disjoint windows via `send_message` (pipelined without idle gaps, sized via `context-budget --json`: `Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold` — no fixed window/TTL/worker constants), reuse the warm prefix without repeating settled term research while still reading 100% of each new window's `SOURCE_CLEAN.txt` and flagging any new sense, era, or conflict. Apply the 3-Branch Post-Compaction Rule (finish in-progress via `RESUME FIRST`; prefer `Handoff + Rotate` before a heavy new window; allow lightweight decision-anchored follow-ups).
-
----
-
-## 2. Scope: `read_set` & Staging-Only `write_set`
-
-### Allowed `read_set`
-- Working-system contracts (read-only): this Role Brief, `workflow/stages/W2_TERMINOLOGY.md`, `.agents/skills/nwu-terminology/SKILL.md`, `workflow/schemas/TASK_RESULT.schema.json`, and on-demand Cold-Shelf presets (`presets/RARE_CASE_INDEX.md`, active genre preset)
-- `novels/<novel_id>/MASTER_GLOSSARY.json`
-- `novels/<novel_id>/CANON_STYLE.md`
-- `novels/<novel_id>/DOMAIN_ERRORS_AND_LORE.md`
-- `novels/<novel_id>/NEGATIVE_KEEP.jsonl`
-- Assigned slice of `batches/<batch_id>/SOURCE_CLEAN.txt` (plus compact `MASTER_GLOSSARY_slice.json`, optional `W2_SHARED_GLOBAL_TERMS_*.json`, and optional read-only `PROVISIONAL_WAVE_TERMS_slice.json` from prior waves inside `staging/<window_id>/`)
-- Assigned slice of latest approved previous-batch `Reader` (when available)
-- `batches/<batch_id>/staging/pending_terms.json` (from `batch.py pending-terms`)
-- Read-only `batch.py glossary-query` on demand whenever full provenance/notes are needed beyond the compact slice
-
-### Allowed `write_set` (Staging-Only)
-- **Single disjoint staging output file** assigned in the Work Order inside the window directory beside `slice_manifest.json` (so `batch.py reduce-staging --stage w2` reads window pins automatically), e.g.:
-  `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_glossary_mine_<worker_id>.jsonl`
-- **Forbidden Paths (Main Orchestrator is sole canonical writer):**
-  - `novels/<novel_id>/MASTER_GLOSSARY.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`
-  - `novels/<novel_id>/batches/<batch_id>/BATCH_GLOSSARY.json`, `STYLE.yaml`, delivery receipts, and ZIPs
-  - All Tier-3 Core files.
+## 1. Phạm Vi & Cách Phối Hợp
+- **Giai đoạn:** `W2` (Khai thác thuật ngữ, quan hệ xưng hô, đa nghĩa và mốc chuyển từ nguồn đã làm sạch).
+- **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
+- **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; tuyệt đối không đọc hay vay mượn thuật ngữ từ truyện khác.
+- **Trật tự nạp ngữ cảnh:** Đọc hướng dẫn vai trò này, [W2_TERMINOLOGY.md](../stages/W2_TERMINOLOGY.md) và `CANON_STYLE.md` trước; sau đó đọc lát cắt `MASTER_GLOSSARY.json`, kết quả `pending-terms`, đoạn nối `Reader` liền trước và lát cắt `SOURCE_CLEAN.txt` của cửa sổ được giao.
 
 ---
 
-## 3. Core Responsibilities
-1. **Zero-Omission Term Mining:** Extract every proper noun (characters, titles, factions, locations, items, skills, ranks, system labels, recurring epithets) appearing in the assigned `SOURCE_CLEAN.txt` slice, reconciling against `MASTER_GLOSSARY.json`, previous-batch `Reader`, and `pending_terms.json`.
-2. **3-Branch Polysemy Routing (Anti-Paralysis):** Route every occurring term deterministically — never leave recurring batch terms stuck in indefinite `HOLD`:
-   - **Branch A:** Unambiguous proper noun/term -> propose for `BATCH_GLOSSARY.json` + `MASTER_GLOSSARY.json`.
-   - **Branch B:** Predominantly proper noun with occasional ordinary sense -> propose for `BATCH_GLOSSARY.json` + `MASTER_GLOSSARY.json` `senses[]` + 4-field `W4_WATCHLIST` (`branch: "B"`).
-   - **Branch C:** High-collision short form -> omit short form from `BATCH_GLOSSARY.json`, propose unambiguous longer compound forms for `BATCH_GLOSSARY.json`, store full `senses[]` in `MASTER_GLOSSARY.json`, + 4-field `W4_WATCHLIST` (`branch: "C"`).
-3. **`W4_WATCHLIST` 4-Field Proposals:** Emit exact fields (`term_cn`, `branch: "B"|"C"`, `expected_target`, `ordinary_senses_note`) for every Branch B/C candidate.
-4. **Zero-Hit, Pipe Hygiene & Lock Guarding:** Flag 0-occurrence `MASTER_GLOSSARY` terms for omission from `BATCH_GLOSSARY` (retained in `MASTER`). Flag any collision with `ceo_lock` or existing global aliases. **Pipe `|` Hygiene (Same Entity Only):** When proposing `source_variants[]` or pipe-joined `SourceA|SourceB`, ONLY join surface aliases of the **exact same entity** — NEVER bundle two distinct characters, skills, items, or locations onto one row.
-5. **Pre-Dispatch Anti-Duplication & Deferred Costly Research (`E05`):**
-   - **Provisional Wave Handoff Reuse:** When `PROVISIONAL_WAVE_TERMS_slice.json` (`PROVISIONAL_READ_ONLY_NOT_CEO_LOCK`) is provided from an earlier wave, do NOT repeat full research or verbose prose for already-resolved terms that match the same sense/era in your window. Still read 100% of your assigned `SOURCE_CLEAN.txt` slice and emit a concise local dissent/witness row whenever your window reveals a **different sense, era, alias variant, or conflict** (never treat provisional entries as `ceo_lock`).
-   - **Defer Expensive Shared Lookups in Parallel Windows:** For unambiguous/cheap local terms, emit concise proposals directly. For uncertain official IP/lore names, historical allusions, slang, or Latin borrowings that would require expensive web lookup or cross-window disambiguation, set `"needs_research": true` with exact `term_cn`, `chapters`, and `anchor_quote` instead of duplicating web searches across parallel windows — Main/group owner resolves each compatible entity/IP group ONCE after `batch.py reduce-staging --stage w2`. When single-worker or explicitly assigned a research group, verify via web search using minimal disambiguating query terms + short generic context keywords (never paste raw private manuscript paragraphs into public search engines) and cite evidence + rationale.
+## 2. Quyền Đọc & Quyền Ghi
+
+### Được phép đọc
+- [W2_TERMINOLOGY.md](../stages/W2_TERMINOLOGY.md), [.agents/skills/nwu-terminology/SKILL.md](../../.agents/skills/nwu-terminology/SKILL.md), [entity-resolution.md](../../.agents/skills/nwu-terminology/references/entity-resolution.md), và kho preset thể loại / [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md) khi cần tra chỉ đọc.
+- Dữ liệu cửa sổ do `slice-window --mode w2-source` tạo ra (`SOURCE_CLEAN.txt` lát cắt, lát cắt `MASTER_GLOSSARY.json`, đoạn nối `Reader` liền trước nếu có).
+- `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, kết quả `pending-terms`, và dùng `glossary-query` khi cần xem đầy đủ lịch sử/ghi chú của một mục.
+
+### Chỉ được ghi vào 1 file staging JSONL được giao
+- Ví dụ: `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_mine_<tên_phần>.jsonl`
+- **Cấm ghi vào:** `MASTER_GLOSSARY.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, `BATCH_GLOSSARY.json`, `STYLE.yaml`, gói giao dịch và mọi file hệ thống. Main là người duy nhất gom và ghi chính thức.
 
 ---
 
-## 4. Severity Rubric: `Blocking (A/B)` vs `Non-blocking (C)`
-- **Blocking — Level A (Canon / Lock / Polysemy Collision):** Missed recurring proper noun, `ceo_lock` conflict, global alias collision, or high-collision Branch C short form mistakenly routed into `BATCH_GLOSSARY.json`.
-- **Blocking — Level B (Schema / Continuity Defect):** Missing 4-field `W4_WATCHLIST` data for Branch B/C, inconsistency against latest approved previous-batch `Reader`, or banned metadata suggested for `STYLE.yaml`.
-- **Non-blocking — Level C (Optional Enrichment):** Low-frequency stylistic preference or optional lore note that does not risk mistranslation.
+## 3. Nhiệm Vụ Cốt Lõi
+
+1. **Đọc đủ 100% lát cắt được giao, kể cả tiêu đề chương:**
+   - Không chỉ đọc danh sách `pending-terms` — phải đọc nguyên câu và xác định rõ người nói/người nghe kể cả khi câu không có từ khớp sẵn.
+   - Đặc biệt để ý tên nhân vật, địa danh, vật phẩm xuất hiện ngay trong tiêu đề chương hoặc chỉ xuất hiện 1 lần nhưng có tác động cốt truyện.
+2. **Ghi ngay tại chỗ & gom cùng thực thể:**
+   - Ghi dạng gặp, biến thể (`variants`), nghĩa đang dùng trong ngữ cảnh, đề xuất đích (`proposed_target`) và điểm cần phân biệt.
+   - Phân biệt tên thật, chức danh/vai, biệt hiệu, kẻ mạo danh, người trùng tên, tên chế nhại và nghĩa phổ thông.
+   - Xem đủ **hai chiều xưng hô** (`A -> B` và `B -> A`), tự xưng, lời trích và mốc chuyển vai/danh tính (để Main ghi vào `CANON_STYLE.md`/brief cho `W3`, giúp người dịch biết ở cảnh nào ai đã biết gì).
+   - Để trống điều chưa biết thay vì suy đoán. Bỏ các cụm không có giá trị lặp lại nếu xử lý tại cảnh đã đủ.
+3. **Định tuyến 3 nhánh đa nghĩa (`A / B / C`) & vệ sinh `|`:**
+   - **Nhánh A:** đơn nghĩa -> đưa vào `BATCH_GLOSSARY.json` và `MASTER_GLOSSARY.json`.
+   - **Nhánh B:** chủ đạo tên riêng, thỉnh thoảng có nghĩa thường -> đưa vào `BATCH_GLOSSARY.json` + kèm mục `watchlist` (4 trường).
+   - **Nhánh C:** dạng ngắn va chạm mạnh từ thường -> bỏ dạng ngắn khỏi app phẳng, đề xuất cụm dài rõ nghĩa (nếu có) + ghi mục `watchlist` (`branch: "C"`) để truyền đủ nghĩa và điều kiện tới Direct và `W4`.
+   - **Vệ sinh `|`:** chỉ gom vào `variants` / nối `|` các dạng bề mặt của **cùng một thực thể duy nhất**.
+4. **Tránh lặp lại tra cứu tốn kém khi chạy nhiều cửa sổ:**
+   - Với các mục tên IP chính thức, điển cố, từ lóng hoặc tên ngoại quốc chưa chắc chắn cần tra nguồn ngoài, đặt `"needs_research": true` kèm `term_cn`, `chapters`, `anchor_quote` và ghi chú ngắn để Main gom theo nhóm thực thể và tra **một lần duy nhất**.
+   - Nếu đang chạy một mình hoặc được giao phụ trách tra cứu nhóm đó, dùng truy vấn tối thiểu trên nguồn phù hợp, không dán đoạn văn bản thảo riêng lên công cụ tìm kiếm công khai; nếu chưa kiểm được thì ghi rõ chưa kiểm được.
 
 ---
 
-## 5. `DOES NOT COUNT` (Invalid Work)
-- Leaving recurring batch terms in indefinite `HOLD` without a Branch A/B/C recommendation.
-- Mining only `pending_terms.json` while skipping actual read of the assigned `SOURCE_CLEAN.txt` slice.
-- Guessing official IP/slang/Latin spellings without sentence-context evidence.
-- Proposing `STYLE.yaml` additions containing SHA-256 digests, issue IDs, changelogs, or level-2 YAML keys.
-- Mutating canonical `MASTER_GLOSSARY.json` or `BATCH_GLOSSARY.json`.
+## 4. Chuẩn Dòng JSONL Cho `reduce-staging --stage w2`
+
+Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên `op` và trường chuẩn để `reduce-staging --stage w2` gom thẳng không bị rơi:
+
+- **`op` chuẩn (chỉ dùng 3 giá trị):**
+  - `"new_term"` — đề xuất thuật ngữ/thực thể mới.
+  - `"adjust_master"` — đề xuất chỉnh sửa, mở rộng alias, đổi phạm vi hoặc bổ sung nghĩa cho mục đã có trong `MASTER_GLOSSARY.json` (không dùng tên cũ không thống nhất như `master_adjustment`).
+  - `"watchlist"` — đề xuất mục theo dõi đa nghĩa nhánh `B` hoặc `C` cho Direct và `W4`.
+- **Các trường chuẩn:**
+  - `term_cn`: chuỗi gốc nguyên văn.
+  - `proposed_target`: bản dịch tiếng Việt đề xuất (có thể để trống nếu cần tra cứu ngoài hoặc chờ người dùng chọn).
+  - `variants`: mảng chuỗi biến thể của **cùng một thực thể** (mảng rỗng `[]` nếu không có).
+  - `anchor_quote`: câu/đoạn trích ngắn làm chứng trong nguồn.
+  - `chapters`: mảng số chương xuất hiện.
+  - `evidence`: lý do chọn nghĩa, ngữ cảnh phân biệt, nguồn tra cứu (nếu có).
+  - Các điều kiện có ích khi áp dụng: `branch` (`"A"` | `"B"` | `"C"`), `category`, `scope`, `ordinary_senses_note` (cho nhánh `B`/`C`), `context_condition` (điều kiện cảnh/thời điểm), `needs_research` (`true`/`false`), `canonical_id` (khi dùng `adjust_master` để giữ đúng thực thể gốc).
+
+**Ví dụ dòng chuẩn:**
+```json
+{"op":"new_term","term_cn":"银铃","proposed_target":"Ngân Linh","variants":[],"anchor_quote":"“银铃，你先回去吧。”","chapters":[12,15],"evidence":"Lời gọi trực tiếp tên nhân vật trong thoại; ở chương 14 cùng chuỗi chỉ chuông bạc đeo thắt lưng.","branch":"C","category":"entity.character","ordinary_senses_note":"Dịch 'chuông bạc' khi chỉ đồ vật; chỉ dịch 'Ngân Linh' khi gọi hoặc nhắc tên nhân vật."}
+```
 
 ---
 
-## 6. Escalation & `Fix-Loop Cap = 2`
-- Persist `fix_loop_count` per `(root_issue_id, candidate_key)` in `QA_LEDGER.jsonl` (tracked by Main).
-- If a term disambiguation or alias conflict remains unresolved after **2 loops** (`fix_loop_count >= 2`), stop looping, emit `status: BLOCKED` or `NEEDS_CONTEXT`, and escalate to Main for W2 CEO `grilling` (placed in the separated Hard Terms table with options + recommendation).
+## 5. Công Việc Không Hợp Lệ
+- Chỉ lướt `pending-terms` mà không đọc nguyên văn lát cắt `SOURCE_CLEAN.txt` (dễ bỏ sót tên trong tiêu đề chương và câu thoại).
+- Để từ xuất hiện lặp lại kẹt ở pending mà không đề xuất nhánh `A / B / C` hoặc lý do cần người dùng chốt.
+- Tự bịa tên khóa cho `op` hoặc trường đích ngoài chuẩn trên.
+- Gộp hai thực thể khác nhau vào cùng một mảng `variants` / chuỗi `|`.
+- Tự sửa trực tiếp `MASTER_GLOSSARY.json`, `BATCH_GLOSSARY.json` hay `STYLE.yaml`.
 
 ---
 
-## 7. Output Contract (`TASK_RESULT` & `<= 30`-Line Main Summary)
-1. **Staging JSONL (write inside `staging/<window_id>/` beside `slice_manifest.json`; Terminal Staging JSONL Row is distinct from Standalone `TASK_RESULT.schema.json` Artifact which omits `record_type`):** Emit canonical 1-line JSON records — NEVER invent non-canonical target keys (`target_vi`, `target_en`, `translation`, `vi_target`, `proposed_vi`, `proposed_translation`; use `proposed_target` or `target`; `HOLD` or `needs_research: true` may omit target; `variants`/`source_variants` MUST be JSON arrays of strings, `needs_research` MUST be boolean):
-   - Per-term proposal: `{"op":"new_term","term_cn":"...","proposed_target":"...","branch":"A","category":"character.name","chapters":[1,2],"variants":[],"needs_research":false,"anchor_quote":"...","evidence":"..."}` (include `w4_watchlist_entry` for Branch `B`/`C`)
-   - Terminal row (even on zero-term windows): `{"record_type":"task_result","work_order_id":"WO_W2_01","role":"w2-glossary-miner","status":"DONE","covered_scope":"1-10","session_handle":"..."}` listing every chapter read in the window (including 0-candidate chapters) with `status` in:
-   - `DONE`
-   - `DONE_WITH_CONCERNS`
-   - `BLOCKED`
-   - `NEEDS_CONTEXT`
-2. **Return Summary to Main (`<= 30` lines):** Report `work_order_id`, `status`, `session_handle` (if available), explicit `covered_scope` (all chapter numbers read, including 0-candidate chapters, preserved in transcript even when read-only), staging file path + SHA-256 (when write-enabled), counts of Branch A / B / C terms, zero-hit omissions, `Blocking (A/B)` vs `Non-blocking (C)` conflicts, and Hard Terms requiring W2 CEO `grilling`. On interruption, Main reconciles via `RESUME FIRST — RE-DISPATCH LAST`.
+## 6. Trả Kết Quả Về Main
+
+Trả tóm tắt ngắn gọn về Main (không bắt Main phải đọc lại cả lát cắt đã đọc đủ):
+- Đường dẫn file JSONL đã ghi và **phạm vi chương đã đọc đủ** (kể cả chương không phát sinh thuật ngữ mới).
+- Số lượng mục `new_term`, `adjust_master`, `watchlist`, và danh sách nhóm `needs_research` cần tra một lần.
+- Các mốc chuyển vai, đổi danh tính, đổi xưng hô hoặc xung đột thực sự cần lưu cho `W3` hoặc đưa ra điểm chốt `W2`.
+- Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn.
+
+Main chuyển đề xuất phẳng new_term → add, adjust_master → update sau khi đối chiếu nguồn. Kiểm lại 0-hit với bí danh và ấn bản, tên IP chưa chắc thì để tra, chưa approved. category bắt đầu bằng entity., lore., mechanic., object., media., language. hoặc ui. Ghi gender theo căn cứ, chưa biết dùng unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```

@@ -1,69 +1,82 @@
-# Source Integrity Reference (`nwu-source`)
+# Tài Liệu Kỹ Thuật Nguồn (`nwu-source`)
 
-Detailed protocols, verification checklists, and edge-case rules for NWU Stage W1 (`JOB1_SOURCE`).
+Quy chuẩn thực hành chi tiết cho `NEW` và `W1` về bảo toàn nguồn gốc, xử lý encoding, chặn tiêu đề giả, phân loại chương thiếu thân và đối chiếu nguồn phụ.
 
-## 1. Edition Pinning & Bridge Guard Protocol
-1. **Immutable Source Tree:**
-   - `novels/<novel_id>/SOURCE/ORIGINAL/` — raw acquired baseline; strictly read-only.
-   - `novels/<novel_id>/SOURCE/WITNESSES/` — secondary or late-arriving witnesses; strictly read-only.
-   - `novels/<novel_id>/SOURCE/CORRECTED/` — documented, lossless derivatives reconciled from verified witnesses.
-   - `novels/<novel_id>/batches/<batch_id>/SOURCE_CLEAN.txt` — immutable batch slice frozen before W2 packaging.
-2. **Bridge Guard States (`NOVEL_PROFILE.json` -> `source_authority_state`):**
-   - `PINNED_PRIMARY`: `primary_edition_id` points to a verified entry in `editions[]` with `status == "PRIMARY"`. `integrity.py bridge-guard` exits `0`.
-   - `UNRESOLVED`: Missing provenance, conflicting chapter numbering across witnesses, or unverified primary edition. `integrity.py bridge-guard` exits `3` (`GATE_BLOCKED`) until either:
-     - Edition authority is pinned and committed via Tier-2 `NOVEL_PROFILE.json` delta, or
-     - Owner explicitly authorizes proceeding via `--allow-unresolved-source --reason "<reason>"` (or pins primary source via `init-novel --pin-primary-source --primary-source-file <path>`).
-3. **Multi-Edition Batch ID Rule:**
-   - Single edition: canonical `batch_id` is `C<start>_<end>` (e.g., `C201_400`).
-   - Multiple active editions in `NOVEL_PROFILE.json`: `batch.py start` namespaces canonical `batch_id` as `<edition_id>__C<start>_<end>` so two editions cannot collide in `ACTIVE_BATCHES.json` or `batches/`.
+---
 
-## 2. Lossless Encoding (`GB18030 -> UTF-8`) & Profile Format Checks
-1. **Why `GB18030` over `GBK`/`GB2312`:** `GB18030` is a strict superset covering extended CJK ideographs and punctuation used in Chinese web fiction. Always decode legacy Chinese sources as `gb18030` (never `gbk` or `errors="ignore"` / `errors="replace"`).
-2. **Zero-`\ufffd` Verification:**
-   - `batch.py check-source --source-encoding <enc>` decodes strictly and scans output for `\ufffd` (U+FFFD).
-   - If exit `6` occurs: inspect raw bytes around failing offset, test `utf-8-sig` vs `gb18030` vs `big5hkscs`, and verify against `SOURCE/WITNESSES/` if source bytes are genuinely corrupted. Never drop unmapped bytes silently.
-3. **Profile Format Contract (`NOVEL_PROFILE.json`):**
-   - `source_eol`: `LF` (default) or `CRLF` — enforced uniformly across `SOURCE_CLEAN.txt`.
-   - `trailing_eol`: `true` ensures clean POSIX line termination and stable SHA-256 hashing.
-   - `blank_line_policy`: e.g., `single_blank_between_paragraphs` — normalized cleanly without merging distinct paragraphs or altering dialogue punctuation.
+## 1. Cây Thư Mục Nguồn Bất Biến & Quản Lý Ấn Bản
 
-## 3. `false_heading_guards[]` — Zero Body-Byte Loss Rule
-False headings happen when in-body text matches `chapter_heading_regex` (for example, a character reading a scroll titled `"第3章 秘录"` or an in-world chronicle line inside a paragraph).
+1. **Nguyên tắc bất biến:**
+   - `novels/<novel_id>/SOURCE/ORIGINAL/` — bản nguồn gốc ban đầu, chỉ đọc.
+   - `novels/<novel_id>/SOURCE/WITNESSES/` — các bản nguồn phụ để đối chiếu khi cần, chỉ đọc, không tự ý xóa.
+   - `novels/<novel_id>/SOURCE/CORRECTED/` — bản đã vá có ghi chép rõ nguồn gốc đối chiếu (chỉ dùng khi người dùng đồng ý vá chương thiếu từ nguồn phụ đúng ấn bản).
+   - `novels/<novel_id>/batches/<batch_id>/SOURCE_CLEAN.txt` — bản sạch đúng dải của lô, khóa bất biến sau khi chốt nguồn vào dịch.
+2. **Đa ấn bản (`edition`):**
+   - Mỗi dòng trong `CHAPTER_MAP.csv` gắn với cặp `(edition_id, canonical_chapter)`.
+   - Khi truyện có nhiều ấn bản, tách tên lô theo ấn bản để không đè chéo dải chương hay lẫn phiên bản giữa các lô.
 
-| Requirement | Pass Criterion | Failure Mode (Forbidden) |
+---
+
+## 2. Giải Mã Không Mất Chữ (`GB18030 -> UTF-8`) & Chuẩn Hóa Theo Profile
+
+1. **Ưu tiên `GB18030` thay vì `GBK`/`GB2312`:** `GB18030` bao trùm bộ chữ Hán mở rộng và dấu câu thường gặp trong tiểu thuyết mạng Trung Quốc. Không dùng chế độ bỏ qua ký tự lỗi hoặc thay thế mù.
+2. **Kiểm `0 \ufffd`:** Khi gặp lỗi giải mã, mở đúng vị trí byte lỗi, thử đối chiếu `utf-8-sig`, `gb18030`, `big5hkscs` hoặc so với nguồn phụ — không âm thầm cắt bỏ ký tự hỏng.
+3. **Giữ dòng thô trước chuẩn hóa và kiểm theo `NOVEL_PROFILE.json`:**
+   - Luôn cho thấy dòng thô trước khi chuẩn hóa để kiểm chứng mọi điểm bị lọc hoặc sửa.
+   - Kiểm cụ thể các đặc thù nguồn truyện mạng: tiêu đề lặp kiểu 69shuba, ký hiệu ruby, thụt dòng đầu đoạn, ngoặc toàn độ rộng, quy ước xuống dòng (`LF`/`CRLF`).
+   - **Bảo toàn dòng trắng có dụng ý:** Phân biệt khoảng cách giữa các đoạn trong chương với dòng trống phân cảnh/chuyển chương; giữ lại dòng trắng có dụng ý khi chạy `clean-source` và khi ghép, không nén mất dấu ngắt cảnh của tác giả.
+   - **Tránh strip trước guard:** Đảm bảo bước lọc tiêu đề giả chạy trên đúng dạng dòng cần khớp trước khi xóa khoảng trắng hoặc dấu câu làm mất dấu hiệu nhận diện.
+
+---
+
+## 3. Đọc Hai Phía & Bảo Vệ Tiêu Đề Giả (`false_heading_guards[]`)
+
+Tiêu đề giả xảy ra khi một dòng trong chính văn vô tình khớp với `chapter_heading_regex` (ví dụ nhân vật đọc một quyển bí lục ghi `"第3章 秘录"`, lời dẫn nhắc lại số chương, hoặc một dòng cố ý ngắt nhịp giữa cảnh).
+
+| Yêu cầu | Tiêu chuẩn đạt | Cách làm sai (cấm) |
 |---|---|---|
-| Guard matching | Pattern matches the false-positive line and suppresses chapter boundary split. | Removing or rewriting the line so it no longer matches the regex. |
-| Byte preservation | Every UTF-8 byte of the guarded in-body line remains identical in `SOURCE_CLEAN.txt`. | Inserting fake prefixes/symbols into canonical Chinese source text. |
-| Scope isolation | Guard stored strictly in `novels/<novel_id>/NOVEL_PROFILE.json` (`false_heading_guards[]`). | Hardcoding a novel's false heading rule inside `workflow/helpers/batch.py`. |
-| Regression proof | Re-running `batch.py check-source` reports expected chapter count AND diff confirms 0 deleted body characters. | Assuming chapter count alone proves no text was dropped. |
+| Đọc ngữ cảnh hai phía | Mở các dòng trước và sau chỗ khớp để xác định là tiêu đề chương, vết web lặp hay chính văn. | Chỉ nhìn số lượng khớp regex hoặc xóa theo tần suất xuất hiện. |
+| Phân biệt vết web với chính văn | Vết trang web lặp ngay sau tiêu đề -> bỏ bản rác; câu trong lời thuật/tên chương -> giữ nguyên 100% chữ gốc. | Gọt bỏ hoặc viết lại câu tiếng Trung để hết khớp regex. |
+| Cô lập cấu hình | Ghi quy tắc chặn vào `NOVEL_PROFILE.json -> false_heading_guards[]` và ghi chú bẫy parser vào `DOMAIN_ERRORS_AND_LORE.md`. | Sửa cứng ngoại lệ của một bộ truyện vào mã nguồn helper dùng chung. |
+| Kiểm lại sau khi thêm guard | Chạy lại `check-source --build-map`, xác minh số chương đúng và đối chiếu không mất ký tự thân truyện nào. | Tin rằng tổng số chương khớp nghĩa là không mất chữ. |
 
-**Checklist when adding a guard:**
-1. Capture exact raw line + 2 surrounding lines from `SOURCE/ORIGINAL/`.
-2. Add minimal anchored regex or exact-line guard to `NOVEL_PROFILE.json` via Tier-2 delta (`staging/novel_deltas.jsonl`).
-3. Re-run `batch.py check-source --build-map` and verify `physical_index`, `logical_index`, and `canonical_chapter` stay contiguous with zero byte loss.
+**Ví dụ thực chiến cần nhớ:**
+- Một file nguồn có 122 vị trí khớp regex tiêu đề nhưng thực tế chỉ có 120 tiêu đề thật, còn lại là vết lặp hoặc đoạn tác giả cố ý ngắt dòng giữa chương. Chỉ khi đọc cả hai phía dòng khớp mới tách đúng bản rác mà không làm mất đoạn ngắt có chủ ý của tác giả.
+- Tiêu đề có thể bắt đầu ngay sau chữ `章`, nhưng một câu tường thuật bắt đầu bằng cụm nhắc số chương không phải là tiêu đề.
 
-## 4. `TITLE_ONLY` vs `BODY_MISSING` Classification Matrix
+---
 
-| Signal | Classification | Required Action to Pass Gate W1->W2 |
+## 4. Ma Trận Phân Loại `TITLE_ONLY` & `BODY_MISSING`
+
+Không dựa vào tỷ lệ chữ để tự đóng kết luận. Luôn kết hợp ngữ cảnh chương, nguồn đối chiếu và quyết định người dùng:
+
+| Dấu hiệu quan sát | Phân loại | Hướng xử lý |
 |---|---|---|
-| Volume divider, author leave-of-absence notice, or intentional stub verified identical in >= 2 witnesses (or confirmed by CEO). | `TITLE_ONLY` | Record `status=TITLE_ONLY` and evidence in `CHAPTER_MAP.csv` `notes`; present at W1 CEO Gate. |
-| Heading exists but body is empty, truncated mid-sentence, or replaced by anti-scrape placeholder (`VIP`, `防盗`, garbled filler) compared to witness/typical chapter length. | `BODY_MISSING` | **BLOCKED (exit `3`)** until restored from verified witness into `SOURCE/CORRECTED/` -> `SOURCE_CLEAN.txt` (matching pinned edition) OR excluded via `--exclude-chapters "<expr>" --reason "<reason>"`. |
-| Chapter body length below heuristic threshold (e.g., < 300 CJK chars) without witness confirmation. | `UNCLASSIFIED` | **BLOCKED (exit `3`)** until manually inspected and classified as `OK`, `TITLE_ONLY`, or `BODY_MISSING`. |
+| Chương phân quyển, lời xin nghỉ của tác giả, hoặc tiêu đề ngắt phần cố ý (được xác nhận qua mạch truyện, nguồn phụ hoặc người dùng). | `TITLE_ONLY` | Ghi rõ phân loại và lý do trong `CHAPTER_MAP.csv`; báo tại điểm chốt `W1`. |
+| Có tiêu đề nhưng thân trống, đứt cụt giữa câu, hoặc bị thay bằng dòng thông báo VIP / chống sao chép / văn bản nhiễu. | `BODY_MISSING` | **Chặn tiến sang `W2`** cho tới khi vá được thân chương từ nguồn phụ đúng ấn bản (lưu vào `SOURCE/CORRECTED/`) hoặc người dùng xác nhận loại/giữ lại chương đó trong dải. |
+| Chương ngắn bất thường chưa rõ là cố ý hay bị cắt cụt. | Chưa phân loại | Mở đọc nội dung chương, hai chương kề và nguồn phụ (nếu có); nếu vẫn chưa chắc, giữ nguyên và hỏi người dùng tại điểm chốt `W1`. |
 
-## 5. Late-Witness Proof Rebinding Protocol
-Follow this exact sequence whenever a higher-quality or more complete source witness arrives after initial onboarding:
-1. **Stage untouched witness:** Copy raw file into `novels/<novel_id>/SOURCE/WITNESSES/<witness_id>/` and compute SHA-256 (`integrity.py sha256`).
-2. **Prove alignment & diff:** Compare chapter titles, numbering (`physical_index` vs `logical_index` vs `publish_index`), and body deltas against the current primary edition across boundary chapters (start, middle, end of the range).
-3. **Protect past `POSTED` and in-flight batches:**
-   - Never mutate `SOURCE_CLEAN.txt` of an active batch that already has a bound `RAW0.txt`.
-   - Never invalidate `chapter_byte_sha256` of `POSTED` chapters in `CHAPTER_MAP.csv` without an explicit CEO decision.
-4. **CEO Gate (`grilling`):** Present witness diff summary, affected chapter range, and options (Option A: pin new witness as new `edition_id` for upcoming batches; Option B: patch specific `BODY_MISSING` chapters in `SOURCE/CORRECTED/` while preserving current `edition_id`; Option C: keep existing primary edition).
-5. **Commit proof receipt:** Record witness SHA-256, alignment proof, and updated `editions[]` / `source_authority_state` via Tier-2 delta (`guarded_patch.py commit-deltas`), then re-run `integrity.py bridge-guard` and `batch.py check-source`.
+---
 
-## 6. W1 Exit & Verification Checklist
-- [ ] `integrity.py bridge-guard` exits `0`.
-- [ ] `batch.py start` exits `0` with no range/path conflict in `ACTIVE_BATCHES.json`.
-- [ ] `batch.py check-source --build-map` exits `0` (`0 \ufffd`, 0 unclassified chapters, 0 unresolved `BODY_MISSING`).
-- [ ] All `false_heading_guards[]` verified with 0 lost body bytes.
-- [ ] `SOURCE_CLEAN.txt` SHA-256 recorded via `integrity.py sha256`.
-- [ ] W1 CEO Gate completed via `grilling` with recorded dispositions for every open item.
+## 5. Đối Chiếu Nguồn Phụ Có Chọn Lọc & Kiểm Chứng Sau `NEW`
+
+1. **Khi nào mở nguồn phụ (`SOURCE/WITNESSES/`):**
+   - Chỉ đối chiếu khi có chỗ thiếu thân, nghi lỗi OCR, số chương lệch hoặc dị bản có hệ quả đến cốt truyện/lời thoại.
+   - Không tự xóa nguồn phụ sau khi xem, và không dịch song song hai bản dự phòng.
+2. **Khi có nguồn mới tốt hơn đến muộn:**
+   - Lưu nguyên bản vào `SOURCE/WITNESSES/`, đối chiếu biên đầu/giữa/cuối với ấn bản đang dùng.
+   - Không chạm vào `SOURCE_CLEAN.txt` của lô đã khóa `RAW0.txt` và không tự đổi dấu vết các chương đã đăng (`POSTED`) khi chưa có quyết định người dùng.
+   - Trình rõ khác biệt và các lựa chọn (gắn ấn bản mới cho lô sau, vá riêng chương `BODY_MISSING`, hay giữ nguyên nguồn hiện tại) để người dùng chốt.
+3. **Kiểm chứng parser ngay sau khi tạo project (`NEW`):**
+   - Chạy công cụ parser trên toàn bộ nguồn hiện có và soi thẳng vào **dải chương mục tiêu**.
+   - Một parser khớp hàng trăm tiêu đề trên toàn file nhưng trượt dải 10 chương cần dịch là chưa đạt — phải sửa cấu hình `NOVEL_PROFILE.json` và chạy lại đúng phần bị ảnh hưởng trước khi vào `W1`.
+
+---
+
+## 6. Danh Mục Tự Kiểm Trước Điểm Chốt `W1`
+- [ ] `nwu.py batch start --novel --range` mở đúng dải, không đụng lô khác.
+- [ ] `check-source --build-map` sạch lỗi giải mã (`0 \ufffd`), giữ đủ lời thoại, chính văn, dấu ngắt cảnh, dòng trắng có dụng ý và lời tác giả.
+- [ ] Mọi chỗ cắt đáng ngờ đã đọc hai phía; mọi `false_heading_guards[]` không làm mất byte thân truyện.
+- [ ] Mọi chương ngắn/trống đã phân loại `TITLE_ONLY` hoặc `BODY_MISSING` bằng ngữ cảnh/nguồn đối chiếu (không dùng tỷ lệ chữ).
+- [ ] Kiểm bản đồ sau khi ghi. Ghi nhận nghi vấn còn ảnh hưởng theo chương, vị trí, câu neo và cách đọc.
+- `python -B nwu.py patch apply-reader --novel demo --chapter 1 --before "Anh gật đầu." --after "Anh lắc đầu."`

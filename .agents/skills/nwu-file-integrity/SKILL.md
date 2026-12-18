@@ -1,16 +1,24 @@
 ---
 name: nwu-file-integrity
-description: "Executes NWU JOB4_FILE_OPS deterministic operations across W1-W6: Tier-1 ACTIVE_BATCHES.json locks, W2 verify-w2-delivery, RAW0 intake-raw0, guarded atomic apply-reader with msvcrt/WAL/NEGATIVE_KEEP/ceo_lock/POSTED guards, mark-posted, W5 export, Tier-2 7-file commit-deltas and delta_id rollback, diff-master stale invalidation, and Gate check-a51. Never makes semantic judgments (nwu-terminology/nwu-reader-qa) or root-cause authoring (nwu-lesson-repair)."
+description: "Thao tác tệp an toàn cho NWU: khởi tạo và giữ bản nháp W4, áp sửa có kiểm soát, gộp và hoàn tác tri thức truyện, xuất w5-export --chapters và thao tác Hako có xác minh."
 ---
 
-# `nwu-file-integrity` (`W1–W6` / `JOB4_FILE_OPS`)
+# `nwu-file-integrity` (An toàn tệp, sửa có kiểm soát, xuất bản và Hako)
 
-Follow canonical [workflow/helpers/CLI_INTERFACE.md](../../../workflow/helpers/CLI_INTERFACE.md) and stage contracts (`W1..W6.md`):
-1. **Boundary:** Pure deterministic file ops (`workflow/helpers/{batch,integrity,guarded_patch,export,radar}.py`). Never make semantic/literary calls, never pass chapter text via CLI args (UTF-8 files only), never auto-set `GUI_IMPORTED = true`, and never bypass exit codes `3/4/5/6`.
-2. **Tier-1 Locks & Lifecycle:** Enforce `batch.py start`, crash-safe `resume` (WAL recovery + partial JSONL truncation), `diff-master` selective stale invalidation, `mark-reviewed`, `mark-hold`/`release-hold`, and `close --session` ownership.
-3. **Deliveries, Intake & Guarded Writes:** Execute `integrity.py verify-w2-delivery` (`lineage_proven`, `w4_watchlist` completeness, 3 unwrapped files + optional `--out-zip`), `intake-raw0` (Vietnamese check + WAL bind), `guarded_patch.py apply-reader` (non-blocking `msvcrt` lock released before returning `4`/`5`, WAL intent, readback SHA, `NEGATIVE_KEEP`/`ceo_lock`/`POSTED` guards), `commit-deltas` (7 Tier-2 files), and byte-exact `delta_id` `rollback`.
-4. **Gate `A51` & W5 Export:** Enforce `integrity.py check-a51` (`0` stale/open warnings, per-session `INDEPENDENT PASS` + Q2 Phase 2a credit on new `redteam` manifests, `0 PENDING` `W4` feedback across batch & novel queues), `batch.py mark-posted`, and `export.py w5-export` (proving 100% `POSTED` byte parity, filtering `HOLD`, loose 2-file export + optional `--out-zip`).
+Làm theo [CLI_INTERFACE.md](../../../workflow/helpers/CLI_INTERFACE.md) và các tài liệu stage (`W4_READER_QA.md`, `W5_CORRECTION_EXPORT.md`, `W6_LEARNING.md`):
 
-Exit codes, WAL schemas, Tier-2 merge matrices, and rollback procedures: [patch-regression.md](./references/patch-regression.md).
+1. **Bảo vệ bản gốc và bản nháp W4:**
+   - Giữ bất biến `SOURCE` và `RAW0`.
+   - Trong W4, tạo bản làm việc bằng `nwu.py batch begin-w4 [--chapters]` (`staging/W4.txt`), mọi chỉnh sửa W4 áp bằng `patch apply-reader --draft`, giữ nguyên nháp cho tới khi người dùng chốt thật rồi mới chạy `batch accept-w4 --accept <candidate_sha>`.
+2. **Sửa an toàn, khóa dùng chung và hoàn tác:**
+   - Dưới khóa dùng chung, kiểm tra đúng `before`, đường dẫn hợp lệ, `NEGATIVE_KEEP.jsonl`, pending và sửa hợp lệ đã có; nếu có intent đang dở dang thì kiểm tra trước khi phục hồi, không tự replay khi chỉ đọc.
+   - Dùng `guarded_patch.py apply-reader` cho sửa chính xác (hỗ trợ hunk nhiều dòng; câu lặp bắt buộc kèm đoạn kề). Chỉ dùng `bulk-replace` cho biến đổi rõ ràng sau khi xem trước và đối chiếu ngoại lệ.
+- `python -B nwu.py patch apply-reader --novel demo --chapter 1 --before "Anh gật đầu." --after "Anh lắc đầu."`
+3. **Xuất đúng phạm vi (`w5-export --chapters`):**
+   - Chỉ tạo đúng chương, edition và định dạng người dùng yêu cầu; không ghi đè bản xuất cũ.
+   - Xác minh bằng cách **mở lại tệp sau ghi** (thứ tự, ranh giới, encoding, lời tác giả, liên kết note, mục lục EPUB, thành phần trong ZIP, hướng chữ RTL khi áp dụng). Xuất cục bộ không đồng nghĩa đã đăng web hay đã lưu Drive.
+4. **Thao tác Hako (`publishers/hako.py`):**
+   - Tách khâu xem trước / lập kế hoạch (`inspect`, `export-bundle`, `manage` preview, `sync --packet`) với khâu ghi thật (`--apply` chỉ chạy khi người dùng đồng ý rõ đúng đích và phạm vi).
+   - Khi sửa bài đã đăng (`sync --packet` hoặc `manage edit`), dựng từ **nền remote hiện thời**, giữ delta trước/sau của bản remote gần nhất để hoàn tác đúng phần AI sửa, tôn trọng chờ `429`, dùng `reconcile` khi kết quả chưa rõ và dọn toàn văn tạm sau khi xác minh xong.
 
-**Optional Hako handoff.** Preserve approved note placement and check export mode. Keep `publish export-bundle` and `publish verify-bundle` separate from remote submission. Follow the Hako section of [AGENTS.md](../../../AGENTS.md) for ID checks, `publish manage` preview and the separate `publish sync --packet` path. Require exact consent before `--apply`. Stop on drift or an uncertain response and reconcile with server readback before any further submission. Never infer `POSTED` from a prepared file.
+Mã thoát chuẩn, giao thức khóa/intent, quy tắc gộp 7 tệp tri thức và danh mục kiểm tra sau xuất/remote: xem [patch-regression.md](./references/patch-regression.md).

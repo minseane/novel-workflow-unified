@@ -17,7 +17,7 @@ from workflow.adapters._base import (
     BaseAdapter,
     active_projected_terms,
     always_inject_cast_gender_block,
-    verify_projected_glossary_semantics,
+    contextual_notes, verify_context, verify_projected_glossary_semantics,
 )
 from workflow.helpers import _common as cm
 from workflow.tests.validate_schemas import strict_json_loads
@@ -135,6 +135,9 @@ class CustomDeclarativeAdapter(BaseAdapter):
         cm.atomic_write_bytes(dest_src, src_bytes, verify_readback=True)
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        if notes:
+            style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         fmt = adapter_config["format"]
         cols = adapter_config["columns"]
         has_variants_col = any(str(col["field"]) == "variants" for col in cols)
@@ -375,6 +378,7 @@ class CustomDeclarativeAdapter(BaseAdapter):
 
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(verify_context(delivery_dir / "style_brief.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,

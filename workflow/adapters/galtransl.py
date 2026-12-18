@@ -10,7 +10,7 @@ from workflow.adapters._base import (
     BaseAdapter,
     active_projected_terms,
     always_inject_cast_gender_block,
-    verify_projected_glossary_semantics,
+    contextual_notes, verify_context, verify_projected_glossary_semantics,
 )
 
 _TSV_CTRL_RE = re.compile(r"\r\n|[\t\r\n\x0b\x0c\u0085\u2028\u2029]")
@@ -42,6 +42,9 @@ class GalTranslAdapter(BaseAdapter):
         dest_src.write_bytes(src_bytes)
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        if notes:
+            style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         gpt_lines: list[str] = []
         pre_lines: list[str] = []
         post_lines: list[str] = []
@@ -124,7 +127,7 @@ class GalTranslAdapter(BaseAdapter):
         for t in master_glossary.get("terms") or []:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
-            if t.get("target_lock") == "ceo_lock" and t.get("target"):
+            if t.get("decision_status","approved") in {"approved","branch_b_watchlist"} and t.get("target"):
                 locked_targets.add(_clean_tsv_cell(t["target"]))
             for dep in t.get("deprecated_targets") or []:
                 if isinstance(dep, dict) and dep.get("stale_target") and dep.get("replacement"):
@@ -136,7 +139,7 @@ class GalTranslAdapter(BaseAdapter):
             mutated_lock = next((lt for lt in sorted(locked_targets) if old_t in lt and lt.replace(old_t, new_t) != lt), None)
             if mutated_lock is not None:
                 errors.append(
-                    f"GalTransl postDict.txt line {idx} ({old_t!r} -> {new_t!r}) would mutate ceo_lock target {mutated_lock!r}"
+                    f"GalTransl postDict.txt line {idx} ({old_t!r} -> {new_t!r}) would mutate current target {mutated_lock!r}"
                 )
             elif (old_t, new_t) not in allowed_post_pairs:
                 errors.append(
@@ -144,6 +147,7 @@ class GalTranslAdapter(BaseAdapter):
                 )
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,

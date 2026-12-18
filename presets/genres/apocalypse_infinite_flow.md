@@ -1,7 +1,7 @@
 # Genre Seed: Mạt Thế / Vô Hạn Lưu / Sinh Tồn / Phó Bản Quy Tắc (`apocalypse_infinite_flow`)
 
-> **Phạm vi:** Tiểu thuyết Mạt thế (tang thi/zombie, dị năng, không gian tùy thân, thiên tai cực đoan, căn cứ sinh tồn), Vô hạn lưu (`无限流` — Không gian Chủ Thần, phó bản kinh dị/sinh tồn, luân hồi giả), và **Kinh dị Quy tắc (`规则怪谈` — bảng quy tắc tử vong, bẫy ngôn từ)**. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết Mạt thế (tang thi/zombie, dị năng, không gian tùy thân, thiên tai cực đoan, căn cứ sinh tồn), Vô hạn lưu (`无限流` — Không gian Chủ Thần, phó bản kinh dị/sinh tồn, luân hồi giả), và **Kinh dị Quy tắc (`规则怪谈` — bảng quy tắc tử vong, bẫy ngôn từ)**. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 
@@ -31,7 +31,7 @@ Thể loại này kết hợp **nhịp hành động sinh tử gấp gáp** vớ
 
 ## 3. Khung Thuật Ngữ Mạt Thế & Vô Hạn Lưu Cần Chốt Một Lần Ở `W2`
 
-Nhiều thuật ngữ Mạt thế / Vô hạn lưu có 2 trường phái dịch phổ biến tại Việt Nam (`Hán–Việt` vs `Việt hóa/Anh hóa`) — **`[STYLE_OPTION]` BẮT BUỘC chốt 1 trường phái duy nhất ngay tại `/new`** để không chương trước *tang thi*, chương sau *zombie*!
+Nhiều thuật ngữ Mạt thế / Vô hạn lưu có 2 trường phái dịch phổ biến tại Việt Nam (`Hán–Việt` vs `Việt hóa/Anh hóa`) — **`[STYLE_OPTION]` BẮT BUỘC chốt 1 trường phái duy nhất ngay tại `NEW`** để không chương trước *tang thi*, chương sau *zombie*!
 
 | Gốc `zh` | Lựa chọn A (Hán–Việt quen thuộc cộng đồng) | Lựa chọn B (Việt hóa / Quốc tế hiện đại) | Lưu ý khóa ở `W2` |
 |---|---|---|---|

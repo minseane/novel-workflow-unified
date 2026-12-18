@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
 
 from workflow.adapters._base import (
     BaseAdapter,
-    active_projected_terms,
     always_inject_cast_gender_block,
-    verify_projected_glossary_semantics,
 )
-from workflow.tests.validate_schemas import strict_json_loads
+
 
 _CAST_HEADING_RE = re.compile(r"^ {0,3}#{1,6}\s+CAST\s*-\s*CHARACTER\s+GENDERS\b")
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def direct_cast(terms):
+    return [t for t in terms if t.get("gender") not in ("unknown",None,"")
+            or t.get("decision_status","").startswith("branch_")
+            or any(t.get(k) for k in ("pronouns","address_notes","remark","nicknames","condition","source_context_short"))]
 
 
 def _has_real_cast_heading(text: str) -> bool:
@@ -60,39 +63,19 @@ class AgentDirectAdapter(BaseAdapter):
         out_dir.mkdir(parents=True, exist_ok=True)
         src_bytes = source_clean_path.read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
-        dest_src = out_dir / "SOURCE_CLEAN.txt"
-        dest_src.write_bytes(src_bytes)
-
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
+        cast_block = always_inject_cast_gender_block(direct_cast(master_glossary.get("terms", [])), source_text=src_text)
         clean_style_text = style_text.replace("\r\n", "\n").replace("\r", "\n").strip()
-        parts = [
-            f"# Lane B W3_DIRECT Brief ({novel_profile.get('novel_id', 'novel')} / {batch_id})\n"
-            f"- Worker Role: `w3-chunk-translator` (single role, single integrator)\n"
-            f"- Active Terms: {len(terms)}",
-            clean_style_text,
-        ]
-        if cast_block.strip() and not _has_real_cast_heading(clean_style_text):
-            parts.append(cast_block.strip())
+        parts = [f"# Lane B W3_DIRECT Brief ({novel_profile.get('novel_id', 'novel')} / {batch_id})",
+                 clean_style_text]
+        if cast_block.strip():
+            if _has_real_cast_heading(clean_style_text):
+                existing = set(clean_style_text.splitlines())
+                cast_block = "\n".join(s for s in cast_block.splitlines() if s.startswith("- ") and s not in existing)
+            if cast_block:
+                parts.append(cast_block.strip())
         dest_brief = out_dir / "W3_DIRECT_BRIEF.md"
         dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
-        dest_meta = out_dir / "lane_b_contract.json"
-        dest_meta.write_text(
-            json.dumps(
-                {
-                    "lane": "agent_direct",
-                    "worker_role": "w3-chunk-translator",
-                    "single_integrator": True,
-                    "requires_independent_w4": True,
-                    "active_term_count": len(terms),
-                },
-                indent=2,
-            )
-            + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        return {"source_clean": dest_src, "brief": dest_brief, "contract": dest_meta}
+        return {"brief":dest_brief}
 
     def verify_delivery(
         self,
@@ -103,54 +86,16 @@ class AgentDirectAdapter(BaseAdapter):
         w2_decisions: dict[str, Any] | None = None,
         expected_source_sha: str | None = None,
     ) -> list[str]:
-        errors: list[str] = []
-        for req in ("SOURCE_CLEAN.txt", "W3_DIRECT_BRIEF.md", "lane_b_contract.json"):
-            if not (delivery_dir / req).is_file():
-                errors.append(f"agent_direct delivery missing {req}")
-        if errors:
-            return errors
-        try:
-            contract = strict_json_loads((delivery_dir / "lane_b_contract.json").read_text(encoding="utf-8"))
-        except Exception as exc:
-            return [f"agent_direct lane_b_contract.json invalid JSON: {exc}"]
-        if not isinstance(contract, dict):
-            return ["agent_direct lane_b_contract.json must be a JSON object"]
-        if contract.get("lane") != "agent_direct":
-            errors.append("agent_direct lane_b_contract.json must declare lane='agent_direct'")
-        if contract.get("worker_role") != "w3-chunk-translator":
-            errors.append("agent_direct lane_b_contract.json must declare worker_role='w3-chunk-translator'")
-        if contract.get("single_integrator") is not True or contract.get("requires_independent_w4") is not True:
-            errors.append("agent_direct lane_b_contract.json must require single_integrator=true and requires_independent_w4=true")
-        if not isinstance(contract.get("active_term_count"), int) or isinstance(contract.get("active_term_count"), bool):
-            errors.append("agent_direct lane_b_contract.json missing integer active_term_count")
-        if errors:
-            return errors
-        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
-        src_text = src_bytes.decode("utf-8", errors="strict")
-        expected_count = len(active_projected_terms(master_glossary.get("terms", []), source_text=src_text))
-        if contract["active_term_count"] != expected_count:
-            errors.append(
-                f"agent_direct active_term_count mismatch: contract={contract['active_term_count']}, live={expected_count}"
-            )
-        errors.extend(
-            verify_projected_glossary_semantics(
-                projected_pairs=(),
-                master_glossary=master_glossary,
-                source_text=src_text,
-                artifact_label="lane_b_contract.json",
-                w2_decisions=w2_decisions,
-                expected_source_sha=expected_source_sha,
-                source_bytes=src_bytes,
-                check_pairs=False,
-            )
-        )
-        return errors
+        brief = delivery_dir / "W3_DIRECT_BRIEF.md"
+        if not brief.is_file() or not brief.read_text(encoding="utf-8").strip():
+            return ["W3_DIRECT_BRIEF_MISSING"]
+        return []
 
-    def expected_delivery_files(self, delivery_dir: Path) -> list[str]:
-        return ["SOURCE_CLEAN.txt", "W3_DIRECT_BRIEF.md", "lane_b_contract.json"]
+    def expected_delivery_files(self, delivery_dir):
+        return ["W3_DIRECT_BRIEF.md"]
 
-    def primary_glossary_filename(self, delivery_dir: Path) -> str:
-        return "lane_b_contract.json"
+    def primary_glossary_filename(self, delivery_dir):
+        return None
 
-    def primary_style_filename(self, delivery_dir: Path) -> str:
+    def primary_style_filename(self, delivery_dir):
         return "W3_DIRECT_BRIEF.md"

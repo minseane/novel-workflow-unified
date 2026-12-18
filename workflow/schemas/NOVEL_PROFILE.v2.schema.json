@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/NOVEL_PROFILE.v2.schema.json",
+  "title": "NWU Novel Profile (Tier-2 Authority)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "novel_id",
+    "display_title",
+    "source_authority_state",
+    "primary_edition_id",
+    "editions",
+    "source_encoding",
+    "source_eol",
+    "trailing_eol",
+    "blank_line_policy",
+    "coord_mode",
+    "chapter_heading_regex",
+    "false_heading_guards",
+    "reader_prefix_rule",
+    "author_note_policy",
+    "q1_editorial_allowed",
+    "legacy_source_inventory_ref"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "novel_id": {
+      "type": "string",
+      "pattern": "^(__NOVEL_ID__|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?)$"
+    },
+    "display_title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source_authority_state": {
+      "type": "string",
+      "enum": [
+        "PINNED_PRIMARY",
+        "UNRESOLVED"
+      ]
+    },
+    "primary_edition_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?$"
+    },
+    "editions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "edition_id",
+          "label",
+          "source_relpath",
+          "status"
+        ],
+        "properties": {
+          "edition_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_relpath": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PRIMARY",
+              "WITNESS",
+              "UNRESOLVED"
+            ]
+          },
+          "source_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "pinned_provenance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "source_encoding": {
+      "type": "string",
+      "enum": [
+        "utf-8",
+        "gb18030"
+      ]
+    },
+    "source_eol": {
+      "type": "string",
+      "enum": [
+        "LF",
+        "CRLF"
+      ]
+    },
+    "trailing_eol": {
+      "type": "boolean"
+    },
+    "blank_line_policy": {
+      "type": "string",
+      "enum": [
+        "single_blank_between_paragraphs",
+        "zero_blank_lines"
+      ]
+    },
+    "coord_mode": {
+      "type": "string",
+      "enum": [
+        "absolute_line",
+        "nonempty_index",
+        "anchor_quote"
+      ]
+    },
+    "chapter_heading_regex": {
+      "type": "string",
+      "minLength": 1
+    },
+    "false_heading_guards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "guard_id",
+          "pattern",
+          "reason"
+        ],
+        "properties": {
+          "guard_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "pattern": {
+            "type": "string",
+            "minLength": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "reader_prefix_rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reader_has_triple_star_prefix",
+        "hako_prefix",
+        "distinguish_reader_vs_hako_by_prefix_alone"
+      ],
+      "properties": {
+        "reader_has_triple_star_prefix": {
+          "type": "boolean"
+        },
+        "hako_prefix": {
+          "type": "string"
+        },
+        "distinguish_reader_vs_hako_by_prefix_alone": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "author_note_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strip_for_hako",
+        "separator_patterns",
+        "preserve_in_full_reader"
+      ],
+      "properties": {
+        "strip_for_hako": {
+          "type": "boolean"
+        },
+        "separator_patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preserve_in_full_reader": {
+          "type": "boolean"
+        }
+      }
+    },
+    "q1_editorial_allowed": {
+      "type": "boolean"
+    },
+    "legacy_source_inventory_ref": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "primary_genre": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?$"
+    },
+    "secondary_mixins": {
+      "type": "array",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?$"
+      }
+    },
+    "default_w3_lane": {
+      "type": "string",
+      "enum": [
+        "external_tbl",
+        "external_adapter",
+        "agent_direct"
+      ]
+    },
+    "default_w3_adapter": {
+      "type": "string",
+      "enum": [
+        "tbl",
+        "ainiee",
+        "linguagacha",
+        "galtransl",
+        "generic_csv_md",
+        "custom",
+        "agent_direct"
+      ]
+    },
+    "w3_chunk_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "soft_min_cjk": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 10000
+        },
+        "soft_max_cjk": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 12000
+        },
+        "hard_split_chapter_cjk": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 20000
+        }
+      }
+    },
+    "preset_snapshot_sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "effective_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seeded_from": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "primary_genre": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "secondary_mixins": {
+              "type": "array",
+              "maxItems": 2,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9_-]{0,48}[a-z0-9])?$"
+              }
+            },
+            "preset_origin": {
+              "type": "string",
+              "enum": [
+                "user",
+                "tracked",
+                "mixed",
+                "template_only"
+              ]
+            },
+            "preset_release_version": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preset_snapshot_sha256": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "baseline_mode": {
+              "type": "string",
+              "enum": [
+                "init_seeded",
+                "legacy_adopted_baseline",
+                "refreshed"
+              ]
+            },
+            "seeded_files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "slug",
+                  "origin",
+                  "relpath",
+                  "sha256"
+                ],
+                "properties": {
+                  "slug": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "origin": {
+                    "type": "string",
+                    "enum": [
+                      "user",
+                      "tracked"
+                    ]
+                  },
+                  "relpath": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh_hygiene_max_line_chars": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 400
+        },
+        "dialogue_openers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "noise_line_patterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "future_batch_overrides": {
+          "type": "object"
+        }
+      }
+    },
+    "export_profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publish_format": {
+          "type": "string",
+          "enum": [
+            "hako_txt",
+            "plain_txt",
+            "markdown",
+            "epub",
+            "custom"
+          ]
+        },
+        "full_reader_format": {
+          "type": "string",
+          "enum": [
+            "txt",
+            "markdown",
+            "epub"
+          ]
+        },
+        "source_input_format": {
+          "type": "string",
+          "enum": [
+            "txt",
+            "epub",
+            "docx",
+            "md",
+            "pdf",
+            "other"
+          ]
+        },
+        "custom_template_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "profanity_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "matcher_mode": {
+          "type": "string",
+          "enum": [
+            "word_boundary",
+            "substring_with_exclusions"
+          ]
+        },
+        "strategy": {
+          "type": "string",
+          "enum": [
+            "uppercase_explicit",
+            "euphemism_or_pun",
+            "masked_asterisk",
+            "equivalent_intensity"
+          ]
+        },
+        "uppercase_explicit": {
+          "type": "boolean"
+        },
+        "explicit_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "extra_explicit_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "safe_compounds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "extra_safe_compounds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "polysemy_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "allowlist_terms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "platform_filter_disclaimer": {
+          "type": "string"
+        }
+      }
+    },
+    "notes": {
+      "type": "string"
+    }
+  }
+}

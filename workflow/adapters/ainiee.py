@@ -10,7 +10,7 @@ from workflow.adapters._base import (
     BaseAdapter,
     active_projected_terms,
     always_inject_cast_gender_block,
-    verify_projected_glossary_semantics,
+    contextual_notes, verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests.validate_schemas import strict_json_loads
 
@@ -37,6 +37,9 @@ class AiNieeAdapter(BaseAdapter):
         dest_src.write_bytes(src_bytes)
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        if notes:
+            style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         prompt_dict: list[dict[str, str]] = []
         exclusion_list: list[dict[str, str]] = []
         seen_exclusions: set[str] = set()
@@ -153,6 +156,7 @@ class AiNieeAdapter(BaseAdapter):
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
         projected_pairs = [(row["src"], row["dst"]) for row in parsed_tables.get("prompt_dictionary.json", [])]
+        errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,
@@ -175,14 +179,14 @@ class AiNieeAdapter(BaseAdapter):
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))
-            is_lock = t.get("target_lock") == "ceo_lock"
-            if is_lock and tgt:
+            is_active = t.get("decision_status","approved") in {"approved","branch_b_watchlist"}
+            if is_active and tgt:
                 locked_targets.add(tgt)
             for s in [t.get("source", ""), *(t.get("source_variants") or [])]:
                 if isinstance(s, str) and s:
                     if s == tgt:
                         retention_tokens.add(s)
-                    if is_lock:
+                    if is_active:
                         locked_sources.add(s)
             for ng in t.get("negative_guards") or []:
                 if isinstance(ng, str) and ng.strip():
@@ -208,7 +212,7 @@ class AiNieeAdapter(BaseAdapter):
             mutated_lock = next((lt for lt in sorted(locked_targets) if st_p and st_p in lt and lt.replace(st_p, rp_p) != lt), None)
             if mutated_lock is not None:
                 errors.append(
-                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate ceo_lock target {mutated_lock!r}"
+                    f"AiNiee post_translation.json[{idx}] ({st_p!r} -> {rp_p!r}) would mutate current target {mutated_lock!r}"
                 )
             elif (st_p, rp_p) not in approved_post:
                 errors.append(
@@ -219,7 +223,7 @@ class AiNieeAdapter(BaseAdapter):
             mutated_src = next((ls for ls in sorted(locked_sources) if pre_s and pre_s in ls and ls.replace(pre_s, pre_d) != ls), None)
             if mutated_src is not None:
                 errors.append(
-                    f"AiNiee pre_translation.json[{idx}] ({pre_s!r} -> {pre_d!r}) would mutate ceo_lock source {mutated_src!r}"
+                    f"AiNiee pre_translation.json[{idx}] ({pre_s!r} -> {pre_d!r}) would mutate current source {mutated_src!r}"
                 )
         return errors
 

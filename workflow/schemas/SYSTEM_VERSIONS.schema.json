@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "nwu/workflow/schemas/SYSTEM_VERSIONS.schema.json",
-  "title": "NWU Tier-3 Core System Versions Manifest",
+  "title": "NWU Core System Versions Manifest",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "rules_version", "updated_at", "tracked_files"],

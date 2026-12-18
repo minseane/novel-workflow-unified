@@ -1,26 +1,16 @@
-# NWU Static Skill & MCP Router
+# Chọn hướng dẫn theo việc đang làm
 
-**Routing Policy:**
-- Column **NWU Skills** lists mandatory local workspace skills in `.agents/skills/` (100% self-contained in this repository).
-- Column **Preferred-Host Global Skills** lists global skills required when installed on the preferred Antigravity IDE host. **Clean-Host Standalone Fallback:** if NWU runs on a minimal host without those external global skills installed, execute the exact same behavioral rules directly from `AGENTS.md`, `workflow/stages/*.md`, and `.agents/skills/nwu-*/SKILL.md` (including structured multi-option + 1-recommendation CEO Gate interviews at W1, W2, W4) without blocking runtime execution.
-- Column **Optional Expansion (Skills & MCP/Tools)** is non-restrictive: agents may load any relevant installed skill or tool when genuine task need arises.
-- **Runtime Standalone Rule:** Never import external workbench code. Use only verified installed tools listed below (fallback for web research is always `search_web` + `v8-playwright`/browser).
+Mở đúng mục cho công việc hiện tại. [AGENTS.md](../AGENTS.md) chỉ đường vào từng giai đoạn.
 
-| Stage | NWU Skills (`.agents/skills/`) — Mandatory (Self-Contained) | Preferred-Host Global Skills *(Fallback: Core Contracts)* | Optional Expansion (Skills & MCP/Tools) |
-|---|---|---|---|
-| **W1** *(Clean Source & Map)* | `nwu-source` | `regex-vs-llm-structured-text`, `grilling` *(mandatory at W1 Gate)*, `verification-before-completion` | Skills: `deep-reader`, `problem-solver`, `bm-orient`. MCP/CLI: `v8-markitdown` *(PDF/DOCX/EPUB conversion)*, `nlm` *(NotebookLM CLI — strictly Opt-in + per-novel `Data-Egress Gate`, never replaces local Python `check-source`)*, `basic-memory-local` *(read-only pointers; PC files canonical)* |
-| **W2** *(Zero-Miss Terms, Style & 3-File Folder)* | `nwu-terminology`, `nwu-file-integrity` | `glossary-forge`, `zh-vi-novel-translation`, `grilling` *(mandatory at W2 Gate)*, `verification-before-completion` | Skills: `critical-thinking`, `kb-retriever`, `memory-literary-analysis` *(optional post-MVP lore graph)*. Cold-Shelf: read-only `presets/genres/` & `user_config/presets/genres/`. Web/MCP/CLI: `search_web` *(built-in)*, `nlm` *(NotebookLM CLI — strictly Opt-in + per-novel `Data-Egress Gate`)*, `parallel_parallel-search` *(status: `UNTESTED`; fallback: `search_web` + `v8-playwright`/browser)*, `v8-playwright` *(verify official game/lore terms, slang, Latin names with surrounding sentence context)* |
-| **W3_DIRECT** *(Optional Lane B Direct AI Translation `zh -> vi`)* | `nwu-direct-translate`, `nwu-file-integrity` | `zh-vi-novel-translation`, `verification-before-completion` | Cold-Shelf (read-only shift-left): `presets/genres/`, `user_config/presets/genres/`, `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md`. Web/MCP: `search_web`, `v8-playwright` *(verify idioms/lore without leaking raw paragraphs)* |
-| **W4** *(4-Layer QA, Guarded Patch & W1–W4 Repair)* | `nwu-reader-qa`, `nwu-file-integrity`, `nwu-lesson-repair` | `zh-vi-novel-translation`, `critical-thinking`, `grilling` *(mandatory at W4 Gate)*, `verification-before-completion` | Skills: `problem-solver`, `poka-yoke`, `context-optimization`, `context-compression`, `kb-retriever`. Web/MCP: `search_web`, `parallel_parallel-search` *(`UNTESTED`; fallback `search_web` + `v8-playwright`/browser)*, `v8-playwright` *(Conditional Evidence Research)*, `v8-serena` *(if upgrading Python helpers)* |
-| **W5** *(CEO Feedback Fix & 2 Loose TXT Exports)* | `nwu-reader-qa` *(W5 mode)*, `nwu-file-integrity` | `zh-vi-novel-translation`, `verification-before-completion` | Skills: `grilling` *(when error scope expands beyond user note or touches `ceo_lock`/`POSTED`)* |
-| **W6** *(Cross-JOB Pragmatic Repair & QA)* | `nwu-lesson-repair` | `problem-solver`, `poka-yoke`, `critical-thinking` *(Independent QA inside `/w6`)*, `documentation-and-adrs`, `verification-before-completion` | Skills: `change-impact`, `module-regression` *(when touching shared rules or helpers)*, `bm-checkpoint`. MCP: `v8-serena`, `basic-memory-local` *(pointer-only)* |
-| **BUILD / Maintenance** *(Engineering only)* | *(Runtime skills not active)* | `planning-and-task-breakdown`, `agent-architecture-audit`, `test-driven-development` / `tdd`, `ai-regression-testing`, `migration` *(for history migration)*, `verification-before-completion` | Skills: `docs-sync-audit`, `code-review`, `poka-yoke`, `bm-orient`, `bm-checkpoint`. MCP: `v8-serena`, `v8-context7`, `basic-memory-local` *(pointer-only)*, `github` *(optional repo maintenance via dynamic `gh` auth; confirm before push; NEVER push private `novels/<novel_id>/` data)* |
+| Việc cần làm | Hướng dẫn |
+|---|---|
+| Tiếp quản truyện, nhận diện và làm sạch nguồn | [NEW và W1](../.agents/skills/nwu-source/SKILL.md) |
+| Chọn tên, phân biệt nghĩa, giữ ngoại lệ theo cảnh | [W2](../.agents/skills/nwu-terminology/SKILL.md) |
+| Dịch mẫu, nối các đoạn dịch trực tiếp | [W3 Direct](../.agents/skills/nwu-direct-translate/SKILL.md) |
+| Soát song ngữ hoặc sửa bản đã duyệt | [W4 và W5](../.agents/skills/nwu-reader-qa/SKILL.md) |
+| Kiểm tệp giao nhận, bản xuất và phạm vi thao tác | [Tính toàn vẹn tệp](../.agents/skills/nwu-file-integrity/SKILL.md) |
+| Rút kinh nghiệm riêng cho truyện | [W6](../.agents/skills/nwu-lesson-repair/SKILL.md) |
 
-## Task-Scoped Capability Borrowing (`Mượn năng lực theo nhiệm vụ, 0 Lock-in`)
-When an active `Wave` encounters a specialized task outside the 6 core `nwu-*` skills (e.g., PDF extraction via `v8-markitdown`, deep multi-chapter lookup via Opt-in `nlm`, or web lore verification via `search_web` / `v8-playwright`), Main Orchestrator may **borrow** that installed skill/MCP/CLI strictly for that bounded task and **release** it immediately at task close:
-- **Zero Core Lock-in:** Never turn a borrowed optional tool into a hard prerequisite for `workflow/helpers/*.py` or future unrelated waves.
-- **Data-Egress Boundary:** Any borrowed Cloud tool (`nlm`, external web search) remains gated by per-novel `Data-Egress Gate` approval (never upload raw `SOURCE/` silently).
-- **Verify Before Claiming:** Never assume a borrowed skill/MCP is live from this table — apply the Capability Honesty Ladder below.
+Ví dụ, để sửa một tên trong bản đọc, bắt đầu ở [W5](../workflow/stages/W5_CORRECTION_EXPORT.md). Nếu gặp hai nghĩa của cùng một từ, tham khảo cách phân biệt nghĩa ở W2 rồi trở lại câu đang sửa. Chỉ cập nhật quy ước lâu dài trong phạm vi đã được giao. Việc tra cứu không tự mở lại cả quy trình.
 
-## Capability Honesty Ladder
-Every tool, skill, or MCP claim MUST distinguish 6 states: `present -> discovered -> loaded -> invoked -> task-tested -> verified`. Never mark a tool `AVAILABLE` solely because it appears in this table.
+Tra [cú pháp công cụ](../workflow/helpers/CLI_INTERFACE.md) cho thao tác cụ thể. Khi dùng công cụ ngoài, giới hạn dữ liệu theo quyền đã có và kiểm lại kết quả trên tệp thực tế trước khi dùng.

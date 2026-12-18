@@ -1,7 +1,7 @@
 # Genre Seed: Linh Dị / Kinh Dị Dân Gian Trung Hoa / Phong Thủy / Đạo Thuật Trừ Tà (`supernatural_folk_horror`)
 
-> **Phạm vi:** Tiểu thuyết Linh dị (`灵异`), Kinh dị dân gian Trung Hoa (`中式民俗恐怖`), Đạo thuật Mao Sơn, Phong thủy âm trạch – dương trạch, Trộm mộ / Khảo cổ kỳ bí (`盗墓`), Hương hỏa thần quỷ, Quỷ dị đô thị phương Đông. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết Linh dị (`灵异`), Kinh dị dân gian Trung Hoa (`中式民俗恐怖`), Đạo thuật Mao Sơn, Phong thủy âm trạch – dương trạch, Trộm mộ / Khảo cổ kỳ bí (`盗墓`), Hương hỏa thần quỷ, Quỷ dị đô thị phương Đông. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

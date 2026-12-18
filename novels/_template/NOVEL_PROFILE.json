@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "novel_id": "__NOVEL_ID__",
   "display_title": "__DISPLAY_TITLE__",
   "source_authority_state": "UNRESOLVED",
@@ -31,7 +31,6 @@
   },
   "q1_editorial_allowed": false,
   "legacy_source_inventory_ref": null,
-  "post_w4_mode": "full_w5_w6",
   "export_profile": {
     "publish_format": "hako_txt",
     "full_reader_format": "txt",

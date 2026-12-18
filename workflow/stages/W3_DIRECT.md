@@ -1,84 +1,120 @@
-# Stage `W3_DIRECT` — Lane B Direct AI Translation (`zh -> vi`)
+# Quy Trình Giai Đoạn `W3` — Dịch Theo Nhánh App Ngoài (Lane A) & Dịch Trực Tiếp (Lane B `W3_DIRECT`)
 
-## 1. Purpose & Dual-Lane Position
-`W3_DIRECT` is NWU's optional **Lane B (`agent_direct`)** translation stage that lets an operator translate a `W2`-verified batch directly inside their active AI IDE without requiring an external translation app (**Lane A `external_tbl`**). Both lanes share identical `W1`/`W2` inputs and feed identical `RAW0.txt` into `W4_READER_QA`, `W5_CORRECTION_EXPORT`, and `W6_LEARNING`.
+Mở bản giao thật sau khi sửa mẫu. Đọc lore theo cảnh. So đề xuất tên với cảnh nguồn và mốc, giao nghi vấn còn lại sang W4.
 
-- **Core Skill:** `.agents/skills/nwu-direct-translate/SKILL.md` (with `references/zh-vi-shift-left.md`)
-- **Subagent Role Brief:** `workflow/subagents/w3-chunk-translator.md` (`depth = 1`, model-neutral)
-- **Lane Choice Granularity:** Per-batch (`NOVEL_PROFILE.json#default_w3_lane` sets the novel default; `batch.py start --w3-lane` overrides at batch start; `batch.py switch-w3-lane` switches freely while `raw0_sha == None`).
 
----
+App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùng một người dịch đủ 5 chương đầu hoặc hết dải ngắn, trừ yêu cầu bỏ mẫu. Chốt giọng rồi chuyển đoạn đã sửa và hướng dẫn thật cho phần sau. Giao trước nhóm khối liền, dùng đuôi đích vừa dịch làm cảnh và chỉ ghi phần mới. Người tiếp quản lạnh nhận đủ cảnh, từ tạm và phần dở. w3-record đã kiểm khối. Giữ phần tốt, mở mối nối đáng ngờ. Chỉ nhận RAW0 một lần.
 
-## 2. Entry Gate & Hard Lane Lock
-1. `W2` MUST have passed `integrity.py verify-w2-delivery` (or `verify-w2-zip`), locking `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`, and `w4_watchlist`.
-2. `BATCH_STATE.json#w3_lane` MUST equal `"agent_direct"`.
-3. **Immutable `RAW0` Lane Lock:** Once `raw0_sha != None` (for either Lane A or Lane B, including legacy `v1.0.4` batches where `raw0_origin` is absent), `batch.py switch-w3-lane` fails closed (`exit 5`). To switch lanes before `RAW0` is bound:
-   ```powershell
-   python workflow/helpers/batch.py switch-w3-lane --novel <id> --batch <batch_id> --lane agent_direct --session <session_id> --json
-   ```
-   Every lane switch increments `w3_lane_generation` and invalidates prior generation workers.
+`python -B nwu.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
+
+
+`W3` đưa bản nguồn sạch và nền thuật ngữ/giọng đã chốt ở `W2` thành bản dịch thô đầu tiên (`RAW0.txt`) mà vẫn giữ trọn giọng kể, nghĩa, quan hệ và mạch nối xuyên suốt bộ truyện dài. Hai nhánh dịch dùng chung đầu vào `W1`/`W2` và cùng bàn giao `RAW0.txt` sang `W4`.
+
+- **Kỹ năng gắn liền:** [.agents/skills/nwu-direct-translate/SKILL.md](../../.agents/skills/nwu-direct-translate/SKILL.md) (cẩm nang nghề dịch tại [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md))
+- **Vai trò hỗ trợ Lane B:** [w3-chunk-translator.md](../subagents/w3-chunk-translator.md)
+- **Tiện ích cốt lõi:** `batch w3-next --chapters --chunk-id`, `w3-record`, `integrity merge-w3-direct`, `integrity intake-raw0`, `switch-w3-lane`
 
 ---
 
-## 3. Chunk Planning, Mega-Chapter Split & KV-Cache Input Pack
-Dispatch chunks strictly through `batch.py w3-next` (never slice `SOURCE_CLEAN.txt` manually):
-```powershell
-# Recommended for multi-chunk batches (1 shared static prefix per Work Order + warm continuity):
-python workflow/helpers/batch.py w3-next --novel <id> --batch <batch_id> --session <session_id> --mode continuous_work_order --max-chunks 5 --work-order-id WO_W3_01 --json
-# Single-chunk sequential fallback:
-python workflow/helpers/batch.py w3-next --novel <id> --batch <batch_id> --session <session_id> --mode sequential --json
-```
-1. **CJK Soft Budget (`3,800–4,500` CJK):** Packs contiguous `active_chapters` under `--soft-max-cjk` (default `4500`, soft floor `3800`) to maximize literary cohesion and keep context sharp.
-2. **Mega-Chapter Multi-Piece Split (`> 7,500` CJK):** Any single chapter exceeding `--hard-split-cjk` (default `7500`) is split deterministically into `chunk_001a`, `chunk_001b`, `chunk_001c`, ... along scene breaks (`***`) or paragraph boundaries even when no `***` divider exists. Only subchunk `a` carries the chapter heading; subchunks `b/c...` omit duplicate headings and are stitched seamlessly by `merge-w3-direct`.
-3. **KV-Cache Static-Top Pack (`staging/w3_chunks/packs/<chunk_id>_g<gen>_a<att>.pack.md`):**
-   - **Static Top Prefix (supports BOTH `W3_DIRECT_BRIEF.md` adapter delivery and classic `STYLE.yaml` without duplicating `# CAST - CHARACTER GENDERS`):** Clean style rules + Pair-Wise Pronoun Matrix + Cast Gender table (strictly excluding Branch C ordinary words). In `--mode continuous_work_order`, written ONCE to `packs/<work_order_id>_static_prefix.md` and referenced by SHA across all chunks in the Work Order!
-   - **Dynamic Bottom Payload:** Longest-match window `BATCH_GLOSSARY`, `w4_watchlist` (Branches B & C), window `NEGATIVE_KEEP`, relevant-filtered rolling `provisional_newterms` (retaining 100% SHA-bound `provisional_newterms_pins` while rendering terms matching current `source + next_head` plus the immediately preceding validated chunk for seam continuity), `prev_scene_v2` continuity tail (preferring prior Vietnamese output, including cross-batch `Reader_CURRENT` or adopted external `POSTED` tail on chunk 1), `next_head` lookahead from the next chapter in `active_chapters`, and the exact Chinese source slice.
-4. **Ultra-Lean Main Orchestrator Default, Flexible Execution Modes, Sample-First Cadence & `context-budget` (`continuous_work_order` | `sequential` | `parallel_frozen`):**
-   - **Ultra-Lean Main Orchestrator Default (`Q3` — Optimal Default, NOT a Primary-Evidence Ban):** During nominal `W3_DIRECT` execution, keep the Main orchestrator ultra-lean (orchestrate via `w3-next`, `validate-w3-chunk`, `w3-record`, and concise `TASK_RESULT`s without dumping full chapter prose into Main context). This is the optimal default — NEVER treat it as a prohibition against reading primary `SOURCE_CLEAN.txt` or chunk output whenever investigating a validation failure, continuity anomaly, or operator sample question.
-   - **Sample-First 2-Option Cadence & Post-Pause Flexibility (`0` Hardcoded Chapter/TTL Limits):** Size `continuous_work_order` (`--max-chunks N`) dynamically from `volume_stats` + `nwu.py context-budget --json` (`0` hardcoded chapter counts or cache TTL thresholds). On new novels, voice shifts, or new arcs, offer 2 clear options in plain language (inspect Chunk 1 sample before scaling vs proceed directly to batch waves; **full bidirectional switch anytime** between Sample-First and Continuous Work Orders) leading with actual chapter counts/ranges from the real plan, validated-vs-durable status, and what happens after each choice (applying sample feedback to upcoming chunks / queuing W4 adjustments without promising mid-batch mutation of locked `STYLE.yaml` or direct overwrite of already-validated chunks, and never conflating a reporting pause with mandatory Drive sync). Check `python -B nwu.py context-budget --json` (`latest_request_tokens`, `idle_seconds`, `compactions_observed`, `pre_compaction_peak_tokens`, `projected_total_tokens`) before choosing `Warm Reuse | Shrink Window | Handoff + Rotate | Parallel Cold`. **Never default "cold cache -> rotate subagent":** when an operator pauses to read a Sample-First chunk before continuing, weigh (a) accumulated context size (small after Chunk 1), (b) re-prefill cost vs cold-start cost, (c) retained voice calibration & operator feedback from the sample session, and (d) next translation volume — reusing the calibrated translator (`Warm Reuse` or `Shrink Window`) whenever context is still light and feedback builds on the sample, or rotating (`Handoff + Rotate`) when accumulated history is heavy or the operator asks for a fresh direction (applying the 3-Branch Post-Compaction Rule and keeping `w3_translator_sessions` strictly isolated from `W4`). Follow `COMMUNICATION_PROTOCOL.md` (`F09`) when presenting samples and wave status in chat.
-   - `--mode continuous_work_order --max-chunks <N> --work-order-id <id>` *(recommended for multi-chunk batches)*: claims a bounded contiguous frontier slice sharing 1 immutable static prefix file (`packs/<wo_id>_static_prefix.md`), preserving warm session continuity (`batch.py w3-next --attach-session` / `--session-ref` to reuse warm workers across contiguous chunks when headroom permits) and fail-closed `continuity_pin` / `W3_CONTINUITY_STALE` protection (see [BENCHMARK_PROTOCOL_G08.md](../BENCHMARK_PROTOCOL_G08.md)). Workers run `integrity.py validate-w3-chunk --check-only` read-only; Main validates & records chunks in order.
-   - `--mode sequential`: claims 1 chunk at a time with inline static prefix and real translated Vietnamese `prev_scene_v2` from chunk `N-1`.
-   - `--mode parallel_frozen --max-chunks N` (`<= 3`): dispatches up to `N` independent chunks concurrently with Chinese-tail frozen continuity (`prev_scene_mode: "frozen_source_tail"`), flagging inter-chunk seams (`W3SEAM_*`) for `W4` transition check.
+## 1. Lane A — Dịch Qua App Ngoài
+
+1. **Đúng hợp đồng từng app:**
+   - **TBL:** dùng đúng 3 file `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml` theo đúng tên, cấu trúc và quy ước của app.
+   - Giữ đủ các adapter **AiNiee**, **LinguaGacha**, **GalTransl**, **generic** và **custom** kèm hướng dẫn đủ dùng; mỗi app nhận đúng định dạng của nó. **Không** ép nhánh Direct phải đóng gói ZIP kiểu TBL.
+   - Khi người dùng tự chạy app ngoài, nói rõ file nào cần đưa vào, hạn chế đã biết của app và cần trả về file nào. **Không** suy ra rằng app đã import thành công chỉ vì gói kiểm hợp lệ.
+2. **Nhận bản dịch trả về từ app ngoài (`integrity intake-raw0`):**
+   - Giữ nguyên nhánh đã xác minh của lô và nạp file trả về thật bằng `integrity intake-raw0` — **không dịch lại bằng Direct**.
+   - Kiểm kỹ dữ liệu trả về: đúng dải chương, **trật tự gốc trước khi sắp xếp**, encoding, tiêu đề, chương mất/trùng, nguy cơ lẫn file hoặc lẫn ấn bản, ngôn ngữ đích và toàn vẹn thân bài.
+   - Cẩn thận với tên riêng, ký hiệu, chữ Hán được cố ý giữ lại, chữ Kanji trong nguồn tiếng Nhật hoặc hai ngôn ngữ dùng chung hệ chữ — gặp chỗ nghi phải **mở thẳng văn bản để đọc**.
+   - Nếu app trả thiếu chương: giữ nguyên phần tốt và xin đúng phần còn thiếu, không tự ý đổi nhánh.
+   - Giữ `RAW0.txt` bất biến theo lần nhận đúng; không ghi đè bản đã qua chỉnh sửa.
+   - Chuyển cho người dịch câu neo, vấn đề chưa chắc và đoạn nối liền trước. Để nguyên nghi vấn chưa đủ căn cứ cho W4 đối chiếu.
 
 ---
 
-## 4. `Cold-Shelf On-Demand Reference` (`W2 -> W3_DIRECT` Shift-Left)
-- Full genre presets (`presets/genres/*.md`) are **NOT** stuffed into every chunk pack.
-- Whenever a chunk enters an unexpected arc/register (e.g., sudden court etiquette, forensic scene, folk horror ritual, system UI rules) not yet covered in `STYLE.yaml`, the orchestrator or translator performs a **read-only Cold-Shelf lookup** against `user_config/presets/genres/<slug>.md` (if present), `presets/genres/<slug>.md`, and `.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md` **before finalizing that chunk** — shifting error prevention left into `W3_DIRECT` instead of waiting for `W4`.
-- Mid-batch discoveries NEVER mutate locked `STYLE.yaml`; record candidate rules/terms in `newterms_<chunk_id>.tsv` or `staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W4"`).
+## 2. Lane B (`W3_DIRECT`) — Dịch Trực Tiếp Trong AI IDE
+
+### Điều kiện vào nhánh & cấu trúc trạng thái
+- Chỉ chạy khi lô chọn nhánh dịch trực tiếp (có thể đổi nhánh bằng `switch-w3-lane` trước khi `RAW0.txt` bị khóa; một khi `RAW0.txt` đã gắn thì nhánh dịch của lô được khóa bất biến).
+- Quản lý tiến độ khối dịch qua **một danh sách khối duy nhất trong `BATCH_STATE.json`** — không tách vòng đời lập kế hoạch riêng và không tạo hợp đồng trung gian riêng cho Direct.
+
+### Nghề dịch & tự đối chiếu ngay tại chỗ
+1. **Đọc đủ ngữ cảnh trước khi đặt bút:** Đọc đoạn dẫn và cảnh đủ để biết ai đang nhìn, ai đang nói, ai biết sự thật gì. Giữ nguyên hàm ý, phủ định, mức độ chắc chắn, sắc thái giễu nhại, nhịp hành động và ranh giới lời kể.
+2. **Đọc lại trong mạch tiếng Việt & tự sửa ngay:** Vừa dịch vừa đọc lại câu trong dòng chảy tiếng Việt; phát hiện lỗi thì tự sửa ngay. Được phép tra cứu thuật ngữ/preset (Cold-Shelf chỉ đọc `presets/genres/` và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md)) và quay lại chỉnh câu trước — **không** thêm dây chuyền đánh bóng hay vai trò đánh bóng riêng.
+3. **Không nhét giải thích vào truyện & không đẩy lỗi đã biết sang `W4`:**
+   - Lời giải thích trò đùa hoặc chơi chữ để ngoài văn truyện nếu cần trao đổi.
+   - Đoạn thực sự thiếu cứ liệu chuyển sang `W4` qua hàng đợi ghi chú kèm câu, chương và vấn đề cụ thể.
+   - Trước khi ghi nhận, người dịch **tự đối chiếu khối thật vừa dịch với nguồn gốc**: kiểm đủ ý, đủ lượt thoại, đúng giọng, đúng trật tự và mượt mạch nối. Sửa ngay lỗi đã biết, tìm các biểu hiện cùng nguyên nhân trong phần đã dịch và báo cho người phụ trách tuyến liên quan.
+
+### Mẫu giọng thực sự thay đổi phần sau
+- Mỗi lô Direct, một người dịch mẫu 5 chương đầu trong phạm vi, lô ngắn hơn thì dịch hết lô. Chờ người dùng góp ý và chốt mẫu trước khi dịch tiếp, trừ khi người dùng chủ động yêu cầu dịch thẳng.
+- Sau khi người dùng chọn hoặc sửa giọng trên mẫu:
+  1. Sửa lại chính các chương mẫu bị tác động.
+  2. Đưa quyết định mới và **một đoạn mẫu đã sửa** vào hướng dẫn dùng tiếp, đồng thời cập nhật đúng các phần chiếu bị ảnh hưởng.
+  3. Tái dùng người dịch mẫu nếu còn nắm mạch; tuyệt đối không để người dịch đã nạp brief cũ dịch tiếp theo gu cũ.
+- Không coi số chương mẫu là kích thước khối dịch cố định. Khi mở luồng dịch mới, người dịch tự đối chiếu giọng ở phần mở đầu với mẫu thật. Main chỉ xem các điểm có ích — không mặc định đọc lại mỗi người 1 chương hay mở lại điểm chốt mẫu lần nữa.
+
+### Đoạn nối thực chất
+- **Trong cùng lô:** Lấy đuôi bản dịch ngay trước phần sắp dịch, bao gồm cả phần trước của cùng một chương dài bị tách.
+- **Giữa các lô:** Lấy đúng `Reader` chứa chương liền trước của đúng truyện và ấn bản, không âm thầm lấy khối hoàn tất gần nhất ở xa, không cắt ngắn máy móc và không chèn dòng kỹ thuật thừa vào vùng đọc của người dịch.
+- **Khi phần trước chưa dịch hoặc đang tạm giữ lại:** Dùng đoạn nguồn liền kề và phần đầu cảnh tiếp theo (nếu có), ghi chú rõ đâu là ngữ cảnh tham chiếu, và đánh dấu rà lại mạch nối ngay khi cả hai phía đã có bản dịch.
 
 ---
 
-## 5. Deterministic Validation, 3-Layer `RESUME FIRST` & Recording
-1. **3-Layer Interrupted-Dispatch Reconciliation:**
-   - Before re-translating any chunk after timeout, quota pause, or compaction, call `batch.py w3-next`.
-   - If a chunk output already exists on disk (`CHUNK_OUTPUT_EXISTS_VALIDATE_FIRST`), validate and record it first.
-   - If an active translator session handle exists (`CHUNK_HAS_RESUMABLE_SESSION`), resume that session in place via native runtime resume; only pass `--reclaim --attempt-id <new_id>` (or `--force-reclaim`) when the old session is confirmed unresumable.
-2. **Per-Chunk Gate (`integrity.py validate-w3-chunk`):**
-   ```powershell
-   python workflow/helpers/integrity.py validate-w3-chunk --novel <id> --batch <batch_id> --chunk-id <chunk_id> --output <vi_path> --lane-generation <gen> --attempt-id <attempt_id> --newterms <tsv_path> --json
+## 3. Chia Khối, Giao Việc, Nhận Kết Quả & Xử Lý Gián Đoạn
+
+1. **Giao khối dịch tiếp theo:**
+   ```text
+   python -B nwu.py batch w3-next --chapters <dải_chương> --chunk-id <mã_khối>
    ```
-- **Natural Vietnamese Cadence & Shift-Left Slang/Profanity Fidelity (`Anti-Translationese` — `zh-vi-shift-left.md` §7.1, `L3` #7 & `WP-4`):** Eliminate stiff CN calques and adverb+verb tautologies (*"gắt gao nhìn chằm chằm"*, *"sinh mệnh thể"*, *"câu thông với"*, *"lối tuyến đường"*, *"gà bay chó chạy"*, stacked *"của"*) while preserving evocative Hán–Việt (zero mechanical `%` quotas or blind word substitutions). Translate internet slang, censored homophones, and explicit profanity (`J8`/`jer`/`草`/`你M`-class slang) faithfully in register per `CANON_STYLE.md` / `profanity_policy` — never leave raw slang untranslated and distinguish stylistic ALL-CAPS from platform filter evasion.
-- **Deterministic Per-Chunk Checks (`validate-w3-chunk`):** Enforce calibrated `vi_nonws / zh_cjk` ratio (`>= 300` CJK), **short-chapter completeness checks** (`20..299` CJK ratio + zero-output guard for `1..19` CJK, `W3_SHORT_CHAPTER_TRUNCATED`), **target-language Vietnamese density (`VI_PASS | NON_VI_FAIL | UNCERTAIN`)** preserving bilingual terms/songs, **strict per-chapter/line `NEGATIVE_KEEP` CJK scoping** (anchors resolved before scrubbing; failing closed when `scope="line"` anchor is unresolved), source-aware repetition guard, `< 1%` FP structural advisories (`W3_ODD_DOUBLE_QUOTE_ADVISORY`, `W3_TRAILING_BRACKET_TRUNCATION_ADVISORY`, `W3_LARGE_PARAGRAPH_DELTA_ADVISORY` when `abs(rdr_p - src_p) > max(3, 15%)`), `newterms_*.tsv` + `ceo_lock` guard, and strict re-verification of actual PASS W2 delivery receipts (all 3 member SHAs) inside `w3-next`.
-3. **Attempt-Scoped Recording (`batch.py w3-record`):**
-   ```powershell
-   python workflow/helpers/batch.py w3-record --novel <id> --batch <batch_id> --chunk-id <chunk_id> --session <session_id> --lane-generation <gen> --attempt-id <attempt_id> --input-pack-sha <sha> --output-sha <sha> --status validated --task-result <json> --json
-   ```
-   Rejects stale `(w3_lane_generation, attempt_id, input_pack_sha256)` fail-closed (`STALE_ATTEMPT_REJECTED`, exit `5`), persists attempt-scoped `TASK_RESULT`, and tracks every translator session in `w3_translator_sessions`.
+   - Có thể xem trước cách chia khối, không ghi đè phần đã hoàn thành và linh hoạt điều chỉnh phần chưa giao theo mật độ ngôn ngữ, độ dài cảnh.
+   - Với chương quá dài, tách tự nhiên theo dấu ngắt cảnh (`***`) hoặc ranh giới đoạn văn; chỉ phần đầu mang tiêu đề chương, các phần nối tiếp không lặp lại tiêu đề chương.
+   - Gói đọc của khối giữ sạch: hướng dẫn giọng/xưng hô/nhân vật ở trên; bảng thuật ngữ cửa sổ (bao gồm cả **Nhánh C** cùng điều kiện ngữ cảnh), ngoại lệ `NEGATIVE_KEEP`, đoạn nối và phần nguồn cần dịch ở dưới.
+2. **Xử lý khi gián đoạn (hết hạn mức, nghẽn mạng, nén ngữ cảnh):**
+   - Kiểm tra bản dịch đã nằm trên đĩa và phiên làm việc còn sống trước khi giao lại.
+   - Giữ lại lần giao cũ nếu chưa có thay đổi; chỉ mở lượt dịch mới cho phần thực sự chưa hoàn thành.
+3. **Xem trước & ghi nhận khối thật:**
+   - Người dịch có thể chạy kiểm đọc-chỉ bằng `validate-w3-chunk` để tự rà định dạng, thiếu dòng, biên chương, số liệu, chữ nguồn sót — bản xem trước này không thay cho bước ghi nhận.
+   - Main ghi nhận từng khối thật đã hoàn thành bằng `w3-record` (lưu đúng đường dẫn, dải và đầu vào thật, tránh trùng, sai thứ tự hay trộn hai lần dịch).
+   - **Không** ghi nhận trước khi có file bản dịch; **không** ép phải có ID người dịch, dấu nhiễm chéo, file TSV thuật ngữ mới rỗng hay file chứng minh thủ tục.
+   - Nếu đổi nhánh giữa chừng trước khi khóa `RAW0.txt`, giữ lại phần đã dịch tốt và xác định rõ phần còn phải giao.
 
 ---
 
-## 6. Seamless Merge & `W4` Intake Handoff (`CONTAMINATED` Guard)
-1. After every planned chunk reaches `validated`, assemble the batch draft:
-   ```powershell
-   python workflow/helpers/integrity.py merge-w3-direct --novel <id> --batch <batch_id> --json
+## 4. Phạm Vi Làm Lại — Không Vô Hiệu Hóa Dây Chuyền Theo Metadata
+
+Không bao giờ tự động đánh dấu hỏng hàng loạt chương phía sau chỉ vì metadata của một khối phía trước thay đổi:
+- **Sửa nhỏ ngoài đoạn nối** (ví dụ chỉnh dấu câu ở C365 không ảnh hưởng tới đầu C366): giữ nguyên toàn bộ các chương C366–600.
+- **Sửa đổi có tác động ngữ nghĩa/quan hệ** (ví dụ đổi quan hệ xưng hô từ mốc C365): rà lại đúng cảnh nối và các vị trí gọi tên/xưng hô bị ảnh hưởng, kể cả ở các tuyến xa hơn.
+- Chặn nhập nhầm kết quả từ lần giao cũ vào đúng khối vừa thay đổi — không cần dựng đồ thị phụ thuộc phức tạp.
+
+---
+
+## 5. Ghép Bản Dịch, Phân Xử Xung Đột Thật & Bàn Giao Sang `W4`
+
+1. **Ghép toàn bộ khối đã hoàn thành:**
+   ```text
+   python -B nwu.py integrity merge-w3-direct
    ```
-   - Re-hashes every chunk output and `newterms_*.tsv` under `.novel.lock` (closing TOCTOU drift).
-   - Stitches mega-chapter subchunks (`a/b/c...`) seamlessly into canonical chapters (`staging/W3_DIRECT_MERGED_RAW0.txt`), verifies zero stale `continuity_pin` (`W3_CONTINUITY_STALE`), merges `staging/w3_newterms_merged.json`, idempotently enqueues `W3NT_*` and `parallel_frozen` `W3SEAM_*` items into `staging/WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W4"`), and pins `w3_merged_raw0_sha` + `w3_merged_chunks_fingerprint` in `BATCH_STATE.json`.
-2. Bind `RAW0.txt` and enter `W4_READER_QA` using a **fresh W4 session** (distinct from every ID in `w3_translator_sessions`):
-   ```powershell
-   python workflow/helpers/integrity.py intake-raw0 --novel <id> --batch <batch_id> --raw0 <staging/W3_DIRECT_MERGED_RAW0.txt> --delivery-id <delivery_id> --origin w3_direct --session <w4_fresh_session> --json
+   Ghép đúng thứ tự chương, nối liền các phần của chương dài, kiểm biên chương và phần đầu/cuối lời thoại.
+2. **Dùng kiểm cơ học đúng chỗ, đọc ngữ cảnh để phân xử tín hiệu:**
+   - Giữ kiểm cơ học để chặn thiếu dữ liệu, sai dải chương hoặc nhầm đầu vào.
+   - Coi các cảnh báo gộp đoạn, sót chữ nguồn, lặp câu, lệch dấu ngoặc hoặc lệch tỷ lệ độ dài là **tín hiệu để mở đúng đoạn đó lên đọc** — không chặn cứng chỉ vì số đoạn, kiểu ngoặc, tỷ lệ hay một ký tự đơn lẻ.
+   - *Ví dụ thực chiến:* Ở cảnh có tiếng chửi bị che bằng ký hiệu xen chữ nguồn (như trường hợp C478), cần xét chủ ý biểu đạt của tác giả để chuyển tự nhiên sang tiếng Việt thay vì để nguyên ký hiệu cụt hoặc ghi một ngoại lệ vĩnh viễn chỉ để vượt lệnh.
+3. **Phân biệt xung đột thuật ngữ thật với đa nghĩa hợp lệ:**
+   - Không ép mọi dòng thuật ngữ tạm phải giống hệt nhau mới cho ghép. Cho AI thấy đủ các bản dịch đích kèm cảnh xuất hiện để phân xử: giữ các nghĩa khác nhau khi có căn cứ ngữ cảnh (ví dụ *“Thơ Hoàn Hồn”* là tên bài thơ/tác phẩm đối lập với *“hoàn hồn”* là động từ thường trong cùng chương), thống nhất lại những chỗ gọi bị lệch và tôn trọng các mục đã khóa.
+   - Chuyển các thuật ngữ mới, mâu thuẫn chưa chốt và chỗ nối còn nghi sang `W4` kèm **vị trí, nguyên văn câu và điều kiện** — không biến mọi từ xuất hiện mới thành một việc bắt buộc phải đóng ngay tại `W3`.
+4. **Vì sao vẫn phải đọc bằng nghề (bài học thực tế):**
+   - Trong một lô đủ 240 file hoàn chỉnh về mặt hình thức, vẫn từng xuất hiện 6 chương bị gộp lượt thoại, một chương (C460) mất ranh giới ngoặc kép dù tổng số đoạn văn vẫn đủ hai đoạn, hay một chương (C483) người dịch tự đưa thêm danh hiệu (*“Kẻ Lang Thang”*) vào chỗ hai tên gọi đi liền nhau để “tránh lặp”.
+   - Chênh lệch dấu câu hay số đoạn chỉ là tín hiệu ban đầu — luôn đọc câu để chắc chắn hai cách gọi cùng một người giữ đúng hai sắc thái riêng, giữ đối lập giữa tên riêng và danh từ thường, và tuyệt đối không bịa thêm danh tính chỉ để tránh lặp chữ.
+5. **Chốt `RAW0.txt` và bàn giao sang `W4` độc lập:**
+   ```text
+   python -B nwu.py integrity intake-raw0 --novel <id> --batch <batch> --raw0 <path>
    ```
-   - Sets `raw0_origin: "w3_direct"` and leaves `gui_imported: false` (valid for Lane B without faking GUI import!).
-   - Verifies the incoming file SHA matches `w3_merged_raw0_sha`.
-   - If `--session` matches any session in `w3_translator_sessions`, marks `w3_contamination_flag: "CONTAMINATED"` — `W4` MUST switch to a clean independent session before closing Gate `A51`.
+   Mở lại RAW0, kiểm phần đầu, cuối và các chỗ nối. Chuyển thuật ngữ tạm, ngoại lệ và điểm còn nghi cho W4 trước khi dọn trong quyền cho phép. Chỉ dọn gói giao, lát nguồn và bản ghép phụ đã dùng xong của lượt này. Giữ nguồn, RAW0, sản phẩm người dùng yêu cầu và mọi phần chưa nhận hoặc còn cần để nối việc.
+
+   Bản `RAW0.txt` sau khi nạp là bất biến. Người trực tiếp dịch các khối ở `W3_DIRECT` **không** đảm nhiệm vai trò soát độc lập của `W4` cho cùng lô đó — cần một người đọc/phiên `W4` mới đọc độc lập từ nguồn và `RAW0.txt`.
+
+Giữ giọng cũ trong hướng dẫn chung. Chỉ gửi --sample-guidance sau phản hồi trên mẫu đã dịch, chỉ kèm quyết định và đoạn mẫu được chọn. Dùng --direct khi người dùng yêu cầu dịch thẳng. Khi giao lô, trích 1–2 đoạn tiêu biểu từ phần mới dịch sau mẫu. Không gửi nhật ký chia việc.
+
+Mở phiên mới để soát song ngữ từ bản dịch vừa nhận.

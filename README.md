@@ -8,7 +8,7 @@
 
 **Dịch và biên tập truyện dài kỳ Trung → Việt (`100` đến `5.000+` chương) cùng AI — Trung thành với nguyên tác, nhất quán từng tên riêng và xưng hô từ chương đầu đến chương cuối.**
 
-*Mã nguồn mở · Lưu 100% trên máy · Không cần cài thư viện ngoài · Dùng ngay trong AI IDE bạn đã quen.*
+*Mã nguồn mở · Lưu trên máy · Phần dịch và biên tập không cần cài thư viện ngoài · Dùng ngay trong AI IDE bạn đã quen.*
 
 [![CI](https://img.shields.io/github/actions/workflow/status/minseane/novel-workflow-unified/ci.yml?style=flat-square&label=CI)](https://github.com/minseane/novel-workflow-unified/actions/workflows/ci.yml)
 ![Python 3.11–3.15](https://img.shields.io/badge/Python-3.11%E2%80%933.15%20stdlib-3776AB?style=flat-square&logo=python&logoColor=white)
@@ -43,9 +43,9 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 
 | ❌ Khi dịch rời rạc hoặc để AI tự chạy | ✅ Khi đi qua 6 quy trình của NWU |
 | :--- | :--- |
-| **Lệch nghĩa & dịch cứng:** *"Hắn gắt gao nhìn chằm chằm vào bóng lưng đang tiến hành di chuyển của đối phương, cả tòa đại điện nhất thời gà bay chó chạy."* | **Trung thành nguyên tác, mượt tiếng Việt:** *"Hắn nhìn chằm chằm bóng lưng đối phương đang khuất dần, cả tòa đại điện lập tức náo loạn."* — Giữ trọn Hán–Việt hay, bỏ hẳn văn sượng. |
+| **Lệch nghĩa & dịch cứng:** *"Hắn gắt gao nhìn chằm chằm vào bóng lưng đang tiến hành di chuyển của đối phương, cả tòa đại điện nhất thời gà bay chó chạy."* | **Trung thành nguyên tác, mượt tiếng Việt:** *"Hắn nhìn chằm chằm bóng lưng đối phương đang bước đi, cả tòa đại điện lập tức náo loạn."* — Giữ trọn Hán–Việt hay, bỏ hẳn văn sượng. |
 | **Trôi tên & nhảy xưng hô:** Chương 12 *Huyền Âm Tông · ta – ngươi*, sang chương 310 thành *Tông Môn Âm U · tôi – anh*. | **Nhất quán thuật ngữ và xưng hô:** Khóa cứng tên riêng, chức vị, chiêu thức và cặp xưng hô theo từng quan hệ nhân vật — từ đa nghĩa được tách riêng theo ngữ cảnh thật. |
-| **Bỏ sót hoặc sửa đè mất kiểm soát:** Rớt chữ Hán, thiếu câu giữa chương dài, hoặc sửa thuật ngữ mới làm xáo trộn những chương đã đăng. | **Đảm bảo chất lượng bản dịch từ A đến Z:** Đối chiếu 100% nguyên tác, kiểm định độc lập tách rời người dịch, và tự động khóa bảo vệ những chương bạn đã đánh dấu xuất bản. |
+| **Bỏ sót hoặc sửa đè mất kiểm soát:** Rớt chữ Hán, thiếu câu giữa chương dài, hoặc sửa thuật ngữ mới làm xáo trộn những chương đã đăng. | **Đảm bảo chất lượng bản dịch từ A đến Z:** Đối chiếu toàn bộ nguyên tác, kiểm định độc lập mọi chỗ đã sửa và những đoạn quan trọng cần giữ nguyên, sửa đúng phạm vi chương bạn chọn. |
 
 ---
 
@@ -64,7 +64,7 @@ Mở Antigravity, Codex hoặc ứng dụng AI bạn dùng rồi gửi nguyên c
 <details>
 <summary>Muốn tự tải bằng ZIP hoặc Git?</summary>
 
-[Tải gói ZIP của bản phát hành](https://github.com/minseane/novel-workflow-unified/releases/latest), giải nén, rồi dùng **Mở thư mục** trong ứng dụng AI. Máy cần Python 3.11–3.15.
+Mở trang phát hành (**Releases**) tại [NWU Releases](https://github.com/minseane/novel-workflow-unified/releases/latest), kéo xuống mục **Assets (Tệp tải xuống)**, tải tệp có tên kết thúc bằng `-source.zip`, giải nén vào thư mục đặt tên gọn như **NWU** rồi dùng **Mở thư mục** trong ứng dụng AI. Máy cần Python 3.11–3.15. Nếu không rành thao tác, bạn chỉ cần **gửi link GitHub cho AI** để AI tải tệp ZIP về cho bạn, sau đó nhờ AI giải nén thẳng vào thư mục trên máy tính hay **Google Drive** (nếu AI có kết nối với tài khoản Google Drive của bạn, áp dụng được cho cả người dùng điện thoại).
 
 ```bash
 git clone https://github.com/minseane/novel-workflow-unified.git
@@ -74,16 +74,16 @@ python -B nwu.py --help
 
 </details>
 
-### 2. Dùng `/new` để tạo hoặc tiếp nhận truyện
+### 2. Dùng `NEW` để tạo hoặc tiếp nhận truyện
 
-**Dùng `/new` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ, văn phong và cách dịch. Nếu đang dịch dở, gửi thêm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng. Báo rõ đã đăng đến chương nào.
+**Dùng `NEW` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ, văn phong và cách dịch. Nếu đang dịch dở, gửi kèm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng và báo rõ đã đăng đến chương nào.
 
 - **Thông tin cần có** gồm tên truyện, thể loại, ngôn ngữ nguồn, ngôn ngữ đích và tệp bản gốc.
 - **Nếu đã có lựa chọn**, cho biết bạn dùng AI Agent nào, muốn dịch trực tiếp hay dùng ứng dụng ngoài, mức hiểu nguyên tác và giọng văn bản dịch mong muốn.
 
-> /new [Tên truyện], tiên hiệp, Trung sang Việt. Gửi kèm bản gốc và bản dịch, bảng thuật ngữ, quy tắc hoặc Skill từ dự án cũ nếu có. Mình dùng Antigravity và TBL để dịch, đọc được ít tiếng Trung. Giữ giọng cổ phong, tự nhiên.
+> NEW Pháp Sư Cuối Cùng, kỳ ảo, Trung sang Việt. Mình dùng Antigravity và TBL để dịch, đọc được ít tiếng Trung. Giữ giọng tự nhiên, chặt nghĩa.
 
-AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nhận. Với truyện mới, chọn công cụ dịch ngoài ngay ở `/new` để AI chuẩn bị đúng tệp cho quy trình dịch. Khi đã có dự án truyện, sang đợt sau chỉ cần nêu bước, tên truyện và khoảng chương.
+AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nhận trước khi tạo truyện. Với truyện mới, nêu ứng dụng dịch ngoài ngay ở `NEW` để AI tự chuẩn bị và hướng dẫn đúng ứng dụng đó khi thực hiện. Khi đã có dự án truyện, sang đợt sau chỉ cần nêu bước, tên truyện và khoảng chương.
 
 ### Gemini Tasks và Google Drive
 
@@ -93,52 +93,54 @@ AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nh�
 
 1. Tải và mở [Google Drive cho máy tính](https://www.google.com/drive/download/). Đăng nhập tài khoản Google bạn sẽ dùng trong Gemini Tasks.
 2. Vào **Home**, bấm **Add more folders to sync** rồi chọn thư mục dự án đã giải nén. Chờ Drive đồng bộ xong.
-3. Mở Gemini Tasks bằng đúng tài khoản đó trên máy tính, hoặc điện thoại khi cần. Gửi câu dưới đây để tạo Skill một lần. Dùng tên thư mục thực tế của bạn, chẳng hạn **NWU** hoặc **UNTW**.
+3. Mở Gemini Tasks bằng đúng tài khoản đó trên máy tính, hoặc điện thoại khi cần. Gửi câu dưới đây để lấy hướng dẫn tạo Skill một lần. Dùng tên thư mục thực tế của bạn, chẳng hạn **NWU** hoặc **UNTW**.
 
-> Dùng thư mục Drive NWU. Đọc mẫu A trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó để mình làm tiếp quy trình dịch truyện này.
+> Mở thư mục Drive NWU. Đọc docs/GEMINI_TASK_USER_SKILL.md và đưa mình phần chung cùng mẫu A để tạo Skill NWU. Chỉ đọc, chưa ghi Drive.
 
 ### B. Chỉ dùng điện thoại (không dùng máy tính)
 
-1. Trên điện thoại, [tải tệp kết thúc bằng `-source.zip`](https://github.com/minseane/novel-workflow-unified/releases/latest) hoặc bấm **Code**, rồi **Download ZIP** trên trang GitHub.
+1. Trên điện thoại, vào trang phát hành (**Releases**) tại [NWU Releases](https://github.com/minseane/novel-workflow-unified/releases/latest), kéo xuống mục **Assets (Tệp tải xuống)** để tải tệp kết thúc bằng `-source.zip` (hoặc **gửi link GitHub cho AI** có kết nối **Google Drive** để AI tải tệp ZIP về cho bạn, sau đó nhờ AI giải nén thẳng vào thư mục Drive).
 2. Trong Google Drive, bấm **+** để tạo thư mục. Mở thư mục mới, chọn **Tải lên** và đưa tệp ZIP vào đó.
-3. Mở Gemini Tasks trên điện thoại bằng cùng tài khoản Google. Gửi câu mẫu dưới đây và dùng tên thư mục đã tạo. Gemini giải nén gói ngay trong thư mục Drive rồi đọc mẫu tạo Skill.
+3. Mở Gemini Tasks trên điện thoại bằng cùng tài khoản Google. Gửi câu mẫu dưới đây với tên thư mục đã tạo. AI sẽ kiểm tra gói ZIP ở vùng tạm và hướng dẫn bạn tạo Skill.
 
-> Mình chỉ dùng điện thoại. Mở thư mục Drive NWU, giải nén gói ZIP trong đó, rồi đọc mẫu B trong docs/GEMINI_TASK_USER_SKILL.md và tạo Skill Gemini Tasks theo mẫu đó.
+> Mình chỉ dùng điện thoại. Kiểm tra gói ZIP (hoặc bản đã cài) trong thư mục Drive NWU, đọc docs/GEMINI_TASK_USER_SKILL.md và đưa mình phần chung cùng mẫu B để tạo Skill NWU. Chỉ đọc, chưa ghi Drive.
+
+Lưu phần hướng dẫn AI cung cấp vào Skill trong Gemini Tasks (xem chi tiết tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md)). Khi nâng cấp NWU (`upgrade`), dùng lại câu mẫu phù hợp ở trên để cập nhật Skill một lần cho từng tài khoản liên quan.
 
 **Dùng nhiều tài khoản Google để dịch truyện?**
 
 1. Từ tài khoản đang sở hữu thư mục Drive, chọn **Chia sẻ** trên **thư mục chính của dự án**. Với mẫu A, đó là chính thư mục đang đồng bộ với máy tính.
 2. Nhập địa chỉ Gmail hoặc địa chỉ đăng nhập tài khoản Google muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
-3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để AI ở các tài khoản đều làm trên cùng một thư mục.
+3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để các tài khoản có thể tiếp tục công việc trên cùng một dự án mà không cần thiết lập lại.
 
-**Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Nêu tên Skill **NWU** hoặc **UNTW** cùng bước cần làm, tên truyện và khoảng chương để AI chạy đúng quy trình. Ví dụ
+**Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Chỉ cần gọi tên Skill và nói việc bạn muốn làm. Ví dụ:
 
-> NWU, chạy W1 cho truyện [tên truyện], chương 11–20.
+> NWU, chạy W1 và W2 cho Pháp Sư Cuối Cùng, chương 11–20.
 
-AI đọc bản gốc và tiến độ đã lưu để làm đúng bước. Khi chạy trên Gemini Tasks, hệ thống tự dùng gói khởi động nhanh để tải bộ công cụ mượt hơn, hỗ trợ cắt sẵn bản gốc lớn thành các phần gọn và luôn tóm tắt để bạn duyệt trước khi đồng bộ bản cuối lên Drive. Khi dùng Antigravity, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
+AI sẽ đọc dữ liệu truyện và tiến độ trên Drive để tiếp tục công việc. Bạn có thể chuyển đổi giữa máy tính và điện thoại mà không cần thiết lập lại truyện. Nếu dùng Drive đồng bộ với máy tính, hãy chờ đồng bộ xong trước khi chuyển thiết bị. Khi dùng Antigravity trên máy tính, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
 
 ### Antigravity Remote Control
 
-Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tính. Trên điện thoại, mở [Antigravity](https://antigravity.google.com), đăng nhập cùng tài khoản và chọn **Remote**. Giữ máy tính bật và có mạng. Để máy không tự ngủ và ngắt điều khiển từ xa, mở **Cài đặt Windows**, **Hệ thống**, **Nguồn và pin** rồi đặt **Sleep** thành **Never (Không bao giờ)** cho chế độ nguồn đang dùng. [Cài đặt chế độ ngủ trên Windows](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
+Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tính. Trên điện thoại, mở [Antigravity](https://antigravity.google.com), đăng nhập cùng tài khoản và chọn **Remote**. Giữ máy tính bật và có mạng. Để máy không tự ngủ và ngắt điều khiển từ xa, mở **Cài đặt Windows**, **Hệ thống**, **Nguồn và pin** rồi đặt **Sleep** thành **Never** cho chế độ nguồn đang dùng. [Cài đặt chế độ ngủ trên Windows](https://support.microsoft.com/en-us/windows/experience/power-battery/power-settings-in-windows-11).
 
 <!-- Mobile-Only / Gemini Tasks -->
 
 ---
 
-
 ## ✨ Điểm khiến người dịch dùng là mê
 
-- **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (**TBL**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown** hoặc định dạng JSON tự cấu hình), hãy xuất bộ thuật ngữ chuẩn ra ngoài; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, bật thẳng chế độ dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
+- **Tự do chọn 2 chế độ dịch phù hợp từng lô:** Muốn chạy tốc độ hàng trăm chương bằng app dịch ngoài (**TBL**, **AiNiee**, **LinguaGacha**, **GalTransl**, **CSV/Markdown** hoặc định dạng JSON tự cấu hình), bạn chỉ cần nêu tên app khi `NEW` để AI tự chuẩn bị bộ tệp và hướng dẫn đúng app lúc làm; muốn **AI IDE dịch trực tiếp** từng nhịp câu mượt mà cho các arc cao trào, chọn dịch nội bộ — chuyển linh hoạt qua từng lô mà không cần dựng lại từ đầu.
 - **Sạch văn dịch cứng mà không đánh mất chất Hán–Việt:** Không ép tỷ lệ Hán–Việt máy móc; NWU vừa loại bỏ lối nói sượng mặt chữ, lặp nghĩa, vừa bảo toàn những từ Hán–Việt đắt giá đúng sắc thái của từng dòng truyện.
-- **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU tiếp nhận nguyên tác, bản dịch cũ và từ điển hiện có, phân biệt rõ bản đã dịch (chưa đăng) với các chương thực sự đã đăng để khóa an toàn rồi chạy tiếp mượt mà.
-- **Bảo vệ bản tự sửa tay & vá chọn lọc chương đã đăng:** Tự trau chuốt câu chữ rồi chốt bằng `/save-edits` để AI không bao giờ ghi đè lại; khi độc giả góp ý lỗi trên chương đã đăng, NWU tự sao lưu bản gốc trước khi vá đúng chương cần sửa và xuất riêng phần cập nhật mà không làm xáo trộn phần còn lại.
-- **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi quay lại phiên mới, trợ lý tự đối chiếu phần nào đã nghiệm thu xong để làm tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã hoàn tất.
+- **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU tiếp nhận nguyên tác, bản dịch cũ và từ điển hiện có, phân biệt rõ bản đã dịch (chưa đăng) với các chương thực sự đã đăng để bảo vệ và nối tiếp mượt mà.
+- **Tôn trọng bản tự sửa tay & vá chọn lọc chương đã đăng:** Nếu bạn tự chỉnh câu chữ trong bản đọc rồi lưu lại, AI sẽ làm việc trực tiếp trên bản mới nhất đó (và báo rõ nếu có chỗ lệch nguyên tác); khi độc giả góp ý lỗi trên chương đã đăng, NWU vá đúng đoạn cần sửa và xuất riêng phần cập nhật mà không làm xáo trộn phần còn lại.
+- **Nghỉ tay, tắt máy hay hết lượt AI vẫn nối lại đúng chỗ:** Tiến độ được giữ chắc chắn theo từng phần việc; khi sử dụng lại được, bạn chỉ cần nhắn AI làm tiếp để trợ lý kiểm tra phần đã lưu và nối tiếp đúng phần còn thiếu, không dịch lại hay soát lại phần đã xong.
 - **Chốt nhẹ nhàng, trao đổi tự nhiên, không thuật ngữ rườm rà:** AI luôn diễn đạt rõ ràng bằng tiếng Việt tự nhiên, tự điều chỉnh độ chi tiết theo câu hỏi thực tế của bạn và gom đúng những điểm thật sự cần quyết định kèm một phương án khuyên dùng có lý do cụ thể — bận rộn chỉ cần gõ đồng ý một câu là chạy tiếp.
-- **Mỗi bộ truyện nằm gọn một ngăn — Không bao giờ nhiễm chéo:** Làm song song truyện tu tiên, trinh thám lẫn đô thị, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
-- **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Ra ngay bản đầy đủ toàn bộ truyện, bộ tệp `TXT` chia cụm theo số chương chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown` và `EPUB 3` nền tối.
+- **Mỗi bộ truyện nằm gọn một ngăn — Tách biệt từng dự án:** Làm song song truyện tu tiên, trinh thám lẫn đô thị trên các chat khác nhau, tên riêng và luật văn phong của bộ nào chỉ áp dụng đúng cho bộ đó.
+- **Xuất thẳng thành phẩm chuẩn đăng web & đọc sách nền tối:** Xuất đúng chương hoặc khoảng bạn chọn thành tệp `TXT`, bộ tệp `TXT` chia cụm chuẩn đăng **Hako** (hoặc mẫu xuất tùy chỉnh), `Markdown` và `EPUB 3` nền tối. Mặc định giữ lời tác giả trừ khi bạn muốn ẩn.
 - **Sửa đúng chỗ độc giả góp ý:** Xem câu gốc và câu đề xuất ngay cạnh nhau, tìm lỗi tương tự ở các chương khác rồi chọn những chỗ muốn sửa. Chẳng hạn, *“Sửa cách xưng hô ở chương 12 và 15, giữ nguyên những đoạn mình đã sửa tay, chỉ xuất lại hai chương này.”*
 - **Chú thích ngay bên câu đang đọc:** Giải thích một điển tích, tên chiêu thức hay cách chơi chữ ngay tại chỗ. Khi xuất sách, bạn có thể giữ chú thích trong dòng, gom xuống cuối chương hoặc ẩn đi. Với EPUB, người đọc có thể bấm vào chú thích để xem.
-- **Đăng và cập nhật trên Hako:** Từ máy tính, lấy bản sao truyện bạn quản lý, đăng từng chương hoặc đăng mới 1–20 chương văn bản mỗi lượt, tối đa 5 MB. So với bài đã đăng, xem trước rồi cập nhật riêng những chỗ bạn chọn.
+- **Tải chương từ link Hako theo phạm vi bạn chọn:** Cung cấp link truyện trên Hako (`ln.hako.vn`, `docln.net`, `docln.sbs`) để AI xem trước mục lục rồi tải trọn bộ, theo tập, theo khoảng hoặc chương lẻ sang `TXT`, `Markdown` hay `EPUB 3` (giữ chú thích trong dòng, gom cuối chương hoặc ẩn); hỗ trợ tải tiếp, cập nhật chương mới hoặc xuất lại ngoại tuyến từ thư mục đã lưu. Khác với quản lý truyện của riêng bạn trên Hako, tính năng này chỉ áp dụng cho nội dung công khai hoặc bạn có quyền sử dụng, tôn trọng quyền tác giả và giới hạn truy cập (dừng khi gặp giới hạn tốc độ hoặc chương bị khóa, không vượt quyền hay bỏ qua CAPTCHA).
+- **Đăng và cập nhật trên Hako:** Từ máy tính, lấy bản sao truyện bạn quản lý, đăng từng chương hoặc đăng mới 1–20 chương văn bản mỗi lượt, tối đa 5 MB. So với bài đã đăng, xem trước rồi cập nhật riêng những chỗ bạn chọn; bạn cũng có thể yêu cầu hoàn tác phần nội dung AI vừa sửa nếu còn xác định chắc chắn (không khôi phục chương đã xóa).
 - **Quản lý chương:** Sửa tên, nội dung hoặc trạng thái hoàn thành, chuyển chương sang tập khác, xếp lại thứ tự và xóa. Khi chọn nhiều chương trong cùng một tập để xóa, Hako xử lý từng chương. Chương cũ có thể chuyển sang chờ duyệt.
 - **Quản lý tập và chú thích:** Tạo tập, đổi tên, xếp lại tập hoặc xóa tập trống. Thêm, sửa, chuyển vị trí hoặc gỡ chú thích ngay trong chương. Bạn có thể chuẩn bị bản đăng trong Gemini Tasks rồi tự đăng trên nền tảng truyện, hoặc chuyển sang máy tính và nhờ AI đăng chương trên Hako.
 
@@ -146,37 +148,39 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 
 ## 🔄 6 quy trình dịch thuật chuyên nghiệp
 
-> **Mở đầu một lần (`/new`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
+> **Mở đầu một lần (`NEW`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, cách dịch, định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
 
-Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** — bạn có thể đi trọn từ đầu đến cuối hoặc gọi riêng đúng bước mình cần:
+Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** — bạn có thể đi trọn từ đầu đến cuối hoặc lấy bản đọc ngay sau W4 và chỉ dùng W5/W6 khi cần:
+
+> **Lưu ý chung:** Không làm đồng thời trên cùng một bộ truyện (ví dụ vừa chạy chương 101–200 vừa chạy chương 201–300 trên cùng một truyện), nhưng vẫn có thể chạy song song các bộ truyện khác nhau.
 
 <p align="center">
-  <img alt="Sơ đồ 6 quy trình dịch thuật chuyên nghiệp của Novel Workflow Unified: Làm sạch nguồn, Nhất quán thuật ngữ và xưng hô, Dịch linh hoạt 2 chế độ, Soát 4 tầng và kiểm định độc lập, Hiệu đính và xuất bản, Đúc kết bài học" src="assets/nwu-workflow-hero.svg" width="100%" />
+  <img alt="Sơ đồ 6 quy trình dịch thuật chuyên nghiệp của Novel Workflow Unified: Làm sạch nguồn, Nhất quán thuật ngữ và xưng hô, Dịch linh hoạt 2 chế độ, Soát song ngữ và kiểm định độc lập, Hiệu đính và xuất bản, Đúc kết bài học" src="assets/nwu-workflow-hero.svg" width="100%" />
 </p>
 
-### 1. Làm sạch truyện gốc & Dựng bản đồ chương (`/w1`)
+### 1. Làm sạch truyện gốc & Dựng bản đồ chương (`W1`)
 - **Mục đích:** Biến tệp truyện thô từ nhiều nguồn hoặc nhiều định dạng (`TXT`, `EPUB`, `DOCX`) thành bản gốc tiếng Trung sạch sẽ, tách chương và chia dòng chuẩn chỉnh.
-- **Giá trị thực tế:** Chuyển đổi bảng mã không mất chữ, giữ trọn dấu ngắt cảnh, bắt sớm chương chỉ có tiêu đề/thiếu nội dung hoặc tiêu đề giả do trang truyện cào nhầm trước khi bạn mất công đưa vào dịch.
+- **Giá trị thực tế:** Chuyển đổi bảng mã không mất chữ, giữ trọn dấu ngắt cảnh, bắt sớm chương chỉ có tiêu đề/thiếu nội dung hoặc tiêu đề giả do trang truyện cào nhầm trước khi bạn mất công đưa vào dịch. Bạn luôn xem báo cáo và chốt W1 (kể cả khi nguồn sạch) trước khi tiếp tục W2 trong cùng chat. Bạn cũng có thể nhờ AI làm sạch quảng cáo, watermark và dòng rác cho toàn bộ tệp nguyên tác (tạo bản sạch riêng, giữ nguyên bản gốc) mà không cần bắt đầu W1 hay dịch truyện.
 
-### 2. Nhất quán thuật ngữ, tên riêng & Xưng hô (`/w2`)
+### 2. Nhất quán thuật ngữ, tên riêng & Xưng hô (`W2`)
 - **Mục đích:** Quét toàn bộ phạm vi chương sắp dịch, đối chiếu với bảng từ điển cũ và mạch truyện ngay trước đó để gom đủ tên nhân vật, địa danh, cảnh giới, chiêu thức, giới tính và cặp xưng hô mới phát sinh.
-- **Giá trị thực tế:** Phân tách rõ từ nhiều nghĩa theo từng ngữ cảnh thay vì thay thế cứng nhắc, bảo vệ cụm từ dài để không bị chữ ngắn đè mất nghĩa, và xuất gọn bộ luật sẵn sàng dùng cho app ngoài hoặc bước dịch AI.
+- **Giá trị thực tế:** Phân tách rõ từ nhiều nghĩa theo từng ngữ cảnh thay vì thay thế cứng nhắc, bảo vệ cụm từ dài để không bị chữ ngắn đè mất nghĩa, trình bảng thuật ngữ mới dễ đọc để bạn chốt rồi chuẩn bị và hướng dẫn sử dụng app dịch nếu bạn chọn dùng.
 
-### 3. Dịch trực tiếp theo mạch văn cảnh (`/w3` — Tùy chọn)
-- **Mục đích:** Dành cho những lô bạn muốn AI IDE dịch thẳng từ nguyên tác tiếng Trung sang tiếng Việt tự nhiên ngay tại chỗ *(nếu muốn chạy bằng app dịch ngoài như TBL giữa Bước 2 và Bước 4, bạn chỉ việc bỏ qua bước này)*.
-- **Giá trị thực tế:** Tự điều tiết nhịp đọc vừa vặn kể cả với chương rất dài, bám sát bộ xưng hô và văn phong vừa chốt để ưu tiên câu chữ tự nhiên, trung thành với nguyên tác và cho phép nối tiếp mượt mà qua nhiều phiên.
+### 3. Dịch theo mạch văn cảnh (`W3`)
+- **Mục đích:** Mở chat mới để AI dịch trực tiếp từ nguyên tác tiếng Trung sang tiếng Việt tự nhiên ngay trong AI IDE, hoặc dùng app dịch ngoài theo hướng dẫn AI chuẩn bị rồi gửi lại bản dịch thô để AI tiếp nhận.
+- **Giá trị thực tế:** Khi dịch trực tiếp, AI mặc định dịch mẫu 5 chương đầu để bạn đọc góp ý rồi mới áp dụng cho phần còn lại (bạn có thể yêu cầu dịch thẳng nếu muốn), giữ sát bộ xưng hô và văn phong vừa chốt và cho phép nối tiếp mượt mà qua nhiều phiên.
 
-### 4. Soát lỗi 4 tầng & Kiểm định độc lập (`/w4`)
-- **Mục đích:** Đảm bảo chất lượng bản dịch trước khi phát hành bằng quy trình rà lỗi 4 tầng (hoặc chọn **chế độ soát gọn** cho lô lớn muốn đẩy nhanh tiến độ): quét máy tự động → đọc đối chiếu 100% giữa nguyên tác và bản Việt (kèm góc nhìn độc giả tự nhiên) → truy quét theo từng họ lỗi liên quan → kiểm định lại bằng một lượt đánh giá độc lập.
-- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ 2–3 câu quanh từng vị trí trước khi sửa (tuyệt đối không thay mù hàng loạt) và luôn báo cáo rõ ràng từng chỗ trước/sau để bạn duyệt.
+### 4. Soát đối chiếu nguyên tác & Kiểm định độc lập (`W4`)
+- **Mục đích:** Mở phiên chat mới sau W3 để AI đối chiếu toàn bộ phạm vi bản dịch với nguyên tác (gồm cả độ tự nhiên dưới góc nhìn độc giả), tự sửa các lỗi rõ cùng nguyên nhân, rồi chạy một lượt kiểm định độc lập trên toàn bộ chỗ đã sửa và những đoạn quan trọng cần giữ nguyên.
+- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ ngữ cảnh trước khi sửa (tuyệt đối không thay mù hàng loạt), báo cáo ví dụ trước/sau để bạn góp ý ngay và chốt bản đọc (kể cả khi không có lỗi).
 
-### 5. Hiệu đính theo góp ý & Xuất bản đa dạng (`/w5`)
-- **Mục đích:** Chỉnh gọn các chương hoặc họ thuật ngữ phát sinh sau góp ý của bạn hoặc độc giả (kể cả vá chọn lọc chương đã đăng có sao lưu tự động), đồng thời đóng gói bản sạch ra các định dạng phát hành.
-- **Giá trị thực tế:** Khoanh đúng phạm vi cần sửa (hỗ trợ danh sách chương rời rạc và xuất chỉ phần đăng) thay vì chạy lại cả bộ; tự động bảo vệ các chương đã đánh dấu xuất bản; xuất ra bản đầy đủ, tệp `TXT` chia cụm chuẩn đăng **Hako**, mẫu xuất tùy chỉnh, `Markdown` và `EPUB 3` nền tối.
+### 5. Hiệu đính theo góp ý & Xuất bản đa dạng (`W5`)
+- **Mục đích:** Mở chat mới khi cần sửa bản dịch theo góp ý của bạn hoặc độc giả (qua nhiều lượt nếu cần). Nếu chỉ cần lấy bản đọc, xuất sách hoặc đăng/cập nhật lên Hako, bạn có thể yêu cầu ngay trong chat hiện tại.
+- **Giá trị thực tế:** Khoanh đúng phạm vi cần sửa thay vì chạy lại cả bộ; giữ nguyên phần đang đúng và xuất ra tệp `TXT`, tệp `TXT` chia cụm chuẩn đăng **Hako**, mẫu xuất tùy chỉnh, `Markdown` và `EPUB 3` nền tối (mặc định giữ lời tác giả trừ khi bạn chọn ẩn).
 
-### 6. Đúc kết bài học cho lô sau (`/w6`)
-- **Mục đích:** Tổng hợp nguyên nhân gốc từ những lỗi thực tế đã gặp ở các bước trước để nâng cấp chính bộ quy tắc riêng của truyện (hoặc bộ văn phong mẫu khi bạn đồng ý).
-- **Giá trị thực tế:** Chỉ giữ lại bài học cho những lỗi thật sự hay lặp, bỏ qua lỗi vặt cá biệt để hồ sơ luôn gọn nhẹ, giúp các lô chương tiếp theo dịch mượt và chính xác ngay từ nháp đầu tiên.
+### 6. Đúc kết bài học cho lô sau (`W6`)
+- **Mục đích:** Tổng hợp nguyên nhân gốc từ những lỗi thực tế đã gặp ở các bước trước để nâng cấp bộ quy tắc **cho riêng truyện này** (không tự sửa bộ mẫu chung hay hệ thống lõi).
+- **Giá trị thực tế:** Chỉ giữ lại bài học cho những lỗi thật sự hay lặp, bỏ qua lỗi vặt cá biệt để hồ sơ luôn gọn nhẹ, giúp các lô chương tiếp theo dịch mượt và chính xác ngay từ nháp đầu tiên. AI sẽ chủ động hướng dẫn khi có bài học đáng lưu; không bắt buộc chạy sau mỗi lần xuất.
 
 ---
 
@@ -186,16 +190,14 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 
 | Lệnh | Công dụng chính |
 |---|---|
-| `/new` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
-| `/clean-source` | Xem trước và làm sạch rác webnovel (quảng cáo, thẻ thừa) an toàn trước khi dịch |
-| `/w1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
-| `/w2` | Quét từ mới, khóa tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
-| `/w3` | Dịch trực tiếp từ nguyên tác sang tiếng Việt ngay trong AI IDE *(tùy chọn)* |
-| `/w4` | Soát lỗi 4 tầng đối chiếu nguyên tác và kiểm định độc lập bản sạch |
-| `/w5` | Sửa hậu kiểm theo góp ý, khóa chương đã đăng và xuất `TXT Hako` / `MD` / `EPUB 3` |
-| `/w6` | Đúc kết bài học từ lỗi hay lặp để nâng chất lượng cho các lô sau |
-| `/save-edits` | Khóa các câu chữ bạn tự chỉnh tay trong file để AI soát lỗi không bao giờ ghi đè lại |
-| `/upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
+| `NEW` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
+| `W1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
+| `W2` | Quét từ mới, chốt tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
+| `W3` | Dịch trực tiếp (mẫu 5 chương rồi dịch tiếp) hoặc tiếp nhận bản dịch thô từ app ngoài |
+| `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
+| `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
+| `W6` | Đúc kết bài học từ lỗi hay lặp cho riêng truyện này khi cần |
+| `upgrade` | Cập nhật NWU lên bản mới an toàn mà không đụng truyện hay cấu hình riêng ([UPGRADE.md](UPGRADE.md)) |
 
 ---
 
@@ -220,40 +222,38 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 ---
 
-
 ## ❓ Câu hỏi thường gặp
 
-- **Muốn sửa chương đã đăng trên Hako thì có phải đăng lại cả tập không?**
-  Bạn chỉ cần nói rõ chương nào và chỗ cần sửa. Ví dụ, *“Cập nhật chương 23, giữ nguyên ảnh và chú thích, cho mình xem trước.”*
-
+- **Muốn sửa chương đã đăng trên Hako thì có phải đăng lại cả tập không?**  
+  Bạn chỉ cần nói rõ chương nào và chỗ cần sửa. Ví dụ, *“Cập nhật chương 23, giữ nguyên ảnh và chú thích, cho mình xem trước.”* AI chỉ cập nhật đúng đoạn đã duyệt trên bài hiện có, và có thể hoàn tác phần nội dung vừa sửa nếu còn xác định chắc chắn (không khôi phục chương đã xóa).
 - **Tôi không biết lập trình có dùng được NWU không?**  
-  Được. Bạn chỉ làm việc bằng tiếng Việt tự nhiên trong khung chat của AI IDE; mọi thao tác rà file, khóa an toàn và xuất bản đều chạy tự động phía sau.
+  Được. Bạn chỉ làm việc bằng tiếng Việt tự nhiên trong khung chat của AI IDE; mọi thao tác rà file và xuất bản đều chạy tự động phía sau.
 - **NWU yêu cầu mô hình AI cụ thể nào?**  
   Không khóa mô hình hay nhà cung cấp nào. Bạn chọn trực tiếp mô hình mình muốn trong phần cài đặt của AI IDE.
 - **Truyện thô và bản dịch của tôi có bị tải lên mạng hoặc đẩy nhầm lên GitHub không?**  
-  Không. Mặc định 100% file truyện, bảng từ điển và bản dịch chỉ nằm trên ổ cứng của bạn. Mọi kết nối ra công cụ bên ngoài (nếu bạn muốn dùng thêm) đều phải được bạn đồng ý riêng cho từng bộ truyện.
+  Không. Mặc định tệp truyện, bảng từ điển và bản dịch chỉ nằm trên ổ cứng của bạn và được Git bỏ qua. Ứng dụng AI, app ngoài hoặc Google Drive (nếu bạn sử dụng) tuân theo chính sách dữ liệu riêng của từng dịch vụ.
 - **Đứt quãng giữa lô dài hoặc hết lượt AI giữa chừng có bị làm lại từ đầu không?**  
-  Không. Tiến độ được ghi lại theo từng phần việc dưới máy; khi bạn quay lại, hệ thống tự kiểm tra phần nào đã xong hoàn toàn để nối tiếp đúng phần còn thiếu.
+  Không. Tiến độ được ghi lại theo từng phần việc dưới máy; khi sử dụng lại được, bạn chỉ cần nhắn AI làm tiếp để hệ thống kiểm tra phần đã lưu và nối tiếp đúng phần còn thiếu. Nếu gặp lỗi hệ thống không thể khắc phục, bạn có thể nhờ AI tổng hợp thông tin lỗi để báo cáo qua GitHub hoặc thông báo cho nhà phát triển.
 - **Khi nào chọn NWU và khi nào dùng UNTW?**  
   **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
 - **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
-  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md). NWU cũng có lời nhắc ngoại tuyến nhẹ sau 21 ngày (100% không gọi mạng ngầm) giữa các lô để gợi ý chạy `/upgrade`, và bạn có thể tắt bất cứ lúc nào.
+  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md). Khi muốn cập nhật, bạn chỉ cần nhắn `upgrade` để AI kiểm tra bản phát hành mới và giữ nguyên toàn bộ truyện, từ điển và cài đặt riêng của bạn.
 
 ---
 
 <details>
 <summary><strong>🌐 English Overview (For International Users)</strong></summary>
 
-**Novel Workflow Unified (`NWU`)** is a local-first, zero-dependency editorial and quality-assurance workflow package built specifically for long-running **Chinese-to-Vietnamese (`zh → vi`)** novel translation inside AI coding editors (Antigravity, Cursor, Claude Code, Codex, and compatible hosts).
+**Novel Workflow Unified (`NWU`)** is a local-first, Python-stdlib editorial and quality-assurance workflow package built specifically for long-running **Chinese-to-Vietnamese (`zh → vi`)** novel translation inside AI coding editors (Antigravity, Cursor, Claude Code, Codex, and compatible hosts).
 
-- **Core Guarantees:** Faithful to the original Chinese source (*no dropped lines or hallucinated plot edits*), strict term & pair-wise pronoun consistency across thousands of chapters, natural Vietnamese prose without robotic calques, and byte-level protection for already published chapters.
+- **Core Focus:** Faithful to the original Chinese source, consistent term & pair-wise pronoun usage across thousands of chapters, natural Vietnamese prose without robotic calques, and targeted updates for already published chapters.
 - **6 Dedicated Workflows:**
-  1. **`W1` (`/w1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, and flag empty/stub chapters early.
-  2. **`W2` (`/w2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns with context-aware disambiguation and compound-term protection before drafting.
-  3. **`W3` (`/w3`) — Flexible Translation (Direct AI or External App):** Translate chapter chunks cleanly right inside your AI IDE — or export `W2` packs to external bulk translators (`TBL`, `AiNiee`, `LinguaGacha`, `GalTransl`, `CSV/MD`, or declarative JSON `custom`).
-  4. **`W4` (`/w4`) — 4-Layer Review & Independent Sign-Off:** Combine automated scans, 100% source-to-target reading, context-verified family sweeps, and fresh independent review before release.
-  5. **`W5` (`/w5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes while locking published chapters, and export `FULL` text, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`.
-  6. **`W6` (`/w6`) — Cross-Batch Learning:** Promote recurring real root-cause defects into scoped novel rules without cross-contaminating other projects.
+  1. **`W1` (`W1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, flag empty/stub chapters early, and confirm the source report before moving on.
+  2. **`W2` (`W2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns in the same chat as `W1` with context-aware disambiguation and compound-term protection before drafting.
+  3. **`W3` (`W3`) — Flexible Translation (Direct AI or External App):** Translate directly inside your AI IDE (reviewing a 5-chapter sample first, or go straight through on request) — or use an external translator (`TBL`, `AiNiee`, `LinguaGacha`, `GalTransl`, `CSV/MD`, or custom JSON) and return the draft.
+  4. **`W4` (`W4`) — Source Review & Independent QA:** In a fresh chat, check the full batch against the original, fix related errors, and run a genuine independent review on all edits and important passages that should stay unchanged before sign-off.
+  5. **`W5` (`W5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes, export `TXT`, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`, or publish/update on Hako on request.
+  6. **`W6` (`W6`) — Cross-Batch Learning:** Promote recurring real root-cause lessons into scoped rules for this novel only.
 
 </details>
 
@@ -261,15 +261,15 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 <summary><strong>🛠️ Tài liệu chuyên sâu &amp; Dành cho Nhà phát triển (Power Users &amp; Verification)</strong></summary>
 
 - **Tài liệu vận hành & hướng dẫn:** [START_HERE.md](START_HERE.md) · [UPGRADE.md](UPGRADE.md) · [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
-- **6 đặc tả quy trình chuẩn:** [W1 Source](workflow/stages/W1_SOURCE.md) · [W2 Terminology](workflow/stages/W2_TERMINOLOGY.md) · [W3 Direct](workflow/stages/W3_DIRECT.md) · [W4 Reader QA](workflow/stages/W4_READER_QA.md) · [W5 Correction & Export](workflow/stages/W5_CORRECTION_EXPORT.md) · [W6 Learning](workflow/stages/W6_LEARNING.md)
+- **Đặc tả quy trình chuẩn:** [NEW](workflow/stages/NEW.md) · [W1 Source](workflow/stages/W1_SOURCE.md) · [W2 Terminology](workflow/stages/W2_TERMINOLOGY.md) · [W3 Direct](workflow/stages/W3_DIRECT.md) · [W4 Reader QA](workflow/stages/W4_READER_QA.md) · [W5 Correction & Export](workflow/stages/W5_CORRECTION_EXPORT.md) · [W6 Learning](workflow/stages/W6_LEARNING.md)
 - **Tham chiếu kỹ thuật:** [COMMUNICATION_PROTOCOL.md](workflow/COMMUNICATION_PROTOCOL.md) · [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [SKILL_ROUTER.md](capabilities/SKILL_ROUTER.md) · [CHANGELOG.md](CHANGELOG.md)
 
-Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, `0` thư viện ngoài, `0` cảnh báo):
+Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, thư viện chuẩn):
 
 ```bash
 python -B nwu.py --version
 python -B nwu.py diagnose --json
-python -B tools/export_public_nwu.py --verify-only --dest .
+python -B tools/export_public_nwu.py --verify-only --source-only --dest .
 python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 ```
 
@@ -281,3 +281,6 @@ python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 
 - **Giấy phép phần mềm:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — xem [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) và [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Output Ownership:** NWU claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with NWU. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of NWU program code remain governed by their respective terms.
+
+W5 · Dùng `publish export-bundle` trên Cloud để chuẩn bị thư mục đăng Hako.
+Chuyển cả thư mục về PC để kiểm tra. Xuất gói chưa đăng truyện.

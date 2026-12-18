@@ -1,7 +1,7 @@
 # Genre Seed: Cổ Đại Ngôn Tình / Cung Đấu / Trạch Đấu / Điền Văn (`ancient_court_sliceoflife`)
 
-> **Phạm vi:** Cổ đại ngôn tình, cung đấu (hậu cung đế vương), trạch đấu / gia đấu (phủ đệ thế gia, đích – thứ, phân phòng), và điền văn / chủng điền văn (làm ruộng, buôn bán, gia đình nông thôn cổ đại, mỹ thực cổ trang). Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Cổ đại ngôn tình, cung đấu (hậu cung đế vương), trạch đấu / gia đấu (phủ đệ thế gia, đích – thứ, phân phòng), và điền văn / chủng điền văn (làm ruộng, buôn bán, gia đình nông thôn cổ đại, mỹ thực cổ trang). Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

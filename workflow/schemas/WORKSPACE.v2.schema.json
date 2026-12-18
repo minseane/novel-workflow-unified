@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/WORKSPACE.v2.schema.json",
+  "title": "NWU Workspace State",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "workspace_id",
+    "name",
+    "workspace_type",
+    "external_translation_lane",
+    "direct_translation_lane",
+    "novel_isolation",
+    "release",
+    "updated_date"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "workspace_id": {
+      "const": "nwu-standalone-workspace",
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace_type": {
+      "type": "string",
+      "const": "standalone_generic_novel_workflow"
+    },
+    "external_translation_lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nwu_stage",
+        "operator",
+        "input_zip_members",
+        "output_artifact",
+        "raw0_intake_policy"
+      ],
+      "properties": {
+        "nwu_stage": {
+          "type": "boolean",
+          "const": false
+        },
+        "operator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_zip_members": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "SOURCE_CLEAN.txt",
+              "BATCH_GLOSSARY.json",
+              "STYLE.yaml"
+            ]
+          }
+        },
+        "output_artifact": {
+          "type": "string",
+          "const": "RAW0"
+        },
+        "raw0_intake_policy": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "direct_translation_lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nwu_stage",
+        "stage_id",
+        "skill_path",
+        "worker_brief",
+        "output_artifact"
+      ],
+      "properties": {
+        "nwu_stage": {
+          "type": "boolean",
+          "const": true
+        },
+        "stage_id": {
+          "type": "string",
+          "const": "W3_DIRECT"
+        },
+        "skill_path": {
+          "type": "string",
+          "const": ".agents/skills/nwu-direct-translate/SKILL.md"
+        },
+        "worker_brief": {
+          "type": "string",
+          "const": "workflow/subagents/w3-chunk-translator.md"
+        },
+        "output_artifact": {
+          "type": "string",
+          "const": "RAW0"
+        }
+      }
+    },
+    "novel_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "novels_root",
+        "template_path",
+        "registered_novels"
+      ],
+      "properties": {
+        "novels_root": {
+          "type": "string",
+          "const": "novels"
+        },
+        "template_path": {
+          "type": "string",
+          "const": "novels/_template"
+        },
+        "registered_novels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "active_version",
+        "candidate_release",
+        "releases_dir"
+      ],
+      "properties": {
+        "active_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "candidate_release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "releases_dir": {
+          "type": "string",
+          "const": "releases"
+        }
+      }
+    },
+    "updated_date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    }
+  }
+}

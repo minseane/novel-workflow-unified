@@ -11,7 +11,7 @@ from workflow.adapters._base import (
     VALID_CAST_GENDERS,
     active_projected_terms,
     always_inject_cast_gender_block,
-    verify_projected_glossary_semantics,
+    contextual_notes, verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests import validate_schemas as vs
 
@@ -92,6 +92,9 @@ class TBLAdapter(BaseAdapter):
         dest_source.write_bytes(src_bytes)
 
         terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
+        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        if notes:
+            style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         projected_terms: list[dict[str, Any]] = []
         for t in terms:
             aliases = list(dict.fromkeys(str(v) for v in [t["source"], *(t.get("source_variants") or [])] if v))
@@ -176,6 +179,7 @@ class TBLAdapter(BaseAdapter):
             tgt = str(item["target"])
             for alias in parts:
                 projected_pairs.append((alias, tgt))
+        errors.extend(verify_context(delivery_dir / "STYLE.yaml", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
                 projected_pairs=projected_pairs,
@@ -188,7 +192,7 @@ class TBLAdapter(BaseAdapter):
                 check_master_drift=True,
                 check_zero_hit_groups=zero_hit_groups,
                 check_branch_b_required=True,
-                check_all_approved_required=False,
+                check_all_approved_required=True,
             )
         )
         return errors

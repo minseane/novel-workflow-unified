@@ -11,9 +11,9 @@ import argparse
 from collections import Counter
 import difflib
 import json
-import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from workflow.helpers.terms import normalize_watch, review_terms, old_names
 from workflow.helpers import _common as cm  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -86,7 +87,55 @@ _FOREIGN_CLUSTER_RE = re.compile(
 )
 _ASCII_VOWEL_GROUP_RE = re.compile(r"[aeiouy]+", re.IGNORECASE)
 _PREFIX_ATTACHED_CN_CHAPTER_RE = re.compile(r".+\S.*第\s*[0-9一二三四五六七八九十百千万萬零〇两兩]+\s*章")
+_PREFIX_ATTACHED_VI_CHAPTER_RE = re.compile(
+    r"^\s*(?:【[^】]+】|\[[^\]]+\]|\([^)]+\)|[「『“\"])\s*(?:Chương|Hồi)\s+[0-9]+\s*(?:[:.\-–—]|$)",
+    re.IGNORECASE,
+)
 _SECTION_MARKER_RE = re.compile(r"^\s*第\s*[0-9一二三四五六七八九十百千万萬零〇两兩]+\s*节")
+_UNANCHORED_CN_HEADING_RE = re.compile(r"第\s*[0-9一二三四五六七八九十百千万萬零〇两兩]+\s*章")
+_UNANCHORED_VI_HEADING_RE = re.compile(r"(?:chương|hồi|quyển|tiết)\s+[0-9]+(?:\s*[:.\-–—]|\s|$)", re.IGNORECASE)
+_LATIN_OR_DIGIT_CLASS = r"[A-Za-z0-9_\u00c0-\u024f\u1e00-\u1eff\u0300-\u036f]"
+_LATIN_OR_DIGIT_CHAR_RE = re.compile(_LATIN_OR_DIGIT_CLASS)
+
+
+from workflow.helpers.terms import project, scoped_notes
+
+from functools import lru_cache
+
+
+@lru_cache(maxsize=16384)
+def _ascii_target(text):
+    return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(text) + r"(?![A-Za-z0-9_])")
+
+
+@lru_cache(maxsize=32768)
+def _compile_term_rx(term: str, *, case_insensitive: bool = False) -> re.Pattern[str]:
+    """Compile a boundary-aware regex for glossary/watchlist terms.
+
+    Enforces non-Latin/non-digit boundaries on ends that start/end with Latin letters or digits
+    (preventing '666' matching '1666' or 'An' matching 'bàn') while letting CJK terms match
+    naturally inside unspaced CJK text (and letting '666' match '666走了').
+    """
+    pat = re.escape(term)
+    if term and _LATIN_OR_DIGIT_CHAR_RE.fullmatch(term[0]):
+        pat = rf"(?<!{_LATIN_OR_DIGIT_CLASS})" + pat
+    if term and _LATIN_OR_DIGIT_CHAR_RE.fullmatch(term[-1]):
+        pat = pat + rf"(?!{_LATIN_OR_DIGIT_CLASS})"
+    flags = re.IGNORECASE if case_insensitive else 0
+    return re.compile(pat, flags)
+
+
+def _resolve_target_reader(batch_dir: Path, use_draft: bool) -> tuple[Path, str]:
+    """Resolve active target Reader file: cm.w4_target(batch_dir) on --draft, else Reader_CURRENT.txt."""
+    if use_draft:
+        target = Path(cm.w4_target(batch_dir))
+        target = cm.assert_no_junction_escape(target, batch_dir)
+        try:
+            label = target.relative_to(batch_dir).as_posix()
+        except ValueError:
+            label = target.name
+        return target, label
+    return batch_dir / "Reader_CURRENT.txt", "Reader_CURRENT.txt"
 
 
 # ---------------------------------------------------------------------------
@@ -190,9 +239,9 @@ def _split_sentences(text: str) -> list[str]:
     return sentences
 
 
-def _extract_context_sentences(text: str, needle: str | None = None, target_line_idx: int | None = None) -> list[str]:
+def _extract_context_sentences(text: str, needle: str | None = None, target_line_idx: int | None = None, column: int | None = None) -> list[str]:
     """Extract 2-3 context sentences centered on target line index first, falling back to needle."""
-    raw_lines = text.splitlines()
+    raw_lines = re.split(r"\r\n?|\n", text)
     sentences: list[str] = []
     line_to_sent_indices: dict[int, list[int]] = {}
     for l_idx, raw_line in enumerate(raw_lines):
@@ -215,7 +264,10 @@ def _extract_context_sentences(text: str, needle: str | None = None, target_line
     if target_line_idx is not None:
         line_sents = line_to_sent_indices.get(target_line_idx)
         if line_sents:
-            if needle:
+            if column is not None:
+                index = sum(1 for m in _SENTENCE_SPLIT_RE.finditer(raw_lines[target_line_idx]) if m.end() <= column)
+                hit_idx = line_sents[min(index, len(line_sents) - 1)]
+            elif needle:
                 needle_cf = needle.casefold()
                 for si in line_sents:
                     if needle in sentences[si] or needle_cf in sentences[si].casefold():
@@ -321,37 +373,85 @@ def _body_paragraphs(
                     "abs_line": entry["abs_line"],
                     "nonempty_idx": entry["nonempty_idx"],
                     "text": stripped,
+                    "raw_text": entry["text"],
                 }
             )
     return paras
 
 
-def _is_protected(
-    protected_spans: list[str],
+def _build_protected_by_line(
+    nk_records: list[dict[str, Any]],
+    chapter: cm.ChapterSlice,
+) -> dict[int, list[str]]:
+    """Index cm.protected_spans(records, chapter) by 1-based absolute line number."""
+    by_line: dict[int, list[str]] = {}
+    for abs_line, span_text in cm.protected_spans(nk_records, chapter):
+        if span_text:
+            by_line.setdefault(int(abs_line), []).append(str(span_text))
+    return by_line
+
+
+def _is_span_protected(
+    line_protected: list[str],
     line_text: str,
-    token: str | None = None,
-    match_span: tuple[int, int] | None = None,
+    match_span: tuple[int, int],
 ) -> bool:
-    for span in protected_spans:
-        if not span or span not in line_text:
+    """Return True iff match_span [start, end) is fully contained in a protected span on this exact line."""
+    if not line_protected:
+        return False
+    m_start, m_end = match_span
+    if m_start < 0 or m_end <= m_start:
+        return False
+    for span in line_protected:
+        if not span:
             continue
-        if match_span is not None:
-            m_start, m_end = match_span
-            pos = 0
-            while True:
-                idx = line_text.find(span, pos)
-                if idx < 0:
-                    break
-                if idx <= m_start and m_end <= idx + len(span):
-                    return True
-                pos = idx + 1
-            continue
-        if token is not None:
-            if token in span or token.casefold() in span.casefold():
+        pos = 0
+        while True:
+            idx = line_text.find(span, pos)
+            if idx < 0:
+                break
+            if idx <= m_start and m_end <= idx + len(span):
                 return True
-        else:
-            return True
+            pos = idx + 1
     return False
+
+
+def _mask_protected_line(line_text: str, line_protected: list[str]) -> str:
+    """Replace exact protected spans on this line with spaces (preserving indices & leaving adjacent text intact)."""
+    if not line_protected or not line_text:
+        return line_text
+    chars = list(line_text)
+    for span in line_protected:
+        if not span:
+            continue
+        pos = 0
+        while True:
+            idx = line_text.find(span, pos)
+            if idx < 0:
+                break
+            for k in range(idx, idx + len(span)):
+                chars[k] = " "
+            pos = idx + 1
+    return "".join(chars)
+
+
+def _unanchored_heading_probe(raw_heading_pat: str) -> re.Pattern[str]:
+    """Derive an unanchored version of profile chapter_heading_regex for guarded false-heading checks."""
+    pat = raw_heading_pat.strip()
+    if pat.startswith(r"\A"):
+        pat = pat[2:]
+    elif pat.startswith("^"):
+        pat = pat[1:]
+    if pat.endswith(r"\Z"):
+        pat = pat[:-2]
+    elif pat.endswith("$"):
+        pat = pat[:-1]
+    if not pat:
+        return _UNANCHORED_CN_HEADING_RE
+    try:
+        return re.compile(pat)
+    except re.error:
+        return _UNANCHORED_CN_HEADING_RE
 
 
 def _is_stray_ascii_token(tok: str) -> str | None:
@@ -418,9 +518,15 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
     staging_dir = batch_dir / "staging"
 
+    use_draft = bool(getattr(args, "draft", False))
+    chapters_arg = getattr(args, "chapters", None)
+    requested_chapters: set[int] | None = (
+        set(cm.parse_chapter_selection(chapters_arg)) if chapters_arg else None
+    )
+
     source_clean_path = batch_dir / "SOURCE_CLEAN.txt"
     raw0_path = batch_dir / "RAW0.txt"
-    reader_path = batch_dir / "Reader_CURRENT.txt"
+    reader_path, reader_label = _resolve_target_reader(batch_dir, use_draft)
     batch_glossary_path = batch_dir / "BATCH_GLOSSARY.json"
     negative_keep_path = novel_dir / "NEGATIVE_KEEP.jsonl"
 
@@ -446,12 +552,13 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     )
 
     profile = cm.load_novel_profile(workspace, novel_dir)
-    bs_doc = cm.load_batch_state(workspace, batch_dir)
+    bs_doc = cm.load_batch_state(workspace, batch_dir) if (batch_dir/"BATCH_STATE.json").exists() else {}
     coord_mode: str = profile["coord_mode"]
+    hako_prefix: str = profile.get("reader_prefix_rule", {}).get("hako_prefix", "*** ")
 
-    # Fail closed (exit 6) on missing/unreadable/empty SOURCE_CLEAN or Reader_CURRENT
+    # Fail closed (exit 6) on missing/unreadable/empty SOURCE_CLEAN or target Reader
     src_bytes, src_text = _read_utf8_allow_fffd(source_clean_path, "SOURCE_CLEAN.txt")
-    rdr_bytes, rdr_text = _read_utf8_allow_fffd(reader_path, "Reader_CURRENT.txt")
+    rdr_bytes, rdr_text = _read_utf8_allow_fffd(reader_path, reader_label)
 
     raw0_bytes: bytes | None = None
     raw0_text: str | None = None
@@ -460,7 +567,9 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
     # Optional BATCH_GLOSSARY.json
     glossary_terms: list[dict[str, Any]] = []
-    if batch_glossary_path.is_file():
+    master_path = novel_dir / "MASTER_GLOSSARY.json"
+    master_rows = cm.read_json_file(master_path)["terms"] if master_path.is_file() else []
+    if not master_rows and not bs_doc.get("delivery_id") and batch_glossary_path.is_file():
         bg_doc = cm.read_json_file(batch_glossary_path, exit_on_bad_json=cm.EXIT_USAGE)
         bg_schema = vs.load_schema(cm.schemas_dir(workspace), "BATCH_GLOSSARY.schema.json")
         bg_errs = vs.validate_json_schema(bg_doc, bg_schema) + vs.validate_batch_glossary_invariants(bg_doc)
@@ -473,51 +582,19 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             )
         glossary_terms = list(bg_doc.get("terms", []))
 
-    # Optional approved MASTER_GLOSSARY.json (chapter-grounded & exact-case allowlist supplement for strays)
-    master_glossary_path = novel_dir / "MASTER_GLOSSARY.json"
-    approved_master_ascii_entries: list[tuple[list[str], str, list[str], re.Pattern[str] | None]] = []
-    if master_glossary_path.is_file():
-        try:
-            mg_doc = cm.read_json_file(master_glossary_path, exit_on_bad_json=cm.EXIT_USAGE)
-        except cm.NWUError:
-            mg_doc = None
-        if isinstance(mg_doc, dict) and isinstance(mg_doc.get("terms"), list):
-            for mterm in mg_doc["terms"]:
-                if not isinstance(mterm, dict) or mterm.get("decision_status") != "approved":
-                    continue
-                mtgt = str(mterm.get("target") or "").strip()
-                if not mtgt:
-                    continue
-                m_ascii_toks = [w for w in _WORD_TOKEN_RE.findall(mtgt) if w.isascii()]
-                if not m_ascii_toks:
-                    continue
-                m_variants: list[str] = []
-                raw_msrc = str(mterm.get("source") or "").strip()
-                if raw_msrc:
-                    m_variants.extend(v.strip() for v in raw_msrc.split("|") if v.strip())
-                for sv in mterm.get("source_variants") or []:
-                    sv_s = str(sv or "").strip()
-                    if sv_s:
-                        m_variants.append(sv_s)
-                m_variants = list(dict.fromkeys(m_variants))
-                # Only proper-noun / acronym / capitalized approved targets qualify for verbatim exact-case line span matching;
-                # bare all-lowercase common words never match out-of-context without chapter source grounding.
-                exact_line_rx: re.Pattern[str] | None = None
-                if any(ch_c.isupper() for ch_c in mtgt):
-                    exact_line_rx = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(mtgt) + r"(?![A-Za-z0-9_])")
-                approved_master_ascii_entries.append((m_variants, mtgt, m_ascii_toks, exact_line_rx))
+    legacy_glossary = glossary_terms
 
-    # Optional NEGATIVE_KEEP.jsonl
-    nk_records = cm.read_negative_keep(workspace, novel_dir)
+    # Optional NEGATIVE_KEEP.jsonl (line/span scope resolved per chapter via cm.protected_spans)
+    nk_records = scoped_notes(cm.read_negative_keep(workspace, novel_dir),bs_doc)
 
-    # Parse chapter slices (fail closed if either SOURCE_CLEAN.txt or Reader_CURRENT.txt parses 0 chapters)
+    # Parse chapter slices (fail closed if either SOURCE_CLEAN.txt or target Reader parses 0 chapters)
     src_slices = _parse_chapters_for_radar(src_bytes, profile, mode="source")
     rdr_slices = _parse_chapters_for_radar(rdr_bytes, profile, mode="reader")
     if not src_slices or not rdr_slices:
         raise cm.NWUError(
             cm.EXIT_IO,
             "NO_CHAPTERS_PARSED",
-            f"Radar scan failed closed: parsed {len(src_slices)} source chapter(s) and {len(rdr_slices)} reader chapter(s)",
+            f"Radar scan failed closed: parsed {len(src_slices)} source chapter(s) and {len(rdr_slices)} reader chapter(s) from {reader_label}",
         )
     raw0_slices = _parse_chapters_for_radar(raw0_bytes, profile, mode="reader") if raw0_bytes is not None else None
     src_ne_map = _build_global_nonempty_map(src_text)
@@ -549,7 +626,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         raise cm.NWUError(
             cm.EXIT_CONFLICT,
             "DUPLICATE_CHAPTER_HEADING",
-            f"Duplicate chapter headings in Reader_CURRENT.txt: {sorted(set(rdr_dup_chs))}",
+            f"Duplicate chapter headings in {reader_label}: {sorted(set(rdr_dup_chs))}",
         )
 
     raw0_by_ch: dict[int, cm.ChapterSlice] = {}
@@ -561,22 +638,88 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             else:
                 raw0_by_ch[sl.chapter_num] = sl
 
+    src_ch_set = set(src_by_ch.keys())
+    rdr_ch_set = set(rdr_by_ch.keys())
+    raw0_ch_set = set(raw0_by_ch.keys()) if raw0_slices is not None else None
+
+    excluded_chs: set[int] = {
+        int(c) for c in (bs_doc.get("excluded_chapters") or []) if cm.is_strict_int(c)
+    }
+    for k_ch, st_val in (bs_doc.get("chapters") or {}).items():
+        if isinstance(st_val, dict) and st_val.get("state") == "excluded" and re.fullmatch(r"[1-9][0-9]*", str(k_ch)):
+            excluded_chs.add(int(k_ch))
+
+    # Determine strict scan scope (never treat chapters outside --chapters or a subset --draft as deleted)
+    if use_draft:
+        allowed = cm.draft_scope(batch_dir)
+        if allowed is not None:
+            if requested_chapters is not None and not requested_chapters <= allowed:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTER_OUT_OF_W4_SCOPE", str(sorted(requested_chapters-allowed)))
+            if requested_chapters is None:
+                requested_chapters = allowed
+    if requested_chapters is not None:
+        scope_chapters = set(requested_chapters)
+        missing_in_target = sorted((scope_chapters & src_ch_set) - rdr_ch_set)
+        missing_in_source = sorted(scope_chapters - src_ch_set)
+        extra_in_target = sorted((scope_chapters & rdr_ch_set) - src_ch_set)
+    elif use_draft:
+        scope_chapters = set(rdr_ch_set)
+        missing_in_target = []
+        missing_in_source = []
+        extra_in_target = sorted(rdr_ch_set - src_ch_set)
+    else:
+        expected_src = src_ch_set - excluded_chs
+        scope_chapters = expected_src | rdr_ch_set
+        missing_in_target = sorted(expected_src - rdr_ch_set)
+        missing_in_source = []
+        extra_in_target = sorted(rdr_ch_set - src_ch_set)
+
     candidates: list[dict[str, Any]] = []
 
+    watch_groups = {}
     def emit(
         kind: str,
         chapter_id: int | None,
         anchor: str,
         context_sentences: list[str],
         detail: dict[str, Any],
+        message: str = "",
     ) -> None:
+        canonical_type = "watchlist_hit" if kind == "w4_watchlist_hit" else kind
+        if canonical_type in {"glossary_longest_match","watchlist_hit"}:
+            def excerpt(value,needle):
+                if len(value)<=180:
+                    return value
+                pos = value.find(needle) if needle else -1
+                if pos < 0:
+                    return value[:80]+"…"+value[-80:]
+                return value[max(0,pos-80):pos+len(needle)+80]
+            source_term = detail.get("term_cn") or detail.get("source_variant")
+            target = detail.get("expected_target")
+            for key in ("source_context_sentences","reader_context_sentences"):
+                if detail.get(key):
+                    needle = source_term if key.startswith("source") else target
+                    detail[key] = [excerpt(t,needle) for t in detail[key]]
+            if detail.get("source_line_text"):
+                detail["source_line_text"] = excerpt(detail["source_line_text"],source_term)
+            context_sentences = [excerpt(t,source_term if source_term and source_term in t else target) for t in context_sentences]
+        msg = message.strip() if isinstance(message, str) and message.strip() else canonical_type
+        if canonical_type=="watchlist_hit" and detail.get("branch")=="C" and len(detail["term_cn"])==1:
+            group = (chapter_id,msg,detail.get("target_present_in_reader"),detail.get("file"))
+            if group in watch_groups:
+                watch_groups[group].setdefault("additional_anchors",[]).append(
+                    dict(anchor=anchor, source_line=detail["source_line"], occurrences=detail["line_occurrences"]))
+                return
+            watch_groups[group] = detail
         candidates.append(
             {
                 "candidate_id": f"RAD_{len(candidates) + 1:04d}",
-                "kind": kind,
+                "kind": canonical_type,
+                "type": canonical_type,
                 "chapter_id": chapter_id,
                 "coord_mode": coord_mode,
                 "anchor": anchor,
+                "message": msg,
                 "context_sentences": context_sentences[:3],
                 "detail": detail,
                 "semantic_verdict": None,
@@ -584,11 +727,12 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         )
 
     # -----------------------------------------------------------------------
-    # Pre-Check 7: NEGATIVE_KEEP drift check & intact protected span index
+    # Pre-Check 7: NEGATIVE_KEEP drift check (strictly within scope_chapters)
     # -----------------------------------------------------------------------
-    protected_spans_by_ch: dict[int, list[str]] = {}
     for nk in nk_records:
         nk_ch = int(nk["chapter_id"])
+        if nk_ch not in scope_chapters:
+            continue
         src_exact = nk["source_exact"]
         if nk_ch in rdr_by_ch:
             sl = rdr_by_ch[nk_ch]
@@ -608,16 +752,17 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     rel_idx = anchored_line - sl.start_line
                     intact = 0 <= rel_idx < len(ch_lines) and (src_exact in ch_lines[rel_idx])
                     ctx_target_rel = rel_idx
-            if intact:
-                protected_spans_by_ch.setdefault(nk_ch, []).append(src_exact)
-            else:
+                else:
+                    intact = bool(use_draft and cm.protected_spans([nk], sl))
+            if not intact:
                 emit(
                     "negative_keep_drift",
                     nk_ch,
                     nk.get("anchor_ref") or _format_anchor(coord_mode, sl.start_line, rdr_ne_map.get(sl.start_line), sl.heading_line),
                     _extract_context_sentences(full_ch_text, target_line_idx=ctx_target_rel),
                     {
-                        "keep_id": nk["keep_id"],
+                        "file": reader_label,
+                        "reason": nk["reason"],
                         "type": nk["type"],
                         "source_exact": src_exact,
                         "anchor_ref": nk["anchor_ref"],
@@ -625,34 +770,79 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         "reason": nk["reason"],
                         "scope": nk["scope"],
                     },
+                    message=f"Exception drifted in {reader_label}: missing {src_exact!r} at {anchor_ref or f'C{nk_ch}'}",
                 )
-        if nk.get("scope") in {"batch", "global"}:
-            for ch_id, sl in rdr_by_ch.items():
-                if src_exact in sl.raw_bytes.decode("utf-8"):
-                    protected_spans_by_ch.setdefault(ch_id, []).append(src_exact)
 
     # -----------------------------------------------------------------------
     # Check 1: Chapter boundary, false_heading_guards[] hits & count mismatch
     # -----------------------------------------------------------------------
+    heading_pattern = re.compile(profile["chapter_heading_regex"])
+    unanchored_heading_rx = _unanchored_heading_probe(profile["chapter_heading_regex"])
     compiled_guards = [
         (g["guard_id"], re.compile(g["pattern"]), g["reason"])
         for g in profile.get("false_heading_guards", [])
     ]
 
+    def _looks_like_heading(line_text: str) -> bool:
+        stripped = cm._strip_hako_prefix(line_text, hako_prefix)
+        return bool(
+            heading_pattern.search(line_text)
+            or heading_pattern.search(stripped)
+            or unanchored_heading_rx.search(line_text)
+            or _UNANCHORED_CN_HEADING_RE.search(line_text)
+            or cm.VI_CHAPTER_HEADING_RE.match(stripped)
+            or _UNANCHORED_VI_HEADING_RE.search(stripped)
+        )
+
     def _scan_guards_and_anomalies(
         file_label: str,
-        full_text: str,
         slices: list[cm.ChapterSlice],
         ne_map: dict[int, int] | None,
     ) -> None:
         if not slices:
             return
+        # Detect non-monotonic chapter numbers (classic symptom of unguarded false heading inside body)
+        for idx_s in range(1, len(slices)):
+            prev_sl = slices[idx_s - 1]
+            cur_sl = slices[idx_s]
+            if cur_sl.chapter_num <= prev_sl.chapter_num:
+                report_ch: int | None = None
+                if prev_sl.chapter_num in scope_chapters:
+                    report_ch = prev_sl.chapter_num
+                elif cur_sl.chapter_num in scope_chapters:
+                    report_ch = cur_sl.chapter_num
+                if report_ch is not None:
+                    cur_full = cur_sl.raw_bytes.decode("utf-8")
+                    emit(
+                        "chapter_boundary_anomaly",
+                        report_ch,
+                        _format_anchor(coord_mode, cur_sl.start_line, (ne_map or {}).get(cur_sl.start_line), cur_sl.heading_line),
+                        _extract_context_sentences(cur_full, needle=cur_sl.heading_line, target_line_idx=0),
+                        {
+                            "file": file_label,
+                            "anomaly": "non_monotonic_chapter_heading",
+                            "previous_chapter": prev_sl.chapter_num,
+                            "parsed_chapter": cur_sl.chapter_num,
+                            "line_text": cur_sl.heading_line,
+                        },
+                        message=(
+                            f"Non-monotonic heading C{cur_sl.chapter_num} after C{prev_sl.chapter_num} "
+                            f"in {file_label} (possible false heading: {cur_sl.heading_line!r})"
+                        ),
+                    )
+
         for sl in slices:
+            if sl.chapter_num not in scope_chapters:
+                continue
             ch_full = sl.raw_bytes.decode("utf-8")
             for entry in _chapter_lines_with_coords(sl, ne_map):
                 ltxt = entry["text"]
+                if not ltxt.strip():
+                    continue
+                guard_matched = False
                 for gid, grx, greason in compiled_guards:
-                    if grx.search(ltxt):
+                    if grx.search(ltxt) and _looks_like_heading(ltxt):
+                        guard_matched = True
                         emit(
                             "false_heading_guard_hit",
                             sl.chapter_num,
@@ -664,157 +854,241 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                 "reason": greason,
                                 "line_text": ltxt,
                             },
+                            message=f"False heading guard {gid} matched in {file_label}: {greason}",
                         )
-                if file_label == "SOURCE_CLEAN.txt" and not entry["is_heading"]:
-                    if _PREFIX_ATTACHED_CN_CHAPTER_RE.match(ltxt):
-                        emit(
-                            "chapter_boundary_anomaly",
-                            sl.chapter_num,
-                            _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt),
-                            _extract_context_sentences(ch_full, needle=ltxt, target_line_idx=entry["rel_idx"]),
-                            {
-                                "file": file_label,
-                                "anomaly": "prefix_attached_chapter_heading",
-                                "line_text": ltxt,
-                            },
-                        )
-                    elif _SECTION_MARKER_RE.match(ltxt):
-                        emit(
-                            "chapter_boundary_anomaly",
-                            sl.chapter_num,
-                            _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt),
-                            _extract_context_sentences(ch_full, needle=ltxt, target_line_idx=entry["rel_idx"]),
-                            {
-                                "file": file_label,
-                                "anomaly": "section_marker_inside_chapter",
-                                "line_text": ltxt,
-                            },
-                        )
+                if not entry["is_heading"] and not guard_matched:
+                    if file_label == "SOURCE_CLEAN.txt":
+                        if _PREFIX_ATTACHED_CN_CHAPTER_RE.match(ltxt):
+                            emit(
+                                "chapter_boundary_anomaly",
+                                sl.chapter_num,
+                                _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt),
+                                _extract_context_sentences(ch_full, needle=ltxt, target_line_idx=entry["rel_idx"]),
+                                {
+                                    "file": file_label,
+                                    "anomaly": "prefix_attached_chapter_heading",
+                                    "line_text": ltxt,
+                                },
+                                message=f"Prefix-attached chapter heading inside body of {file_label}",
+                            )
+                        elif _SECTION_MARKER_RE.match(ltxt):
+                            emit(
+                                "chapter_boundary_anomaly",
+                                sl.chapter_num,
+                                _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt),
+                                _extract_context_sentences(ch_full, needle=ltxt, target_line_idx=entry["rel_idx"]),
+                                {
+                                    "file": file_label,
+                                    "anomaly": "section_marker_inside_chapter",
+                                    "line_text": ltxt,
+                                },
+                                message=f"Section marker inside chapter body of {file_label}",
+                            )
+                    else:
+                        if _PREFIX_ATTACHED_VI_CHAPTER_RE.match(ltxt):
+                            emit(
+                                "chapter_boundary_anomaly",
+                                sl.chapter_num,
+                                _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt),
+                                _extract_context_sentences(ch_full, needle=ltxt, target_line_idx=entry["rel_idx"]),
+                                {
+                                    "file": file_label,
+                                    "anomaly": "prefix_attached_chapter_heading",
+                                    "line_text": ltxt,
+                                },
+                                message=f"Prefix-attached or quoted false heading inside body of {file_label}",
+                            )
 
-    _scan_guards_and_anomalies("SOURCE_CLEAN.txt", src_text, src_slices, src_ne_map)
-    if raw0_text is not None and raw0_slices is not None:
-        _scan_guards_and_anomalies("RAW0.txt", raw0_text, raw0_slices, raw0_ne_map)
-    _scan_guards_and_anomalies("Reader_CURRENT.txt", rdr_text, rdr_slices, rdr_ne_map)
+    _scan_guards_and_anomalies("SOURCE_CLEAN.txt", src_slices, src_ne_map)
+    _scan_guards_and_anomalies(reader_label, rdr_slices, rdr_ne_map)
 
-    src_ch_set = set(src_by_ch.keys())
-    rdr_ch_set = set(rdr_by_ch.keys())
-    raw0_ch_set = set(raw0_by_ch.keys()) if raw0_slices is not None else None
-
-    if src_ch_set != rdr_ch_set or src_dup_chs or rdr_dup_chs:
-        missing_in_rdr = sorted(src_ch_set - rdr_ch_set)
-        extra_in_rdr = sorted(rdr_ch_set - src_ch_set)
-        first_ch = missing_in_rdr[0] if missing_in_rdr else (extra_in_rdr[0] if extra_in_rdr else (src_dup_chs[0] if src_dup_chs else (rdr_dup_chs[0] if rdr_dup_chs else None)))
-        ctx_text = src_by_ch[first_ch].raw_bytes.decode("utf-8") if first_ch in src_by_ch else (
-            rdr_by_ch[first_ch].raw_bytes.decode("utf-8") if first_ch in rdr_by_ch else rdr_text
+    if missing_in_target or extra_in_target or missing_in_source:
+        first_ch = (
+            missing_in_target[0]
+            if missing_in_target
+            else (extra_in_target[0] if extra_in_target else missing_in_source[0])
         )
+        ctx_text = (
+            src_by_ch[first_ch].raw_bytes.decode("utf-8")
+            if first_ch in src_by_ch
+            else (rdr_by_ch[first_ch].raw_bytes.decode("utf-8") if first_ch in rdr_by_ch else rdr_text)
+        )
+        anchor_sl = rdr_by_ch.get(first_ch) or src_by_ch.get(first_ch)
+        anchor_line = anchor_sl.start_line if anchor_sl is not None else 1
+        anchor_ne = (rdr_ne_map.get(anchor_line) if first_ch in rdr_by_ch else src_ne_map.get(anchor_line)) or 1
+        anchor_quote = anchor_sl.heading_line if anchor_sl is not None else "L1"
+        pair_label = f"SOURCE_CLEAN<->{reader_label}"
         emit(
             "chapter_boundary_mismatch",
             first_ch,
-            _format_anchor(coord_mode, 1, 1, "L1"),
+            _format_anchor(coord_mode, anchor_line, anchor_ne, anchor_quote),
             _extract_context_sentences(ctx_text),
             {
-                "pair": "SOURCE_CLEAN<->Reader_CURRENT",
+                "file": reader_label,
+                "pair": pair_label,
                 "source_count": len(src_slices),
                 "reader_count": len(rdr_slices),
-                "missing_in_reader": missing_in_rdr,
-                "extra_in_reader": extra_in_rdr,
+                "missing_in_reader": missing_in_target,
+                "missing_in_source": missing_in_source,
+                "extra_in_reader": extra_in_target,
                 "source_duplicates": sorted(set(src_dup_chs)),
                 "reader_duplicates": sorted(set(rdr_dup_chs)),
             },
+            message=(
+                f"Chapter boundary mismatch ({pair_label}): "
+                f"missing_in_reader={missing_in_target}, extra_in_reader={extra_in_target}"
+                + (f", missing_in_source={missing_in_source}" if missing_in_source else "")
+            ),
         )
 
-    if raw0_ch_set is not None and (raw0_ch_set != src_ch_set or raw0_ch_set != rdr_ch_set or raw0_dup_chs):
-        missing_vs_src = sorted(src_ch_set - raw0_ch_set)
-        extra_vs_src = sorted(raw0_ch_set - src_ch_set)
-        missing_vs_rdr = sorted(raw0_ch_set - rdr_ch_set)
-        extra_vs_rdr = sorted(rdr_ch_set - raw0_ch_set)
-        ref_ch = (missing_vs_src or extra_vs_src or missing_vs_rdr or extra_vs_rdr or raw0_dup_chs or [None])[0]
-        emit(
-            "chapter_boundary_mismatch",
-            ref_ch,
-            _format_anchor(coord_mode, 1, 1, "L1"),
-            _extract_context_sentences(raw0_text or rdr_text),
-            {
-                "pair": "RAW0<->SOURCE_CLEAN/Reader_CURRENT",
-                "source_count": len(src_slices),
-                "raw0_count": len(raw0_slices or []),
-                "reader_count": len(rdr_slices),
-                "missing_in_raw0_vs_source": missing_vs_src,
-                "extra_in_raw0_vs_source": extra_vs_src,
-                "missing_in_reader_vs_raw0": missing_vs_rdr,
-                "extra_in_reader_vs_raw0": extra_vs_rdr,
-                "raw0_duplicates": sorted(set(raw0_dup_chs)),
-            },
-        )
+    if not use_draft and requested_chapters is None and raw0_ch_set is not None:
+        scoped_raw0 = raw0_ch_set & scope_chapters
+        scoped_src = src_ch_set & scope_chapters
+        scoped_rdr = rdr_ch_set & scope_chapters
+        if scoped_raw0 != scoped_src or scoped_raw0 != scoped_rdr or raw0_dup_chs:
+            missing_vs_src = sorted(scoped_src - scoped_raw0)
+            extra_vs_src = sorted(scoped_raw0 - scoped_src)
+            missing_vs_rdr = sorted(scoped_raw0 - scoped_rdr)
+            extra_vs_rdr = sorted(scoped_rdr - scoped_raw0)
+            ref_ch = (missing_vs_src or extra_vs_src or missing_vs_rdr or extra_vs_rdr or raw0_dup_chs or [None])[0]
+            emit(
+                "chapter_boundary_mismatch",
+                ref_ch,
+                _format_anchor(coord_mode, 1, 1, "L1"),
+                _extract_context_sentences(raw0_text or rdr_text),
+                {
+                    "pair": f"RAW0<->SOURCE_CLEAN/{reader_label}",
+                    "source_count": len(src_slices),
+                    "raw0_count": len(raw0_slices or []),
+                    "reader_count": len(rdr_slices),
+                    "missing_in_raw0_vs_source": missing_vs_src,
+                    "extra_in_raw0_vs_source": extra_vs_src,
+                    "missing_in_reader_vs_raw0": missing_vs_rdr,
+                    "extra_in_reader_vs_raw0": extra_vs_rdr,
+                    "raw0_duplicates": sorted(set(raw0_dup_chs)),
+                },
+                message=f"Chapter boundary mismatch (RAW0<->SOURCE_CLEAN/{reader_label})",
+            )
 
-    # Prepare glossary indices for Checks 6, 9, 10, 11
-    glossary_variants: list[tuple[str, str, str, str]] = []  # (variant, target, category, raw_source)
-    target_to_sources: dict[str, dict[str, Any]] = {}
-    glossary_allowed_ascii_tokens: set[str] = set()
-
-    for term in glossary_terms:
-        raw_src = term["source"]
-        target = term["target"]
-        category = term["category"]
-        variants = [v.strip() for v in raw_src.split("|") if v.strip()]
-        t_cf = target.casefold()
-        info = target_to_sources.setdefault(
-            t_cf,
-            {"target": target, "variants": [], "categories": []},
-        )
-        if category not in info["categories"]:
-            info["categories"].append(category)
-        for v in variants:
-            glossary_variants.append((v, target, category, raw_src))
-            if v not in info["variants"]:
-                info["variants"].append(v)
-        for w in _WORD_TOKEN_RE.findall(target):
-            glossary_allowed_ascii_tokens.add(w.casefold())
-
-    # Sort glossary variants by descending length for Check 6 (longest-match)
-    glossary_variants.sort(key=lambda item: (-len(item[0]), item[0]))
+    # Prepare glossary indices for Checks 6, 8, 9, 10, 11
+    # (variant, target, category, raw_source, variant_rx, target_rx)
 
     # -----------------------------------------------------------------------
     # Per-Chapter Deterministic Checks (2, 3, 4, 5, 6, 8, 9, 10, 11, 12)
     # -----------------------------------------------------------------------
-    all_chapters = sorted(src_ch_set | rdr_ch_set)
-    watchlist = bs_doc.get("w4_watchlist", [])
+    all_chapters = sorted(scope_chapters)
+    from workflow.helpers.batch import _watch
+    watchlist = bs_doc["w4_watchlist"] if "w4_watchlist" in bs_doc else _watch(batch_dir)
 
+    watchlist = [dict(row,term_cn=name) for row in normalize_watch(watchlist)
+                 for name in dict.fromkeys([row["term_cn"],*row.get("source_variants",[])]) if name]
     for ch in all_chapters:
+        current = list(review_terms(master_rows,bs_doc.get("edition_id"),ch))
+        glossary_terms = [dict(t,source="|".join([t["source"],*t.get("source_variants",[])]))
+                          for t in current if t.get("decision_status","approved") in ("approved","branch_b_watchlist")] if master_rows else legacy_glossary
+        approved_master_ascii_entries = []
+        for mterm in current:
+            if not isinstance(mterm, dict) or mterm.get("decision_status") != "approved":
+                continue
+            mtgt = str(mterm.get("target") or "").strip()
+            if not mtgt:
+                continue
+            m_ascii_toks = [w for w in _WORD_TOKEN_RE.findall(mtgt) if w.isascii()]
+            if not m_ascii_toks:
+                continue
+            m_variants: list[str] = []
+            raw_msrc = str(mterm.get("source") or "").strip()
+            if raw_msrc:
+                m_variants.extend(v.strip() for v in raw_msrc.split("|") if v.strip())
+            for sv in mterm.get("source_variants") or []:
+                sv_s = str(sv or "").strip()
+                if sv_s:
+                    m_variants.append(sv_s)
+            m_variants = list(dict.fromkeys(m_variants))
+            # Only proper-noun / acronym / capitalized approved targets qualify for verbatim exact-case line span matching;
+            # bare all-lowercase common words never match out-of-context without chapter source grounding.
+            exact_line_rx: re.Pattern[str] | None = None
+            if any(ch_c.isupper() for ch_c in mtgt):
+                exact_line_rx = _ascii_target(mtgt)
+            approved_master_ascii_entries.append((m_variants, mtgt, m_ascii_toks, exact_line_rx))
+        glossary_variants: list[tuple[str, str, str, str, re.Pattern[str], re.Pattern[str]]] = []
+        target_to_sources: dict[str, dict[str, Any]] = {}
+        glossary_allowed_single_tokens: set[str] = set()
+        glossary_allowed_phrase_rxs: list[re.Pattern[str]] = []
+
+        for term in glossary_terms:
+            raw_src = term["source"]
+            target = term["target"].strip()
+            category = term["category"]
+            variants = [v.strip() for v in raw_src.split("|") if v.strip()]
+            t_cf = target.casefold()
+            t_rx = _compile_term_rx(target, case_insensitive=True)
+            info = target_to_sources.setdefault(
+                t_cf,
+                {"target": target, "target_rx": t_rx, "variants": [], "variant_rxs": [], "categories": []},
+            )
+            if category not in info["categories"]:
+                info["categories"].append(category)
+            for v in variants:
+                v_rx = _compile_term_rx(v, case_insensitive=False)
+                glossary_variants.append((v, target, category, raw_src, v_rx, t_rx))
+                if v not in info["variants"]:
+                    info["variants"].append(v)
+                    info["variant_rxs"].append(v_rx)
+            # Project terms are checked against chapter source and exact names below.
+            # Never whitelist an English common noun throughout a Direct batch.
+            if bs_doc.get("w3_adapter") == "agent_direct":
+                continue
+            # Single-token ASCII targets protect that exact token; multi-word targets protect ONLY the full phrase!
+            if target.isascii() and _WORD_TOKEN_RE.fullmatch(target):
+                glossary_allowed_single_tokens.add(t_cf)
+            elif any(w.isascii() for w in _WORD_TOKEN_RE.findall(target)):
+                glossary_allowed_phrase_rxs.append(t_rx)
+
+        # Sort glossary variants by descending length for longest-match checks
+        glossary_variants.sort(key=lambda item: (-len(item[0]), item[0]))
         src_sl = src_by_ch.get(ch)
         rdr_sl = rdr_by_ch.get(ch)
         raw0_sl = raw0_by_ch.get(ch) if raw0_slices is not None else None
-        protected_spans = protected_spans_by_ch.get(ch, [])
+        protected_by_line: dict[int, list[str]] = (
+            _build_protected_by_line(nk_records, rdr_sl) if rdr_sl is not None else {}
+        )
+        src_paras = _body_paragraphs(src_sl, src_ne_map) if src_sl is not None else []
+        rdr_paras = _body_paragraphs(rdr_sl, rdr_ne_map) if rdr_sl is not None else []
+        rdr_lines = _chapter_lines_with_coords(rdr_sl, rdr_ne_map) if rdr_sl is not None else []
 
-        # --- Checks requiring Reader_CURRENT chapter ---
+        # --- Checks requiring target Reader chapter ---
         if rdr_sl is not None:
             rdr_full = rdr_sl.raw_bytes.decode("utf-8")
-            rdr_lines = _chapter_lines_with_coords(rdr_sl, rdr_ne_map)
-            rdr_paras = _body_paragraphs(rdr_sl, rdr_ne_map)
             src_full_for_ch = src_sl.raw_bytes.decode("utf-8") if src_sl is not None else ""
-            src_paras = _body_paragraphs(src_sl, src_ne_map) if src_sl is not None else []
 
-            # Allowed foreign/ASCII tokens from SOURCE + BATCH_GLOSSARY + intact NEGATIVE_KEEP
-            allowed_tokens: set[str] = set(glossary_allowed_ascii_tokens)
+            for term in current:
+                for old in old_names(term,rdr_full):
+                    emit("glossary_longest_match", ch,
+                         _format_anchor(coord_mode,rdr_sl.start_line,rdr_ne_map.get(rdr_sl.start_line),rdr_sl.heading_line),
+                         _extract_context_sentences(rdr_full,needle=old),
+                         {"file":reader_label,"earlier_form":old,"expected_target":term["target"]},
+                         message=f"Check earlier form {old!r} in context for {term['source']!r}")
+            # Allowed foreign/ASCII single tokens from SOURCE + single-token BATCH_GLOSSARY
+            # (NEVER leak NEGATIVE_KEEP protected spans or multi-word glossary components chapter-wide!)
+            allowed_tokens: set[str] = set(glossary_allowed_single_tokens)
             for w in _WORD_TOKEN_RE.findall(src_full_for_ch):
                 allowed_tokens.add(w.casefold())
-            for sp in protected_spans:
-                for w in _WORD_TOKEN_RE.findall(sp):
-                    allowed_tokens.add(w.casefold())
-            # Multi-word targets protect only their exact spans, never isolated components.
             chapter_master_exact_tokens: set[str] = set()
             if src_full_for_ch and approved_master_ascii_entries:
                 for m_variants, _mtgt, m_ascii_toks, _mrx in approved_master_ascii_entries:
-                    if _mtgt.isascii() and _WORD_TOKEN_RE.fullmatch(_mtgt) and any(mv in src_full_for_ch for mv in m_variants):
+                    if _mtgt.isascii() and _WORD_TOKEN_RE.fullmatch(_mtgt) and any(
+                        _compile_term_rx(mv, case_insensitive=False).search(src_full_for_ch) for mv in m_variants
+                    ):
                         chapter_master_exact_tokens.update(m_ascii_toks)
 
             # Check 2 (leftover_cjk), Check 4 (broken_placeholder),
             # Check 9a (inconsistent mixed CJK+VI), Check 11 (strays)
-            # Parse & mask valid short original-script glosses ONCE at chapter level (preserves newlines & supports multiline notes)
             from workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
 
             ch_joined = "\n".join(e["text"] for e in rdr_lines)
             masked_ch_joined, ch_note_syntax_errs = _inotes.mask_inline_notes_for_radar(ch_joined, source_script_re=_CJK_SPAN_RE)
+            marker_lines = _inotes.without_note_markup(ch_joined).split("\n")
             masked_ch_lines = masked_ch_joined.split("\n") if rdr_lines else []
             for nerr in ch_note_syntax_errs:
                 err_rel_idx = max(0, min(len(rdr_lines) - 1, int(nerr.get("line") or 1) - 1)) if rdr_lines else 0
@@ -824,22 +1098,24 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     ch,
                     _format_anchor(coord_mode, err_entry["abs_line"], err_entry["nonempty_idx"], err_entry["text"]),
                     _extract_context_sentences(rdr_full, needle="[[note:", target_line_idx=err_entry["rel_idx"]),
-                    {"markers": [f"{nerr['code']}:{nerr['message']}"], "line_text": err_entry["text"]},
+                    {"file": reader_label, "markers": [f"{nerr['code']}:{nerr['message']}"], "line_text": err_entry["text"]},
+                    message=f"Inline note syntax error in {reader_label}: {nerr['code']}: {nerr['message']}",
                 )
 
             for line_pos, entry in enumerate(rdr_lines):
                 ltxt = entry["text"]
                 if not ltxt.strip():
                     continue
-                anchor = _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt)
+                abs_line = entry["abs_line"]
+                line_prot = protected_by_line.get(abs_line, [])
+                anchor = _format_anchor(coord_mode, abs_line, entry["nonempty_idx"], ltxt)
 
-                # Check 2: leftover_cjk (short glosses inside [[note: ...]] masked at chapter level;
-                # predominantly untranslated notes & story prose remain unmasked!)
+                # Check 2: leftover_cjk (line+span scoped protection; adjacent CJK on same line still reported!)
                 masked_ltxt = masked_ch_lines[line_pos] if line_pos < len(masked_ch_lines) else ltxt
                 cjk_hits = [
                     m.group(0)
                     for m in _CJK_SPAN_RE.finditer(masked_ltxt)
-                    if not _is_protected(protected_spans, ltxt, m.group(0), match_span=(m.start(), m.end()))
+                    if not _is_span_protected(line_prot, ltxt, (m.start(), m.end()))
                 ]
                 if cjk_hits:
                     emit(
@@ -847,10 +1123,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         ch,
                         anchor,
                         _extract_context_sentences(rdr_full, needle=cjk_hits[0], target_line_idx=entry["rel_idx"]),
-                        {"cjk_spans": cjk_hits, "line_text": ltxt},
+                        {"file": reader_label, "cjk_spans": cjk_hits, "line_text": ltxt},
+                        message=f"Leftover CJK span(s) in {reader_label}: {', '.join(cjk_hits[:3])}",
                     )
 
-                # Check 9a: half-translated same paragraph (mixed CJK + Vietnamese/Latin in same line/paragraph)
+                # Check 9a: half-translated same paragraph (mixed unprotected CJK + Vietnamese/Latin on same line)
                 if cjk_hits and _LATIN_OR_VI_RE.search(ltxt):
                     emit(
                         "inconsistent",
@@ -858,62 +1135,68 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         anchor,
                         _extract_context_sentences(rdr_full, needle=cjk_hits[0], target_line_idx=entry["rel_idx"]),
                         {
+                            "file": reader_label,
                             "subtype": "half_translated_mixed_cjk_vi",
                             "cjk_spans": cjk_hits,
                             "line_text": ltxt,
                         },
+                        message=f"Mixed CJK and Vietnamese on same line: {', '.join(cjk_hits[:3])}",
                     )
 
-                # Check 4: broken_placeholder
+                marker_line = marker_lines[line_pos] if line_pos < len(marker_lines) else ltxt
+                # Check 4: broken_placeholder (exact span protection; adjacent broken markup still reported!)
                 found_markers: list[str] = []
                 for mname, mrx in _BROKEN_PLACEHOLDER_PATTERNS:
-                    for m in mrx.finditer(ltxt):
-                        if not _is_protected(protected_spans, ltxt, m.group(0), match_span=(m.start(), m.end())):
+                    for m in mrx.finditer(marker_line):
+                        if not _is_span_protected(line_prot, ltxt, (m.start(), m.end())):
                             found_markers.append(f"{mname}:{m.group(0)}")
                             break
-                if ltxt.count("【") != ltxt.count("】") and not _is_protected(protected_spans, ltxt, "【"):
-                    found_markers.append(f"unmatched_lenticular_bracket:open={ltxt.count('【')},close={ltxt.count('】')}")
+                unprot_line = _mask_protected_line(marker_line, line_prot)
+                if unprot_line.count("【") != unprot_line.count("】"):
+                    found_markers.append(
+                        f"unmatched_lenticular_bracket:open={unprot_line.count('【')},close={unprot_line.count('】')}"
+                    )
                 if found_markers:
                     emit(
                         "broken_placeholder",
                         ch,
                         anchor,
                         _extract_context_sentences(rdr_full, needle=ltxt[:40], target_line_idx=entry["rel_idx"]),
-                        {"markers": found_markers, "line_text": ltxt},
+                        {"file": reader_label, "markers": found_markers, "line_text": ltxt},
+                        message=f"Broken placeholder/markup in {reader_label}: {', '.join(found_markers[:3])}",
                     )
 
-                # Check 11: strays (unexplained foreign scripts or alien ASCII tokens)
+                # Check 11: strays (unexplained foreign scripts or alien ASCII tokens; exact phrase & span protection)
                 stray_items: list[dict[str, str]] = []
                 for script_name, srx in _FOREIGN_SCRIPT_RES:
-                    for sm in srx.finditer(ltxt):
+                    for sm in srx.finditer(marker_line):
                         tok = sm.group(0)
-                        if tok not in src_full_for_ch and not _is_protected(
-                            protected_spans, ltxt, tok, match_span=(sm.start(), sm.end())
-                        ):
+                        if tok not in src_full_for_ch and not _is_span_protected(line_prot, ltxt, (sm.start(), sm.end())):
                             stray_items.append({"token": tok, "reason": script_name})
-                line_master_spans: list[tuple[int, int]] | None = None
-                for wm in _WORD_TOKEN_RE.finditer(ltxt):
+                line_phrase_spans: list[tuple[int, int]] | None = None
+                for wm in _WORD_TOKEN_RE.finditer(marker_line):
                     tok = wm.group(0)
-                    # Only inspect ASCII-only words (words containing Vietnamese diacritics are native VI)
                     if not tok.isascii():
                         continue
                     if tok.casefold() in allowed_tokens:
                         continue
                     if tok in chapter_master_exact_tokens:
                         continue
-                    if _is_protected(protected_spans, ltxt, tok, match_span=(wm.start(), wm.end())):
+                    if _is_span_protected(line_prot, ltxt, (wm.start(), wm.end())):
                         continue
                     reason = _is_stray_ascii_token(tok)
                     if reason is not None:
-                        if approved_master_ascii_entries:
-                            if line_master_spans is None:
-                                line_master_spans = []
-                                for _mv, _mtgt, _mtoks, _mrx in approved_master_ascii_entries:
-                                    if _mrx is not None and _mtgt in ltxt:
-                                        for mm in _mrx.finditer(ltxt):
-                                            line_master_spans.append((mm.start(), mm.end()))
-                            if any(ms <= wm.start() and wm.end() <= me for ms, me in line_master_spans):
-                                continue
+                        if line_phrase_spans is None:
+                            line_phrase_spans = []
+                            for prx in glossary_allowed_phrase_rxs:
+                                for pm in prx.finditer(ltxt):
+                                    line_phrase_spans.append((pm.start(), pm.end()))
+                            for _mv, _mtgt, _mtoks, _mrx in approved_master_ascii_entries:
+                                if _mrx is not None and _mtgt in ltxt:
+                                    for mm in _mrx.finditer(marker_line):
+                                        line_phrase_spans.append((mm.start(), mm.end()))
+                        if any(ps <= wm.start() and wm.end() <= pe for ps, pe in line_phrase_spans):
+                            continue
                         stray_items.append({"token": tok, "reason": reason})
                 if stray_items:
                     emit(
@@ -921,16 +1204,16 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         ch,
                         anchor,
                         _extract_context_sentences(rdr_full, needle=stray_items[0]["token"], target_line_idx=entry["rel_idx"]),
-                        {"stray_tokens": stray_items, "line_text": ltxt},
+                        {"file": reader_label, "stray_tokens": stray_items, "line_text": ltxt},
+                        message=f"Stray foreign/ASCII token(s) in {reader_label}: {', '.join(s['token'] for s in stray_items[:3])}",
                     )
 
-            # --- Checks requiring BOTH SOURCE_CLEAN and Reader_CURRENT ---
+            # --- Checks requiring BOTH SOURCE_CLEAN and target Reader ---
             if src_sl is not None:
                 src_body = src_sl.body_text
                 rdr_body = rdr_sl.body_text
 
-                # Check 3: paragraph_mismatch (large count divergence > max(3, 15%) & huge length divergence;
-                # drops 1:1 count mismatch which had 55.7% FP on natural dialogue/line-break adjustments)
+                # Check 3: paragraph_mismatch
                 src_n = len(src_paras)
                 rdr_n = len(rdr_paras)
                 if abs(rdr_n - src_n) > max(3, int(src_n * 0.15)):
@@ -940,11 +1223,13 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                         _extract_context_sentences(rdr_full),
                         {
+                            "file": reader_label,
                             "issue": "paragraph_count_mismatch",
                             "source_paragraphs": src_n,
                             "reader_paragraphs": rdr_n,
                             "delta": rdr_n - src_n,
                         },
+                        message=f"Paragraph count mismatch: source={src_n}, {reader_label}={rdr_n} (delta={rdr_n - src_n:+d})",
                     )
 
                 max_src_len = max((len(p["text"]) for p in src_paras), default=0)
@@ -953,21 +1238,24 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         slen = len(sp["text"])
                         rlen = len(rp["text"])
                         if slen >= 40 and (rlen < slen * 0.8 or rlen > slen * 9.0):
+                            ratio = round(rlen / slen, 3)
                             emit(
                                 "paragraph_mismatch",
                                 ch,
                                 _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rp["text"]),
                                 _extract_context_sentences(rdr_full, needle=rp["text"][:40], target_line_idx=rp["rel_idx"]),
                                 {
+                                    "file": reader_label,
                                     "issue": "paragraph_length_divergence",
                                     "paragraph_index": rp["para_idx"],
                                     "source_chars": slen,
                                     "reader_chars": rlen,
-                                    "ratio": round(rlen / slen, 3),
+                                    "ratio": ratio,
+                                    "line_text": rp["raw_text"],
                                 },
+                                message=f"Paragraph {rp['para_idx']} length divergence: source={slen}, {reader_label}={rlen} (ratio={ratio})",
                             )
                 else:
-                    # Even when counts differ, flag huge merged Reader paragraphs
                     for rp in rdr_paras:
                         rlen = len(rp["text"])
                         if rlen >= 1200 and max_src_len > 0 and rlen > max(1200, int(max_src_len * 4.5)):
@@ -977,11 +1265,14 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                 _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rp["text"]),
                                 _extract_context_sentences(rdr_full, needle=rp["text"][:40], target_line_idx=rp["rel_idx"]),
                                 {
+                                    "file": reader_label,
                                     "issue": "huge_reader_paragraph",
                                     "paragraph_index": rp["para_idx"],
                                     "reader_chars": rlen,
                                     "max_source_paragraph_chars": max_src_len,
+                                    "line_text": rp["raw_text"],
                                 },
+                                message=f"Huge merged paragraph {rp['para_idx']} in {reader_label}: {rlen} chars (max source={max_src_len})",
                             )
 
                 src_total_chars = sum(len(p["text"]) for p in src_paras)
@@ -993,15 +1284,25 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                         _extract_context_sentences(rdr_full),
                         {
+                            "file": reader_label,
                             "issue": "severe_chapter_truncation",
                             "source_total_chars": src_total_chars,
                             "reader_total_chars": rdr_total_chars,
                         },
+                        message=f"Severe chapter truncation in {reader_label}: {rdr_total_chars} chars vs source {src_total_chars} chars",
                     )
 
-                # Check 5: number_mismatch
+                # Check 5: number_mismatch (respecting exact line+span protection for unexpected numbers)
                 src_nums = Counter(_ARABIC_NUM_RE.findall(src_body))
                 rdr_nums = Counter(_ARABIC_NUM_RE.findall(rdr_body))
+                unprot_rdr_nums: Counter[str] = Counter()
+                for entry in rdr_lines:
+                    if entry["is_heading"] or not entry["text"].strip():
+                        continue
+                    lp = protected_by_line.get(entry["abs_line"], [])
+                    for nm in _ARABIC_NUM_RE.finditer(entry["text"]):
+                        if not _is_span_protected(lp, entry["text"], (nm.start(1), nm.end(1))):
+                            unprot_rdr_nums[nm.group(1)] += 1
                 src_cn_num_vals = _extract_source_cn_numeric_values(src_body)
                 rdr_body_lower = rdr_body.casefold()
 
@@ -1016,14 +1317,12 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         missing_nums.append(num_str)
 
                 unexpected_nums: list[str] = []
-                for num_str, rcnt in sorted(rdr_nums.items()):
+                for num_str, rcnt in sorted(unprot_rdr_nums.items()):
                     scnt = src_nums.get(num_str, 0)
                     if rcnt > scnt:
-                        # Allow Arabic number in Reader if corresponding Chinese numeral exists in SOURCE
                         norm_int = num_str.replace(",", "").replace(".", "")
                         if num_str in src_cn_num_vals or norm_int in src_cn_num_vals:
                             continue
-                        # Focus on multi-digit or decimal numbers to avoid noisy single-digit prose counts
                         if len(num_str) >= 2 or "." in num_str or "," in num_str:
                             unexpected_nums.append(num_str)
 
@@ -1035,12 +1334,14 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                         _extract_context_sentences(rdr_full, needle=probe_num),
                         {
+                            "file": reader_label,
                             "missing_from_reader": missing_nums,
                             "unexpected_in_reader": unexpected_nums,
                         },
+                        message=f"Number mismatch in {reader_label}: missing={missing_nums[:5]}, unexpected={unexpected_nums[:5]}",
                     )
 
-                # Check 5b (CAP-02 U->N advisory): 亿/億 (100M) -> tỷ magnitude false-friend guard (when <10亿 mapped to tỷ)
+                # Check 5b: 亿/億 (100M) -> tỷ magnitude false-friend guard
                 yi_small = len(re.findall(r"(?<![0-9.])(?:[1-9](?:\.[0-9]+)?|[一二三四五六七八九两兩])[亿億]", src_body))
                 yi_big = len(re.findall(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[十百千万萬])[亿億]", src_body))
                 vi_ty = len(re.findall(r"(?<!\w)t[ỷỉ](?!\w)", rdr_body_lower))
@@ -1050,11 +1351,19 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         ch,
                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                         _extract_context_sentences(rdr_full, needle="tỷ"),
-                        {"advisory": True, "yi_small_count": yi_small, "yi_big_count": yi_big, "vi_ty_count": vi_ty, "note": "1 亿/億 = 100 triệu (NOT 1 tỷ)"},
+                        {
+                            "file": reader_label,
+                            "advisory": True,
+                            "yi_small_count": yi_small,
+                            "yi_big_count": yi_big,
+                            "vi_ty_count": vi_ty,
+                            "note": "1 亿/億 = 100 triệu (NOT 1 tỷ)",
+                        },
+                        message="Advisory: potential 亿/億 (100 triệu) vs tỷ magnitude mismatch",
                     )
 
-                # Check 5c (CAP-02 U->N & BOTH advisory-only prose/punctuation checks)
-                src_dashes = src_body.count("——") + src_body.count("--")
+                # Check 5c: Advisory-only prose/punctuation checks (span-protection aware)
+                src_dashes = len(re.findall(r"——?|--",src_body))
                 dst_em = rdr_body.count("—")
                 if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", rdr_body) or re.search(r"[^\s\n]—[^\s\n]", rdr_body):
                     emit(
@@ -1062,100 +1371,145 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         ch,
                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                         _extract_context_sentences(rdr_full, needle="—"),
-                        {"advisory": True, "em_dash_count": dst_em, "source_double_dash_count": src_dashes},
+                        {"file": reader_label, "advisory": True, "em_dash_count": dst_em, "source_double_dash_count": src_dashes},
+                        message=f"Advisory: em-dash overuse ({dst_em} vs {src_dashes} source double-dashes)",
                     )
-                if "……" in rdr_body:
+
+                ellipsis_count = 0
+                first_ellipsis_entry: dict[str, Any] | None = None
+                first_brsp_hit: tuple[dict[str, Any], str] | None = None
+                first_ocr_hit: tuple[dict[str, Any], str] | None = None
+                for entry in rdr_lines:
+                    if entry["is_heading"] or not entry["text"].strip():
+                        continue
+                    ltxt = entry["text"]
+                    lp = protected_by_line.get(entry["abs_line"], [])
+                    for em_m in re.finditer(r"……", ltxt):
+                        if not _is_span_protected(lp, ltxt, (em_m.start(), em_m.end())):
+                            ellipsis_count += 1
+                            if first_ellipsis_entry is None:
+                                first_ellipsis_entry = entry
+                    if first_brsp_hit is None:
+                        for bm in re.finditer(r"(?:[\[({「『【（]\s+|\s+[\])}」』】）!?])", ltxt):
+                            if not _is_span_protected(lp, ltxt, (bm.start(), bm.end())):
+                                first_brsp_hit = (entry, bm.group(0))
+                                break
+                    if first_ocr_hit is None:
+                        for om in re.finditer(r"(?:^|\s)_(?:\s|$)|\.\.\.\?|(?<![0-9])°", ltxt):
+                            if not _is_span_protected(lp, ltxt, (om.start(), om.end())):
+                                first_ocr_hit = (entry, om.group(0).strip())
+                                break
+
+                if ellipsis_count > 0 and first_ellipsis_entry is not None:
                     emit(
                         "fullwidth_ellipsis",
                         ch,
-                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
-                        _extract_context_sentences(rdr_full, needle="……"),
-                        {"advisory": True, "count": rdr_body.count("……")},
+                        _format_anchor(coord_mode, first_ellipsis_entry["abs_line"], first_ellipsis_entry["nonempty_idx"], first_ellipsis_entry["text"]),
+                        _extract_context_sentences(rdr_full, needle="……", target_line_idx=first_ellipsis_entry["rel_idx"]),
+                        {"file": reader_label, "advisory": True, "count": ellipsis_count, "line_text": first_ellipsis_entry["text"]},
+                        message=f"Advisory: fullwidth ellipsis '……' found ({ellipsis_count} occurrence(s))",
                     )
-                m_brsp = re.search(r"(?:[\[({「『【（]\s+|\s+[\])}」』】）!?])", rdr_body)
-                if m_brsp:
+                if first_brsp_hit is not None:
+                    b_entry, b_sample = first_brsp_hit
                     emit(
                         "fullwidth_bracket_spacing",
                         ch,
-                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
-                        _extract_context_sentences(rdr_full, needle=m_brsp.group(0)),
-                        {"advisory": True, "sample": m_brsp.group(0)},
+                        _format_anchor(coord_mode, b_entry["abs_line"], b_entry["nonempty_idx"], b_entry["text"]),
+                        _extract_context_sentences(rdr_full, needle=b_sample, target_line_idx=b_entry["rel_idx"]),
+                        {"file": reader_label, "advisory": True, "sample": b_sample, "line_text": b_entry["text"]},
+                        message=f"Advisory: spacing inside fullwidth/bracket punctuation ({b_sample!r})",
                     )
                 seen_rdr_paras: set[str] = set()
-                for p_ln in rdr_body.splitlines():
-                    np_str = re.sub(r"\s+", " ", p_ln).strip()
+                for rp in rdr_paras:
+                    np_str = re.sub(r"\s+", " ", rp["text"]).strip()
                     if len(np_str) >= 60:
                         if np_str in seen_rdr_paras:
                             emit(
                                 "duplicate_paragraph",
                                 ch,
-                                _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                                _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rp["text"]),
                                 [np_str[:180]],
-                                {"advisory": True, "length": len(np_str)},
+                                {"file": reader_label, "advisory": True, "length": len(np_str), "line_text": rp["raw_text"]},
+                                message=f"Advisory: duplicate paragraph detected (length={len(np_str)})",
                             )
                             break
                         seen_rdr_paras.add(np_str)
-                m_ocr = re.search(r"(?:^|\s)_(?:\s|$)|\.\.\.\?|(?<![0-9])°", rdr_body)
-                if m_ocr:
+                if first_ocr_hit is not None:
+                    o_entry, o_sample = first_ocr_hit
                     emit(
                         "zh_ocr_artifact",
                         ch,
-                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
-                        _extract_context_sentences(rdr_full, needle=m_ocr.group(0).strip()),
-                        {"advisory": True, "sample": m_ocr.group(0).strip()},
+                        _format_anchor(coord_mode, o_entry["abs_line"], o_entry["nonempty_idx"], o_entry["text"]),
+                        _extract_context_sentences(rdr_full, needle=o_sample, target_line_idx=o_entry["rel_idx"]),
+                        {"file": reader_label, "advisory": True, "sample": o_sample, "line_text": o_entry["text"]},
+                        message=f"Advisory: potential Chinese OCR artifact ({o_sample!r})",
                     )
 
-                # Check 5b: Multilingual explicit_profanity advisory (policy-driven, safe-compound masked)
+                # Check 5b: Multilingual explicit_profanity advisory (policy-driven, safe-compound masked, span-protected)
                 prof_pol = cm.resolve_profanity_policy(profile)
                 if prof_pol.get("enabled", True):
                     for rp in rdr_paras:
-                        p_hits = cm.scan_explicit_profanity(rp["text"], prof_pol)
+                        raw_ltxt = rp["raw_text"]
+                        norm_ltxt = unicodedata.normalize("NFC", raw_ltxt)
+                        line_prot_nfc = [unicodedata.normalize("NFC", s) for s in protected_by_line.get(rp["abs_line"], [])]
+                        p_hits = cm.scan_explicit_profanity(raw_ltxt, prof_pol)
                         for ph in p_hits:
+                            if _is_span_protected(line_prot_nfc, norm_ltxt, (ph["start"], ph["end"])):
+                                continue
                             emit(
                                 "explicit_profanity",
                                 ch,
-                                _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rp["text"]),
+                                _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], raw_ltxt),
                                 _extract_context_sentences(rdr_full, needle=ph["matched_text"], target_line_idx=rp["rel_idx"]),
                                 {
+                                    "file": reader_label,
                                     "advisory": True,
                                     "term": ph["term"],
                                     "matched_text": ph["matched_text"],
                                     "matcher_mode": ph["matcher_mode"],
-                                    "line_text": rp["text"],
+                                    "line_text": raw_ltxt,
                                     "strategy": prof_pol.get("strategy"),
                                     "uppercase_explicit": bool(prof_pol.get("uppercase_explicit", False)),
                                     "platform_filter_disclaimer": prof_pol.get("platform_filter_disclaimer"),
                                 },
+                                message=f"Advisory: explicit profanity term {ph['term']!r} matched {ph['matched_text']!r}",
                             )
 
-                # Check 6: glossary_longest_match (descending length, suppress covered substrings)
+                # Check 6: glossary_longest_match (descending length, boundary-aware, suppress covered substrings)
+                grounded_variants = set()
                 if glossary_variants:
                     covered = [False] * len(src_full_for_ch)
-                    rdr_full_cf = rdr_full.casefold()
-                    for variant, target, category, raw_src in glossary_variants:
+                    for variant, target, category, raw_src, v_rx, t_rx in glossary_variants:
+                        if variant not in src_full_for_ch:
+                            continue
                         uncovered_starts: list[int] = []
-                        search_pos = 0
                         vlen = len(variant)
-                        while True:
-                            pos = src_full_for_ch.find(variant, search_pos)
-                            if pos == -1:
-                                break
-                            search_pos = pos + 1
+                        for vm in v_rx.finditer(src_full_for_ch):
+                            pos = vm.start()
                             if any(covered[pos : pos + vlen]):
                                 continue
                             uncovered_starts.append(pos)
                         if uncovered_starts:
+                            grounded_variants.add(variant)
                             for pos in uncovered_starts:
                                 for k in range(pos, pos + vlen):
                                     covered[k] = True
-                            if target.casefold() not in rdr_full_cf:
-                                if not any(variant in sp or target.casefold() in sp.casefold() for sp in protected_spans):
+                            if t_rx.search(rdr_full) is None:
+                                # Only suppress if line-scoped protected spans account for every occurrence
+                                prot_matches = 0
+                                for p_line, p_spans in protected_by_line.items():
+                                    for sp in p_spans:
+                                        if v_rx.search(sp) or t_rx.search(sp):
+                                            prot_matches += 1
+                                            break
+                                if prot_matches < len(uncovered_starts):
                                     emit(
                                         "glossary_longest_match",
                                         ch,
                                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                                         _extract_context_sentences(rdr_full),
                                         {
+                                            "file": reader_label,
                                             "source_variant": variant,
                                             "glossary_source": raw_src,
                                             "expected_target": target,
@@ -1163,121 +1517,190 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                             "source_occurrences": len(uncovered_starts),
                                             "source_context_sentences": _extract_context_sentences(src_full_for_ch, needle=variant),
                                         },
+                                        message=f"Glossary term {variant!r} missing expected target {target!r} ({len(uncovered_starts)} source occurrence(s))",
                                     )
 
                 # Check 9b/9c: same glossary term partially translated / inconsistent within a single paragraph
                 if glossary_variants and rdr_paras:
+                    rdr_all_text = "\n".join(rp["raw_text"] for rp in rdr_paras)
+                    ch_rdr_variants = [
+                        gv for gv in glossary_variants
+                        if gv[0].casefold() != gv[1].casefold() and gv[0] in rdr_all_text and gv[4].search(rdr_all_text)
+                    ]
+                    align_paras = len(src_paras) == len(rdr_paras)
+                    if align_paras:
+                        src_paras_all = "\n".join(sp["text"] for sp in src_paras)
+                        ch_src_variants = [
+                            gv for gv in glossary_variants
+                            if gv[0] in src_paras_all and gv[4].search(src_paras_all)
+                        ]
+                    else:
+                        ch_src_variants = []
                     for idx_p, rp in enumerate(rdr_paras):
-                        rtxt = rp["text"]
-                        rtxt_cf = rtxt.casefold()
+                        rtxt = rp["raw_text"]
+                        line_prot = protected_by_line.get(rp["abs_line"], [])
                         r_anchor = _format_anchor(coord_mode, rp["abs_line"], rp["nonempty_idx"], rtxt)
-                        # 9c: glossary source AND target co-occurring in the same Reader paragraph
-                        for variant, target, category, _ in glossary_variants:
-                            if variant in rtxt and target.casefold() in rtxt_cf:
-                                if not _is_protected(protected_spans, rtxt, variant):
+                        # 9c: glossary source AND target co-occurring in the same Reader paragraph (longest-variant masked)
+                        if ch_rdr_variants:
+                            r_var_cov = [False] * len(rtxt)
+                            for variant, target, category, _raw_src, v_rx, t_rx in ch_rdr_variants:
+                                if variant not in rtxt:
+                                    continue
+                                v_matches = [
+                                    m
+                                    for m in v_rx.finditer(rtxt)
+                                    if not any(r_var_cov[m.start() : m.end()])
+                                ]
+                                if not v_matches:
+                                    continue
+                                for vm in v_matches:
+                                    for k in range(vm.start(), vm.end()):
+                                        r_var_cov[k] = True
+                                unprot_v = [
+                                    vm for vm in v_matches if not _is_span_protected(line_prot, rtxt, (vm.start(), vm.end()))
+                                ]
+                                if unprot_v and t_rx.search(rtxt) is not None:
                                     emit(
                                         "inconsistent",
                                         ch,
                                         r_anchor,
                                         _extract_context_sentences(rdr_full, needle=variant, target_line_idx=rp["rel_idx"]),
                                         {
+                                            "file": reader_label,
                                             "subtype": "glossary_source_and_target_mixed_in_paragraph",
                                             "source_variant": variant,
                                             "expected_target": target,
                                             "category": category,
                                             "paragraph_index": rp["para_idx"],
+                                            "line_text": rtxt,
                                         },
+                                        message=f"Glossary source {variant!r} and target {target!r} mixed in paragraph {rp['para_idx']}",
                                     )
                         # 9b: when SOURCE and Reader paragraphs align 1:1, term appears >=2x in SOURCE para
                         #     but expected_target appears >=1 and < source_count in Reader para
-                        if len(src_paras) == len(rdr_paras):
+                        if align_paras and ch_src_variants:
                             stxt = src_paras[idx_p]["text"]
                             p_cov = [False] * len(stxt)
-                            for variant, target, category, _ in glossary_variants:
+                            for variant, target, category, _raw_src, v_rx, t_rx in ch_src_variants:
+                                if variant not in stxt:
+                                    continue
                                 vlen = len(variant)
-                                u_count = 0
-                                sp_pos = 0
                                 matched_positions: list[int] = []
-                                while True:
-                                    pos = stxt.find(variant, sp_pos)
-                                    if pos == -1:
-                                        break
-                                    sp_pos = pos + 1
-                                    if not all(p_cov[pos : pos + vlen]):
-                                        matched_positions.append(pos)
-                                        u_count += 1
+                                for vm in v_rx.finditer(stxt):
+                                    pos = vm.start()
+                                    if any(p_cov[pos : pos + vlen]):
+                                        continue
+                                    matched_positions.append(pos)
                                 if matched_positions:
                                     for pos in matched_positions:
                                         for k in range(pos, pos + vlen):
                                             p_cov[k] = True
+                                    u_count = len(matched_positions)
                                     if u_count >= 2:
-                                        t_count = len(re.findall(rf"(?<!\w){re.escape(target)}(?!\w)", rtxt, re.IGNORECASE))
-                                        if 1 <= t_count < u_count and not _is_protected(protected_spans, rtxt, target):
-                                            emit(
-                                                "inconsistent",
-                                                ch,
-                                                r_anchor,
-                                                _extract_context_sentences(rdr_full, needle=target, target_line_idx=rp["rel_idx"]),
-                                                {
-                                                    "subtype": "partial_glossary_translation_in_paragraph",
-                                                    "source_variant": variant,
-                                                    "expected_target": target,
-                                                    "source_count": u_count,
-                                                    "reader_target_count": t_count,
-                                                    "paragraph_index": rp["para_idx"],
-                                                },
+                                        t_matches = list(t_rx.finditer(rtxt))
+                                        t_count = len(t_matches)
+                                        if 1 <= t_count < u_count:
+                                            # Suppress only if line_prot explicitly covers variant/target mismatch on this line
+                                            prot_extra = sum(
+                                                1 for sp in line_prot if v_rx.search(sp) or t_rx.search(sp)
                                             )
+                                            if t_count + prot_extra < u_count:
+                                                emit(
+                                                    "inconsistent",
+                                                    ch,
+                                                    r_anchor,
+                                                    _extract_context_sentences(rdr_full, needle=target, target_line_idx=rp["rel_idx"]),
+                                                    {
+                                                        "file": reader_label,
+                                                        "subtype": "partial_glossary_translation_in_paragraph",
+                                                        "source_variant": variant,
+                                                        "expected_target": target,
+                                                        "source_count": u_count,
+                                                        "reader_target_count": t_count,
+                                                        "paragraph_index": rp["para_idx"],
+                                                        "line_text": rtxt,
+                                                    },
+                                                    message=(
+                                                        f"Partial glossary translation for {variant!r} -> {target!r} "
+                                                        f"({t_count}/{u_count} in paragraph {rp['para_idx']})"
+                                                    ),
+                                                )
 
                 # Check 10: terms (reverse leak — glossary target appears in Reader when NO source variant appears in SOURCE)
+                # Longest-match masking of valid source-grounded targets prevents shorter sub-targets from false-firing!
                 if target_to_sources:
-                    for _, info in sorted(target_to_sources.items()):
-                        target = info["target"]
-                        variants = info["variants"]
-                        t_rx = re.compile(rf"(?<!\w){re.escape(target)}(?!\w)", re.IGNORECASE)
-                        m_hit = t_rx.search(rdr_full)
-                        if m_hit is None:
-                            continue
-                        if any(v in src_full_for_ch for v in variants):
-                            continue
-                        # Find exact line for accurate coordinate & NEGATIVE_KEEP suppression
-                        hit_entry = None
-                        for entry in rdr_lines:
-                            if t_rx.search(entry["text"]):
-                                hit_entry = entry
-                                break
-                        hit_line = hit_entry["text"] if hit_entry else m_hit.group(0)
-                        if _is_protected(protected_spans, hit_line, target):
-                            continue
-                        anchor = (
-                            _format_anchor(coord_mode, hit_entry["abs_line"], hit_entry["nonempty_idx"], hit_line)
-                            if hit_entry
-                            else _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line)
-                        )
-                        emit(
-                            "terms",
-                            ch,
-                            anchor,
-                            _extract_context_sentences(
-                                rdr_full,
-                                needle=m_hit.group(0),
-                                target_line_idx=hit_entry["rel_idx"] if hit_entry else 0,
-                            ),
-                            {
-                                "leak_type": "reverse_glossary_leak",
-                                "target": target,
-                                "expected_source_variants": variants,
-                                "categories": info["categories"],
-                            },
-                        )
+                    sorted_t_infos = sorted(
+                        target_to_sources.values(),
+                        key=lambda inf: (-len(inf["target"]), inf["target"]),
+                    )
+                    valid_t_infos: list[dict[str, Any]] = []
+                    leak_t_infos: list[dict[str, Any]] = []
+                    for info in sorted_t_infos:
+                        if grounded_variants.intersection(info["variants"]):
+                            valid_t_infos.append(info)
+                        else:
+                            leak_t_infos.append(info)
 
-                # Check 12a: Cross-lingual structural alignment guard (SOURCE_CLEAN <-> RAW0 or Reader)
+                    chapter_text = "\n".join(entry["text"] for entry in rdr_lines)
+                    _re_i_fold = str.maketrans({0x0130: "i", 0x0131: "i"})
+                    chapter_text_cf = chapter_text.translate(_re_i_fold).casefold()
+                    leak_t_infos = [
+                        inf for inf in leak_t_infos
+                        if inf["target"].translate(_re_i_fold).casefold() in chapter_text_cf and inf["target_rx"].search(chapter_text)
+                    ]
+                    valid_t_infos = [
+                        inf for inf in valid_t_infos
+                        if inf["target"].translate(_re_i_fold).casefold() in chapter_text_cf and inf["target_rx"].search(chapter_text)
+                    ]
+                    if leak_t_infos:
+                        for entry in rdr_lines:
+                            ltxt = entry["text"]
+                            if not ltxt.strip():
+                                continue
+                            line_prot = protected_by_line.get(entry["abs_line"], [])
+                            t_cov = [False] * len(ltxt)
+                            for vinfo in valid_t_infos:
+                                for vm in vinfo["target_rx"].finditer(ltxt):
+                                    for k in range(vm.start(), vm.end()):
+                                        t_cov[k] = True
+                            for linfo in leak_t_infos:
+                                target = linfo["target"]
+                                leak_matches: list[re.Match[str]] = []
+                                for lm in linfo["target_rx"].finditer(ltxt):
+                                    if any(t_cov[lm.start() : lm.end()]):
+                                        continue
+                                    if _is_span_protected(line_prot, ltxt, (lm.start(), lm.end())):
+                                        continue
+                                    leak_matches.append(lm)
+                                if leak_matches:
+                                    for lm in leak_matches:
+                                        for k in range(lm.start(), lm.end()):
+                                            t_cov[k] = True
+                                    anchor = _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt)
+                                    emit(
+                                        "terms",
+                                        ch,
+                                        anchor,
+                                        _extract_context_sentences(
+                                            rdr_full,
+                                            needle=leak_matches[0].group(0),
+                                            target_line_idx=entry["rel_idx"],
+                                        ),
+                                        {
+                                            "file": reader_label,
+                                            "leak_type": "reverse_glossary_leak",
+                                            "target": target,
+                                            "expected_source_variants": linfo["variants"],
+                                            "categories": linfo["categories"],
+                                            "line_text": ltxt,
+                                        },
+                                        message=f"Reverse glossary leak: target {target!r} appears without source variant {linfo['variants']!r}",
+                                    )
+
+                # Check 12a: Cross-lingual structural alignment guard (SOURCE_CLEAN <-> active target Reader)
                 # Strictly NEVER runs difflib.SequenceMatcher on CN vs VI text!
-                tgt_sl = raw0_sl if raw0_sl is not None else rdr_sl
-                tgt_ne_map = raw0_ne_map if raw0_sl is not None else rdr_ne_map
-                tgt_label = "RAW0" if raw0_sl is not None else "Reader_CURRENT"
-                tgt_paras = _body_paragraphs(tgt_sl, tgt_ne_map)
                 s_cnt = len(src_paras)
-                t_cnt = len(tgt_paras)
+                t_cnt = len(rdr_paras)
                 cross_fail = False
                 cross_conf = 1.0
                 if (s_cnt == 0) != (t_cnt == 0):
@@ -1291,32 +1714,38 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         cross_fail = True
                     elif s_cnt == t_cnt and s_cnt >= 3:
                         s_tot = sum(len(p["text"]) for p in src_paras) or 1
-                        t_tot = sum(len(p["text"]) for p in tgt_paras) or 1
+                        t_tot = sum(len(p["text"]) for p in rdr_paras) or 1
                         l1_err = sum(
                             abs((len(sp["text"]) / s_tot) - (len(tp["text"]) / t_tot))
-                            for sp, tp in zip(src_paras, tgt_paras)
+                            for sp, tp in zip(src_paras, rdr_paras)
                         )
                         cross_conf = max(0.0, 1.0 - l1_err)
                         if l1_err > 0.65:
                             cross_fail = True
 
                 if cross_fail:
+                    pair_12a = f"SOURCE_CLEAN<->{reader_label}"
                     emit(
                         "MANUAL_ALIGN_REQUIRED",
                         ch,
-                        _format_anchor(coord_mode, tgt_sl.start_line, (tgt_ne_map or {}).get(tgt_sl.start_line), tgt_sl.heading_line),
-                        _extract_context_sentences(tgt_sl.raw_bytes.decode("utf-8")),
+                        _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
+                        _extract_context_sentences(rdr_full),
                         {
-                            "pair": f"SOURCE_CLEAN<->{tgt_label}",
+                            "file": reader_label,
+                            "pair": pair_12a,
                             "alignment_method": "structural_cross_lingual",
                             "source_paragraphs": s_cnt,
                             "target_paragraphs": t_cnt,
                             "confidence": round(cross_conf, 4),
                             "auto_patch_allowed": False,
                         },
+                        message=(
+                            f"Manual alignment required ({pair_12a}): structural divergence "
+                            f"(source={s_cnt} vs target={t_cnt} paragraphs, conf={round(cross_conf, 4)})"
+                        ),
                     )
 
-                # Check 12b: Intra-lingual RAW0 <-> Reader_CURRENT SequenceMatcher safety guard
+                # Check 12b: Intra-lingual RAW0 <-> active target Reader SequenceMatcher safety guard
                 if raw0_sl is not None:
                     raw0_body_norm = re.sub(r"\s+", " ", raw0_sl.body_text).strip()
                     rdr_body_norm = re.sub(r"\s+", " ", rdr_sl.body_text).strip()
@@ -1325,101 +1754,266 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     para_diff = abs(len(raw0_paras) - len(rdr_paras))
                     max_p = max(len(raw0_paras), len(rdr_paras), 1)
                     if sim_ratio < 0.55 or para_diff > max(2, int(0.35 * max_p)):
+                        pair_12b = f"RAW0<->{reader_label}"
                         emit(
                             "MANUAL_ALIGN_REQUIRED",
                             ch,
                             _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
                             _extract_context_sentences(rdr_full),
                             {
-                                "pair": "RAW0<->Reader_CURRENT",
+                                "file": reader_label,
+                                "pair": pair_12b,
                                 "alignment_method": "intralingual_sequence_matcher",
                                 "similarity_ratio": round(sim_ratio, 4),
                                 "raw0_paragraphs": len(raw0_paras),
                                 "reader_paragraphs": len(rdr_paras),
                                 "auto_patch_allowed": False,
                             },
+                            message=(
+                                f"Manual alignment required ({pair_12b}): low similarity ({round(sim_ratio, 4)}) "
+                                f"or paragraph divergence ({len(raw0_paras)} vs {len(rdr_paras)})"
+                            ),
                         )
 
-        # --- Check 8: watchlist_hit (Branches B & C against SOURCE_CLEAN) ---
+        # --- Check 8: watchlist_hit (Branches B & C against SOURCE_CLEAN, scene-aware & boundary-safe) ---
         if src_sl is not None and watchlist:
             src_full = src_sl.raw_bytes.decode("utf-8")
             src_lines = _chapter_lines_with_coords(src_sl, src_ne_map)
             rdr_full_w = rdr_sl.raw_bytes.decode("utf-8") if rdr_sl is not None else ""
+            src_para_rel_to_idx = {sp["rel_idx"]: i for i, sp in enumerate(src_paras)}
+            same_para_count = bool(rdr_sl is not None and src_paras and len(src_paras) == len(rdr_paras))
+
+            def _line_probe_spans(
+                line_abs: int,
+                line_txt: str,
+                rx_list: list[re.Pattern[str]],
+            ) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+                all_sp: list[tuple[int, int]] = []
+                seen_sp: set[tuple[int, int]] = set()
+                for prx in rx_list:
+                    for pm in prx.finditer(line_txt):
+                        sp_t = (pm.start(), pm.end())
+                        if sp_t not in seen_sp:
+                            seen_sp.add(sp_t)
+                            all_sp.append(sp_t)
+                lp = protected_by_line.get(line_abs, [])
+                unprot_sp = [sp_t for sp_t in all_sp if not _is_span_protected(lp, line_txt, sp_t)]
+                return all_sp, unprot_sp
+
+            watched_source = "\n".join(row["text"] for row in src_lines)
             for witem in watchlist:
                 term_cn = witem["term_cn"]
-                if term_cn not in src_full:
+                if term_cn not in watched_source:
                     continue
-                occ = src_full.count(term_cn)
-                first_src_entry = next((e for e in src_lines if term_cn in e["text"]), src_lines[0])
-                src_ctx = _extract_context_sentences(src_full, needle=term_cn, target_line_idx=first_src_entry["rel_idx"])
                 exp_target = witem["expected_target"]
-                target_present = bool(rdr_full_w and exp_target.casefold() in rdr_full_w.casefold())
-                if rdr_sl is not None:
-                    rdr_ctx = _extract_context_sentences(
-                        rdr_full_w,
-                        needle=exp_target if target_present else None,
+                term_rx = _compile_term_rx(term_cn, case_insensitive=False)
+                target_rx = _compile_term_rx(exp_target, case_insensitive=True) if exp_target else None
+                blocking_rxs = [
+                    v_rx
+                    for v, _t, _c, _rs, v_rx, _trx in glossary_variants
+                    if len(v) > len(term_cn) and term_cn in v
+                ]
+
+                matched_src_entries: list[tuple[dict[str, Any], int]] = []
+                for src_entry in src_lines:
+                    stxt = src_entry["text"]
+                    if not stxt or term_cn not in stxt:
+                        continue
+                    s_block = [False] * len(stxt)
+                    for brx in blocking_rxs:
+                        for bm in brx.finditer(stxt):
+                            for k in range(bm.start(), bm.end()):
+                                s_block[k] = True
+                    line_occ = sum(
+                        1 for tm in term_rx.finditer(stxt) if not any(s_block[tm.start() : tm.end()])
                     )
-                    anchor = _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line)
-                else:
-                    rdr_ctx = []
-                    anchor = _format_anchor(
-                        coord_mode,
-                        first_src_entry["abs_line"],
-                        first_src_entry["nonempty_idx"],
-                        first_src_entry["text"],
-                    )
-                emit(
-                    "watchlist_hit",
-                    ch,
-                    anchor,
-                    rdr_ctx if rdr_ctx else src_ctx,
-                    {
+                    if line_occ > 0:
+                        matched_src_entries.append((src_entry, line_occ))
+
+                if not matched_src_entries:
+                    continue
+
+                total_occ = sum(c for _, c in matched_src_entries)
+                rx_probes: list[re.Pattern[str]] = []
+                if target_rx is not None:
+                    rx_probes.append(target_rx)
+                if exp_target != term_cn:
+                    rx_probes.append(term_rx)
+
+                matching_rdr_lines: list[dict[str, Any]] = []
+                if rdr_sl is not None and not same_para_count:
+                    for rentry in rdr_lines:
+                        if any(prx.search(rentry["text"]) for prx in rx_probes):
+                            matching_rdr_lines.append(rentry)
+
+                for scene_idx, (src_entry, line_occ) in enumerate(matched_src_entries, 1):
+                    src_ctx = _extract_context_sentences(src_full, needle=term_cn, target_line_idx=src_entry["rel_idx"])
+                    detail_w: dict[str, Any] = {
                         "branch": witem["branch"],
                         "term_cn": term_cn,
                         "expected_target": exp_target,
                         "ordinary_senses_note": witem["ordinary_senses_note"],
-                        "source_occurrences": occ,
-                        "target_present_in_reader": target_present,
+                        "source_occurrences": total_occ,
+                        "line_occurrences": line_occ,
+                        "scene_index": scene_idx,
+                        "source_line": src_entry["abs_line"],
+                        "source_line_text": src_entry["text"],
                         "source_context_sentences": src_ctx,
-                        "reader_context_sentences": rdr_ctx,
-                    },
-                )
+                    }
 
-    prov_path = out_path.with_name(out_path.name + ".provenance.json")
-    cm.assert_no_junction_escape(prov_path, batch_dir / "staging")
-    if prov_path.is_file():
-        prov_path.unlink()
+                    if rdr_sl is None:
+                        detail_w["file"] = "SOURCE_CLEAN.txt"
+                        detail_w["line_text"] = src_entry["text"]
+                        detail_w["target_present_in_reader"] = False
+                        detail_w["reader_context_sentences"] = []
+                        anchor = _format_anchor(
+                            coord_mode,
+                            src_entry["abs_line"],
+                            src_entry["nonempty_idx"],
+                            src_entry["text"],
+                        )
+                        emit(
+                            "watchlist_hit",
+                            ch,
+                            anchor,
+                            src_ctx,
+                            detail_w,
+                            message=f"Watchlist ({witem['branch']}) {term_cn!r} -> {exp_target!r}: {witem['ordinary_senses_note']}",
+                        )
+                        continue
+
+                    detail_w["file"] = reader_label
+                    mapped_rdr_entry: dict[str, Any] | None = None
+                    if same_para_count and src_entry["rel_idx"] in src_para_rel_to_idx:
+                        p_idx = src_para_rel_to_idx[src_entry["rel_idx"]]
+                        mapped_rdr_entry = {
+                            "abs_line": rdr_paras[p_idx]["abs_line"],
+                            "nonempty_idx": rdr_paras[p_idx]["nonempty_idx"],
+                            "rel_idx": rdr_paras[p_idx]["rel_idx"],
+                            "text": rdr_paras[p_idx]["raw_text"],
+                        }
+                    elif src_entry["is_heading"] and rdr_lines:
+                        mapped_rdr_entry = rdr_lines[0]
+
+                    anchor_entry: dict[str, Any] | None = None
+                    target_present = False
+                    rdr_ctx: list[str] = []
+
+                    if mapped_rdr_entry is not None:
+                        all_sp, unprot_sp = _line_probe_spans(
+                            mapped_rdr_entry["abs_line"], mapped_rdr_entry["text"], rx_probes
+                        )
+                        if all_sp:
+                            if not unprot_sp:
+                                # Every match on this exact scene line is covered by cm.protected_spans
+                                continue
+                            anchor_entry = mapped_rdr_entry
+                            target_present = bool(target_rx and target_rx.search(mapped_rdr_entry["text"]))
+                            rdr_ctx = _extract_context_sentences(
+                                rdr_full_w,
+                                needle=exp_target if target_present else term_cn,
+                                target_line_idx=mapped_rdr_entry["rel_idx"],
+                            )
+                        elif len(matched_src_entries) > 1:
+                            # Multi-scene chapter: keep exact per-scene Reader locus even when rendered as ordinary sense
+                            anchor_entry = mapped_rdr_entry
+                            target_present = False
+                            rdr_ctx = _extract_context_sentences(
+                                rdr_full_w,
+                                target_line_idx=mapped_rdr_entry["rel_idx"],
+                            )
+                        else:
+                            # Single source occurrence & not on mapped line: check if expected target shifted elsewhere
+                            shifted_any = False
+                            shifted_unprot: dict[str, Any] | None = None
+                            if target_rx is not None:
+                                for rentry in rdr_lines:
+                                    a_s, u_s = _line_probe_spans(rentry["abs_line"], rentry["text"], [target_rx])
+                                    if a_s:
+                                        shifted_any = True
+                                        if u_s and shifted_unprot is None:
+                                            shifted_unprot = rentry
+                            if shifted_any:
+                                if shifted_unprot is None:
+                                    continue
+                                anchor_entry = shifted_unprot
+                                target_present = True
+                                rdr_ctx = _extract_context_sentences(
+                                    rdr_full_w,
+                                    needle=exp_target,
+                                    target_line_idx=shifted_unprot["rel_idx"],
+                                )
+                            else:
+                                target_present = False
+                                rdr_ctx = _extract_context_sentences(
+                                    rdr_full_w,
+                                    target_line_idx=mapped_rdr_entry["rel_idx"],
+                                )
+                    else:
+                        if len(matching_rdr_lines) >= scene_idx:
+                            cand_line = matching_rdr_lines[scene_idx - 1]
+                            all_sp, unprot_sp = _line_probe_spans(
+                                cand_line["abs_line"], cand_line["text"], rx_probes
+                            )
+                            if all_sp and not unprot_sp:
+                                continue
+                            anchor_entry = cand_line
+                            target_present = bool(target_rx and target_rx.search(cand_line["text"]))
+                            rdr_ctx = _extract_context_sentences(
+                                rdr_full_w,
+                                needle=exp_target if target_present else term_cn,
+                                target_line_idx=cand_line["rel_idx"],
+                            )
+                        else:
+                            target_present = bool(target_rx and target_rx.search(rdr_full_w))
+                            rdr_ctx = _extract_context_sentences(
+                                rdr_full_w,
+                                needle=exp_target if target_present else None,
+                            )
+
+                    if anchor_entry is not None:
+                        anchor = _format_anchor(
+                            coord_mode,
+                            anchor_entry["abs_line"],
+                            anchor_entry["nonempty_idx"],
+                            anchor_entry["text"],
+                        )
+                        detail_w["line_text"] = anchor_entry["text"]
+                    else:
+                        anchor = _format_anchor(
+                            coord_mode,
+                            rdr_sl.start_line,
+                            rdr_ne_map.get(rdr_sl.start_line),
+                            rdr_sl.heading_line,
+                        )
+                    detail_w["target_present_in_reader"] = target_present
+                    detail_w["reader_context_sentences"] = rdr_ctx
+                    emit(
+                        "watchlist_hit",
+                        ch,
+                        anchor,
+                        rdr_ctx if rdr_ctx else src_ctx,
+                        detail_w,
+                        message=f"Watchlist ({witem['branch']}) {term_cn!r} -> {exp_target!r}: {witem['ordinary_senses_note']}",
+                    )
+
     out_sha = cm.atomic_write_bytes(out_path, cm.dump_jsonl_bytes(candidates), verify_readback=True)
-    prov_doc = {
-        "schema_version": 1,
-        "novel_id": novel_id,
-        "batch_id": batch_id,
-        "radar_file": out_path.name,
-        "radar_sha256": out_sha,
-        "reader_sha256": cm.sha256_bytes(rdr_bytes),
-        "source_sha256": cm.sha256_bytes(src_bytes),
-        "generated_at": cm.utc_now_iso(),
-    }
-    prov_sha = cm.atomic_write_bytes(
-        prov_path,
-        (json.dumps(prov_doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-        verify_readback=True,
-    )
-    counts_by_kind = dict(sorted(Counter(c["kind"] for c in candidates).items()))
+    counts_by_type = dict(sorted(Counter(c["type"] for c in candidates).items()))
 
     return {
         "status": "OK",
         "operation": "radar.scan",
         "novel_id": novel_id,
         "batch_id": batch_id,
+        "target_file": reader_label,
+        "draft": use_draft,
         "coord_mode": coord_mode,
         "out": str(out_path),
         "out_sha256": out_sha,
-        "provenance_out": str(prov_path),
-        "provenance_sha256": prov_sha,
         "chapters_scanned": all_chapters,
         "total_candidates": len(candidates),
-        "counts_by_kind": counts_by_kind,
+        "counts_by_kind": counts_by_type,
+        "counts_by_type": counts_by_type,
     }
 
 
@@ -1436,6 +2030,15 @@ def _has_zero_width_probe_match(rx: re.Pattern[str]) -> bool:
     return False
 
 
+def _normalize_target_side(raw: Any) -> str:
+    val = str(raw or "reader").strip().lower()
+    if val in {"reader", "reader_current", "reader_current.txt", "draft", "target", "vi"}:
+        return "reader"
+    if val in {"source", "source_clean", "source_clean.txt", "cn", "zh"}:
+        return "source"
+    return val
+
+
 def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
     """Parse and validate --pattern-file JSON into normalized compiled pattern specs."""
     raw_bytes, raw_text = _read_utf8_allow_fffd(pattern_path, "pattern-file")
@@ -1445,6 +2048,10 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
     except (json.JSONDecodeError, ValueError) as exc:
         raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_JSON", f"Invalid JSON in {pattern_path}: {exc}") from exc
 
+    return _compile_family(doc)
+
+
+def _compile_family(doc):
     raw_items: list[tuple[str, dict[str, Any]]] = []
     if isinstance(doc, dict):
         if "families" in doc:
@@ -1456,12 +2063,64 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
                     raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"families[{fidx}] must be an object")
                 fid = str(fam.get("family_id") or f"FAM_{fidx + 1:03d}")
                 pats = fam.get("patterns")
-                if not isinstance(pats, list) or not pats:
-                    raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"families[{fidx}].patterns must be a non-empty list")
-                for p in pats:
-                    if not isinstance(p, dict):
-                        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"Pattern in {fid} must be an object")
-                    raw_items.append((fid, p))
+                target_vars = fam.get("target_variants")
+                source_exprs = fam.get("source_expressions")
+                added_any = False
+                if pats is not None:
+                    if not isinstance(pats, list) or not pats:
+                        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"families[{fidx}].patterns must be a non-empty list")
+                    for p in pats:
+                        if not isinstance(p, dict):
+                            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"Pattern in {fid} must be an object")
+                        raw_items.append((fid, p))
+                    added_any = True
+                fam_chapters = fam.get("chapters")
+                valid_src_exprs: list[str] = []
+                if source_exprs is not None:
+                    if not isinstance(source_exprs, list) or not all(isinstance(s, str) and s for s in source_exprs):
+                        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"families[{fidx}].source_expressions must be a list of non-empty strings")
+                    valid_src_exprs = list(source_exprs)
+                valid_tgt_vars: list[str] = []
+                if target_vars is not None:
+                    if not isinstance(target_vars, list) or not all(isinstance(s, str) and s for s in target_vars):
+                        raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", f"families[{fidx}].target_variants must be a list of non-empty strings")
+                    valid_tgt_vars = list(target_vars)
+                joined_src_rx = "|".join(re.escape(s) for s in valid_src_exprs) if valid_src_exprs else None
+                joined_tgt_rx = "|".join(re.escape(s) for s in valid_tgt_vars) if valid_tgt_vars else None
+                for v_idx, tv in enumerate(valid_tgt_vars, 1):
+                    item_tv: dict[str, Any] = {
+                        "id": f"{fid}_TGT_{v_idx:02d}",
+                        "mode": "vi_to_cn_reverse" if joined_src_rx else "literal",
+                        "target_side": "reader",
+                        "pattern": tv,
+                    }
+                    if joined_src_rx:
+                        item_tv["cn_pattern"] = joined_src_rx
+                        item_tv["cn_is_regex"] = True
+                    if fam_chapters is not None:
+                        item_tv["chapters"] = fam_chapters
+                    raw_items.append((fid, item_tv))
+                    added_any = True
+                for s_idx, se in enumerate(valid_src_exprs, 1):
+                    item_se: dict[str, Any] = {
+                        "id": f"{fid}_SRC_{s_idx:02d}",
+                        "mode": "source_to_vi",
+                        "target_side": "source",
+                        "pattern": se,
+                    }
+                    if joined_tgt_rx:
+                        item_se["target_pattern"] = joined_tgt_rx
+                        item_se["target_is_regex"] = True
+                    if fam_chapters is not None:
+                        item_se["chapters"] = fam_chapters
+                    raw_items.append((fid, item_se))
+                    added_any = True
+                if not added_any:
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PATTERN_FILE",
+                        f"families[{fidx}] must contain non-empty 'patterns', 'target_variants', or 'source_expressions'",
+                    )
         elif "patterns" in doc:
             pats = doc["patterns"]
             if not isinstance(pats, list) or not pats:
@@ -1486,7 +2145,7 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
         raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_FILE", "Pattern file must be a non-empty JSON object or array")
 
     compiled: list[dict[str, Any]] = []
-    valid_modes = {"literal", "regex", "vi_to_cn_reverse"}
+    valid_modes = {"literal", "regex", "vi_to_cn_reverse", "source_to_vi"}
     for idx, (fid, item) in enumerate(raw_items, 1):
         mode = str(item.get("mode") or item.get("type") or "literal").strip()
         if mode not in valid_modes:
@@ -1495,14 +2154,15 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
                 "INVALID_PATTERN_MODE",
                 f"Pattern {idx} has unsupported mode {mode!r}; expected one of {sorted(valid_modes)}",
             )
-        pat_str = item.get("pattern") or item.get("query") or item.get("vi_pattern")
+        pat_str = item.get("pattern") or item.get("query") or item.get("vi_pattern") or item.get("source_pattern")
         if not isinstance(pat_str, str) or not pat_str:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_STRING", f"Pattern {idx} missing non-empty 'pattern'")
 
         pid = str(item.get("pattern_id") or item.get("id") or f"PAT_{idx:03d}")
         case_sensitive = item.get("case_sensitive")
         ignore_case = item.get("ignore_case")
-        if mode == "regex":
+        is_regex = mode == "regex" or (mode == "source_to_vi" and item.get("is_regex") is True)
+        if is_regex:
             re_flags = re.IGNORECASE if (ignore_case is True or case_sensitive is False) else 0
             try:
                 rx = re.compile(pat_str, re_flags)
@@ -1523,7 +2183,18 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
             rx = re.compile(re.escape(pat_str), re_flags)
 
         cn_rx: re.Pattern[str] | None = None
-        cn_pat = item.get("cn_pattern") if item.get("cn_pattern") is not None else item.get("cn_expected")
+        has_primary_pat = bool(item.get("pattern") or item.get("query") or item.get("vi_pattern"))
+        cn_pat = (
+            item.get("cn_pattern")
+            if item.get("cn_pattern") is not None
+            else (
+                item.get("cn_expected")
+                if item.get("cn_expected") is not None
+                else (item.get("source_pattern") if has_primary_pat else None)
+            )
+        )
+        if mode == "source_to_vi" and item.get("cn_pattern") is None and item.get("cn_expected") is None:
+            cn_pat = None
         if cn_pat is not None:
             if not isinstance(cn_pat, str) or not cn_pat:
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CN_PATTERN", f"Pattern {pid!r} has invalid 'cn_pattern'")
@@ -1544,6 +2215,29 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
                     )
             else:
                 cn_rx = re.compile(re.escape(cn_pat))
+
+        vi_rx: re.Pattern[str] | None = None
+        vi_pat = item.get("target_pattern") if item.get("target_pattern") is not None else item.get("vi_expected")
+        if vi_pat is not None:
+            if not isinstance(vi_pat, str) or not vi_pat:
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_STRING", f"Pattern {pid!r} has invalid 'target_pattern'")
+            if item.get("target_is_regex") is True:
+                try:
+                    vi_rx = re.compile(vi_pat, re.IGNORECASE)
+                except re.error as exc:
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PATTERN_REGEX",
+                        f"Invalid target_pattern regex in {pid!r}: {exc}",
+                    ) from exc
+                if _has_zero_width_probe_match(vi_rx):
+                    raise cm.NWUError(
+                        cm.EXIT_USAGE,
+                        "INVALID_PATTERN_REGEX",
+                        f"Zero-width target_pattern regex match forbidden in {pid!r}: {vi_pat!r}",
+                    )
+            else:
+                vi_rx = re.compile(re.escape(vi_pat), re.IGNORECASE)
 
         ch_filter: set[int] | None = None
         raw_chs = item.get("chapters")
@@ -1566,9 +2260,12 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
         elif raw_chs is not None:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_CHAPTERS", f"Pattern {pid!r} 'chapters' must be a list or range string")
 
-        target_side = str(item.get("target_side") or "reader").strip().lower()
+        raw_side = item.get("target_side") if item.get("target_side") is not None else item.get("target_file")
+        target_side = _normalize_target_side(raw_side)
         if mode == "vi_to_cn_reverse":
             target_side = "reader"
+        elif mode == "source_to_vi":
+            target_side = "source"
         if target_side not in {"reader", "source"}:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_TARGET_SIDE", f"Pattern {pid!r} has invalid target_side {target_side!r}")
 
@@ -1581,6 +2278,8 @@ def _parse_pattern_file(pattern_path: Path) -> list[dict[str, Any]]:
                 "regex": rx,
                 "cn_pattern": cn_pat,
                 "cn_regex": cn_rx,
+                "vi_pattern": vi_pat,
+                "vi_regex": vi_rx,
                 "target_side": target_side,
                 "chapters": ch_filter,
             }
@@ -1630,6 +2329,48 @@ def _aligned_source_context(
     return [], False
 
 
+def _aligned_reader_context(
+    rdr_sl: cm.ChapterSlice | None,
+    src_sl: cm.ChapterSlice,
+    hit_rel_idx: int,
+    vi_rx: re.Pattern[str] | None,
+) -> tuple[list[str], bool]:
+    """Retrieve aligned Reader sentences strictly on exact VI anchor or 1:1 paragraph parity."""
+    if rdr_sl is None:
+        return [], False
+    rdr_full = rdr_sl.raw_bytes.decode("utf-8")
+    src_paras = _body_paragraphs(src_sl)
+    rdr_paras = _body_paragraphs(rdr_sl)
+    same_para_count = bool(src_paras and rdr_paras and len(src_paras) == len(rdr_paras))
+    mapped_rdr_para: dict[str, Any] | None = None
+    if same_para_count:
+        src_p_idx = 0
+        for i, sp in enumerate(src_paras):
+            if sp["rel_idx"] <= hit_rel_idx:
+                src_p_idx = i
+        mapped_rdr_para = rdr_paras[src_p_idx]
+
+    if vi_rx is not None:
+        matches = list(vi_rx.finditer(rdr_full))
+        if any(m.start() == m.end() for m in matches):
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_REGEX", "Zero-width target_pattern regex match forbidden")
+        if len(matches) == 1:
+            return _extract_context_sentences(rdr_full, needle=matches[0].group(0)), True
+        if len(matches) > 1:
+            if mapped_rdr_para is not None and vi_rx.search(mapped_rdr_para["text"]):
+                return _extract_context_sentences(
+                    rdr_full, needle=mapped_rdr_para["text"][:30], target_line_idx=mapped_rdr_para["rel_idx"]
+                ), True
+            return [], False
+
+    if mapped_rdr_para is not None:
+        return _extract_context_sentences(
+            rdr_full, needle=mapped_rdr_para["text"][:30], target_line_idx=mapped_rdr_para["rel_idx"]
+        ), True
+
+    return [], False
+
+
 def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
     batch_id = cm.validate_identifier(args.batch, "--batch")
@@ -1637,11 +2378,17 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
     staging_dir = batch_dir / "staging"
 
-    pattern_path = cm.check_input_path(args.pattern_file, workspace, novel_id=novel_id)
-    reader_path = batch_dir / "Reader_CURRENT.txt"
+    use_draft = bool(getattr(args, "draft", False))
+    chapters_arg = getattr(args, "chapters", None)
+    requested_chapters: set[int] | None = (
+        set(cm.parse_chapter_selection(chapters_arg)) if chapters_arg else None
+    )
+
+    pattern_path = cm.check_input_path(args.pattern_file, workspace, novel_id=novel_id) if args.pattern_file else None
+    reader_path, reader_label = _resolve_target_reader(batch_dir, use_draft)
     source_clean_path = batch_dir / "SOURCE_CLEAN.txt"
 
-    input_paths = [pattern_path, reader_path, novel_dir / "NOVEL_PROFILE.json", batch_dir / "BATCH_STATE.json"]
+    input_paths = [reader_path, novel_dir / "NOVEL_PROFILE.json", batch_dir / "BATCH_STATE.json"]
     if source_clean_path.exists():
         input_paths.append(source_clean_path)
 
@@ -1650,32 +2397,39 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         staging_dir,
         workspace,
         novel_id=novel_id,
-        input_paths=input_paths,
-    )
+        input_paths=input_paths+([pattern_path] if pattern_path else []),
+    ) if args.out else None
 
-    patterns = _parse_pattern_file(pattern_path)
+    patterns = _parse_pattern_file(pattern_path) if pattern_path else _compile_family([
+        dict(pattern=pat, mode="regex" if args.regex else "literal",target_side=args.side) for pat in args.pattern])
     profile = cm.load_novel_profile(workspace, novel_dir)
-    _ = cm.load_batch_state(workspace, batch_dir)
+    if (batch_dir/"BATCH_STATE.json").exists():
+        cm.load_batch_state(workspace,batch_dir)
     coord_mode: str = profile["coord_mode"]
-
-    rdr_bytes, rdr_full_text = _read_utf8_allow_fffd(reader_path, "Reader_CURRENT.txt")
-    rdr_slices = _parse_chapters_for_radar(rdr_bytes, profile, mode="reader")
-    rdr_by_ch: dict[int, cm.ChapterSlice] = {}
-    for sl in rdr_slices:
-        if sl.chapter_num in rdr_by_ch:
-            raise cm.NWUError(
-                cm.EXIT_CONFLICT,
-                "DUPLICATE_CHAPTER_HEADING",
-                f"Duplicate chapter heading {sl.chapter_num} in {reader_path.name}",
-            )
-        rdr_by_ch[sl.chapter_num] = sl
-    rdr_ne_map = _build_global_nonempty_map(rdr_full_text)
+    nk_records = cm.read_negative_keep(workspace, novel_dir)
 
     needs_reader = any(p["target_side"] == "reader" for p in patterns)
-    if needs_reader and not rdr_slices:
-        raise cm.NWUError(cm.EXIT_IO, "NO_CHAPTERS_PARSED", f"sweep-family failed closed: 0 chapters parsed from {reader_path}")
+    rdr_by_ch: dict[int, cm.ChapterSlice] = {}
+    rdr_ne_map: dict[int, int] = {}
+    if needs_reader or reader_path.is_file():
+        rdr_bytes, rdr_full_text = _read_utf8_allow_fffd(reader_path, reader_label)
+        rdr_slices = _parse_chapters_for_radar(rdr_bytes, profile, mode="reader")
+        if needs_reader and not rdr_slices:
+            raise cm.NWUError(cm.EXIT_IO, "NO_CHAPTERS_PARSED", f"sweep-family failed closed: 0 chapters parsed from {reader_path}")
+        for sl in rdr_slices:
+            if sl.chapter_num in rdr_by_ch:
+                raise cm.NWUError(
+                    cm.EXIT_CONFLICT,
+                    "DUPLICATE_CHAPTER_HEADING",
+                    f"Duplicate chapter heading {sl.chapter_num} in {reader_label}",
+                )
+            rdr_by_ch[sl.chapter_num] = sl
+        rdr_ne_map = _build_global_nonempty_map(rdr_full_text)
 
-    needs_source = any(p["mode"] == "vi_to_cn_reverse" or p["target_side"] == "source" for p in patterns)
+    needs_source = any(
+        p["mode"] in {"vi_to_cn_reverse", "source_to_vi"} or p["target_side"] == "source" or p["cn_regex"] is not None
+        for p in patterns
+    )
     src_by_ch: dict[int, cm.ChapterSlice] = {}
     src_ne_map: dict[int, int] = {}
     if needs_source or source_clean_path.is_file():
@@ -1693,13 +2447,40 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             src_by_ch[sl.chapter_num] = sl
         src_ne_map = _build_global_nonempty_map(src_full_text)
 
+    if use_draft:
+        allowed = cm.draft_scope(batch_dir)
+        if allowed is not None:
+            if requested_chapters is not None and not requested_chapters <= allowed:
+                raise cm.NWUError(cm.EXIT_CONFLICT, "CHAPTER_OUT_OF_W4_SCOPE", str(sorted(requested_chapters-allowed)))
+            if requested_chapters is None:
+                requested_chapters = allowed
+    if requested_chapters is not None:
+        scope_chapters: set[int] | None = set(requested_chapters)
+    elif use_draft and rdr_by_ch:
+        scope_chapters = set(rdr_by_ch.keys())
+    else:
+        scope_chapters = None
+
+    protected_cache: dict[int, dict[int, list[str]]] = {}
+
+    def _get_rdr_protected(ch_id: int) -> dict[int, list[str]]:
+        if ch_id not in protected_cache:
+            sl = rdr_by_ch.get(ch_id)
+            protected_cache[ch_id] = _build_protected_by_line(nk_records, sl) if sl is not None else {}
+        return protected_cache[ch_id]
+
     hits: list[dict[str, Any]] = []
     scanned_chapters: set[int] = set()
+    outside_scope_chapters: set[int] = set()
+    outside_scope_total = 0
+    outside_examples_per_ch: dict[int, list[dict[str, Any]]] = {}
+
     for spec in patterns:
         side_map = src_by_ch if spec["target_side"] == "source" else rdr_by_ch
         side_ne_map = src_ne_map if spec["target_side"] == "source" else rdr_ne_map
-        if spec["chapters"] is not None:
-            missing_chs = sorted(ch for ch in spec["chapters"] if ch not in side_map)
+        side_file_label = "SOURCE_CLEAN.txt" if spec["target_side"] == "source" else reader_label
+        if spec["chapters"] is not None or requested_chapters is not None:
+            missing_chs = sorted((set(spec["chapters"] or []) | (requested_chapters or set())) - side_map.keys())
             if missing_chs:
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
@@ -1710,13 +2491,17 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         for ch_id in sorted(side_map.keys()):
             if spec["chapters"] is not None and ch_id not in spec["chapters"]:
                 continue
-            scanned_chapters.add(ch_id)
+            in_scope = scope_chapters is None or ch_id in scope_chapters
+            if in_scope:
+                scanned_chapters.add(ch_id)
             sl = side_map[ch_id]
             ch_full = sl.raw_bytes.decode("utf-8")
+            rdr_prot = _get_rdr_protected(ch_id) if spec["target_side"] == "reader" else {}
             for entry in _chapter_lines_with_coords(sl, side_ne_map):
                 ltxt = entry["text"]
                 if not ltxt:
                     continue
+                line_prot = rdr_prot.get(entry["abs_line"], []) if spec["target_side"] == "reader" else []
                 for m in spec["regex"].finditer(ltxt):
                     if m.start() == m.end():
                         raise cm.NWUError(
@@ -1726,295 +2511,128 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                         )
                     matched_text = m.group(0)
                     anchor = _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt)
-                    ctx_sents = _extract_context_sentences(ch_full, needle=matched_text, target_line_idx=entry["rel_idx"])
+                    ctx_sents = _extract_context_sentences(ch_full, needle=matched_text, target_line_idx=entry["rel_idx"], column=m.start())
+
+                    if not in_scope:
+                        outside_scope_chapters.add(ch_id)
+                        outside_scope_total += 1
+                        ex_list = outside_examples_per_ch.setdefault(ch_id, [])
+                        if len(ex_list) < 3:
+                            ex_list.append(
+                                {
+                                    "chapter_id": ch_id,
+                                    "family_id": spec["family_id"],
+                                    "pattern_id": spec["pattern_id"],
+                                    "target_side": spec["target_side"],
+                                    "anchor": anchor,
+                                    "matched_text": matched_text,
+                                    "example": next((s for s in ctx_sents if matched_text in s), ltxt),
+                                }
+                            )
+                        continue
+
                     src_ctx: list[str] | None = None
                     src_aligned: bool | None = None
-                    if spec["mode"] == "vi_to_cn_reverse":
+                    rdr_ctx: list[str] | None = None
+                    rdr_aligned: bool | None = None
+                    if spec["target_side"] == "reader" and (spec["mode"] == "vi_to_cn_reverse" or spec["cn_regex"] is not None):
                         src_ctx, src_aligned = _aligned_source_context(
                             src_by_ch.get(ch_id),
                             sl,
                             entry["rel_idx"],
                             spec["cn_regex"],
                         )
-                    hits.append(
-                        {
-                            "hit_id": f"HIT_{len(hits) + 1:04d}",
-                            "family_id": spec["family_id"],
-                            "pattern_id": spec["pattern_id"],
-                            "mode": spec["mode"],
-                            "chapter_id": ch_id,
-                            "coord_mode": coord_mode,
-                            "anchor": anchor,
-                            "matched_text": matched_text,
-                            "context_sentences": ctx_sents[:3],
-                            "source_context_sentences": src_ctx[:3] if src_ctx is not None else None,
-                            "source_context_aligned": src_aligned,
-                            "detail": {
-                                "pattern": spec["pattern"],
-                                "target_side": spec["target_side"],
-                                "abs_line": entry["abs_line"],
-                                "nonempty_idx": entry["nonempty_idx"],
-                                "span": [m.start(), m.end()],
-                                "cn_pattern": spec["cn_pattern"],
-                            },
-                            "semantic_verdict": None,
-                        }
-                    )
+                    elif spec["target_side"] == "source" and ch_id in rdr_by_ch:
+                        rdr_ctx, rdr_aligned = _aligned_reader_context(
+                            rdr_by_ch.get(ch_id),
+                            sl,
+                            entry["rel_idx"],
+                            spec["vi_regex"],
+                        )
 
-    out_sha = cm.atomic_write_bytes(out_path, cm.dump_jsonl_bytes(hits), verify_readback=True)
+                    span_protected = (
+                        _is_span_protected(line_prot, ltxt, (m.start(), m.end()))
+                        if spec["target_side"] == "reader"
+                        else False
+                    )
+                    hit_rec: dict[str, Any] = {
+                        "hit_id": f"HIT_{len(hits) + 1:04d}",
+                        "kind": "family_hit",
+                        "type": "family_hit",
+                        "family_id": spec["family_id"],
+                        "pattern_id": spec["pattern_id"],
+                        "mode": spec["mode"],
+                        "chapter_id": ch_id,
+                        "coord_mode": coord_mode,
+                        "anchor": anchor,
+                        "message": f"Family {spec['family_id']}/{spec['pattern_id']} ({spec['target_side']}): matched {matched_text!r}",
+                        "matched_text": matched_text,
+                        "context_sentences": ctx_sents[:3],
+                        "source_context_sentences": src_ctx[:3] if src_ctx is not None else None,
+                        "source_context_aligned": src_aligned,
+                        "detail": {
+                            "file": side_file_label,
+                            "pattern": spec["pattern"],
+                            "target_side": spec["target_side"],
+                            "abs_line": entry["abs_line"],
+                            "nonempty_idx": entry["nonempty_idx"],
+                            "span": [m.start(), m.end()],
+                            "cn_pattern": spec["cn_pattern"],
+                            "line_text": ltxt,
+                            "protected": span_protected,
+                        },
+                        "semantic_verdict": None,
+                    }
+                    if rdr_ctx is not None:
+                        hit_rec["reader_context_sentences"] = rdr_ctx[:3]
+                        hit_rec["reader_context_aligned"] = rdr_aligned
+                    hits.append(hit_rec)
+
+    data = cm.dump_jsonl_bytes(hits)
+    scenes = cm.scene_page([dict(file=h["detail"]["file"], chapter_id=h["chapter_id"],
+        line=h["detail"]["abs_line"],span=h["detail"]["span"],text=h["matched_text"],
+        context=h["context_sentences"], protected=h["detail"]["protected"],
+        parallel="\n".join((h.get("reader_context_sentences") if h["detail"]["target_side"]=="source" else h.get("source_context_sentences")) or []),
+        aligned=h.get("reader_context_aligned",h["source_context_aligned"])) for h in hits],args)
+    if out_path:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with out_path.open("xb") as stream:
+                stream.write(data)
+        except FileExistsError as exc:
+            raise cm.NWUError(cm.EXIT_CONFLICT, "OUTPUT_ALREADY_EXISTS", f"Choose a new path. Preserved {out_path}.") from exc
+        if out_path.read_bytes() != data:
+            raise cm.NWUError(cm.EXIT_IO, "READBACK_SHA_MISMATCH", f"Could not verify {out_path}.")
+        out_sha = cm.sha256_bytes(data)
     hits_by_family = dict(sorted(Counter(h["family_id"] for h in hits).items()))
+    outside_scope_examples = [
+        ex for ch_id in sorted(outside_examples_per_ch) for ex in outside_examples_per_ch[ch_id]
+    ]
 
     return {
         "status": "OK",
         "operation": "radar.sweep-family",
         "novel_id": novel_id,
         "batch_id": batch_id,
+        "target_file": reader_label,
+        "draft": use_draft,
         "coord_mode": coord_mode,
-        "out": str(out_path),
-        "out_sha256": out_sha,
+        "out": str(out_path) if out_path else None,
+        "scenes": scenes,
+        "out_sha256": out_sha if out_path else None,
         "patterns_evaluated": len(patterns),
         "chapters_scanned": sorted(scanned_chapters),
         "total_hits": len(hits),
         "hits_by_family": hits_by_family,
-    }
-
-
-def cmd_sweep_posted(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Read-only Scope-2 sweep across latest POSTED reader files from CHAPTER_MAP.csv (0 overwrites)."""
-    novel_id = cm.validate_identifier(args.novel, "--novel")
-    novel_dir = cm.get_novel_dir(workspace, novel_id)
-    profile = cm.load_novel_profile(workspace, novel_dir)
-    edition_id = str(getattr(args, "edition", None) or profile["primary_edition_id"]).strip()
-    cm.validate_identifier(edition_id, "--edition")
-
-    pattern_path = cm.check_input_path(args.pattern_file, workspace, novel_id=novel_id)
-    patterns = _parse_pattern_file(pattern_path)
-
-    wanted_chs: set[int] | None = None
-    if getattr(args, "chapters", None):
-        wanted_chs = set(cm.parse_chapter_selection(args.chapters))
-
-    cm_rows = cm.read_chapter_map(novel_dir)
-    posted_rows: dict[int, dict[str, str]] = {
-        int(r["canonical_chapter"]): r
-        for r in cm_rows
-        if r["edition_id"].casefold() == edition_id.casefold() and r["posted"] == "true"
-    }
-
-    file_to_chapters: dict[str, list[int]] = {}
-    unreadable_chapters: list[dict[str, Any]] = []
-    for ch in sorted(posted_rows):
-        if wanted_chs is not None and ch not in wanted_chs:
-            continue
-        rel = str(posted_rows[ch].get("posted_reader_relpath") or "").strip()
-        if not rel:
-            unreadable_chapters.append({"chapter_id": ch, "reason": "no_posted_reader_relpath"})
-            continue
-        file_to_chapters.setdefault(rel, []).append(ch)
-
-    hits: list[dict[str, Any]] = []
-    scanned_chapters: list[int] = []
-    scanned_files: list[str] = []
-    protected_posted_paths: list[Path] = []
-    for rel, ch_list in sorted(file_to_chapters.items()):
-        try:
-            fp = cm.assert_no_junction_escape(novel_dir / rel, novel_dir)
-        except cm.NWUError:
-            for ch in ch_list:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "path_containment_violation"})
-            continue
-        protected_posted_paths.append(fp)
-        if not fp.is_file():
-            for ch in ch_list:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "file_missing"})
-            continue
-        scanned_files.append(rel)
-        rdr_bytes, rdr_full_text = _read_utf8_allow_fffd(fp, rel)
-        rdr_slices = {sl.chapter_num: sl for sl in _parse_chapters_for_radar(rdr_bytes, profile, mode="reader")}
-        rdr_ne_map = _build_global_nonempty_map(rdr_full_text)
-        for ch in ch_list:
-            sl = rdr_slices.get(ch)
-            if sl is None:
-                unreadable_chapters.append({"chapter_id": ch, "file": rel, "reason": "chapter_missing_in_file"})
-                continue
-            expected_sha = str(posted_rows[ch].get("chapter_byte_sha256") or "").strip().lower()
-            if expected_sha and sl.sha256.lower() != expected_sha:
-                unreadable_chapters.append(
-                    {
-                        "chapter_id": ch,
-                        "file": rel,
-                        "reason": "sha_drift",
-                        "expected_sha256": expected_sha,
-                        "actual_sha256": sl.sha256,
-                    }
-                )
-                continue
-            scanned_chapters.append(ch)
-            ch_full = sl.raw_bytes.decode("utf-8", errors="replace")
-            for spec in patterns:
-                if spec["chapters"] is not None and ch not in spec["chapters"]:
-                    continue
-                for entry in _chapter_lines_with_coords(sl, rdr_ne_map):
-                    ltxt = entry["text"]
-                    if not ltxt:
-                        continue
-                    for m in spec["regex"].finditer(ltxt):
-                        if m.start() == m.end():
-                            raise cm.NWUError(
-                                cm.EXIT_USAGE,
-                                "INVALID_PATTERN_REGEX",
-                                f"Zero-width regex match forbidden in pattern {spec['pattern_id']!r}: {spec['pattern']!r}",
-                            )
-                        matched_text = m.group(0)
-                        ctx_sents = _extract_context_sentences(ch_full, needle=matched_text, target_line_idx=entry["rel_idx"])
-                        hits.append(
-                            {
-                                "hit_id": f"POSTED_HIT_{len(hits) + 1:04d}",
-                                "advisory": True,
-                                "read_only": True,
-                                "edition_id": edition_id,
-                                "family_id": spec["family_id"],
-                                "pattern_id": spec["pattern_id"],
-                                "chapter_id": ch,
-                                "file": rel,
-                                "line": entry["rel_idx"] + 1,
-                                "abs_line": entry["abs_line"],
-                                "matched_text": matched_text,
-                                "match_pattern": spec["pattern"],
-                                "before": ltxt,
-                                "context_sentences": ctx_sents[:3],
-                            }
-                        )
-
-    out_str: str | None = None
-    out_sha: str | None = None
-    if getattr(args, "out", None):
-        st_root = novel_dir / "staging"
-        st_root.mkdir(parents=True, exist_ok=True)
-        out_path = cm.check_output_path(
-            args.out,
-            st_root,
-            workspace,
-            novel_id=novel_id,
-            input_paths=[pattern_path, *protected_posted_paths],
-        )
-        for pfp in protected_posted_paths:
-            if cm.paths_equal(out_path, pfp):
-                raise cm.NWUError(
-                    cm.EXIT_CONFLICT,
-                    "FORBIDDEN_OUTPUT_PATH",
-                    f"sweep-posted --out cannot overwrite POSTED reader artifact: {pfp}",
-                )
-        report_bytes = cm.dump_jsonl_bytes(hits)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_rep = out_path.parent / f".{out_path.name}.stage.{os.getpid()}.{cm.sha256_bytes(report_bytes)[:8]}"
-        try:
-            out_sha = cm.atomic_write_bytes(tmp_rep, report_bytes, verify_readback=True)
-            try:
-                os.link(tmp_rep, out_path)
-            except FileExistsError as exc:
-                raise cm.NWUError(
-                    cm.EXIT_CONFLICT,
-                    "OUTPUT_ALREADY_EXISTS",
-                    f"Refusing to overwrite existing file at sweep-posted --out: {out_path}",
-                ) from exc
-        finally:
-            try:
-                if tmp_rep.exists():
-                    tmp_rep.unlink()
-            except OSError:
-                pass
-        out_str = str(out_path)
-
-    return {
-        "status": "OK",
-        "operation": "radar.sweep-posted",
-        "read_only": True,
-        "advisory_only": True,
-        "novel_id": novel_id,
-        "edition_id": edition_id,
-        "scanned_files": scanned_files,
-        "scanned_chapters": sorted(scanned_chapters),
-        "unreadable_or_unlinked_chapters": unreadable_chapters,
-        "total_hits": len(hits),
-        "out": out_str,
-        "out_sha256": out_sha,
-        "hits": hits if out_str is None else hits[:50],
+        "outside_scope_chapters": sorted(outside_scope_chapters),
+        "outside_scope_total": outside_scope_total,
+        "outside_scope_examples": outside_scope_examples,
     }
 
 
 # ---------------------------------------------------------------------------
 # CLI Argument Parser & Entrypoint
 # ---------------------------------------------------------------------------
-
-def compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Lossless worker-facing W4 radar view: versioned envelope avoids any key collision with original records."""
-    out: list[dict[str, Any]] = []
-    for rec in records:
-        if "_radar_compact_v" in rec or "_wrapped" in rec:
-            out.append({"_radar_compact_v": 1, "_wrapped": True, "record": dict(rec)})
-            continue
-        cr = dict(rec)
-        det = cr.get("detail")
-        if (
-            isinstance(det, dict)
-            and "context_sentences" in cr
-            and "reader_context_sentences" in det
-            and det.get("reader_context_sentences") == cr.get("context_sentences")
-        ):
-            d2 = dict(det)
-            d2.pop("reader_context_sentences", None)
-            cr["detail"] = d2
-            cr["_radar_compact_v"] = 1
-        out.append(cr)
-    return out
-
-
-def expand_compact_radar_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Exact 100% lossless roundtrip restoration for compact worker-facing W4 radar view."""
-    out: list[dict[str, Any]] = []
-    for rec in records:
-        if rec.get("_radar_compact_v") == 1 and rec.get("_wrapped") is True and isinstance(rec.get("record"), dict):
-            out.append(dict(rec["record"]))
-            continue
-        rr = dict(rec)
-        if rr.pop("_radar_compact_v", None) == 1:
-            det = rr.get("detail")
-            if isinstance(det, dict) and "context_sentences" in rr:
-                d2 = dict(det)
-                d2["reader_context_sentences"] = rr["context_sentences"]
-                rr["detail"] = d2
-        out.append(rr)
-    return out
-
-
-def cmd_compact_view(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    novel_id = cm.validate_identifier(args.novel, "--novel")
-    batch_id = cm.validate_identifier(args.batch, "--batch")
-    batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
-    in_p = cm.check_input_path(args.input, workspace, novel_id=novel_id)
-    out_p = cm.check_output_path(args.out, batch_dir / "staging", workspace, novel_id=novel_id, input_paths=[in_p])
-    raw_bytes = cm.read_bytes_strict(in_p)
-    records = [cm.strict_json_loads(ln) for ln in raw_bytes.decode("utf-8").splitlines() if ln.strip()]
-    if getattr(args, "chapters", None):
-        chs = cm.parse_chapter_selection(args.chapters)
-        ch_set = set(chs)
-        records = [r for r in records if r.get("chapter_id") in ch_set]
-    compact = compact_radar_records(records)
-    comp_bytes = "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in compact).encode("utf-8")
-    out_sha = cm.atomic_write_bytes(out_p, comp_bytes, verify_readback=True)
-    return {
-        "status": "OK",
-        "operation": "radar.compact-view",
-        "novel_id": novel_id,
-        "batch_id": batch_id,
-        "record_count": len(compact),
-        "input_bytes": len(raw_bytes),
-        "output_bytes": len(comp_bytes),
-        "out": str(out_p),
-        "out_sha256": out_sha,
-    }
-
 
 def build_parser() -> cm.NWUArgumentParser:
     p = cm.NWUArgumentParser(prog="radar.py", description="NWU Layer-1 W4 Radar & Layer-3 Family Sweeper Helper")
@@ -2025,33 +2643,24 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--out", required=True)
+    sp.add_argument("--out", required=True, help="Write JSON Lines (.jsonl)")
+    sp.add_argument("--draft", action="store_true", help="Scan working draft from cm.w4_target(batch_dir) instead of Reader_CURRENT.txt")
+    sp.add_argument("--chapters", default=None, help="Optional chapter scope filter (e.g. '1-3,5')")
 
     sp = sub.add_parser("sweep-family")
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
-    sp.add_argument("--batch", default=None)
-    sp.add_argument("--pattern-file", required=True)
-    sp.add_argument("--out", default=None)
-    sp.add_argument("--posted-history", action="store_true", help="Read-only scan across POSTED chapters from CHAPTER_MAP.csv")
-    sp.add_argument("--edition", default=None)
-    sp.add_argument("--chapters", default=None)
-
-    sp = sub.add_parser("sweep-posted")
-    cm.add_global_flags(sp, suppress_defaults=True)
-    sp.add_argument("--novel", required=True)
-    sp.add_argument("--pattern-file", required=True)
-    sp.add_argument("--edition", default=None)
-    sp.add_argument("--chapters", default=None)
-    sp.add_argument("--out", default=None)
-
-    sp = sub.add_parser("compact-view")
-    cm.add_global_flags(sp, suppress_defaults=True)
-    sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--in", dest="input", required=True)
-    sp.add_argument("--out", required=True)
-    sp.add_argument("--chapters", default=None)
+    select = sp.add_mutually_exclusive_group(required=True)
+    select.add_argument("--pattern-file")
+    select.add_argument("--pattern", action="append", help="Repeat for each literal or expression")
+    sp.add_argument("--regex", action="store_true")
+    sp.add_argument("--side", choices=("source","reader"),default="reader")
+    sp.add_argument("--limit", type=int, default=10)
+    sp.add_argument("--offset", type=int, default=0)
+    sp.add_argument("--out")
+    sp.add_argument("--draft", action="store_true", help="Sweep working draft from cm.w4_target(batch_dir) instead of Reader_CURRENT.txt")
+    sp.add_argument("--chapters", default=None, help="Optional chapter scope filter (outside-scope hits are summarized without writing to --out)")
 
     return p
 
@@ -2062,27 +2671,9 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
     workspace = cm.resolve_workspace_root(args.workspace)
     as_json = bool(getattr(args, "json", False))
 
-    if args.subcommand == "sweep-posted":
-        with cm.helper_system_lease(workspace, "radar.sweep-posted"):
-            return cmd_sweep_posted(workspace, args), as_json
-    if args.subcommand == "sweep-family" and bool(getattr(args, "posted_history", False)):
-        if not args.batch:
-            with cm.helper_system_lease(workspace, "radar.sweep-posted"):
-                return cmd_sweep_posted(workspace, args), as_json
-        if not args.out:
-            raise cm.NWUError(cm.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family with --batch requires --out.")
-        with cm.helper_system_lease(workspace, "radar.sweep-family"):
-            fam_res = cmd_sweep_family(workspace, args)
-            posted_args = argparse.Namespace(**vars(args))
-            posted_args.out = None
-            fam_res["posted_history"] = cmd_sweep_posted(workspace, posted_args)
-            return fam_res, as_json
-    if args.subcommand == "sweep-family" and (not args.batch or not args.out):
-        raise cm.NWUError(cm.EXIT_USAGE, "CLI_USAGE_ERROR", "sweep-family requires --batch and --out unless --posted-history is set.")
     handlers = {
         "scan": cmd_scan,
         "sweep-family": cmd_sweep_family,
-        "compact-view": cmd_compact_view,
     }
     with cm.helper_system_lease(workspace, f"radar.{args.subcommand}"):
         return handlers[args.subcommand](workspace, args), as_json

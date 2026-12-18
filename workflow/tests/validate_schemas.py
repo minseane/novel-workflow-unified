@@ -3,15 +3,12 @@
 Pure Python 3 standard library validator (zero third-party dependencies).
 Validates NWU JSON Schemas (Draft 2020-12 core subset incl. propertyNames and
 strict \\Z anchoring) plus domain-specific structural and data-safety invariants
-for STYLE.yaml, WORKSPACE.json, NOVEL_PROFILE.json, ACTIVE_BATCHES.json,
-BATCH_STATE.json, BATCH_GLOSSARY.json, QA_LEDGER.jsonl, RELEASE_MANIFEST.json,
-SYSTEM_VERSIONS.json, TASK_RESULT.json, CHAPTER_MAP.csv, and ISSUES_AND_LESSONS.csv.
+for STYLE.yaml, CHAPTER_MAP.csv, workspace, novel, batch and release data.
 """
 
 from __future__ import annotations
 
 import csv
-import datetime as dt
 import hashlib
 import io
 import json
@@ -24,8 +21,6 @@ from typing import Any
 HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 SAFE_ID_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?\Z")
 EDITION_ID_RE = re.compile(r"\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,38}[A-Za-z0-9_-])?\Z")
-ISO_DATE_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
-ISO_DATETIME_RE = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})\Z")
 WINDOWS_FORBIDDEN_CHARS_RE = re.compile(r'[<>:"|?*\x00-\x1f]')
 YAML_FORBIDDEN_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -36,6 +31,8 @@ WINDOWS_RESERVED_NAMES = {
 }
 
 CORE_ALLOWED_PREFIXES = (
+    "README.md", "CONTRIBUTING.md", "LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md",
+    "THIRD_PARTY_NOTICES.json", "tools/export_public_nwu.py",
     "AGENTS.md",
     "CLAUDE.md",
     "nwu.py",
@@ -87,40 +84,9 @@ CHAPTER_MAP_HEADERS = [
     "chapter_byte_sha256",
     "notes",
 ]
+CHAPTER_MAP_CURRENT = CHAPTER_MAP_HEADERS[:7] + ["notes"]
 
 VALID_CHAPTER_MAP_STATUS = {"NORMAL", "TITLE_ONLY", "BODY_MISSING", "ADOPTED_EXTERNAL_POSTED"}
-
-ISSUES_LESSONS_HEADERS = [
-    "issue_id",
-    "stage",
-    "root_cause_type",
-    "owner_job",
-    "consumer",
-    "status",
-    "rule_or_guard_ref",
-    "summary",
-    "created_at",
-    "updated_at",
-]
-
-VALID_STAGES = {"W1", "W2", "W3_DIRECT", "W4", "W5", "W6"}
-VALID_ISSUE_STATUS = {"OPEN", "IN_PROGRESS", "CLOSED", "DEFERRED", "ERRATA"}
-
-VALID_ROOT_CAUSE_TYPES = {
-    "MISSING_RULE",
-    "UNLOADED_RULE",
-    "TRANSLATOR_IGNORES_RULE",
-    "BLIND_DETECTOR",
-    "WRONG_ACTIVE_FILE",
-}
-
-VALID_OWNER_JOBS = {
-    "JOB1_SOURCE",
-    "JOB2_TERMINOLOGY",
-    "JOB3_REVIEW_ONLY",
-    "JOB4_FILE_OPS",
-}
-
 
 def is_safe_id(value: str, allow_template_placeholder: bool = False, max_edition: bool = False) -> bool:
     if allow_template_placeholder and value == "__NOVEL_ID__":
@@ -243,21 +209,6 @@ def is_core_allowlisted_path(relpath: str) -> bool:
     return any(norm == p or (p.endswith("/") and norm.startswith(p)) for p in CORE_ALLOWED_PREFIXES)
 
 
-def is_valid_iso_date_or_timestamp(value: str) -> bool:
-    val = value.strip()
-    if ISO_DATE_RE.match(val):
-        try:
-            dt.date.fromisoformat(val)
-            return True
-        except ValueError:
-            return False
-    if ISO_DATETIME_RE.match(val):
-        try:
-            dt.datetime.fromisoformat(val.replace("Z", "+00:00"))
-            return True
-        except ValueError:
-            return False
-    return False
 
 
 def _match_strict_pattern(pattern: str, value: str) -> bool:
@@ -475,7 +426,7 @@ def validate_style_yaml(text: str) -> list[str]:
 
 
 def validate_workspace_invariants(doc: dict[str, Any], workspace_root: Path | None = None) -> list[str]:
-    """Validate WORKSPACE.json locked W2 ZIP triplet (Gate G5b: BATCH_GLOSSARY.json), G5b parity, and release gates."""
+    """Validate WORKSPACE.json W2 ZIP triplet."""
     errors: list[str] = []
     if not isinstance(doc, dict):
         return ["WORKSPACE_NOT_OBJECT"]
@@ -492,86 +443,6 @@ def validate_workspace_invariants(doc: dict[str, Any], workspace_root: Path | No
     ):
         errors.append(f"WORKSPACE_INVALID_W2_ZIP_MEMBERS:{members}")
 
-    gates = doc.get("gates", {})
-    if isinstance(gates, dict):
-        wp_status = gates.get("build_wp_status", {})
-        g5b_done = bool(gates.get("tbl_fixture_g5b_passed")) or (
-            isinstance(wp_status, dict) and wp_status.get("WP_AUTHORITY") == "completed"
-        )
-        if g5b_done and not bool(lane.get("glossary_member_name_tbl_verified")):
-            errors.append("WORKSPACE_G5B_VERIFIED_FLAG_MISMATCH")
-        for flag in ("migration_allowed", "runtime_release", "runtime_activation_authorized"):
-            if flag in gates and not isinstance(gates.get(flag), bool):
-                errors.append(f"WORKSPACE_INVALID_GATE_FLAG_TYPE:{flag}")
-        any_activated = any(
-            gates.get(flag) is True
-            for flag in ("migration_allowed", "runtime_release", "runtime_activation_authorized")
-        )
-        if any_activated:
-            for req_flag in ("tbl_fixture_g5b_passed", "product_root_e2e_g5d_passed", "final_independent_qa_a55_passed"):
-                if gates.get(req_flag) is not True:
-                    errors.append(f"WORKSPACE_GATE_NOT_PASSED:{req_flag}")
-            rel_obj = doc.get("release", {})
-            cand_rel = rel_obj.get("candidate_release") if isinstance(rel_obj, dict) else None
-            releases_dir = rel_obj.get("releases_dir", "releases") if isinstance(rel_obj, dict) else "releases"
-            cand_valid = False
-            rdir_valid = False
-            if not isinstance(cand_rel, str) or not cand_rel.strip():
-                errors.append("WORKSPACE_MISSING_CANDIDATE_RELEASE")
-            elif not is_safe_relative_path(cand_rel):
-                errors.append(f"WORKSPACE_INVALID_CANDIDATE_RELEASE:{cand_rel!r}")
-            else:
-                cand_valid = True
-            if not isinstance(releases_dir, str) or not is_safe_relative_path(releases_dir):
-                errors.append(f"WORKSPACE_INVALID_RELEASES_DIR:{releases_dir!r}")
-            else:
-                rdir_valid = True
-            if workspace_root is not None and cand_valid and rdir_valid:
-                man_rel = f"{releases_dir.rstrip('/')}/{cand_rel.strip('/')}/RELEASE_MANIFEST.json"
-                man_path = _resolve_contained_path(workspace_root, man_rel)
-                if man_path is None:
-                    errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:path_escape")
-                elif not man_path.is_file():
-                    errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:missing_manifest")
-                else:
-                    try:
-                        man_doc = strict_json_loads(man_path.read_bytes().decode("utf-8", errors="strict"))
-                    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
-                        man_doc = None
-                    if not isinstance(man_doc, dict):
-                        errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:invalid_json")
-                    else:
-                        rel_schema = load_schema(Path(__file__).resolve().parents[1] / "schemas", "RELEASE_MANIFEST.schema.json")
-                        s_errs = validate_json_schema(man_doc, rel_schema)
-                        if s_errs:
-                            errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:schema:{s_errs[0]}")
-                        man_errs = validate_release_manifest_invariants(man_doc)
-                        if man_errs:
-                            errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:{man_errs[0]}")
-                        if man_doc.get("version") != cand_rel:
-                            errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:version_mismatch={man_doc.get('version')!r}")
-                        gv = man_doc.get("gates_verified") if isinstance(man_doc.get("gates_verified"), dict) else {}
-                        a55_res = gv.get("a55_blind_context_qa")
-                        if not isinstance(a55_res, str) or a55_res not in {"PASS", "PASS_WITH_LIMITATIONS"}:
-                            errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:a55={a55_res!r}")
-                        for flag in ("migration_allowed", "runtime_release", "runtime_activation_authorized"):
-                            if gates.get(flag) is True and man_doc.get(flag) is not True:
-                                errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:flag_mismatch={flag}")
-                        a56_ref = man_doc.get("acceptance_receipt_ref")
-                        a56_sha = man_doc.get("acceptance_receipt_sha256")
-                        if isinstance(a56_ref, str) and isinstance(a56_sha, str):
-                            if not is_safe_relative_path(a56_ref):
-                                errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:invalid_receipt_ref")
-                            else:
-                                rcpt_path = _resolve_contained_path(workspace_root, a56_ref)
-                                if rcpt_path is None:
-                                    errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:receipt_path_escape")
-                                elif not rcpt_path.is_file():
-                                    errors.append(f"WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:missing_receipt={a56_ref}")
-                                else:
-                                    actual_sha = hashlib.sha256(rcpt_path.read_bytes()).hexdigest()
-                                    if actual_sha != a56_sha:
-                                        errors.append("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:receipt_sha_mismatch")
     return errors
 
 
@@ -764,261 +635,30 @@ def validate_novel_profile_invariants(doc: dict[str, Any]) -> list[str]:
     return errors
 
 
-def validate_active_batches_invariants(doc: dict[str, Any]) -> list[str]:
-    """Check Tier-1 invariants: safe IDs, Windows case/dot-normalized uniqueness, start<=end, no overlap per edition."""
-    errors: list[str] = []
-    if not is_safe_id(doc.get("novel_id", ""), allow_template_placeholder=True):
-        errors.append(f"ACTIVE_BATCH_UNSAFE_NOVEL_ID:{doc.get('novel_id')}")
-    seen_dirs: set[str] = set()
-    seen_bids: set[str] = set()
-    ranges_by_edition: dict[str, list[tuple[int, int, str]]] = {}
-
-    for slot in doc.get("active_batches", []):
-        bid = slot.get("batch_id", "")
-        ed = slot.get("edition_id", "")
-        cdir = slot.get("canonical_dir", "")
-        if not is_safe_id(bid):
-            errors.append(f"ACTIVE_BATCH_UNSAFE_BATCH_ID:{bid}")
-        if not is_safe_id(ed, max_edition=True):
-            errors.append(f"ACTIVE_BATCH_UNSAFE_EDITION_ID:{ed}")
-        bid_norm = bid.rstrip(". ").casefold()
-        cdir_norm = "/".join(seg.rstrip(". ") for seg in cdir.replace("\\", "/").split("/")).casefold()
-        if bid_norm in seen_bids:
-            errors.append(f"ACTIVE_BATCH_DUPLICATE_BATCH_ID:{bid}")
-        seen_bids.add(bid_norm)
-        if cdir != f"batches/{bid}":
-            errors.append(f"ACTIVE_BATCH_CANONICAL_DIR_MISMATCH:{bid}:{cdir}")
-        if cdir_norm in seen_dirs:
-            errors.append(f"ACTIVE_BATCH_DUPLICATE_CANONICAL_DIR:{cdir}")
-        seen_dirs.add(cdir_norm)
-        rng = slot.get("reserved_range", {})
-        start, end = rng.get("start", 0), rng.get("end", 0)
-        if start > end:
-            errors.append(f"ACTIVE_BATCH_INVALID_RANGE:{bid}:{start}>{end}")
-        ed_cf = ed.casefold()
-        for prev_s, prev_e, prev_bid in ranges_by_edition.get(ed_cf, []):
-            if not (end < prev_s or start > prev_e):
-                errors.append(f"ACTIVE_BATCH_RANGE_OVERLAP:{ed}:{prev_bid}({prev_s}-{prev_e})vs{bid}({start}-{end})")
-        ranges_by_edition.setdefault(ed_cf, []).append((start, end, bid))
-
-    return errors
 
 
-def validate_batch_state_invariants(doc: dict[str, Any], live_master_sha: str | None = None) -> list[str]:
-    """Check cross-field invariants on BATCH_STATE.json."""
-    errors: list[str] = []
-    if not is_safe_id(doc.get("novel_id", "")):
-        errors.append(f"BATCH_STATE_UNSAFE_ID:novel_id:{doc.get('novel_id')}")
-    if not is_safe_id(doc.get("batch_id", "")):
-        errors.append(f"BATCH_STATE_UNSAFE_ID:batch_id:{doc.get('batch_id')}")
-    if not is_safe_id(doc.get("edition_id", ""), max_edition=True):
-        errors.append(f"BATCH_STATE_UNSAFE_ID:edition_id:{doc.get('edition_id')}")
 
-    rng = doc.get("reserved_range", {})
-    start, end = rng.get("start", 0), rng.get("end", 0)
-    if start > end:
-        errors.append(f"BATCH_STATE_INVALID_RANGE:{start}>{end}")
-
-    active = set(doc.get("active_chapters", []))
-    releasable = set(doc.get("releasable_chapters", []))
-    hold_set = set(doc.get("chapters_hold", []))
-    posted_set = set(doc.get("chapters_posted", []))
-    auth_ver = doc.get("authority_version", 0)
-
-    if not releasable.issubset(active):
-        errors.append("BATCH_STATE_RELEASABLE_NOT_SUBSET_OF_ACTIVE")
-    if not hold_set.isdisjoint(releasable):
-        errors.append(f"BATCH_STATE_HOLD_OVERLAPS_RELEASABLE:{sorted(hold_set & releasable)}")
-    expected_releasable = active - hold_set
-    if releasable != expected_releasable:
-        errors.append(
-            f"BATCH_STATE_RELEASABLE_MISMATCH:expected={sorted(expected_releasable)}:got={sorted(releasable)}"
-        )
-    for ch in active | hold_set | posted_set:
-        if not (start <= ch <= end):
-            errors.append(f"BATCH_STATE_CHAPTER_OUTSIDE_RANGE:{ch}")
-
-    if doc.get("last_diffed_authority_version", 0) > auth_ver:
-        errors.append("BATCH_STATE_LAST_DIFFED_EXCEEDS_AUTHORITY_VERSION")
-
-    chapters_map = doc.get("chapters", {})
-    for ch in sorted(active):
-        if str(ch) not in chapters_map:
-            errors.append(f"BATCH_STATE_ACTIVE_CHAPTER_MISSING_ENTRY:{ch}")
-
-    hold_from_map: set[int] = set()
-    for ch_key, ch_obj in chapters_map.items():
-        st = ch_obj.get("state")
-        ch_num = int(ch_key) if ch_key.isdigit() else None
-        if ch_obj.get("reviewed_authority_version", 0) > auth_ver:
-            errors.append(f"BATCH_STATE_CHAPTER_FUTURE_AUTHORITY_VERSION:{ch_key}")
-        if st in {"radar_done", "semantic_reviewed", "patched", "verified"}:
-            in_sha = ch_obj.get("input_sha256")
-            if not isinstance(in_sha, str) or not HEX64_RE.match(in_sha):
-                errors.append(f"BATCH_STATE_CHAPTER_MISSING_INPUT_SHA:{ch_key}:{st}")
-        if st == "excluded" and ch_num is not None:
-            if ch_num in active or ch_num in releasable:
-                errors.append(f"BATCH_STATE_EXCLUDED_IN_ACTIVE_OR_RELEASABLE:{ch_num}")
-        if st == "hold":
-            if ch_num is not None:
-                hold_from_map.add(ch_num)
-            ref = ch_obj.get("hold_receipt_ref")
-            if not isinstance(ref, str) or not ref.strip() or not is_safe_relative_path(ref):
-                errors.append(f"BATCH_STATE_HOLD_MISSING_RECEIPT:{ch_key}")
-    if hold_from_map != hold_set:
-        errors.append(f"BATCH_STATE_HOLD_LIST_MISMATCH:{sorted(hold_from_map)}vs{sorted(hold_set)}")
-
-    if doc.get("batch_glossary_sha") is not None:
-        if not doc.get("lineage_proven"):
-            errors.append("BATCH_STATE_LINEAGE_NOT_PROVEN")
-        if not doc.get("master_sha256"):
-            errors.append("BATCH_STATE_MISSING_MASTER_SHA")
-        elif live_master_sha and doc["master_sha256"] != live_master_sha:
-            errors.append("BATCH_STATE_MASTER_SHA_MISMATCH")
-
-    if doc.get("raw0_sha") is not None:
-        if not doc.get("source_clean_sha"):
-            errors.append("BATCH_STATE_RAW0_MISSING_SOURCE_CLEAN_SHA")
-        if not doc.get("batch_glossary_sha"):
-            errors.append("BATCH_STATE_RAW0_MISSING_BATCH_GLOSSARY_SHA")
-        if not doc.get("master_sha256"):
-            errors.append("BATCH_STATE_RAW0_MISSING_MASTER_SHA")
-        if not doc.get("lineage_proven"):
-            errors.append("BATCH_STATE_RAW0_LINEAGE_NOT_PROVEN")
-        if not doc.get("delivery_id") or not is_safe_id(doc["delivery_id"]):
-            errors.append("BATCH_STATE_RAW0_MISSING_DELIVERY_ID")
-        if not doc.get("style_yaml_sha") or not doc.get("style_yaml_sha_at_raw0"):
-            errors.append("BATCH_STATE_RAW0_MISSING_STYLE_SNAPSHOT_SHA")
-        elif doc.get("style_yaml_sha") != doc.get("style_yaml_sha_at_raw0"):
-            errors.append("BATCH_STATE_STYLE_MUTATED_AFTER_RAW0")
-        if not doc.get("reader_current_sha"):
-            errors.append("BATCH_STATE_RAW0_MISSING_READER_CURRENT_SHA")
-
-    raw0_origin = doc.get("raw0_origin")
-    w3_lane = doc.get("w3_lane")
-    if raw0_origin == "w3_direct" and w3_lane == "external_tbl":
-        errors.append("BATCH_STATE_RAW0_ORIGIN_LANE_CONFLICT")
-    if raw0_origin == "external_tbl" and w3_lane == "agent_direct":
-        errors.append("BATCH_STATE_RAW0_ORIGIN_LANE_CONFLICT")
-
-    w3_chunks = doc.get("w3_chunks")
-    if isinstance(w3_chunks, list):
-        seen_cids: set[str] = set()
-        for idx, ch_item in enumerate(w3_chunks):
-            if not isinstance(ch_item, dict):
-                errors.append(f"BATCH_STATE_W3_CHUNK_NOT_OBJECT:{idx}")
-                continue
-            cid = str(ch_item.get("chunk_id", ""))
-            if cid in seen_cids:
-                errors.append(f"BATCH_STATE_W3_DUPLICATE_CHUNK_ID:{cid}")
-            seen_cids.add(cid)
-            for cnum in ch_item.get("chapters", []):
-                if isinstance(cnum, int) and not isinstance(cnum, bool) and not (start <= cnum <= end):
-                    errors.append(f"BATCH_STATE_W3_CHUNK_CHAPTER_OUTSIDE_RANGE:{cid}:{cnum}")
-            if ch_item.get("status") == "validated":
-                out_sha = ch_item.get("output_sha256")
-                att = ch_item.get("attempt_id", 0)
-                if not isinstance(out_sha, str) or not HEX64_RE.match(out_sha):
-                    errors.append(f"BATCH_STATE_W3_VALIDATED_MISSING_SHA:{cid}")
-                if not isinstance(att, int) or isinstance(att, bool) or att < 1:
-                    errors.append(f"BATCH_STATE_W3_VALIDATED_INVALID_ATTEMPT:{cid}")
-            ch_metrics = ch_item.get("metrics")
-            if isinstance(ch_metrics, dict) and "continuity_pin" in ch_metrics and ch_metrics["continuity_pin"] is not None:
-                cpin = ch_metrics["continuity_pin"]
-                valid_seam_modes = {
-                    "batch_start",
-                    "validated_vi_tail",
-                    "continuous_session_in_order",
-                    "parallel_frozen_source_tail",
-                    "unvalidated_prior",
-                }
-                seam_mode = cpin.get("seam_mode") if isinstance(cpin, dict) else None
-                w4_req = cpin.get("w4_seam_check_required") if isinstance(cpin, dict) else None
-                exec_mode = ch_item.get("execution_mode")
-                if (
-                    not isinstance(cpin, dict)
-                    or not isinstance(seam_mode, str)
-                    or seam_mode not in valid_seam_modes
-                    or not isinstance(w4_req, bool)
-                    or w4_req != (seam_mode == "parallel_frozen_source_tail")
-                    or (exec_mode is not None and not isinstance(exec_mode, str))
-                    or (isinstance(exec_mode, str) and exec_mode in {"sequential", "continuous_work_order"} and seam_mode == "unvalidated_prior")
-                ):
-                    errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
-                else:
-                    p_pins = cpin.get("provisional_newterms_pins")
-                    if p_pins is not None:
-                        if not isinstance(p_pins, list) or any(
-                            not isinstance(pe, dict)
-                            or not isinstance(pe.get("chunk_id"), str)
-                            or not pe.get("chunk_id").strip()
-                            or (
-                                pe.get("newterms_sha256") is not None
-                                and (not isinstance(pe.get("newterms_sha256"), str) or not HEX64_RE.match(pe["newterms_sha256"]))
-                            )
-                            for pe in p_pins
-                        ):
-                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
-                    if "provisional_newterms_digest_sha256" in cpin:
-                        p_dig = cpin.get("provisional_newterms_digest_sha256")
-                        p_up = cpin.get("provisional_newterms_pinned_up_to")
-                        p_cnt = cpin.get("provisional_newterms_count")
-                        if p_dig is not None and (not isinstance(p_dig, str) or not HEX64_RE.match(p_dig)):
-                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
-                        if p_up is not None and (not isinstance(p_up, str) or not p_up.strip()):
-                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
-                        if not isinstance(p_cnt, int) or isinstance(p_cnt, bool) or p_cnt < 0:
-                            errors.append(f"BATCH_STATE_W3_INVALID_CONTINUITY_PIN:{cid}")
-
-    return errors
-
-
-def validate_qa_ledger_record_invariants(rec: dict[str, Any]) -> list[str]:
-    """Check record-type chapter binding, receipts, fix-loop keys, Blocking review & contamination."""
-    errors: list[str] = []
-    if rec.get("verdict") == "BLIND_CONTEXT_CONTAMINATED":
-        errors.append("QA_LEDGER_BLIND_CONTEXT_CONTAMINATED")
-
-    state = rec.get("state")
-    action = rec.get("action")
-    action_status = rec.get("action_status")
-
-    # chapter_id=None allowed ONLY for batch-level summary or NO_PROMOTION records
-    is_batch_level = state == "summary" or action == "NO_PROMOTION"
-    if not is_batch_level and rec.get("chapter_id") is None:
-        errors.append(f"QA_LEDGER_MISSING_CHAPTER_ID:{state}:{action}")
-
-    if state in {"radar_done", "semantic_reviewed"}:
-        if rec.get("chapter_id") is None or not rec.get("input_sha256"):
-            errors.append(f"QA_LEDGER_STATE_MISSING_CHAPTER_OR_INPUT_SHA:{state}")
-
-    if action_status in {"hold_receipted", "unresolved_receipted"}:
-        ev = rec.get("evidence_ref")
-        if not isinstance(ev, str) or not ev.strip() or not is_safe_relative_path(ev):
-            errors.append(f"QA_LEDGER_MISSING_RECEIPT_EVIDENCE:{action_status}")
-
-    if action_status == "applied_verified":
-        if not rec.get("readback_sha"):
-            errors.append("QA_LEDGER_APPLIED_VERIFIED_MISSING_READBACK_SHA")
-
-    if rec.get("fix_loop_count", 0) > 0:
-        if not rec.get("root_issue_id") or not rec.get("candidate_key"):
-            errors.append("QA_LEDGER_FIX_LOOP_MISSING_KEY_PAIR")
-
-    is_blocking = rec.get("blocking_level") in {"A", "B"}
-    is_closed_non_hold = state == "verified" or action_status in {"applied_verified", "kept"}
-    if is_blocking and is_closed_non_hold:
-        if rec.get("review_mode") != "INDEPENDENT":
-            errors.append(f"QA_LEDGER_BLOCKING_NOT_INDEPENDENT:{rec.get('review_mode')}")
-        if rec.get("verdict") != "PASS":
-            errors.append(f"QA_LEDGER_BLOCKING_VERDICT_NOT_PASS:{rec.get('verdict')}")
-        if (
-            not rec.get("finding_id")
-            or not rec.get("input_sha256")
-            or not rec.get("review_package_sha256")
-            or not rec.get("reader_readback_sha")
-        ):
-            errors.append("QA_LEDGER_BLOCKING_MISSING_VERIFICATION_BINDINGS")
+def validate_batch_state_invariants(doc, live_master_sha=None):
+    errors = []
+    for key in ("novel_id","batch_id","edition_id"):
+        if not is_safe_id(doc.get(key,""),max_edition=(key=="edition_id")):
+            errors.append(f"BATCH_STATE_UNSAFE_ID:{key}")
+    span = doc.get("chapter_range",{})
+    start,end = span.get("start",0),span.get("end",0)
+    if not 1 <= start <= end:
+        errors.append("BATCH_STATE_INVALID_RANGE")
+    for name in ("active_chapters",):
+        values = doc.get(name,[])
+        if values != sorted(set(values)) or any(type(x)!=int or not start<=x<=end for x in values):
+            errors.append(f"BATCH_STATE_INVALID_CHAPTERS:{name}")
+    seen = set()
+    for chunk in doc.get("w3_chunks") or []:
+        if not isinstance(chunk,dict) or not is_safe_id(chunk.get("chunk_id","")) or chunk["chunk_id"] in seen:
+            errors.append("INVALID_CHUNK_ID")
+            continue
+        seen.add(chunk["chunk_id"])
+        if any(x not in doc["active_chapters"] for x in chunk.get("chapters",[])):
+            errors.append("CHUNK_OUTSIDE_SCOPE")
     return errors
 
 
@@ -1031,7 +671,7 @@ def validate_system_versions_invariants(doc: dict[str, Any]) -> list[str]:
 
 
 def validate_release_manifest_invariants(doc: dict[str, Any]) -> list[str]:
-    """Validate Core allowlist on core_files and gate/report bindings on release/activation flags."""
+    """Validate Core allowlist on core_files."""
     if not isinstance(doc, dict):
         return ["RELEASE_MANIFEST_NOT_OBJECT"]
     errors: list[str] = []
@@ -1045,83 +685,8 @@ def validate_release_manifest_invariants(doc: dict[str, Any]) -> list[str]:
             if not is_core_allowlisted_path(relpath):
                 errors.append(f"RELEASE_MANIFEST_NON_CORE_PATH:{relpath}")
 
-    gates_raw = doc.get("gates_verified")
-    if not isinstance(gates_raw, dict):
-        errors.append("RELEASE_MANIFEST_INVALID_GATES_VERIFIED")
-        gates: dict[str, Any] = {}
-    else:
-        gates = gates_raw
-    for flag in ("migration_allowed", "runtime_release", "runtime_activation_authorized"):
-        if flag in doc and not isinstance(doc.get(flag), bool):
-            errors.append(f"RELEASE_MANIFEST_INVALID_FLAG_TYPE:{flag}")
-    any_activated = any(
-        doc.get(flag) is True
-        for flag in ("migration_allowed", "runtime_release", "runtime_activation_authorized")
-    )
-    if any_activated:
-        if isinstance(core_files, dict) and not core_files_dict:
-            errors.append("RELEASE_MANIFEST_EMPTY_CORE_FILES")
-        if isinstance(gates_raw, dict):
-            for req_gate in ("g5b_tbl_fixture", "g5c_helpers_windows", "g5d_product_root_e2e"):
-                if gates.get(req_gate) != "PASS":
-                    errors.append(f"RELEASE_MANIFEST_GATE_NOT_PASSED:{req_gate}:{gates.get(req_gate)}")
-            a55_val = gates.get("a55_blind_context_qa")
-            if not isinstance(a55_val, str) or a55_val not in {"PASS", "PASS_WITH_LIMITATIONS"}:
-                errors.append(f"RELEASE_MANIFEST_A55_NOT_PASSED:{a55_val}")
-        qa_sha = doc.get("post_build_qa_report_sha256")
-        if not isinstance(qa_sha, str) or not HEX64_RE.match(qa_sha):
-            errors.append("RELEASE_MANIFEST_MISSING_QA_REPORT_SHA")
-        a56_ref = doc.get("acceptance_receipt_ref")
-        if not isinstance(a56_ref, str) or not a56_ref.strip() or not is_safe_relative_path(a56_ref):
-            errors.append("RELEASE_MANIFEST_MISSING_A56_RECEIPT_REF")
-        a56_sha = doc.get("acceptance_receipt_sha256")
-        if not isinstance(a56_sha, str) or not HEX64_RE.match(a56_sha):
-            errors.append("RELEASE_MANIFEST_MISSING_A56_RECEIPT_SHA")
-    return errors
-
-
-def validate_task_result_invariants(
-    doc: dict[str, Any],
-    allowed_staging_root: str | None = None,
-    *,
-    workspace_root: Path | None = None,
-    artifact_verifier: Any = None,
-    verified_connector_receipts: dict[str, str] | None = None,
-    egress_approved_tools: set[str] | frozenset[str] = frozenset(),
-    egress_approved_refs: dict[str, set[str] | frozenset[str]] | None = None,
-) -> list[str]:
-    """Validate staging output paths are safe and strictly contained inside a staging directory (never canonical)."""
-    errors: list[str] = []
-    norm_root = allowed_staging_root.replace("\\", "/").rstrip("/") if allowed_staging_root else None
-    for idx, item in enumerate(doc.get("staging_outputs", [])):
-        rel = item.get("path", "")
-        if not is_safe_relative_path(rel):
-            errors.append(f"TASK_RESULT_UNSAFE_STAGING_PATH:{idx}:{rel}")
-            continue
-        norm = rel.replace("\\", "/")
-        parts = norm.split("/")
-        if norm_root is not None:
-            if not (norm.startswith(norm_root + "/")):
-                errors.append(f"TASK_RESULT_OUTSIDE_ALLOWED_STAGING:{idx}:{rel}")
-        else:
-            if "staging" not in parts and not norm.startswith("shared/system_patches/pending/"):
-                errors.append(f"TASK_RESULT_NOT_IN_STAGING:{idx}:{rel}")
-    if any(doc.get(k) for k in ("selected_tools", "tool_omission_rationale", "tool_receipts")):
-        from workflow.helpers.tool_obligations import validate_tool_obligations  # noqa: PLC0415
-
-        t_res = validate_tool_obligations(
-            selected_tools=doc.get("selected_tools") or (),
-            tool_omission_rationale=doc.get("tool_omission_rationale") or (),
-            tool_receipts=doc.get("tool_receipts") or (),
-            require_receipts=True,
-            workspace_root=workspace_root,
-            artifact_verifier=artifact_verifier,
-            verified_connector_receipts=verified_connector_receipts,
-            egress_approved_tools=egress_approved_tools,
-            egress_approved_refs=egress_approved_refs,
-        )
-        for err in t_res["errors"]:
-            errors.append(f"TASK_RESULT_TOOL_OBLIGATION:{err}")
+    if not core_files:
+        errors.append("RELEASE_MANIFEST_EMPTY_CORE_FILES")
     return errors
 
 
@@ -1134,14 +699,14 @@ def validate_chapter_map_csv(text: str) -> list[str]:
         return [f"CHAPTER_MAP_CSV_PARSE_ERROR:{exc}"]
     if not rows:
         return ["CHAPTER_MAP_EMPTY"]
-    if rows[0] != CHAPTER_MAP_HEADERS:
+    if rows[0] not in (CHAPTER_MAP_HEADERS, CHAPTER_MAP_CURRENT):
         return [f"CHAPTER_MAP_BAD_HEADERS:{rows[0]}"]
     seen_keys: set[tuple[str, str]] = set()
     for idx, row in enumerate(rows[1:], 2):
-        if len(row) != len(CHAPTER_MAP_HEADERS):
+        if len(row) != len(rows[0]):
             errors.append(f"CHAPTER_MAP_BAD_COL_COUNT:{idx}")
             continue
-        rec = dict(zip(CHAPTER_MAP_HEADERS, row))
+        rec = dict(zip(rows[0], row))
         if not is_safe_id(rec["edition_id"], max_edition=True):
             errors.append(f"CHAPTER_MAP_UNSAFE_EDITION_ID:{idx}:{rec['edition_id']}")
         for int_col in ("canonical_chapter", "physical_index", "logical_index", "publish_index"):
@@ -1153,11 +718,13 @@ def validate_chapter_map_csv(text: str) -> list[str]:
         seen_keys.add(key)
         if rec["status"] not in VALID_CHAPTER_MAP_STATUS:
             errors.append(f"CHAPTER_MAP_INVALID_STATUS:{idx}:{rec['status']}")
+        if rows[0] == CHAPTER_MAP_CURRENT:
+            if rec["status"] == "ADOPTED_EXTERNAL_POSTED" and not re.fullmatch(r"adopted_external:\s*\S.*", rec["notes"].strip()):
+                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_MISSING_PROOF:{idx}")
+            continue
         if rec["posted"] not in {"true", "false"}:
             errors.append(f"CHAPTER_MAP_INVALID_POSTED_BOOL:{idx}:{rec['posted']}")
         if rec["status"] == "ADOPTED_EXTERNAL_POSTED":
-            if rec["posted"] != "true":
-                errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_MUST_BE_POSTED:{idx}")
             if rec["posted_reader_relpath"] != "":
                 errors.append(f"CHAPTER_MAP_ADOPTED_EXTERNAL_NONEMPTY_RELPATH:{idx}")
             if rec["chapter_byte_sha256"] != "":
@@ -1173,46 +740,11 @@ def validate_chapter_map_csv(text: str) -> list[str]:
     return errors
 
 
-def validate_issues_lessons_csv(text: str) -> list[str]:
-    """Validate ISSUES_AND_LESSONS.csv using strict CSV parsing, enums, real calendar dates, and CLOSED evidence."""
-    errors: list[str] = []
-    try:
-        rows = list(csv.reader(io.StringIO(text, newline=""), strict=True))
-    except csv.Error as exc:
-        return [f"ISSUES_CSV_PARSE_ERROR:{exc}"]
-    if not rows:
-        return ["ISSUES_CSV_EMPTY"]
-    if rows[0] != ISSUES_LESSONS_HEADERS:
-        return [f"ISSUES_CSV_BAD_HEADERS:{rows[0]}"]
-    seen_ids: set[str] = set()
-    for idx, row in enumerate(rows[1:], 2):
-        if len(row) != len(ISSUES_LESSONS_HEADERS):
-            errors.append(f"ISSUES_CSV_BAD_COL_COUNT:{idx}")
-            continue
-        rec = dict(zip(ISSUES_LESSONS_HEADERS, row))
-        if not is_safe_id(rec["issue_id"]) or rec["issue_id"].casefold() in seen_ids:
-            errors.append(f"ISSUES_CSV_INVALID_OR_DUP_ID:{idx}:{rec['issue_id']}")
-        seen_ids.add(rec["issue_id"].casefold())
-        if rec["stage"] not in VALID_STAGES:
-            errors.append(f"ISSUES_CSV_INVALID_STAGE:{idx}:{rec['stage']}")
-        if rec["root_cause_type"] not in VALID_ROOT_CAUSE_TYPES:
-            errors.append(f"ISSUES_CSV_INVALID_ROOT_CAUSE:{idx}:{rec['root_cause_type']}")
-        if rec["owner_job"] not in VALID_OWNER_JOBS:
-            errors.append(f"ISSUES_CSV_INVALID_OWNER_JOB:{idx}:{rec['owner_job']}")
-        if not rec["consumer"].strip():
-            errors.append(f"ISSUES_CSV_MISSING_CONSUMER:{idx}")
-        if rec["status"] not in VALID_ISSUE_STATUS:
-            errors.append(f"ISSUES_CSV_INVALID_STATUS:{idx}:{rec['status']}")
-        if not rec["summary"].strip():
-            errors.append(f"ISSUES_CSV_MISSING_SUMMARY:{idx}")
-        if not is_valid_iso_date_or_timestamp(rec["created_at"]):
-            errors.append(f"ISSUES_CSV_INVALID_CREATED_AT:{idx}:{rec['created_at']}")
-        if not is_valid_iso_date_or_timestamp(rec["updated_at"]):
-            errors.append(f"ISSUES_CSV_INVALID_UPDATED_AT:{idx}:{rec['updated_at']}")
-        if rec["status"] == "CLOSED" and not rec["rule_or_guard_ref"].strip():
-            errors.append(f"ISSUES_CSV_CLOSED_MISSING_RULE_REF:{idx}")
-    return errors
 
 
-def load_schema(schemas_dir: Path, name: str) -> dict[str, Any]:
+def load_schema(schemas_dir: Path, name: str, document=None) -> dict[str, Any]:
+    if isinstance(document, dict) and document.get("schema_version") == 2 and name in {
+        "NOVEL_PROFILE.schema.json", "WORKSPACE.schema.json"
+    }:
+        name = name.replace(".schema.json", ".v2.schema.json")
     return strict_json_loads((schemas_dir / name).read_text(encoding="utf-8"))

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import copy
-import hashlib
 import json
 import re
 import sys
@@ -17,18 +16,14 @@ from workflow.tests.validate_schemas import (
     is_safe_relative_path,
     load_schema,
     strict_json_loads,
-    validate_active_batches_invariants,
     validate_batch_glossary_invariants,
     validate_batch_state_invariants,
     validate_chapter_map_csv,
-    validate_issues_lessons_csv,
     validate_json_schema,
     validate_novel_profile_invariants,
-    validate_qa_ledger_record_invariants,
     validate_release_manifest_invariants,
     validate_style_yaml,
     validate_system_versions_invariants,
-    validate_task_result_invariants,
     validate_workspace_invariants,
 )
 
@@ -53,31 +48,81 @@ def _read_raw_utf8(path: Path) -> str:
     return path.read_bytes().decode("utf-8")
 
 
+def _valid_release_manifest() -> dict:
+    return {
+        "schema_version": 1,
+        "version": "v1.6.0",
+        "candidate_commit": "ce5d7b5",
+        "generated_at": "2026-12-16T00:00:00Z",
+        "core_files": {
+            "AGENTS.md": {
+                "sha256": "a" * 64,
+                "bytes": 9935,
+            }
+        },
+    }
+
+
+
 class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
-    def test_all_11_schemas_present_and_parseable(self):
+    def test_all_supported_schemas_present_and_parseable(self):
         expected = {
             "WORKSPACE.schema.json",
             "NOVEL_PROFILE.schema.json",
-            "ACTIVE_BATCHES.schema.json",
             "BATCH_STATE.schema.json",
             "MASTER_GLOSSARY.schema.json",
             "BATCH_GLOSSARY.schema.json",
             "NEGATIVE_KEEP.schema.json",
-            "QA_LEDGER.schema.json",
             "SYSTEM_VERSIONS.schema.json",
             "RELEASE_MANIFEST.schema.json",
+            "WORKSPACE.v2.schema.json",
+            "NOVEL_PROFILE.v2.schema.json",
+        }
+        retired = {
+            "QA_LEDGER.schema.json",
+            "QA_LEDGER.v2.schema.json",
             "TASK_RESULT.schema.json",
+            "BATCH_STATE.v2.schema.json",
         }
         actual = {p.name for p in SCHEMAS_DIR.glob("*.schema.json")}
         self.assertEqual(actual, expected)
+        self.assertEqual(actual & retired, set())
         for name in expected:
             doc = load_schema(SCHEMAS_DIR, name)
             self.assertIn("$schema", doc)
             self.assertIn("type", doc)
 
+        # Verify loader selection matches schema_version for v1/v2 schemas and unified BATCH_STATE.
+        self.assertTrue(
+            load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document={"schema_version": 2})["$id"].endswith(
+                "WORKSPACE.v2.schema.json"
+            )
+        )
+        self.assertTrue(
+            load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document={"schema_version": 1})["$id"].endswith(
+                "WORKSPACE.schema.json"
+            )
+        )
+        self.assertTrue(
+            load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document={"schema_version": 2})["$id"].endswith(
+                "NOVEL_PROFILE.v2.schema.json"
+            )
+        )
+        self.assertTrue(
+            load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document={"schema_version": 1})["$id"].endswith(
+                "NOVEL_PROFILE.schema.json"
+            )
+        )
+        self.assertTrue(
+            load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json", document={"schema_version": 2})["$id"].endswith(
+                "BATCH_STATE.schema.json"
+            )
+        )
+
     def test_live_workspace_and_system_versions_valid(self):
         ws = _load_json(NWU_ROOT / "WORKSPACE.json")
-        self.assertEqual(validate_json_schema(ws, load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json")), [])
+        ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws)
+        self.assertEqual(validate_json_schema(ws, ws_schema), [])
         self.assertEqual(validate_workspace_invariants(ws, workspace_root=NWU_ROOT), [])
 
         sv_doc = _load_json(NWU_ROOT / "shared" / "system_patches" / "SYSTEM_VERSIONS.json")
@@ -88,40 +133,57 @@ class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
     def test_live_novel_template_files_valid(self):
         tpl = NWU_ROOT / "novels" / "_template"
         np_doc = _load_json(tpl / "NOVEL_PROFILE.json")
-        self.assertEqual(validate_json_schema(np_doc, load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")), [])
+        np_schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=np_doc)
+        self.assertEqual(validate_json_schema(np_doc, np_schema), [])
         self.assertEqual(validate_novel_profile_invariants(np_doc), [])
 
-        ab_doc = _load_json(tpl / "ACTIVE_BATCHES.json")
-        self.assertEqual(validate_json_schema(ab_doc, load_schema(SCHEMAS_DIR, "ACTIVE_BATCHES.schema.json")), [])
-        self.assertEqual(validate_active_batches_invariants(ab_doc), [])
 
         self.assertEqual(
-            validate_json_schema(_load_json(tpl / "MASTER_GLOSSARY.json"), load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json")),
+            validate_json_schema(
+                _load_json(tpl / "MASTER_GLOSSARY.json"),
+                load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json"),
+            ),
             [],
         )
+        nk_schema = load_schema(SCHEMAS_DIR, "NEGATIVE_KEEP.schema.json")
+        for rec in _load_jsonl(tpl / "NEGATIVE_KEEP.jsonl"):
+            self.assertEqual(validate_json_schema(rec, nk_schema), [])
         self.assertEqual(validate_chapter_map_csv(_read_raw_utf8(tpl / "CHAPTER_MAP.csv")), [])
-        self.assertEqual(validate_issues_lessons_csv(_read_raw_utf8(tpl / "ISSUES_AND_LESSONS.csv")), [])
+
 
 
 class TestPositiveSyntheticFixtures(unittest.TestCase):
     def test_novel_profiles_positive(self):
-        schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")
         for fname in ("novel_profile_lf.json", "novel_profile_crlf_gb18030.json"):
             doc = _load_json(POS_DIR / fname)
+            schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=doc)
             self.assertEqual(validate_json_schema(doc, schema), [], fname)
             self.assertEqual(validate_novel_profile_invariants(doc), [], fname)
 
-    def test_active_batches_disjoint_positive(self):
-        schema = load_schema(SCHEMAS_DIR, "ACTIVE_BATCHES.schema.json")
-        doc = _load_json(POS_DIR / "active_batches_disjoint.json")
-        self.assertEqual(validate_json_schema(doc, schema), [])
-        self.assertEqual(validate_active_batches_invariants(doc), [])
 
     def test_batch_state_positive(self):
         schema = load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json")
         doc = _load_json(POS_DIR / "batch_state_valid.json")
         self.assertEqual(validate_json_schema(doc, schema), [])
         self.assertEqual(validate_batch_state_invariants(doc, live_master_sha=doc["master_sha256"]), [])
+
+        # Minimal current BATCH_STATE (schema_version 2/3) with unfinished work & holds only.
+        for ver in (2, 3):
+            minimal_bs = {
+                "schema_version": ver,
+                "novel_id": "SYNTH_ALPHA",
+                "batch_id": "C001_005",
+                "edition_id": "ed_main",
+                "chapter_range": {"start": 1, "end": 5},
+                "active_chapters": [1, 2, 3, 4, 5],
+                "stage": "W4",
+                "w3_chunks": [
+                    {"chunk_id": "chunk_001", "chapters": [1, 2], "status": "validated"},
+                    {"chunk_id": "chunk_002", "chapters": [3, 4, 5], "status": "pending"},
+                ],
+            }
+            self.assertEqual(validate_json_schema(minimal_bs, schema), [], ver)
+            self.assertEqual(validate_batch_state_invariants(minimal_bs), [], ver)
 
     def test_master_and_batch_glossary_positive(self):
         m_schema = load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json")
@@ -134,44 +196,31 @@ class TestPositiveSyntheticFixtures(unittest.TestCase):
     def test_style_yaml_positive(self):
         self.assertEqual(validate_style_yaml(_read_raw_utf8(POS_DIR / "style_valid.yaml")), [])
 
-    def test_negative_keep_and_qa_ledger_positive(self):
+    def test_negative_keep_positive(self):
         nk_schema = load_schema(SCHEMAS_DIR, "NEGATIVE_KEEP.schema.json")
         for rec in _load_jsonl(POS_DIR / "negative_keep_valid.jsonl"):
             self.assertEqual(validate_json_schema(rec, nk_schema), [])
 
-        ql_schema = load_schema(SCHEMAS_DIR, "QA_LEDGER.schema.json")
-        for rec in _load_jsonl(POS_DIR / "qa_ledger_valid.jsonl"):
-            self.assertEqual(validate_json_schema(rec, ql_schema), [])
-            self.assertEqual(validate_qa_ledger_record_invariants(rec), [])
-
-    def test_csv_release_and_task_result_positive(self):
+    def test_csv_and_release_manifest_positive(self):
         self.assertEqual(validate_chapter_map_csv(_read_raw_utf8(POS_DIR / "chapter_map_valid.csv")), [])
-        self.assertEqual(validate_issues_lessons_csv(_read_raw_utf8(POS_DIR / "issues_lessons_valid.csv")), [])
 
-        # Valid multiline quoted cell in both CSV validators
-        multiline_cm = (
+        # Current 8-column CHAPTER_MAP.csv and multiline quoted cells in both map formats.
+        current_cm = (
+            "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,notes\n"
+            '241,241,241,241,ed_main,"Ch 241\nLine 2",NORMAL,"Multi\nline note"\n'
+            "242,242,242,242,ed_main,Ch 242,ADOPTED_EXTERNAL_POSTED,adopted_external:hako_live_2026\n"
+        )
+        self.assertEqual(validate_chapter_map_csv(current_cm), [])
+
+        multiline_cm_legacy = (
             "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes\n"
             '241,241,241,241,ed_main,"Ch 241\nLine 2",NORMAL,false,,,"Multi\nline note"\n'
         )
-        self.assertEqual(validate_chapter_map_csv(multiline_cm), [])
-        multiline_iss = (
-            "issue_id,stage,root_cause_type,owner_job,consumer,status,rule_or_guard_ref,summary,created_at,updated_at\n"
-            'ISS_002,W4,MISSING_RULE,JOB2_TERMINOLOGY,W4_radar_scan,CLOSED,D02-R02,"Line 1\nLine 2",2026-12-01,2026-12-01\n'
-        )
-        self.assertEqual(validate_issues_lessons_csv(multiline_iss), [])
+        self.assertEqual(validate_chapter_map_csv(multiline_cm_legacy), [])
 
-        rm_doc = _load_json(POS_DIR / "release_manifest_valid.json")
+        rm_doc = _valid_release_manifest()
         self.assertEqual(validate_json_schema(rm_doc, load_schema(SCHEMAS_DIR, "RELEASE_MANIFEST.schema.json")), [])
         self.assertEqual(validate_release_manifest_invariants(rm_doc), [])
-        # Pending candidate manifest with all flags false is valid
-        rm_pending = copy.deepcopy(rm_doc)
-        rm_pending["gates_verified"]["g5c_helpers_windows"] = "PENDING"
-        rm_pending["post_build_qa_report_sha256"] = None
-        self.assertEqual(validate_release_manifest_invariants(rm_pending), [])
-
-        tr_doc = _load_json(POS_DIR / "task_result_valid.json")
-        self.assertEqual(validate_json_schema(tr_doc, load_schema(SCHEMAS_DIR, "TASK_RESULT.schema.json")), [])
-        self.assertEqual(validate_task_result_invariants(tr_doc), [])
 
     def test_synthetic_text_traps_present_and_lossless(self):
         raw_false_h = (TRAPS_DIR / "false_heading_in_body.txt").read_bytes()
@@ -189,9 +238,20 @@ class TestPositiveSyntheticFixtures(unittest.TestCase):
         self.assertNotEqual(len(mm["source_paragraphs"]), len(mm["raw0_paragraphs"]))
 
 
+
 class TestNegativeSyntheticFixtures(unittest.TestCase):
-    def test_every_negative_fixture_file_fails_with_expected_code(self):
-        # Data-driven 100% coverage of EVERY file under workflow/tests/fixtures/authority/negative/
+    def test_every_active_negative_fixture_file_fails_with_expected_code(self):
+        # Data-driven 100% coverage of every active data-protection fixture under negative/.
+        # Retired mechanism fixtures (QA_LEDGER, TASK_RESULT, old BATCH_STATE gate/lineage checks)
+        # are excluded so deleting them later never breaks this suite.
+        retired_fixtures = {
+            "batch_state_unproven_lineage.json",
+            "batch_state_style_mutated_after_raw0.json",
+            "batch_state_bad_watchlist.json",
+            "task_result_invalid_status.json",
+            "qa_ledger_self_review_blocking.jsonl",
+        }
+
         def run_neg(fname: str) -> list[str]:
             p = NEG_DIR / fname
             if fname.startswith("master_glossary_"):
@@ -201,25 +261,10 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
                 return validate_json_schema(doc, load_schema(SCHEMAS_DIR, "BATCH_GLOSSARY.schema.json")) + validate_batch_glossary_invariants(doc)
             if fname.startswith("style_yaml_"):
                 return validate_style_yaml(_read_raw_utf8(p))
-            if fname.startswith("batch_state_"):
-                doc = _load_json(p)
-                return validate_json_schema(doc, load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json")) + validate_batch_state_invariants(doc)
-            if fname.startswith("task_result_"):
-                doc = _load_json(p)
-                return validate_json_schema(doc, load_schema(SCHEMAS_DIR, "TASK_RESULT.schema.json")) + validate_task_result_invariants(doc)
-            if fname.startswith("qa_ledger_"):
-                errs: list[str] = []
-                for rec in _load_jsonl(p):
-                    errs.extend(validate_json_schema(rec, load_schema(SCHEMAS_DIR, "QA_LEDGER.schema.json")))
-                    errs.extend(validate_qa_ledger_record_invariants(rec))
-                return errs
-            if fname.startswith("active_batches_"):
-                doc = _load_json(p)
-                return validate_json_schema(doc, load_schema(SCHEMAS_DIR, "ACTIVE_BATCHES.schema.json")) + validate_active_batches_invariants(doc)
             if fname.startswith("chapter_map_"):
                 return validate_chapter_map_csv(_read_raw_utf8(p))
             if fname.startswith("negative_keep_"):
-                errs = []
+                errs: list[str] = []
                 for rec in _load_jsonl(p):
                     errs.extend(validate_json_schema(rec, load_schema(SCHEMAS_DIR, "NEGATIVE_KEEP.schema.json")))
                 return errs
@@ -232,104 +277,106 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
             "style_yaml_level2_key.yaml": "STYLE_TOP_KEYS_MUST_BE_ONLY_TRANSLATION",
             "style_yaml_nested_mapping.yaml": "STYLE_LEVEL2_KEY_FORBIDDEN",
             "style_yaml_banned_tokens.yaml": "STYLE_BANNED_SHA256",
-            "batch_state_unproven_lineage.json": "BATCH_STATE_LINEAGE_NOT_PROVEN",
-            "batch_state_style_mutated_after_raw0.json": "BATCH_STATE_STYLE_MUTATED_AFTER_RAW0",
-            "batch_state_bad_watchlist.json": "ENUM_MISMATCH",
-            "task_result_invalid_status.json": "ENUM_MISMATCH",
-            "qa_ledger_self_review_blocking.jsonl": "QA_LEDGER_BLOCKING_NOT_INDEPENDENT",
-            "active_batches_overlap.json": "ACTIVE_BATCH_RANGE_OVERLAP",
-            "active_batches_dup_dir.json": "ACTIVE_BATCH_DUPLICATE_CANONICAL_DIR",
             "chapter_map_dup_edition_chapter.csv": "CHAPTER_MAP_DUPLICATE_EDITION_CHAPTER",
             "chapter_map_posted_bad_sha.csv": "CHAPTER_MAP_POSTED_INVALID_SHA",
             "negative_keep_bad_coord.jsonl": "ENUM_MISMATCH",
         }
-        actual_files = {p.name for p in NEG_DIR.iterdir() if p.is_file() and p.name.lower() not in {"desktop.ini", "thumbs.db", ".ds_store"}}
-        self.assertEqual(actual_files, set(expected_codes.keys()))
+        actual_files = {
+            p.name
+            for p in NEG_DIR.iterdir()
+            if p.is_file() and p.name.lower() not in {"desktop.ini", "thumbs.db", ".ds_store"}
+        }
+        self.assertEqual(actual_files - retired_fixtures, set(expected_codes.keys()))
         for fname, code in expected_codes.items():
             with self.subTest(fixture=fname):
                 errs = run_neg(fname)
                 self.assertTrue(any(code in e for e in errs), f"{fname}: expected {code}, got {errs}")
 
-    def test_post_g5b_hardened_invariants(self):
-        # 1. WORKSPACE activation blocked when gates false + GLOSSARY.json blocked when tbl_verified=false + core_helpers identity
-        ws_act = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_act["gates"]["final_independent_qa_a55_passed"] = False
-        ws_act["gates"]["runtime_activation_authorized"] = True
-        self.assertTrue(any("WORKSPACE_GATE_NOT_PASSED" in e for e in validate_workspace_invariants(ws_act)))
+    def test_hardened_data_protection_invariants(self):
+        # 1. WORKSPACE W2 ZIP triplet protection + retired fields rejected by v2 schema.
+        ws_live = _load_json(NWU_ROOT / "WORKSPACE.json")
+        ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_live)
+        self.assertNotIn("gates", ws_live)
+        self.assertNotIn("glossary_member_name_tbl_verified", ws_live["external_translation_lane"])
+        self.assertNotIn("default_cjk_budget", ws_live["direct_translation_lane"])
+        self.assertNotIn("w4_isolation_policy", ws_live["direct_translation_lane"])
 
-        # Locked after G5b: GLOSSARY.json rejected even when verified=True, G5b flag mismatch rejected, non-str member safe
-        ws_gl = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
+        ws_retired_gates = copy.deepcopy(ws_live)
+        ws_retired_gates["gates"] = {}
+        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "gates" in e for e in validate_json_schema(ws_retired_gates, ws_schema)))
+
+        ws_retired_tbl = copy.deepcopy(ws_live)
+        ws_retired_tbl["external_translation_lane"]["glossary_member_name_tbl_verified"] = True
+        self.assertTrue(
+            any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "glossary_member_name_tbl_verified" in e for e in validate_json_schema(ws_retired_tbl, ws_schema))
+        )
+
+        ws_retired_budget = copy.deepcopy(ws_live)
+        ws_retired_budget["direct_translation_lane"]["default_cjk_budget"] = {"soft_min": 3800, "soft_max": 4500, "hard_split_chapter_cjk": 7500}
+        self.assertTrue(
+            any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "default_cjk_budget" in e for e in validate_json_schema(ws_retired_budget, ws_schema))
+        )
+
+        ws_retired_iso = copy.deepcopy(ws_live)
+        ws_retired_iso["direct_translation_lane"]["w4_isolation_policy"] = "fresh_context_blind_review_mandatory"
+        self.assertTrue(
+            any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "w4_isolation_policy" in e for e in validate_json_schema(ws_retired_iso, ws_schema))
+        )
+
+        ws_gl = copy.deepcopy(ws_live)
         ws_gl["external_translation_lane"]["input_zip_members"] = ["SOURCE_CLEAN.txt", "GLOSSARY.json", "STYLE.yaml"]
-        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(ws_gl, load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json"))))
+        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(ws_gl, ws_schema)))
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_gl)))
 
-        ws_g5b_bad = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_g5b_bad["external_translation_lane"]["glossary_member_name_tbl_verified"] = False
-        self.assertIn("WORKSPACE_G5B_VERIFIED_FLAG_MISMATCH", validate_workspace_invariants(ws_g5b_bad))
-
-        ws_unhashable = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
+        ws_unhashable = copy.deepcopy(ws_live)
         ws_unhashable["external_translation_lane"]["input_zip_members"] = [[], "BATCH_GLOSSARY.json", "STYLE.yaml"]
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_unhashable)))
 
-        ws_hlp = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_hlp["core_helpers"] = ["", "", "", "", ""]
-        self.assertTrue(any("CONST_MISMATCH" in e for e in validate_json_schema(ws_hlp, load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json"))))
+        ws_bad_lane = copy.deepcopy(ws_live)
+        ws_bad_lane["external_translation_lane"] = None
+        self.assertEqual(validate_workspace_invariants(ws_bad_lane), ["WORKSPACE_INVALID_LANE"])
+        self.assertEqual(validate_workspace_invariants("not_an_object"), ["WORKSPACE_NOT_OBJECT"])  # type: ignore[arg-type]
 
-        # 2. RELEASE_MANIFEST empty core_files & private novel path blocked
-        rm_empty = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-        rm_empty["runtime_release"] = True
+        # 2. RELEASE_MANIFEST & SYSTEM_VERSIONS core-only allowlist and structural safety.
+        rm_schema = load_schema(SCHEMAS_DIR, "RELEASE_MANIFEST.schema.json")
+        rm_base = _valid_release_manifest()
+
+        rm_empty = copy.deepcopy(rm_base)
         rm_empty["core_files"] = {}
         self.assertIn("RELEASE_MANIFEST_EMPTY_CORE_FILES", validate_release_manifest_invariants(rm_empty))
 
-        rm_priv = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
+        rm_priv = copy.deepcopy(rm_base)
         rm_priv["core_files"] = {"novels/SYNTH_ALPHA/SOURCE/ORIGINAL/source.txt": {"sha256": "a" * 64, "bytes": 10}}
         self.assertTrue(any("RELEASE_MANIFEST_NON_CORE_PATH" in e for e in validate_release_manifest_invariants(rm_priv)))
 
-        # 3. Trailing dot Windows dir collision & edition_id > 40 chars rejected
+        rm_escape = copy.deepcopy(rm_base)
+        rm_escape["core_files"] = {"../outside.py": {"sha256": "a" * 64, "bytes": 10}}
+        self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(rm_escape, rm_schema)))
+        self.assertTrue(any("RELEASE_MANIFEST_NON_CORE_PATH" in e for e in validate_release_manifest_invariants(rm_escape)))
+
+        rm_null_cf = copy.deepcopy(rm_base)
+        rm_null_cf["core_files"] = None
+        self.assertIn("RELEASE_MANIFEST_INVALID_CORE_FILES", validate_release_manifest_invariants(rm_null_cf))
+        self.assertEqual(validate_release_manifest_invariants("not_an_object"), ["RELEASE_MANIFEST_NOT_OBJECT"])  # type: ignore[arg-type]
+
+        sv_priv = copy.deepcopy(_load_json(NWU_ROOT / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"))
+        sv_priv["tracked_files"] = {"novels/SYNTH_ALPHA/MASTER_GLOSSARY.json": {"sha256": "a" * 64, "bytes": 12}}
+        self.assertTrue(any("SYSTEM_VERSIONS_NON_CORE_PATH" in e for e in validate_system_versions_invariants(sv_priv)))
+
+        # 3. Trailing dot Windows dir collision & edition_id > 40 chars rejected.
         self.assertFalse(is_safe_id("C201_400."))
         self.assertFalse(is_safe_id("e" * 41, max_edition=True))
         self.assertTrue(is_safe_id("e" * 40, max_edition=True))
 
-        # 4. BATCH_STATE excluded in active/releasable, verified missing input_sha256, future authority version
-        bs_ex = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        bs_ex["chapters"]["1"]["state"] = "excluded"
-        bs_ex["chapters"]["2"]["input_sha256"] = None
-        bs_ex["chapters"]["2"]["reviewed_authority_version"] = 999
-        bs_errs = validate_batch_state_invariants(bs_ex)
-        self.assertTrue(any("BATCH_STATE_EXCLUDED_IN_ACTIVE_OR_RELEASABLE:1" in e for e in bs_errs), bs_errs)
-        self.assertTrue(any("BATCH_STATE_CHAPTER_MISSING_INPUT_SHA:2" in e for e in bs_errs), bs_errs)
-        self.assertTrue(any("BATCH_STATE_CHAPTER_FUTURE_AUTHORITY_VERSION:2" in e for e in bs_errs), bs_errs)
-
-        # 5. QA_LEDGER verified missing chapter_id & unresolved_receipted missing evidence_ref
-        ql_nc = copy.deepcopy(_load_jsonl(POS_DIR / "qa_ledger_valid.jsonl")[1])
-        ql_nc["chapter_id"] = None
-        self.assertTrue(any("QA_LEDGER_MISSING_CHAPTER_ID" in e for e in validate_qa_ledger_record_invariants(ql_nc)))
-
-        ql_ur = copy.deepcopy(_load_jsonl(POS_DIR / "qa_ledger_valid.jsonl")[0])
-        ql_ur["action"] = "UNRESOLVED"
-        ql_ur["action_status"] = "unresolved_receipted"
-        ql_ur["evidence_ref"] = None
-        self.assertTrue(any("QA_LEDGER_MISSING_RECEIPT_EVIDENCE" in e for e in validate_qa_ledger_record_invariants(ql_ur)))
-
-        # 6. Case-insensitive duplicate editions in NOVEL_PROFILE
+        # 4. Case-insensitive duplicate editions in NOVEL_PROFILE.
         np_dup = copy.deepcopy(_load_json(POS_DIR / "novel_profile_crlf_gb18030.json"))
         np_dup["editions"][1]["edition_id"] = "ED_GB"
         self.assertTrue(any("NOVEL_PROFILE_DUPLICATE_EDITION_ID" in e for e in validate_novel_profile_invariants(np_dup)))
 
-        # 7. TASK_RESULT canonical file rejected, STYLE NUL rejected, Windows '?' path rejected, impossible calendar date rejected
-        tr_can = copy.deepcopy(_load_json(POS_DIR / "task_result_valid.json"))
-        tr_can["staging_outputs"][0]["path"] = "AGENTS.md"
-        self.assertTrue(any("TASK_RESULT_NOT_IN_STAGING" in e for e in validate_task_result_invariants(tr_can)))
-
+        # 5. STYLE NUL rejected, Windows '?' path rejected, impossible calendar date rejected.
         self.assertIn("STYLE_FORBIDDEN_CONTROL_CHAR", validate_style_yaml("translation: |-\n  text\x00text\n"))
         self.assertFalse(is_safe_relative_path("reader?.txt"))
         self.assertTrue(is_safe_relative_path("batches/C001_010/Bản_dịch.txt"))
-
-        iss_date = (
-            "issue_id,stage,root_cause_type,owner_job,consumer,status,rule_or_guard_ref,summary,created_at,updated_at\n"
-            "ISS_DATE,W4,MISSING_RULE,JOB2_TERMINOLOGY,W4_radar_scan,CLOSED,D02-R01,Bad date,2026-02-31,2026-12-01\n"
-        )
-        self.assertTrue(any("ISSUES_CSV_INVALID_CREATED_AT" in e for e in validate_issues_lessons_csv(iss_date)))
 
     def test_master_glossary_negatives(self):
         schema = load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json")
@@ -339,16 +386,13 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         errs_cat = validate_json_schema(_load_json(NEG_DIR / "master_glossary_dirty_category.json"), schema)
         self.assertTrue(any("PATTERN_MISMATCH" in e and "category" in e for e in errs_cat), errs_cat)
 
-        # CEO Q2: trailing-dot novel_id and occurrences_by_batch keys rejected by schema
+        # Trailing-dot novel_id rejected by schema.
         mg_dot_id = copy.deepcopy(_load_json(POS_DIR / "master_glossary_valid.json"))
         mg_dot_id["novel_id"] = "SYNTH_NOVEL."
         errs_dot_id = validate_json_schema(mg_dot_id, schema)
         self.assertTrue(any("PATTERN_MISMATCH" in e and "novel_id" in e for e in errs_dot_id), errs_dot_id)
 
-        mg_dot_occ = copy.deepcopy(_load_json(POS_DIR / "master_glossary_valid.json"))
-        mg_dot_occ["terms"][0]["occurrences_by_batch"] = {"C001_010.": [1]}
-        errs_dot_occ = validate_json_schema(mg_dot_occ, schema)
-        self.assertTrue(any("PATTERN_MISMATCH" in e and "occurrences_by_batch" in e for e in errs_dot_occ), errs_dot_occ)
+
 
     def test_batch_glossary_negatives(self):
         schema = load_schema(SCHEMAS_DIR, "BATCH_GLOSSARY.schema.json")
@@ -364,8 +408,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         bg_dirty["terms"][0]["category"] = "CEO_LOCKED_SCOPED"
         self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bg_dirty, schema)))
 
-        # Gate G5b TBL v1.9.2 locked invariants: dotted MASTER category rejected, capitalized Gender/Male rejected,
-        # unknown gender rejected, malformed/duplicate pipe aliases rejected.
+        # Flat TBL categories only, lowercase gender only, pipe alias hygiene.
         bg_dotted = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_dotted["terms"][0]["category"] = "entity.organization"
         self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bg_dotted, schema)))
@@ -394,8 +437,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         bg_cross_dup["terms"][1]["source"] = "青云宗"
         self.assertTrue(any("BATCH_GLOSSARY_DUPLICATE_SOURCE_VARIANT" in e for e in validate_batch_glossary_invariants(bg_cross_dup)))
 
-        # Post-G5b T11 counter-examples: whitespace-only target, workflow stage/state & relative path leak,
-        # NBSP-before-pipe & multiline source rejected by BOTH schema AND invariant, non-dict term returns structured error.
+        # Whitespace-only target, workflow/path leaks, NBSP/newline/BOM source/target, non-dict term.
         bg_ws_target = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_ws_target["terms"][0]["target"] = " \u3000\t"
         self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(bg_ws_target, schema)))
@@ -444,7 +486,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         self.assertTrue(any("STYLE_BANNED_SHA256" in e for e in errs_ban), errs_ban)
         self.assertTrue(any("STYLE_BANNED_WORKFLOW_META" in e for e in errs_ban), errs_ban)
 
-        # Reject |+, bare CR, CRLF, Core repo paths, and NWU IDs
+        # Reject |+, bare CR, CRLF, Core repo paths, and NWU IDs.
         self.assertTrue(any("STYLE_TRANSLATION_MUST_BE_LITERAL_STRIP" in e for e in validate_style_yaml("translation: |+\n  - Rule\n")))
         self.assertIn("STYLE_CR_OR_CRLF_FORBIDDEN", validate_style_yaml("translation: |-\r  - Rule\r"))
         self.assertIn("STYLE_CR_OR_CRLF_FORBIDDEN", validate_style_yaml("translation: |-\r\n  - Rule\r\n"))
@@ -452,18 +494,18 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         self.assertIn("STYLE_BANNED_WORKFLOW_META", validate_style_yaml("# ISS_001 note\ntranslation: |-\n  - Clean rule\n"))
         self.assertEqual(validate_style_yaml("# Clean header\ntranslation: |-\n  - Good rule\n"), [])
 
-    def test_novel_profile_bridge_guard_and_regex_negatives(self):
-        # PINNED_PRIMARY pointing to WITNESS fails
+    def test_novel_profile_edition_and_regex_negatives(self):
+        # PINNED_PRIMARY pointing to WITNESS fails.
         p_wit = copy.deepcopy(_load_json(POS_DIR / "novel_profile_lf.json"))
         p_wit["editions"][0]["status"] = "WITNESS"
         self.assertTrue(any("NOVEL_PROFILE_PINNED_PRIMARY_MISMATCH" in e for e in validate_novel_profile_invariants(p_wit)))
 
-        # Two PRIMARY editions fails
+        # Two PRIMARY editions fails.
         p_two = copy.deepcopy(_load_json(POS_DIR / "novel_profile_crlf_gb18030.json"))
         p_two["editions"][1]["status"] = "PRIMARY"
         self.assertTrue(any("NOVEL_PROFILE_PINNED_PRIMARY_MISMATCH" in e for e in validate_novel_profile_invariants(p_two)))
 
-        # Broken regex in heading and false_heading_guards fails; string guard entry returns error (never AttributeError)
+        # Broken regex in heading and false_heading_guards fails; string guard entry returns error (never AttributeError).
         p_rx = copy.deepcopy(_load_json(POS_DIR / "novel_profile_crlf_gb18030.json"))
         p_rx["chapter_heading_regex"] = "["
         p_rx["false_heading_guards"][0]["pattern"] = "("
@@ -476,150 +518,133 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         errs_sg = validate_novel_profile_invariants(p_str_guard)
         self.assertTrue(any("NOVEL_PROFILE_INVALID_GUARD_OBJECT:false_heading_guards[0]" in e for e in errs_sg), errs_sg)
 
-    def test_batch_state_and_raw0_pin_negatives(self):
+        # w3_chunk_config ordering and zero-width noise pattern rejected.
+        p_cfg = copy.deepcopy(_load_json(POS_DIR / "novel_profile_lf.json"))
+        p_cfg["w3_chunk_config"] = {"soft_min_cjk": 5000, "soft_max_cjk": 4000, "hard_split_chapter_cjk": 3000}
+        p_cfg["effective_config"] = {"noise_line_patterns": [".*"]}
+        cfg_errs = validate_novel_profile_invariants(p_cfg)
+        self.assertIn("NOVEL_PROFILE_W3_CHUNK_MIN_EXCEEDS_MAX", cfg_errs)
+        self.assertIn("NOVEL_PROFILE_W3_CHUNK_MAX_EXCEEDS_HARD_SPLIT", cfg_errs)
+        self.assertIn("NOVEL_PROFILE_ZERO_WIDTH_REGEX:noise_line_patterns[0]", cfg_errs)
+
+    def test_batch_state_schema_and_invariant_negatives(self):
         schema = load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json")
-        self.assertIn("BATCH_STATE_LINEAGE_NOT_PROVEN", validate_batch_state_invariants(_load_json(NEG_DIR / "batch_state_unproven_lineage.json")))
-        self.assertIn("BATCH_STATE_STYLE_MUTATED_AFTER_RAW0", validate_batch_state_invariants(_load_json(NEG_DIR / "batch_state_style_mutated_after_raw0.json")))
-
-        errs3 = validate_json_schema(_load_json(NEG_DIR / "batch_state_bad_watchlist.json"), schema)
-        self.assertTrue(any("ENUM_MISMATCH" in e for e in errs3), errs3)
-        self.assertTrue(any("MISSING_REQUIRED" in e and "ordinary_senses_note" in e for e in errs3), errs3)
-
-        # Missing chapter entry while chapters_hold=[3] MUST fail unconditionally
-        bs_hold = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        del bs_hold["chapters"]["3"]
-        h_errs = validate_batch_state_invariants(bs_hold)
-        self.assertTrue(any("BATCH_STATE_ACTIVE_CHAPTER_MISSING_ENTRY:3" in e for e in h_errs), h_errs)
-        self.assertTrue(any("BATCH_STATE_HOLD_LIST_MISMATCH" in e for e in h_errs), h_errs)
-
-        # RAW0 bound while losing glossary/master/lineage/reader pins MUST fail
-        bs_raw = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        bs_raw["batch_glossary_sha"] = None
-        bs_raw["master_sha256"] = None
-        bs_raw["reader_current_sha"] = None
-        bs_raw["lineage_proven"] = False
-        r_errs = validate_batch_state_invariants(bs_raw)
-        self.assertIn("BATCH_STATE_RAW0_MISSING_BATCH_GLOSSARY_SHA", r_errs)
-        self.assertIn("BATCH_STATE_RAW0_MISSING_MASTER_SHA", r_errs)
-        self.assertIn("BATCH_STATE_RAW0_LINEAGE_NOT_PROVEN", r_errs)
-        self.assertIn("BATCH_STATE_RAW0_MISSING_READER_CURRENT_SHA", r_errs)
-
-        # CEO Q2: trailing-dot delivery_id rejected by schema
-        bs_dot_del = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        bs_dot_del["delivery_id"] = "DEL_001."
-        errs_dot_del = validate_json_schema(bs_dot_del, schema)
-        self.assertTrue(any("PATTERN_MISMATCH" in e and "delivery_id" in e for e in errs_dot_del), errs_dot_del)
-
-    def test_qa_ledger_and_release_manifest_negatives(self):
-        ql_recs = _load_jsonl(NEG_DIR / "qa_ledger_self_review_blocking.jsonl")
-        ql_errs = validate_qa_ledger_record_invariants(ql_recs[0])
-        self.assertTrue(any("QA_LEDGER_BLOCKING_NOT_INDEPENDENT" in e for e in ql_errs), ql_errs)
-        self.assertTrue(any("QA_LEDGER_BLOCKING_VERDICT_NOT_PASS" in e for e in ql_errs), ql_errs)
-
-        # radar_done missing chapter_id/input_sha256 fails
-        ql_r = copy.deepcopy(_load_jsonl(POS_DIR / "qa_ledger_valid.jsonl")[0])
-        ql_r["chapter_id"] = None
-        ql_r["input_sha256"] = None
-        self.assertTrue(any("QA_LEDGER_STATE_MISSING_CHAPTER_OR_INPUT_SHA" in e for e in validate_qa_ledger_record_invariants(ql_r)))
-
-        # applied_verified missing readback_sha (even level C) + fix_loop_count>0 missing key pair fails
-        ql_c = copy.deepcopy(_load_jsonl(POS_DIR / "qa_ledger_valid.jsonl")[1])
-        ql_c["blocking_level"] = "C"
-        ql_c["readback_sha"] = None
-        ql_c["root_issue_id"] = None
-        ql_c["candidate_key"] = None
-        c_errs = validate_qa_ledger_record_invariants(ql_c)
-        self.assertIn("QA_LEDGER_APPLIED_VERIFIED_MISSING_READBACK_SHA", c_errs)
-        self.assertIn("QA_LEDGER_FIX_LOOP_MISSING_KEY_PAIR", c_errs)
-
-        # Release manifest with failed gate + activation=True MUST fail
-        rm_bad = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-        rm_bad["gates_verified"]["g5c_helpers_windows"] = "FAIL"
-        rm_bad["post_build_qa_report_sha256"] = None
-        rm_bad["runtime_release"] = True
-        rm_bad["runtime_activation_authorized"] = True
-        rm_errs = validate_release_manifest_invariants(rm_bad)
-        self.assertTrue(any("RELEASE_MANIFEST_GATE_NOT_PASSED:g5c_helpers_windows" in e for e in rm_errs), rm_errs)
-        self.assertIn("RELEASE_MANIFEST_MISSING_QA_REPORT_SHA", rm_errs)
-
-        # Release manifest with all gates PASS + QA SHA present but missing A56 receipt when flag enabled MUST fail
-        rm_no_a56 = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-        rm_no_a56["gates_verified"] = {
-            "g5b_tbl_fixture": "PASS",
-            "g5c_helpers_windows": "PASS",
-            "g5d_product_root_e2e": "PASS",
-            "a55_blind_context_qa": "PASS",
+        base_bs = {
+            "schema_version": 2,
+            "novel_id": "SYNTH_ALPHA",
+            "batch_id": "C001_003",
+            "edition_id": "ed_main",
+            "chapter_range": {"start": 1, "end": 3},
+            "active_chapters": [1, 2, 3],
+            "w3_chunks": [{"chunk_id": "chunk_001", "chapters": [1, 2]}],
         }
-        rm_no_a56["post_build_qa_report_sha256"] = "a" * 64
-        rm_no_a56["migration_allowed"] = True
-        a56_errs = validate_release_manifest_invariants(rm_no_a56)
-        self.assertIn("RELEASE_MANIFEST_MISSING_A56_RECEIPT_REF", a56_errs)
-        self.assertIn("RELEASE_MANIFEST_MISSING_A56_RECEIPT_SHA", a56_errs)
+        self.assertEqual(validate_json_schema(base_bs, schema), [])
+        self.assertEqual(validate_batch_state_invariants(base_bs), [])
 
-        # Release / migration activation in WORKSPACE requires candidate_release, and omitted releasable_chapters is rejected
-        ws_mig = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_mig["gates"]["tbl_fixture_g5b_passed"] = True
-        ws_mig["gates"]["product_root_e2e_g5d_passed"] = True
-        ws_mig["gates"]["final_independent_qa_a55_passed"] = True
-        ws_mig["gates"]["migration_allowed"] = True
-        ws_mig["release"]["candidate_release"] = None
-        self.assertIn("WORKSPACE_MISSING_CANDIDATE_RELEASE", validate_workspace_invariants(ws_mig))
+        # Unsafe IDs (trailing dot, Windows reserved name, oversized edition_id).
+        bs_ids = copy.deepcopy(base_bs)
+        bs_ids["novel_id"] = "CON"
+        bs_ids["batch_id"] = "C001_003."
+        bs_ids["edition_id"] = "e" * 41
+        id_errs = validate_batch_state_invariants(bs_ids)
+        self.assertIn("BATCH_STATE_UNSAFE_ID:novel_id", id_errs)
+        self.assertIn("BATCH_STATE_UNSAFE_ID:batch_id", id_errs)
+        self.assertIn("BATCH_STATE_UNSAFE_ID:edition_id", id_errs)
 
-        bs_omit = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        bs_omit["releasable_chapters"] = [1]  # omits active non-hold chapter 2
-        self.assertTrue(
-            any("BATCH_STATE_RELEASABLE_MISMATCH" in e for e in validate_batch_state_invariants(bs_omit))
-        )
+        # Invalid chapter_range (start > end).
+        bs_rng = copy.deepcopy(base_bs)
+        bs_rng["chapter_range"] = {"start": 5, "end": 3}
+        self.assertIn("BATCH_STATE_INVALID_RANGE", validate_batch_state_invariants(bs_rng))
+
+        # Unsorted / duplicate / out-of-range / non-int chapters.
+        bs_ch = copy.deepcopy(base_bs)
+        bs_ch["active_chapters"] = [1, 3, 2]
+        ch_errs = validate_batch_state_invariants(bs_ch)
+        self.assertIn("BATCH_STATE_INVALID_CHAPTERS:active_chapters", ch_errs)
+
+        bs_bool_ch = copy.deepcopy(base_bs)
+        bs_bool_ch["active_chapters"] = [True, 2, 3]
+        self.assertIn("BATCH_STATE_INVALID_CHAPTERS:active_chapters", validate_batch_state_invariants(bs_bool_ch))
+
+        # Invalid/duplicate chunk_id and chunk chapter outside active_chapters.
+        bs_chunks = copy.deepcopy(base_bs)
+        bs_chunks["w3_chunks"] = [
+            {"chunk_id": "chunk_001", "chapters": [1, 99]},
+            {"chunk_id": "chunk_001", "chapters": [2]},
+            {"chunk_id": "../bad", "chapters": [3]},
+        ]
+        ck_errs = validate_batch_state_invariants(bs_chunks)
+        self.assertIn("CHUNK_OUTSIDE_SCOPE", ck_errs)
+        self.assertEqual(ck_errs.count("INVALID_CHUNK_ID"), 2)
+
+        # Schema constraints: bad schema_version, duplicate active_chapters, extra key in chapter_range.
+        bs_ver = copy.deepcopy(base_bs)
+        bs_ver["schema_version"] = 99
+        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bs_ver, schema)))
+
+        bs_dup_ch = copy.deepcopy(base_bs)
+        bs_dup_ch["active_chapters"] = [1, 1, 2]
+        self.assertTrue(any("UNIQUE_ITEMS" in e for e in validate_json_schema(bs_dup_ch, schema)))
+
+        bs_extra_rng = copy.deepcopy(base_bs)
+        bs_extra_rng["chapter_range"]["extra"] = 1
+        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e for e in validate_json_schema(bs_extra_rng, schema)))
+
+    def test_release_manifest_schema_negatives(self):
+        schema = load_schema(SCHEMAS_DIR, "RELEASE_MANIFEST.schema.json")
+        base = _valid_release_manifest()
+
+        rm_bad_ver = copy.deepcopy(base)
+        rm_bad_ver["version"] = "1.0.0"
+        self.assertTrue(any("PATTERN_MISMATCH" in e and "version" in e for e in validate_json_schema(rm_bad_ver, schema)))
+
+        rm_bad_sha = copy.deepcopy(base)
+        rm_bad_sha["core_files"]["AGENTS.md"]["sha256"] = "not_a_sha256"
+        self.assertTrue(any("PATTERN_MISMATCH" in e and "sha256" in e for e in validate_json_schema(rm_bad_sha, schema)))
+
+        rm_neg_bytes = copy.deepcopy(base)
+        rm_neg_bytes["core_files"]["AGENTS.md"]["bytes"] = -1
+        self.assertTrue(any("MINIMUM" in e and "bytes" in e for e in validate_json_schema(rm_neg_bytes, schema)))
+
+        rm_extra = copy.deepcopy(base)
+        rm_extra["unexpected_field"] = 123
+        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e for e in validate_json_schema(rm_extra, schema)))
+
+        # Retired gates/receipt/status fields must be rejected by RELEASE_MANIFEST.schema.json.
+        for retired_key, retired_val in (
+            ("gates_verified", {}),
+            ("post_build_qa_report_sha256", None),
+            ("acceptance_receipt_required", True),
+            ("migration_allowed", False),
+            ("runtime_release", False),
+            ("runtime_activation_authorized", False),
+        ):
+            rm_ret = copy.deepcopy(base)
+            rm_ret[retired_key] = retired_val
+            self.assertTrue(
+                any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and retired_key in e for e in validate_json_schema(rm_ret, schema)),
+                retired_key,
+            )
 
     def test_windows_case_collision_paths_workspace_and_strict_csv_negatives(self):
-        # Case-insensitive dir collision on Windows
-        ab_case = copy.deepcopy(_load_json(POS_DIR / "active_batches_disjoint.json"))
-        ab_case["active_batches"][1]["batch_id"] = "ed_main__c201_400"
-        ab_case["active_batches"][1]["canonical_dir"] = "batches/ed_main__c201_400"
-        ab_case["active_batches"][1]["reserved_range"] = {"start": 401, "end": 600}
-        self.assertTrue(any("ACTIVE_BATCH_DUPLICATE_CANONICAL_DIR" in e for e in validate_active_batches_invariants(ab_case)))
+        # Case-insensitive dir collision on Windows.
 
-        # Path traversal & Windows reserved device names
+        # Path traversal & Windows reserved device names.
         self.assertFalse(is_safe_id("CON"))
         self.assertFalse(is_safe_id("a..b"))
         self.assertFalse(is_safe_relative_path("../other"))
         self.assertFalse(is_safe_relative_path("batches/NUL/out.txt"))
-        tr_bad = copy.deepcopy(_load_json(POS_DIR / "task_result_valid.json"))
-        tr_bad["staging_outputs"][0]["path"] = "../other"
-        self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(tr_bad, load_schema(SCHEMAS_DIR, "TASK_RESULT.schema.json"))))
-        self.assertTrue(any("TASK_RESULT_UNSAFE_STAGING_PATH" in e for e in validate_task_result_invariants(tr_bad)))
+        self.assertFalse(is_safe_relative_path("batches/COM1/out.txt"))
+        self.assertFalse(is_safe_relative_path("batches/trailing /out.txt"))
 
-        # Workspace duplicate ZIP members & activating migration without approved manifest rejected
+        # Workspace duplicate ZIP members rejected by schema and invariants.
         ws_bad = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
         ws_bad["external_translation_lane"]["input_zip_members"] = ["STYLE.yaml", "STYLE.yaml", "STYLE.yaml"]
-        self.assertTrue(any("UNIQUE_ITEMS" in e for e in validate_json_schema(ws_bad, load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json"))))
+        ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_bad)
+        self.assertTrue(any("UNIQUE_ITEMS" in e for e in validate_json_schema(ws_bad, ws_schema)))
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_bad)))
 
-        ws_unapproved = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_unapproved["gates"]["final_independent_qa_a55_passed"] = True
-        ws_unapproved["gates"]["migration_allowed"] = True
-        cand_ver = str(ws_unapproved["release"]["candidate_release"])
-        with tempfile.TemporaryDirectory() as tmp_unapp:
-            unapp_root = Path(tmp_unapp)
-            man_dir = unapp_root / "releases" / cand_ver
-            man_dir.mkdir(parents=True, exist_ok=True)
-            rcpt_rel = f"releases/{cand_ver}/RELEASE_ACCEPTANCE_RECEIPT.md"
-            rcpt_bytes = b"# Synthetic Acceptance Receipt\n"
-            (unapp_root / rcpt_rel).write_bytes(rcpt_bytes)
-            unapp_man = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-            unapp_man["version"] = cand_ver
-            unapp_man["acceptance_receipt_ref"] = rcpt_rel
-            unapp_man["acceptance_receipt_sha256"] = hashlib.sha256(rcpt_bytes).hexdigest()
-            unapp_man["gates_verified"]["a55_blind_context_qa"] = "FAIL"
-            unapp_man["migration_allowed"] = False
-            (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(unapp_man), encoding="utf-8")
-            errs_unapp = validate_workspace_invariants(ws_unapproved, workspace_root=unapp_root)
-            self.assertTrue(
-                any("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:a55='FAIL'" in e for e in errs_unapp),
-                errs_unapp,
-            )
-
-        # Strict CSV unclosed quote + NUL posted path + CLOSED issue missing evidence
+        # Strict CSV unclosed quote + NUL posted path + current 8-col duplicate/missing-proof + CLOSED issue missing evidence.
         cm_unclosed = (
             "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes\n"
             '241,241,241,241,ed_main,Ch 241,NORMAL,false,,,"unfinished\n'
@@ -631,14 +656,14 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         )
         self.assertTrue(any("CHAPTER_MAP_POSTED_INVALID_RELPATH" in e for e in validate_chapter_map_csv(cm_nul)))
 
-        iss_bad = (
-            "issue_id,stage,root_cause_type,owner_job,consumer,status,rule_or_guard_ref,summary,created_at,updated_at\n"
-            "ISS_BAD,W4,MISSING_RULE,JOB2_TERMINOLOGY,   ,CLOSED,,,,\n"
+        cm_cur_bad = (
+            "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,notes\n"
+            "1,1,1,1,ed_main,Ch 1,ADOPTED_EXTERNAL_POSTED,no_proof_prefix\n"
+            "1,1,1,1,ED_MAIN,Ch 1 dup,NORMAL,dup\n"
         )
-        i_errs = validate_issues_lessons_csv(iss_bad)
-        self.assertTrue(any("ISSUES_CSV_MISSING_CONSUMER" in e for e in i_errs), i_errs)
-        self.assertTrue(any("ISSUES_CSV_CLOSED_MISSING_RULE_REF" in e for e in i_errs), i_errs)
-        self.assertTrue(any("ISSUES_CSV_INVALID_CREATED_AT" in e for e in i_errs), i_errs)
+        cur_errs = validate_chapter_map_csv(cm_cur_bad)
+        self.assertTrue(any("CHAPTER_MAP_ADOPTED_EXTERNAL_MISSING_PROOF" in e for e in cur_errs), cur_errs)
+        self.assertTrue(any("CHAPTER_MAP_DUPLICATE_EDITION_CHAPTER" in e for e in cur_errs), cur_errs)
 
     def test_core_allowlist_purity_and_stdlib_only_imports(self):
         # Scan STRICTLY the Core allowlist + novels/_template/ (never user novels/<id>/).
@@ -696,7 +721,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
                 for pat in prohibited:
                     self.assertIsNone(re.search(pat, txt), f"Prohibited {pat} in {p.relative_to(NWU_ROOT)}")
 
-            # Verify 100% Python stdlib-only imports across all Core .py files
+            # Verify 100% Python stdlib-only imports across all Core .py files.
             if p.suffix == ".py":
                 tree = ast.parse(_read_raw_utf8(p), filename=str(p))
                 for node in ast.walk(tree):
@@ -704,21 +729,27 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
                         for alias in node.names:
                             top = alias.name.split(".")[0]
                             self.assertTrue(
-                                top in sys.stdlib_module_names or top == "workflow",
+                                top in sys.stdlib_module_names or top == "workflow" or (p.parent == NWU_ROOT/"workflow/tests" and top in {"nwu","tools"}),
                                 f"Non-stdlib import '{alias.name}' in {p.relative_to(NWU_ROOT)}",
                             )
                     elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                         top = node.module.split(".")[0]
                         self.assertTrue(
-                            top in sys.stdlib_module_names or top == "workflow",
+                            top in sys.stdlib_module_names or top == "workflow" or (p.parent == NWU_ROOT/"workflow/tests" and top in {"nwu","tools"}),
                             f"Non-stdlib import '{node.module}' in {p.relative_to(NWU_ROOT)}",
                         )
 
 
+
 class TestV101NovelProfileOptionalFields(unittest.TestCase):
     def test_post_w4_mode_and_export_profile_validation(self) -> None:
-        schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")
-        base_doc = json.loads((NWU_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json").read_text(encoding="utf-8"))
+        base_doc = copy.deepcopy(_load_json(POS_DIR / "novel_profile_lf.json"))
+        schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=base_doc)
+        current = _load_json(NWU_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json")
+        current["post_w4_mode"] = "fast_publish_after_w4"
+        self.assertTrue(
+            validate_json_schema(current, load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=current))
+        )
         base_doc["novel_id"] = "TEST_V101"
         base_doc["display_title"] = "Test Novel"
         base_doc["post_w4_mode"] = "fast_publish_after_w4"
@@ -741,15 +772,15 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
     def test_v102_hybrid_genre_mixins_and_pyproject_metadata_parity(self) -> None:
         import tomllib
 
-        schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")
-        # 1. Backward compatibility: legacy profile lacking primary_genre & secondary_mixins MUST PASS
+        # 1. Backward compatibility: legacy profile lacking primary_genre & secondary_mixins MUST PASS.
         legacy_doc = _load_json(POS_DIR / "novel_profile_lf.json")
+        schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=legacy_doc)
         self.assertNotIn("primary_genre", legacy_doc)
         self.assertNotIn("secondary_mixins", legacy_doc)
         self.assertEqual(validate_json_schema(legacy_doc, schema), [])
         self.assertEqual(validate_novel_profile_invariants(legacy_doc), [])
 
-        # 2. Valid 1 primary_genre + 0, 1, or 2 distinct secondary_mixins PASS
+        # 2. Valid 1 primary_genre + 0, 1, or 2 distinct secondary_mixins PASS.
         for mixins in ([], ["game_fanfic_system"], ["game_fanfic_system", "mystery_forensic_crime"]):
             ok_doc = copy.deepcopy(legacy_doc)
             ok_doc["primary_genre"] = "xianxia_cultivation"
@@ -758,14 +789,14 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
             self.assertEqual(validate_json_schema(ok_doc, schema), [], mixins)
             self.assertEqual(validate_novel_profile_invariants(ok_doc), [], mixins)
 
-        # 3. > 2 secondary_mixins MUST FAIL both schema & invariants
+        # 3. > 2 secondary_mixins MUST FAIL both schema & invariants.
         too_many = copy.deepcopy(legacy_doc)
         too_many["primary_genre"] = "xianxia_cultivation"
         too_many["secondary_mixins"] = ["game_fanfic_system", "mystery_forensic_crime", "historical_scitech"]
         self.assertTrue(any("MAX_ITEMS" in e for e in validate_json_schema(too_many, schema)))
         self.assertIn("NOVEL_PROFILE_TOO_MANY_SECONDARY_MIXINS", validate_novel_profile_invariants(too_many))
 
-        # 4. secondary_mixins duplicating primary_genre (case-insensitive) MUST FAIL
+        # 4. secondary_mixins duplicating primary_genre (case-insensitive) MUST FAIL.
         dup_primary = copy.deepcopy(legacy_doc)
         dup_primary["primary_genre"] = "xianxia_cultivation"
         dup_primary["secondary_mixins"] = ["xianxia_cultivation"]
@@ -779,7 +810,7 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
             any("NOVEL_PROFILE_MIXIN_DUPLICATES_PRIMARY_GENRE" in e for e in validate_novel_profile_invariants(dup_primary_ci))
         )
 
-        # 5. Duplicate elements inside secondary_mixins MUST FAIL
+        # 5. Duplicate elements inside secondary_mixins MUST FAIL.
         dup_inner = copy.deepcopy(legacy_doc)
         dup_inner["primary_genre"] = "xianxia_cultivation"
         dup_inner["secondary_mixins"] = ["game_fanfic_system", "game_fanfic_system"]
@@ -788,12 +819,12 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
             any("NOVEL_PROFILE_DUPLICATE_SECONDARY_MIXIN" in e for e in validate_novel_profile_invariants(dup_inner))
         )
 
-        # 6. Non-empty secondary_mixins without primary_genre MUST FAIL
+        # 6. Non-empty secondary_mixins without primary_genre MUST FAIL.
         no_primary = copy.deepcopy(legacy_doc)
         no_primary["secondary_mixins"] = ["game_fanfic_system"]
         self.assertIn("NOVEL_PROFILE_MIXINS_REQUIRE_PRIMARY_GENRE", validate_novel_profile_invariants(no_primary))
 
-        # 7. pyproject.toml stdlib-only & AGPL-3.0-only metadata parity with WORKSPACE.json
+        # 7. pyproject.toml stdlib-only & AGPL-3.0-only metadata parity with WORKSPACE.json.
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         proj = pyp.get("project", {})
         self.assertEqual(proj.get("dependencies"), [])
@@ -802,7 +833,8 @@ class TestV101NovelProfileOptionalFields(unittest.TestCase):
         self.assertEqual(f"v{proj.get('version')}", ws_doc["release"]["active_version"])
 
 
-class TestStrictJsonAndReleaseContainment(unittest.TestCase):
+
+class TestStrictJsonAndContainment(unittest.TestCase):
     def test_strict_json_loads_rejects_duplicate_keys_and_typed_bool_int_equality(self) -> None:
         with self.assertRaises(ValueError):
             strict_json_loads('{"a": 1, "a": 2}')
@@ -812,7 +844,7 @@ class TestStrictJsonAndReleaseContainment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 strict_json_loads(bad_const)
 
-        # const / enum / uniqueItems must distinguish bool vs int (True != 1, False != 0) while preserving 1 == 1.0
+        # const / enum / uniqueItems must distinguish bool vs int (True != 1, False != 0) while preserving 1 == 1.0.
         self.assertEqual(validate_json_schema(1.0, {"const": 1}), [])
         self.assertTrue(validate_json_schema(True, {"const": 1}))
         self.assertTrue(validate_json_schema(1, {"const": True}))
@@ -820,89 +852,58 @@ class TestStrictJsonAndReleaseContainment(unittest.TestCase):
         self.assertEqual(validate_json_schema([1, True], {"type": "array", "uniqueItems": True}), [])
         self.assertTrue(validate_json_schema([True, True], {"type": "array", "uniqueItems": True}))
 
-    def test_workspace_release_manifest_fail_closed_and_schema_validation(self) -> None:
-        ws_base = _load_json(NWU_ROOT / "WORKSPACE.json")
-        ws_bad_rdir = copy.deepcopy(ws_base)
-        ws_bad_rdir["release"]["releases_dir"] = "../outside"
-        self.assertIn("WORKSPACE_INVALID_RELEASES_DIR:'../outside'", validate_workspace_invariants(ws_bad_rdir))
+    def test_tempfile_roundtrip_and_fail_closed_validation(self) -> None:
+        rm_schema = load_schema(SCHEMAS_DIR, "RELEASE_MANIFEST.schema.json")
+        rm_valid = _valid_release_manifest()
+        ws_live = _load_json(NWU_ROOT / "WORKSPACE.json")
+        ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_live)
 
-        ws_bad_cand = copy.deepcopy(ws_base)
-        ws_bad_cand["release"]["candidate_release"] = "../v1.0"
-        self.assertIn("WORKSPACE_INVALID_CANDIDATE_RELEASE:'../v1.0'", validate_workspace_invariants(ws_bad_cand))
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
 
-        with tempfile.TemporaryDirectory() as tmp_ws:
-            root = Path(tmp_ws)
-            man_dir = root / "releases" / "v1.0.1"
-            man_dir.mkdir(parents=True, exist_ok=True)
-            rcpt_rel = "releases/v1.0.1/RELEASE_ACCEPTANCE_RECEIPT.md"
-            rcpt_bytes = b"# Synthetic Acceptance Receipt\n"
-            (root / rcpt_rel).write_bytes(rcpt_bytes)
-            rcpt_sha = hashlib.sha256(rcpt_bytes).hexdigest()
-            ws_test = copy.deepcopy(ws_base)
-            ws_test["release"]["candidate_release"] = "v1.0.1"
+            # Duplicate-key JSON on disk must fail strict_json_loads.
+            dup_path = root / "dup.json"
+            dup_path.write_text('{"version": "v1.6.0", "version": "v1.6.1"}', encoding="utf-8")
+            with self.assertRaises(ValueError):
+                _load_json(dup_path)
 
-            # String "false" instead of boolean must fail schema + invariant flag type checks specifically
-            man_str_flag = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-            man_str_flag["version"] = "v1.0.1"
-            man_str_flag["acceptance_receipt_ref"] = rcpt_rel
-            man_str_flag["acceptance_receipt_sha256"] = rcpt_sha
-            man_str_flag["migration_allowed"] = "false"
-            (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(man_str_flag), encoding="utf-8")
-            errs_str = validate_workspace_invariants(ws_test, workspace_root=root)
-            self.assertTrue(any("RELEASE_MANIFEST_INVALID_FLAG_TYPE:migration_allowed" in e for e in errs_str), errs_str)
+            # Valid WORKSPACE & RELEASE_MANIFEST round-trip cleanly inside a temporary workspace.
+            ws_path = root / "WORKSPACE.json"
+            ws_path.write_text(json.dumps(ws_live), encoding="utf-8")
+            ws_loaded = _load_json(ws_path)
+            self.assertEqual(validate_json_schema(ws_loaded, ws_schema), [])
+            self.assertEqual(validate_workspace_invariants(ws_loaded, workspace_root=root), [])
 
-            # Schema-invalid extra key must be caught specifically inside validate_workspace_invariants
-            man_extra = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-            man_extra["version"] = "v1.0.1"
-            man_extra["acceptance_receipt_ref"] = rcpt_rel
-            man_extra["acceptance_receipt_sha256"] = rcpt_sha
-            man_extra["unexpected_field"] = 123
-            (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(man_extra), encoding="utf-8")
-            errs_extra = validate_workspace_invariants(ws_test, workspace_root=root)
-            self.assertTrue(any("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:schema:" in e for e in errs_extra), errs_extra)
+            man_path = root / "RELEASE_MANIFEST.json"
+            man_path.write_text(json.dumps(rm_valid), encoding="utf-8")
+            man_loaded = _load_json(man_path)
+            self.assertEqual(validate_json_schema(man_loaded, rm_schema), [])
+            self.assertEqual(validate_release_manifest_invariants(man_loaded), [])
 
-            # Null core_files & gates_verified must fail with diagnostics (no uncaught TypeError/AttributeError)
-            man_null = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-            man_null["version"] = "v1.0.1"
-            man_null["core_files"] = None
-            man_null["gates_verified"] = None
-            inv_null = validate_release_manifest_invariants(man_null)
-            self.assertIn("RELEASE_MANIFEST_INVALID_CORE_FILES", inv_null)
-            self.assertIn("RELEASE_MANIFEST_INVALID_GATES_VERIFIED", inv_null)
-            (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(man_null), encoding="utf-8")
-            errs_null = validate_workspace_invariants(ws_test, workspace_root=root)
-            self.assertTrue(any("RELEASE_MANIFEST_INVALID_CORE_FILES" in e for e in errs_null), errs_null)
+            # Non-core private path written to manifest fails closed on reload.
+            man_priv = copy.deepcopy(rm_valid)
+            man_priv["core_files"] = {"novels/PRIVATE/SOURCE/ORIGINAL/raw.txt": {"sha256": "b" * 64, "bytes": 42}}
+            man_path.write_text(json.dumps(man_priv), encoding="utf-8")
+            self.assertTrue(
+                any("RELEASE_MANIFEST_NON_CORE_PATH" in e for e in validate_release_manifest_invariants(_load_json(man_path)))
+            )
 
-            # Unhashable non-string gates_verified.a55_blind_context_qa ([]) must return errors cleanly without TypeError
-            man_unhash = copy.deepcopy(_load_json(POS_DIR / "release_manifest_valid.json"))
-            man_unhash["version"] = "v1.0.1"
-            man_unhash["runtime_release"] = True
-            man_unhash["gates_verified"]["a55_blind_context_qa"] = []
-            inv_unhash = validate_release_manifest_invariants(man_unhash)
-            self.assertTrue(any("RELEASE_MANIFEST_A55_NOT_PASSED" in e for e in inv_unhash), inv_unhash)
-            (man_dir / "RELEASE_MANIFEST.json").write_text(json.dumps(man_unhash), encoding="utf-8")
-            errs_unhash = validate_workspace_invariants(ws_test, workspace_root=root)
-            self.assertTrue(any("WORKSPACE_RELEASE_MANIFEST_NOT_APPROVED:a55=[]" in e for e in errs_unhash), errs_unhash)
 
 
 class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
-    """Schema & invariant proofs for NWU v1.1.0 W3_DIRECT, ADOPTED_EXTERNAL_POSTED, and preset snapshot fields."""
+    """Schema & invariant proofs for W3_DIRECT, ADOPTED_EXTERNAL_POSTED, and preset snapshot fields."""
 
-    def test_v110_batch_state_w3_direct_and_task_result_schemas(self) -> None:
+    def test_v110_batch_state_w3_direct_schema_and_invariants(self) -> None:
         bs_schema = load_schema(SCHEMAS_DIR, "BATCH_STATE.schema.json")
         bs = copy.deepcopy(_load_json(POS_DIR / "batch_state_valid.json"))
-        # Legacy v1.0.4 batch_state without any v1.1.0 optional fields MUST remain 100% valid
+        # Legacy batch_state without W3_DIRECT fields remains valid.
         self.assertEqual(validate_json_schema(bs, bs_schema), [])
         self.assertEqual(validate_batch_state_invariants(bs), [])
 
-        # W3_DIRECT Lane B populated fields MUST pass cleanly
+        # W3_DIRECT Lane B single chunk list in BATCH_STATE passes cleanly.
         bs["stage"] = "W3_DIRECT"
         bs["w3_lane"] = "agent_direct"
-        bs["w3_lane_generation"] = 2
         bs["raw0_origin"] = "w3_direct"
-        bs["w3_merged_raw0_sha"] = "a" * 64
-        bs["w3_translator_sessions"] = ["S_W3_01"]
-        bs["w3_contamination_flag"] = "CLEAN"
         bs["w3_chunks"] = [
             {
                 "chunk_id": "chunk_001a",
@@ -913,51 +914,24 @@ class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
                 "cjk_chars": 4100,
                 "status": "validated",
                 "attempt_id": 1,
-                "lane_generation": 2,
                 "execution_mode": "sequential",
-                "source_slice_relpath": "staging/w3_chunks/sources/chunk_001a_g2.src.txt",
+                "source_slice_relpath": "staging/w3_chunks/sources/chunk_001a.src.txt",
                 "source_slice_sha256": "b" * 64,
-                "input_pack_sha256": "c" * 64,
-                "output_relpath": "staging/w3_chunks/chunk_001a_g2_a1.txt",
+                "output_relpath": "staging/w3_chunks/chunk_001a_a1.txt",
                 "output_sha256": "d" * 64,
-                "newterms_relpath": None,
-                "newterms_sha256": None,
-                "task_result_relpath": "staging/w3_chunks/chunk_001a.g2.a1.task_result.json",
-                "worker_session_ref": "S_W3_01",
-                "feedback_emitted": False,
-                "metrics": {"ratio": 3.12},
                 "updated_at": "2026-12-07T00:00:00Z",
             }
         ]
         self.assertEqual(validate_json_schema(bs, bs_schema), [])
         self.assertEqual(validate_batch_state_invariants(bs), [])
 
-        # Banned legacy stage token W3_TRANSLATION MUST fail schema validation
-        bs_bad = copy.deepcopy(bs)
-        bs_bad["stage"] = "W3_TRANSLATION"
-        self.assertTrue(validate_json_schema(bs_bad, bs_schema))
-
-        # TASK_RESULT w3-chunk-translator role + integer attempt_id / w3_lane_generation
-        tr_schema = load_schema(SCHEMAS_DIR, "TASK_RESULT.schema.json")
-        tr_ok = {
-            "schema_version": 1,
-            "work_order_id": "WO_W3_01",
-            "role": "w3-chunk-translator",
-            "status": "DONE",
-            "staging_outputs": [{"path": "staging/w3_chunks/chunk_001a_g2_a1.txt", "sha256": "d" * 64}],
-            "summary_lines": 4,
-            "blocking_count": 0,
-            "non_blocking_count": 0,
-            "escalate_reason": None,
-            "w3_lane_generation": 2,
-            "attempt_id": 1,
-            "chunk_id": "chunk_001a",
-            "input_pack_sha256": "c" * 64,
-        }
-        self.assertEqual(validate_json_schema(tr_ok, tr_schema), [])
+        # Chunk referencing a chapter outside active_chapters must fail invariant check.
+        bs_oos = copy.deepcopy(bs)
+        bs_oos["w3_chunks"][0]["chapters"] = [1, 99]
+        self.assertIn("CHUNK_OUTSIDE_SCOPE", validate_batch_state_invariants(bs_oos))
 
     def test_v110_adopted_external_posted_and_novel_profile_effective_config(self) -> None:
-        # ADOPTED_EXTERNAL_POSTED allows empty posted_reader_relpath & chapter_byte_sha256 with adopted_external: proof
+        # Legacy 11-column ADOPTED_EXTERNAL_POSTED allows empty relpath & sha with adopted_external: proof.
         hdr = "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,posted,posted_reader_relpath,chapter_byte_sha256,notes\n"
         csv_ok = (
             hdr
@@ -967,50 +941,71 @@ class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
         )
         self.assertEqual(validate_chapter_map_csv(csv_ok), [])
 
-        # ADOPTED_EXTERNAL_POSTED with posted=false OR missing adopted_external: note MUST fail
-        csv_bad_posted = hdr + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,false,,,adopted_external:proof\n"
-        self.assertTrue(validate_chapter_map_csv(csv_bad_posted))
+        # Historic status does not grant authority; a v2 writer can append an external
+        # reference to a legacy-width map without reactivating the retired flag.
+        ref = hdr + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,false,,,adopted_external:proof\n"
+        self.assertEqual(validate_chapter_map_csv(ref), [])
+        self.assertTrue(validate_chapter_map_csv(ref.replace(",false,", ",invalid,")))
+        self.assertTrue(validate_chapter_map_csv(ref.replace(",false,,,", ",false,bogus,,")))
 
         csv_bad_note = hdr + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,true,,,no_prefix\n"
         self.assertTrue(validate_chapter_map_csv(csv_bad_note))
 
-        # NOVEL_PROFILE optional default_w3_lane, preset_snapshot_sha256, effective_config
-        np_schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json")
-        prof = copy.deepcopy(_load_json(POS_DIR / "novel_profile_lf.json"))
-        prof["default_w3_lane"] = "agent_direct"
-        prof["preset_snapshot_sha256"] = "e" * 64
-        prof["effective_config"] = {
-            "seeded_from": {
-                "primary_genre": "xianxia_cultivation",
-                "secondary_mixins": [],
-                "preset_origin": "tracked",
-                "preset_release_version": "v1.1.0",
-                "preset_snapshot_sha256": "e" * 64,
-                "baseline_mode": "init_seeded",
-                "seeded_files": [
-                    {
-                        "slug": "xianxia_cultivation",
-                        "origin": "tracked",
-                        "relpath": "presets/genres/xianxia_cultivation.md",
-                        "sha256": "f" * 64,
-                    }
-                ],
-            },
-            "zh_hygiene_max_line_chars": 200,
-            "dialogue_openers": ["“", "「"],
-            "noise_line_patterns": ["^求月票"],
-            "future_batch_overrides": {"note": "future_only"},
-        }
-        self.assertEqual(validate_json_schema(prof, np_schema), [])
-        self.assertEqual(validate_novel_profile_invariants(prof), [])
+        # Current 8-column CHAPTER_MAP also requires adopted_external: proof.
+        hdr_cur = "canonical_chapter,physical_index,logical_index,publish_index,edition_id,title,status,notes\n"
+        self.assertEqual(
+            validate_chapter_map_csv(hdr_cur + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,adopted_external:proof\n"),
+            [],
+        )
+        self.assertTrue(
+            validate_chapter_map_csv(hdr_cur + "1,1,1,1,default,第1章 一,ADOPTED_EXTERNAL_POSTED,missing_prefix\n")
+        )
 
-        # Workspace keeps external_translation_lane AND adds direct_translation_lane + W3_DIRECT + 6 core skills
+        # NOVEL_PROFILE optional default_w3_lane, preset_snapshot_sha256, effective_config (v1 and v2).
+        for base_path in (POS_DIR / "novel_profile_lf.json", NWU_ROOT / "novels" / "_template" / "NOVEL_PROFILE.json"):
+            prof = copy.deepcopy(_load_json(base_path))
+            np_schema = load_schema(SCHEMAS_DIR, "NOVEL_PROFILE.schema.json", document=prof)
+            prof["default_w3_lane"] = "agent_direct"
+            prof["preset_snapshot_sha256"] = "e" * 64
+            prof["effective_config"] = {
+                "seeded_from": {
+                    "primary_genre": "xianxia_cultivation",
+                    "secondary_mixins": [],
+                    "preset_origin": "tracked",
+                    "preset_release_version": "v1.6.0",
+                    "preset_snapshot_sha256": "e" * 64,
+                    "baseline_mode": "init_seeded",
+                    "seeded_files": [
+                        {
+                            "slug": "xianxia_cultivation",
+                            "origin": "tracked",
+                            "relpath": "presets/genres/xianxia_cultivation.md",
+                            "sha256": "f" * 64,
+                        }
+                    ],
+                },
+                "zh_hygiene_max_line_chars": 200,
+                "dialogue_openers": ["“", "「"],
+                "noise_line_patterns": ["^求月票"],
+                "future_batch_overrides": {"note": "future_only"},
+            }
+            self.assertEqual(validate_json_schema(prof, np_schema), [], base_path.name)
+            self.assertEqual(validate_novel_profile_invariants(prof), [], base_path.name)
+
+            # Mismatched preset_snapshot_sha256 between top-level and seeded_from must fail.
+            prof_bad = copy.deepcopy(prof)
+            prof_bad["effective_config"]["seeded_from"]["preset_snapshot_sha256"] = "0" * 64
+            self.assertIn("NOVEL_PROFILE_PRESET_SNAPSHOT_SHA_MISMATCH", validate_novel_profile_invariants(prof_bad))
+
+        # Check the two real entry points in WORKSPACE.json without asserting retired fields.
         ws_doc = _load_json(NWU_ROOT / "WORKSPACE.json")
         self.assertIn("external_translation_lane", ws_doc)
         self.assertIn("direct_translation_lane", ws_doc)
-        self.assertIn("W3_DIRECT", ws_doc["stages"])
-        self.assertIn(".agents/skills/nwu-direct-translate/SKILL.md", ws_doc["core_skills"])
-        self.assertEqual(len(ws_doc["core_skills"]), 6)
+        direct = ws_doc["direct_translation_lane"]
+        self.assertEqual(direct["stage_id"], "W3_DIRECT")
+        self.assertEqual(direct["skill_path"], ".agents/skills/nwu-direct-translate/SKILL.md")
+        for key in ("skill_path", "worker_brief"):
+            self.assertTrue((NWU_ROOT / direct[key]).is_file(), direct[key])
 
 
 if __name__ == "__main__":

@@ -85,6 +85,7 @@ def _copy_isolated_workspace(tmp_root: Path) -> Path:
     return ws
 
 
+
 class TestBuild2WP3Adapters(unittest.TestCase):
     def test_all_adapters_shared_validator_ainiee_galtransl_and_cast_priority(self) -> None:
         self.assertEqual(len(EXTERNAL_ADAPTER_IDS), 6)
@@ -94,16 +95,26 @@ class TestBuild2WP3Adapters(unittest.TestCase):
         with self.assertRaises(ValueError):
             load_adapter("nonexistent_tool")
 
-        # R02-11: source_text batch cast priority (shrinks context & picks late-arc characters!)
+        # R02-11 & W2 CAST: exact batch-present cast, Latin substring guard, branch_c & unknown gender included
         big_cast = [
             _make_term(f"C{i:03d}", f"角色{i:03d}", f"Nhân Vật {i}", gender="male" if i % 2 == 0 else "female")
             for i in range(1, 101)
+        ] + [
+            _make_term("C101", "Manmon", "Manmon", gender="male"),
+            _make_term("C102", "Akmanmon", "Akmanmon", gender="unknown"),
+            _make_term("C103", "萧", "Tiêu", gender="male", status="branch_c_watchlist"),
         ]
-        cast_md = always_inject_cast_gender_block(big_cast, limit=80, source_text="第900章\n角色096 gặp 角色099。\n")
+        cast_md = always_inject_cast_gender_block(
+            big_cast,
+            source_text="第900章\n角色096 gặp 角色099 cùng Akmanmon và 萧。\n",
+        )
         self.assertIn("Nhân Vật 96 (角色096): male", cast_md)
         self.assertIn("Nhân Vật 99 (角色099): female", cast_md)
+        self.assertIn("Akmanmon (Akmanmon): unknown", cast_md)
+        self.assertIn("Tiêu (萧): male · only for this character", cast_md)
+        self.assertNotIn("- Manmon (Manmon)", cast_md)
         self.assertNotIn("Nhân Vật 1 (角色001)", cast_md)
-        self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 2)
+        self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 4)
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = Path(tmp)
@@ -151,12 +162,26 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             self.assertIn("global unconditional substring replacement", (gt_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8").lower())
             self.assertEqual(GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
 
-            # LinguaGacha, GenericCsvMd, AgentDirect
-            for ad in (LinguaGachaAdapter(), GenericCsvMdAdapter(), AgentDirectAdapter()):
+            # LinguaGacha & GenericCsvMd (external adapters copying SOURCE_CLEAN.txt)
+            for ad in (LinguaGachaAdapter(), GenericCsvMdAdapter()):
                 od = tdir / ad.adapter_id
                 ad.serialize_delivery(out_dir=od, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
                 self.assertEqual(ad.verify_delivery(delivery_dir=od, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [], ad.adapter_id)
                 self.assertTrue(ad.verify_delivery(delivery_dir=od, master_glossary=mg, novel_profile=profile, expected_source_sha="0" * 64), ad.adapter_id)
+
+            # AgentDirect: single brief file (no duplicated SOURCE_CLEAN.txt), retains Branch C conditional notes & cast
+            ad_dir = tdir / "agent_direct"
+            ad_direct = AgentDirectAdapter()
+            ad_direct.serialize_delivery(out_dir=ad_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
+            self.assertEqual([p.name for p in ad_dir.iterdir()], ["W3_DIRECT_BRIEF.md"])
+            brief_txt = (ad_dir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
+            self.assertNotIn("短称 → Gọi Tắt", brief_txt)
+            from workflow.helpers.batch import _window_glossary
+            self.assertIn("Gọi Tắt",str(_window_glossary(mg["terms"],[],src.read_text(encoding="utf-8"))[0]))
+            self.assertIn("Ma Tôn (老魔): male", brief_txt)
+            self.assertEqual(ad_direct.verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
+            (ad_dir / "W3_DIRECT_BRIEF.md").write_text("", encoding="utf-8")
+            self.assertEqual(ad_direct.verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile), ["W3_DIRECT_BRIEF_MISSING"])
 
             # Custom declarative JSON (0 RCE + alias expansion without variants col)
             cust_cfg = {"format": "json_array", "filename": "my_terms.json", "columns": [{"header": "S", "field": "source"}, {"header": "T", "field": "target"}]}
@@ -182,46 +207,40 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
             (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_EXT", "--range", "1-1", "--session", "S1"])
+            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_EXT", "--range", "1-1"])
             bid = res_st["batch_id"]
             bd = nd / "batches" / bid
             src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
             src.write_text("第1章 开端\n\n林风拔出长剑，走向远方山谷。\n", encoding="utf-8", newline="\n")
             batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "SYNTH_EXT", "--batch", bid, "--source", str(src), "--build-map"])
-            shutil.copy2(src, bd / "SOURCE_CLEAN.txt")
 
             d1 = bd / "deliveries" / "del_ainiee"
             proj, _ = integrity._dispatch(["--workspace", str(ws), "project-w2-delivery", "--novel", "SYNTH_EXT", "--batch", bid, "--out-dir", str(d1)])
             self.assertEqual(proj["adapter_id"], "ainiee")
-            self.assertIn("UNTESTED", proj["external_gui_status"])
+            self.assertIn("unverified", proj["external_gui_status"].lower())
 
             w2d = bd / "staging" / "w2d.json"
             w2d.write_text(json.dumps({"decisions": []}), encoding="utf-8")
-            rcp1 = bd / "deliveries" / "rcp_ainiee.json"
-            rcp1.write_text(json.dumps({
-                "novel_id": "SYNTH_EXT",
-                "edition_id": res_st["edition_id"],
-                "batch_id": bid,
-                "delivery_id": "del_ainiee",
-                "lineage_proven": True,
-                "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
-            }), encoding="utf-8")
             ver1, _ = integrity._dispatch([
                 "--workspace", str(ws), "verify-w2-delivery",
                 "--novel", "SYNTH_EXT", "--batch", bid,
-                "--out-dir", str(d1), "--delivery-receipt", str(rcp1), "--w2-decisions", str(w2d),
+                "--out-dir", str(d1), "--w2-decisions", str(w2d),
             ])
-            self.assertEqual(ver1["status"], "PASS")
-            self.assertEqual(ver1["adapter_id"], "ainiee")
+            self.assertEqual(ver1["delivery_id"], "del_ainiee")
+            self.assertEqual(ver1["adapter"], "ainiee")
+            self.assertEqual(ver1["app_import"], "unverified")
 
-            # Switch adapter ainiee -> galtransl invalidates old delivery & bumps w3_lane_generation!
+            # Switch adapter ainiee -> galtransl invalidates old delivery binding in BATCH_STATE
             sw, _ = batch._dispatch([
                 "--workspace", str(ws), "switch-w3-lane",
                 "--novel", "SYNTH_EXT", "--batch", bid,
-                "--lane", "external_adapter", "--adapter", "galtransl", "--session", "S1",
+                "--lane", "external_adapter", "--adapter", "galtransl",
             ])
-            self.assertEqual(sw["w3_lane_generation"], 2)
-            self.assertTrue(sw["delivery_invalidated"])
+            self.assertEqual(sw["adapter"], "galtransl")
+            bs_sw = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+            self.assertNotIn("delivery_id", bs_sw)
+            self.assertNotIn("delivery_files", bs_sw)
+            self.assertEqual(bs_sw["w3_adapter"], "galtransl")
 
             raw0_cand = bd / "staging" / "raw0_in.txt"
             raw0_cand.write_text("Chương 1: Khởi đầu\n\nLâm Phong rút thanh trường kiếm, bước về phía thung lũng xa xăm.\n", encoding="utf-8", newline="\n")
@@ -231,38 +250,50 @@ class TestBuild2WP3Adapters(unittest.TestCase):
                     "--novel", "SYNTH_EXT", "--batch", bid,
                     "--raw0", str(raw0_cand), "--delivery-id", "del_ainiee",
                 ])
-            self.assertEqual(ctx.exception.code, "W3_ADAPTER_RECEIPT_MISMATCH")
+            self.assertEqual(ctx.exception.code, "MISSING_DELIVERY")
 
-            # Project & verify galtransl -> intake-raw0 succeeds cleanly with external_adapter origin
+            # Project & verify galtransl -> mismatched delivery_id still rejected, matching intake-raw0 succeeds without touching Reader
             d2 = bd / "deliveries" / "del_gal"
             integrity._dispatch(["--workspace", str(ws), "project-w2-delivery", "--novel", "SYNTH_EXT", "--batch", bid, "--out-dir", str(d2)])
-            rcp2 = bd / "deliveries" / "rcp_gal.json"
-            rcp2.write_text(json.dumps({
-                "novel_id": "SYNTH_EXT",
-                "edition_id": res_st["edition_id"],
-                "batch_id": bid,
-                "delivery_id": "del_gal",
-                "lineage_proven": True,
-                "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
-            }), encoding="utf-8")
             integrity._dispatch([
                 "--workspace", str(ws), "verify-w2-delivery",
                 "--novel", "SYNTH_EXT", "--batch", bid,
-                "--out-dir", str(d2), "--delivery-receipt", str(rcp2), "--w2-decisions", str(w2d),
+                "--out-dir", str(d2), "--w2-decisions", str(w2d),
             ])
+            with self.assertRaises(cm.NWUError) as wrong_del:
+                integrity._dispatch([
+                    "--workspace", str(ws), "intake-raw0",
+                    "--novel", "SYNTH_EXT", "--batch", bid,
+                    "--raw0", str(raw0_cand), "--delivery-id", "del_ainiee",
+                ])
+            self.assertEqual(wrong_del.exception.code, "WRONG_DELIVERY")
+
             intake, _ = integrity._dispatch([
                 "--workspace", str(ws), "intake-raw0",
                 "--novel", "SYNTH_EXT", "--batch", bid,
                 "--raw0", str(raw0_cand), "--delivery-id", "del_gal",
             ])
-            self.assertEqual(intake["status"], "PASS")
+            self.assertTrue(intake["reader_unchanged"])
+            self.assertEqual(intake["chapters"], [1])
+            self.assertEqual((bd / "RAW0.txt").read_bytes(), raw0_cand.read_bytes())
+            self.assertFalse((bd / "Reader_CURRENT.txt").exists())
             bs_after = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            self.assertEqual(bs_after["raw0_origin"], "external_adapter")
+            self.assertEqual(bs_after["delivery_id"], "del_gal")
             self.assertEqual(bs_after["w3_adapter"], "galtransl")
+
+            # Lane switching is locked once RAW0.txt is bound
+            with self.assertRaises(cm.NWUError) as locked_sw:
+                batch._dispatch([
+                    "--workspace", str(ws), "switch-w3-lane",
+                    "--novel", "SYNTH_EXT", "--batch", bid,
+                    "--lane", "external_adapter", "--adapter", "ainiee",
+                ])
+            self.assertEqual(locked_sw.exception.code, "RAW0_ALREADY_BOUND")
+
 
 
 class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
-    """Fast isolated coverage of WP4 utilities, Light QA, radar parity, & offline update reminder."""
+    """Fast isolated coverage of WP4 utilities, radar parity, clean-source blank-line preservation, and history rollback."""
 
     def _setup_pinned_novel(self, ws: Path, novel_id: str = "SYNTH_WP4") -> Path:
         res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel_id])
@@ -291,7 +322,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_isolated_workspace(Path(tmp))
             nd = self._setup_pinned_novel(ws, "SYNTH_RAD")
-            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_RAD", "--range", "1-1", "--session", "S1"])
+            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_RAD", "--range", "1-1"])
             bid = res_st["batch_id"]
             bd = nd / "batches" / bid
             dup_para = "Đây là một đoạn văn khá dài lặp lại y hệt nhau để kiểm tra tính năng phát hiện đoạn trùng lặp trong bản dịch."
@@ -332,6 +363,10 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             ws = _copy_isolated_workspace(Path(tmp))
             nd = self._setup_pinned_novel(ws, "SYNTH_UTIL")
 
+            profile_path = nd / "NOVEL_PROFILE.json"
+            profile = json.loads(profile_path.read_bytes())
+            profile["blank_line_policy"] = "zero_blank_lines"
+            profile_path.write_text(json.dumps(profile), encoding="utf-8")
             # clean-source dry-run + plan-sha gate + apply
             raw_src = nd / "SOURCE" / "ORIGINAL" / "raw.txt"
             ch_blocks = []
@@ -356,10 +391,11 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
                 batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "SYNTH_UTIL", "--source", str(raw_src), "--apply", "--out", str(out_clean)])
             self.assertEqual(ctx.exception.code, "CLEAN_APPROVAL_REQUIRED")
 
-            # Apply with matching plan_sha succeeds and preserves dialogue opener “求月票！”
+            # Apply with matching plan_sha succeeds, preserves blank lines & dialogue opener “求月票！”, strips noise
             app, _ = batch._dispatch(["--workspace", str(ws), "clean-source", "--novel", "SYNTH_UTIL", "--source", str(raw_src), "--apply", "--plan-sha", plan_sha, "--out", str(out_clean)])
             self.assertEqual(app["mode"], "apply")
             cleaned_txt = out_clean.read_text(encoding="utf-8")
+            self.assertIn("\n\n", cleaned_txt)
             self.assertIn("“求月票！”", cleaned_txt)
             self.assertNotIn("本站独家更新请收藏", cleaned_txt)
 
@@ -368,15 +404,14 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             self.assertTrue(est["is_heuristic"])
             self.assertIn("NOT a billing", est["disclaimer"])
 
-            # prefs-get / prefs-set
-            p_set, _ = batch._dispatch([
-                "--workspace", str(ws), "prefs-set",
-                "--default-w3-lane", "external_adapter",
-                "--default-w3-adapter", "ainiee",
-                "--update-reminder-days", "14",
-            ])
-            self.assertEqual(p_set["preferences"]["default_w3_adapter"], "ainiee")
-            self.assertEqual(p_set["preferences"]["update_reminder_interval_days"], 14)
+            # Retired preference/reminder commands fail closed
+            for retired_cmd in (
+                ["--workspace", str(ws), "prefs-set", "--default-w3-adapter", "ainiee"],
+                ["--workspace", str(ws), "check-update-reminder", "--today", "2026-01-01"],
+            ):
+                with self.assertRaises(cm.NWUError) as ret_ctx:
+                    batch._dispatch(retired_cmd)
+                self.assertEqual(ret_ctx.exception.code, "CLI_USAGE_ERROR")
 
             # glossary-query --category filter
             mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
@@ -404,7 +439,7 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             self.assertEqual(by_name["my_skill.md"], "skill_or_prompt")
             self.assertIn("ADOPTED_EXTERNAL_POSTED", sc["adoption_policy_note"])
 
-    def test_sync_manual_edit_guards_custom_export_and_light_qa(self) -> None:
+    def test_current_reader_guard_custom_export_and_retired_light(self) -> None:
         from workflow.helpers import export, guarded_patch
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -423,127 +458,40 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             mg["terms"] = [t_old, t_int, t_fut, t_null]
             (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            # Seed CHAPTER_MAP with ch 1-2 posted
+            with self.assertRaises(cm.NWUError) as retired:
+                batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_QA", "--range", "1-2",
+                                 "--qa-mode", "light_mode", "--review-scope", "flagged_only"])
+            self.assertEqual(retired.exception.code, "CLI_USAGE_ERROR")
             res_st, _ = batch._dispatch([
                 "--workspace", str(ws), "start",
-                "--novel", "SYNTH_QA", "--range", "1-2", "--session", "S1",
-                "--qa-mode", "light_mode", "--review-scope", "flagged_only",
+                "--novel", "SYNTH_QA", "--range", "1-2",
             ])
             bid = res_st["batch_id"]
             bd = nd / "batches" / bid
             src_txt = "第1章 开端\n\n林风出场。\n\n第2章 续篇\n\n继续赶路。\n"
             rdr_txt = "Chương 1: Khởi đầu\n\nLâm Phong xuất hiện.\n\nChương 2: Tiếp theo\n\nTiếp tục lên đường.\n"
             (bd / "SOURCE_CLEAN.txt").write_text(src_txt, encoding="utf-8", newline="\n")
-            (bd / "BATCH_GLOSSARY.json").write_text(json.dumps({"terms": []}, ensure_ascii=False) + "\n", encoding="utf-8")
-            (bd / "STYLE.yaml").write_text("voice: neutral\n", encoding="utf-8")
             (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
             (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
             raw0_sha = cm.sha256_file(bd / "RAW0.txt")
-            style_sha = cm.sha256_file(bd / "STYLE.yaml")
-            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            bs["source_clean_sha"] = cm.sha256_file(bd / "SOURCE_CLEAN.txt")
-            bs["batch_glossary_sha"] = cm.sha256_file(bd / "BATCH_GLOSSARY.json")
-            bs["master_sha256"] = cm.sha256_file(nd / "MASTER_GLOSSARY.json")
-            bs["lineage_proven"] = True
-            bs["delivery_id"] = "del_qa_synth"
-            bs["style_yaml_sha"] = style_sha
-            bs["style_yaml_sha_at_raw0"] = style_sha
-            bs["raw0_sha"] = raw0_sha
-            bs["reader_current_sha"] = raw0_sha
-            bs["w4_watchlist"] = [{"term_cn": "林风", "branch": "B", "expected_target": "Lâm Phong", "ordinary_senses_note": "check"}]
-            (bd / "BATCH_STATE.json").write_text(json.dumps(bs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            # 1. Manual edit on Reader_CURRENT.txt -> apply-reader blocked by UNSYNCED_MANUAL_EDIT
+            # A stale request may not overwrite an intervening change.
             edited_rdr = rdr_txt.replace("Tiếp tục lên đường.", "Tiếp tục bước đi thật nhanh.")
             (bd / "Reader_CURRENT.txt").write_text(edited_rdr, encoding="utf-8", newline="\n")
             pfile = bd / "staging" / "p1.json"
             pfile.write_text(json.dumps({
-                "expected_before_sha": cm.sha256_file(bd / "Reader_CURRENT.txt"),
+                "expected_before_sha": raw0_sha,
                 "coord_mode": "absolute_line",
                 "edits": [{"line": 7, "expected_before": "Tiếp tục bước đi thật nhanh.", "replacement": "Tiếp tục lên đường."}],
             }), encoding="utf-8")
             with self.assertRaises(cm.NWUError) as ctx:
                 guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_QA", "--batch", bid, "--patch-file", str(pfile)])
-            self.assertEqual(ctx.exception.code, "UNSYNCED_MANUAL_EDIT")
+            self.assertEqual(ctx.exception.code, "BEFORE_SHA_MISMATCH")
+            self.assertEqual((bd / "Reader_CURRENT.txt").read_bytes(), edited_rdr.encode())
+            with self.assertRaises(cm.NWUError):
+                guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "SYNTH_QA", "--batch", bid])
 
-            # resume surfaces unsynced_manual_edit_warning
-            res_res, _ = batch._dispatch(["--workspace", str(ws), "resume", "--novel", "SYNTH_QA", "--batch", bid, "--session", "S1"])
-            self.assertIn("unsynced_manual_edit_warning", res_res)
-
-            # SELF_BASELINE_FORBIDDEN
-            with self.assertRaises(cm.NWUError) as ctx:
-                guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "SYNTH_QA", "--batch", bid, "--baseline", str(bd / "Reader_CURRENT.txt")])
-            self.assertEqual(ctx.exception.code, "SELF_BASELINE_FORBIDDEN")
-
-            # Valid sync-manual-edit records user_manual_edit provenance & does NOT touch NEGATIVE_KEEP.jsonl
-            nk_before = (nd / "NEGATIVE_KEEP.jsonl").read_bytes()
-            sy, _ = guarded_patch._dispatch(["--workspace", str(ws), "sync-manual-edit", "--novel", "SYNTH_QA", "--batch", bid])
-            self.assertEqual(sy["changed_chapters"], [2])
-            self.assertTrue(sy["negative_keep_untouched"])
-            self.assertEqual((nd / "NEGATIVE_KEEP.jsonl").read_bytes(), nk_before)
-
-            # Reverting user_manual_edit via apply-reader blocked by E_REVERTS_FIX
-            with self.assertRaises(cm.NWUError) as ctx:
-                guarded_patch._dispatch(["--workspace", str(ws), "apply-reader", "--novel", "SYNTH_QA", "--batch", bid, "--patch-file", str(pfile)])
-            self.assertEqual(ctx.exception.code, "E_REVERTS_FIX")
-
-            # 2. Light QA SPOT_CHECKED: ch1 hits w4_watchlist ("林风") -> must be verified+audited; ch2 clean -> spot_checked
-            # Reset reader to RAW0 for clean Light QA + export test
-            (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
-            bs2 = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            bs2["reader_current_sha"] = raw0_sha
-            (bd / "BATCH_STATE.json").write_text(json.dumps(bs2, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            now = cm.utc_now_iso()
-            def _lrec(op_id: str, ch_id: int | None, state: str, action: str, act_st: str, rmode: str = "INDEPENDENT", verdict: str = "PASS") -> dict:
-                return {
-                    "operation_id": op_id,
-                    "pass_id": "P1",
-                    "chapter_id": ch_id,
-                    "state": state,
-                    "input_sha256": raw0_sha,
-                    "coord_mode": "absolute_line",
-                    "action": action,
-                    "family_id": None,
-                    "finding_id": None,
-                    "root_issue_id": None,
-                    "candidate_key": None,
-                    "owner_job": "JOB3_REVIEW_ONLY",
-                    "consumer": "check-a51",
-                    "action_status": act_st,
-                    "review_mode": rmode,
-                    "verdict": verdict,
-                    "review_package_sha256": None,
-                    "reader_readback_sha": raw0_sha,
-                    "blocking_level": "NONE",
-                    "fix_loop_count": 0,
-                    "scope_expansion_reason": None,
-                    "evidence_ref": None,
-                    "readback_sha": None,
-                    "session_id": "S2",
-                    "timestamp": now,
-                }
-            ledger_recs = [
-                _lrec("OP_RAD_1", 1, "radar_done", "NO_PROMOTION", "no_promotion", rmode="N/A", verdict="N/A"),
-                _lrec("OP_RAD_2", 2, "radar_done", "NO_PROMOTION", "no_promotion", rmode="N/A", verdict="N/A"),
-                _lrec("OP_SEM_1", 1, "semantic_reviewed", "NO_PROMOTION", "no_promotion", rmode="INDEPENDENT", verdict="PASS"),
-                _lrec("OP_SUM_1", None, "summary", "SUMMARY", "summary_recorded", rmode="N/A", verdict="N/A"),
-            ]
-            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(r) for r in ledger_recs) + "\n", encoding="utf-8")
-
-            # Mark ch1 spot_checked -> fails watchlist check!
-            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_QA", "--batch", bid, "--chapters", "1-2", "--input-sha", raw0_sha, "--spot-checked"])
-            with self.assertRaises(cm.NWUError) as ctx:
-                integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_QA", "--batch", bid])
-            self.assertEqual(ctx.exception.code, "A51_GATE_BLOCKED")
-            self.assertTrue(any("A51_LIGHT_QA_" in v for v in ctx.exception.details["violations"]))
-
-            # Mark ch1 verified+audited, ch2 spot_checked -> PASS with SPOT_CHECKED!
-            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_QA", "--batch", bid, "--chapters", "1", "--input-sha", raw0_sha, "--audited"])
-            a51, _ = integrity._dispatch(["--workspace", str(ws), "check-a51", "--novel", "SYNTH_QA", "--batch", bid])
-            self.assertEqual(a51["verification_level"], "SPOT_CHECKED")
-            self.assertEqual(a51["audited_chapters"], [1])
-
-            # 3. Declarative custom export template: silent fallback blocked, attribute format blocked, every_n_chapters works
+            # Declarative custom export template: silent fallback blocked, attribute format blocked, every_n_chapters works without A51 ledger
             exp_out = bd / "exports" / "custom_test"
             with self.assertRaises(cm.NWUError) as ctx:
                 export._dispatch(["--workspace", str(ws), "w5-export", "--novel", "SYNTH_QA", "--batch", bid, "--hako-range", "1-2", "--out-dir", str(exp_out), "--publish-format", "custom"])
@@ -558,76 +506,21 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
             good_tpl = nd / "staging" / "good_tpl.json"
             good_tpl.write_text(json.dumps({"chapter_header_template": "=== C{chapter}: {title} ===", "split_mode": "every_n_chapters", "split_chapters": 1, "file_extension": ".txt"}), encoding="utf-8")
             exp_res, _ = export._dispatch(["--workspace", str(ws), "w5-export", "--novel", "SYNTH_QA", "--batch", bid, "--hako-range", "1-2", "--out-dir", str(exp_out), "--publish-format", "custom", "--custom-template", str(good_tpl)])
-            self.assertEqual(exp_res["verification_level"], "SPOT_CHECKED")
+            self.assertTrue(exp_res["verified_after_write"])
+            self.assertEqual(exp_res["chapters"], [1, 2])
             self.assertGreaterEqual(len(list(exp_out.glob("*"))), 2)
+            # Re-exporting into an existing non-empty folder is refused
+            with self.assertRaises(cm.NWUError) as exist_ctx:
+                export._dispatch(["--workspace", str(ws), "w5-export", "--novel", "SYNTH_QA", "--batch", bid, "--hako-range", "1-2", "--out-dir", str(exp_out), "--publish-format", "custom", "--custom-template", str(good_tpl)])
+            self.assertEqual(exist_ctx.exception.code, "EXPORT_DIR_NOT_EMPTY")
 
-    def test_offline_update_reminder_lifecycle_and_zero_network(self) -> None:
-        import concurrent.futures
-        import socket
-        import urllib.request
-        from unittest import mock
 
-        def _forbid_net(*_a: object, **_kw: object) -> None:
-            raise AssertionError("Offline update reminder must NEVER make network calls!")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp))
-            with mock.patch.object(socket, "create_connection", _forbid_net), mock.patch.object(urllib.request, "urlopen", _forbid_net):
-                # First run via /new (init-novel) seeds date and does NOT remind
-                nd = self._setup_pinned_novel(ws, "SYNTH_REM")
-                prefs = cm.load_user_preferences(ws)
-                self.assertIsNotNone(prefs["last_update_reminder_at"])
-
-                # Explicitly test seed on clean prefs
-                (ws / "user_config" / "USER_PREFERENCES.json").unlink()
-                r0, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-01-01"])
-                self.assertFalse(r0["should_remind"])
-                self.assertEqual(r0["reason"], "seeded_first_run")
-                self.assertEqual(r0["network_calls"], 0)
-
-                # < 21 days -> False
-                r1, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-01-21"])
-                self.assertFalse(r1["should_remind"])
-                self.assertEqual(r1["reason"], "interval_not_elapsed")
-
-                # Active batch in workspace suppresses reminder even when >= 21 days
-                st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_REM", "--range", "1-1", "--session", "S1"])
-                # Note: start fired with real wall-clock date; re-pin to 2026-01-01 to verify active batch suppression deterministically
-                batch._dispatch(["--workspace", str(ws), "prefs-set", "--mark-update-checked", "--today", "2026-01-01"])
-                r_busy, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-02-01"])
-                self.assertFalse(r_busy["should_remind"])
-                self.assertEqual(r_busy["reason"], "active_batch_in_progress")
-                batch._dispatch(["--workspace", str(ws), "close", "--novel", "SYNTH_REM", "--batch", st["batch_id"], "--session", "S1", "--force-abandon"])
-
-                # >= 21 days with 0 active batches -> concurrent race yields EXACTLY ONE winner!
-                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-                    futs = [pool.submit(cm.check_offline_update_reminder, ws, today_iso="2026-02-01") for _ in range(4)]
-                    results = [f.result() for f in futs]
-                winners = [x for x in results if x.get("should_remind")]
-                self.assertEqual(len(winners), 1, results)
-                self.assertIn("31 ngày", winners[0]["message"])
-
-                # Second call same day -> False
-                r_dup, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-02-01"])
-                self.assertFalse(r_dup["should_remind"])
-
-                # Disabled -> False even after 60 days
-                batch._dispatch(["--workspace", str(ws), "prefs-set", "--update-reminder", "off"])
-                r_off, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-05-01"])
-                self.assertFalse(r_off["should_remind"])
-                self.assertEqual(r_off["reason"], "disabled")
-
-                # Re-enable + /upgrade mark-update-checked resets cycle
-                batch._dispatch(["--workspace", str(ws), "prefs-set", "--update-reminder", "on", "--mark-update-checked", "--today", "2026-05-01"])
-                r_rst, _ = batch._dispatch(["--workspace", str(ws), "check-update-reminder", "--today", "2026-05-15"])
-                self.assertFalse(r_rst["should_remind"])
-                self.assertEqual(r_rst["reason"], "interval_not_elapsed")
 
 
 class TestBuild2WP5SurgicalPostedErrata(unittest.TestCase):
-    """Coverage of WP5 2-scope POSTED errata: auto-backup, WAL atomic CHAPTER_MAP, --publish-only, --chapters, sweep-posted."""
+    """Coverage of WP5 surgical errata, legacy posted_readers history resolution, --publish-only, --chapters, sweep-family."""
 
-    def test_scope1_surgical_errata_and_scope2_readonly_sweep_posted(self) -> None:
+    def test_surgical_errata_and_readonly_family(self) -> None:
         from workflow.helpers import export, guarded_patch, radar
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -640,85 +533,69 @@ class TestBuild2WP5SurgicalPostedErrata(unittest.TestCase):
             prof["editions"][0]["status"] = "PRIMARY"
             prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_ERR", "--range", "1-3", "--session", "S1"])
+            st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_ERR", "--range", "1-3"])
             bid = st["batch_id"]
             bd = nd / "batches" / bid
             src_txt = "第1章 一\n\n原文一。\n\n第2章 二\n\n原文二。\n\n第3章 三\n\n原文三。\n"
             rdr_txt = "Chương 1: Một\n\nLỗi cũ cần sửa ở chương một.\n\nChương 2: Hai\n\nNội dung sạch chương hai.\n\nChương 3: Ba\n\nLỗi cũ cần sửa ở chương ba.\n"
             (bd / "SOURCE_CLEAN.txt").write_text(src_txt, encoding="utf-8", newline="\n")
-            (bd / "BATCH_GLOSSARY.json").write_text(json.dumps({"terms": []}) + "\n", encoding="utf-8")
-            (bd / "STYLE.yaml").write_text("voice: neutral\n", encoding="utf-8")
             (bd / "RAW0.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
             (bd / "Reader_CURRENT.txt").write_text(rdr_txt, encoding="utf-8", newline="\n")
-            raw0_sha = cm.sha256_file(bd / "RAW0.txt")
-            style_sha = cm.sha256_file(bd / "STYLE.yaml")
-            bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            bs.update({
-                "source_clean_sha": cm.sha256_file(bd / "SOURCE_CLEAN.txt"),
-                "batch_glossary_sha": cm.sha256_file(bd / "BATCH_GLOSSARY.json"),
-                "master_sha256": cm.sha256_file(nd / "MASTER_GLOSSARY.json"),
-                "lineage_proven": True,
-                "delivery_id": "del_err",
-                "style_yaml_sha": style_sha,
-                "style_yaml_sha_at_raw0": style_sha,
-                "raw0_sha": raw0_sha,
-                "reader_current_sha": raw0_sha,
-                "stage": "W5",
-                "current_gate": "W5_READY",
-            })
-            bs["lifecycle_flags"]["release_ready"] = True
-            bs["lifecycle_flags"]["semantic_verified"] = True
-            (bd / "BATCH_STATE.json").write_text(json.dumps(bs, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-            now = cm.utc_now_iso()
-            def _lr(op_id: str, ch_id: int | None, st_n: str, act: str = "NO_PROMOTION", ast: str = "no_promotion", rmode: str = "N/A", verd: str = "N/A", rsha: str | None = None) -> dict:
-                return {
-                    "operation_id": op_id, "pass_id": "P1", "chapter_id": ch_id, "state": st_n,
-                    "input_sha256": raw0_sha, "coord_mode": "absolute_line", "action": act,
-                    "family_id": None, "finding_id": None, "root_issue_id": None, "candidate_key": None,
-                    "owner_job": "JOB3_REVIEW_ONLY", "consumer": "check-a51", "action_status": ast,
-                    "review_mode": rmode, "verdict": verd, "review_package_sha256": None,
-                    "reader_readback_sha": rsha or raw0_sha, "blocking_level": "NONE", "fix_loop_count": 0,
-                    "scope_expansion_reason": None, "evidence_ref": None, "readback_sha": rsha, "session_id": "S2", "timestamp": now,
-                }
-            recs = [
-                _lr("R1", 1, "radar_done"), _lr("R2", 2, "radar_done"), _lr("R3", 3, "radar_done"),
-                _lr("S1", 1, "semantic_reviewed", rmode="INDEPENDENT", verd="PASS"),
-                _lr("S2", 2, "semantic_reviewed", rmode="INDEPENDENT", verd="PASS"),
-                _lr("S3", 3, "semantic_reviewed", rmode="INDEPENDENT", verd="PASS"),
-                _lr("SM", None, "summary", act="SUMMARY", ast="summary_recorded"),
+            # Seed legacy posted history in history/posted_readers/ (including legacy-only C4)
+            posted_dir = nd / "history" / "posted_readers"
+            posted_dir.mkdir(parents=True, exist_ok=True)
+            archived = posted_dir / "first_edition.txt"
+            archived.write_bytes((bd / "Reader_CURRENT.txt").read_bytes())
+            legacy_c4 = posted_dir / "legacy_c4.txt"
+            legacy_c4_txt = "Chương 4: Bốn\n\nBản cũ chỉ còn lưu trong history posted_readers.\n"
+            legacy_c4.write_text(legacy_c4_txt, encoding="utf-8", newline="\n")
+            archived_slices = {
+                s.chapter_num: s.sha256
+                for s in cm.parse_chapters_from_bytes(archived.read_bytes(), prof, mode="reader")
+            }
+            c4_sha = cm.parse_chapters_from_bytes(legacy_c4.read_bytes(), prof, mode="reader")[0].sha256
+            ed_id = st["edition_id"]
+            cm_rows = [
+                {
+                    "canonical_chapter": "1", "physical_index": "1", "logical_index": "1", "publish_index": "1",
+                    "edition_id": ed_id, "title": "Chương 1: Một", "status": "NORMAL", "notes": "",
+                    "posted": "true", "posted_reader_relpath": "history/posted_readers/first_edition.txt", "chapter_byte_sha256": archived_slices[1],
+                },
+                {
+                    "canonical_chapter": "3", "physical_index": "3", "logical_index": "3", "publish_index": "3",
+                    "edition_id": ed_id, "title": "Chương 3: Ba", "status": "NORMAL", "notes": "",
+                    "posted": "true", "posted_reader_relpath": "history/posted_readers/first_edition.txt", "chapter_byte_sha256": archived_slices[3],
+                },
+                {
+                    "canonical_chapter": "4", "physical_index": "4", "logical_index": "4", "publish_index": "4",
+                    "edition_id": ed_id, "title": "Chương 4: Bốn", "status": "NORMAL", "notes": "",
+                    "posted": "true", "posted_reader_relpath": "history/posted_readers/legacy_c4.txt", "chapter_byte_sha256": c4_sha,
+                },
             ]
-            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
-            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_ERR", "--batch", bid, "--chapters", "1-3", "--input-sha", raw0_sha])
+            (nd / "CHAPTER_MAP.csv").write_bytes(cm.serialize_chapter_map(cm_rows))
 
-            # Mark ch 1 and 3 POSTED using discrete --chapters
-            mp, _ = batch._dispatch(["--workspace", str(ws), "mark-posted", "--novel", "SYNTH_ERR", "--batch", bid, "--chapters", "1,3", "--reader", str(bd / "Reader_CURRENT.txt")])
-            self.assertEqual(mp["status"], "OK")
+            # Retired commands must not create local posting authority.
+            with self.assertRaises(cm.NWUError) as ret_mp:
+                batch._dispatch(["--workspace", str(ws), "mark-posted", "--novel", "SYNTH_ERR", "--batch", bid, "--chapters", "1,3"])
+            self.assertEqual(ret_mp.exception.code, "CLI_USAGE_ERROR")
 
-            # Scope 2: read-only sweep-posted finds both ch 1 & 3 without modifying file SHA or mtime!
-            pat_f = nd / "staging" / "pat_err.json"
-            pat_f.write_text(json.dumps({"family_id": "ERR_OLD", "patterns": [{"pattern_id": "P1", "pattern": "Lỗi cũ"}]}), encoding="utf-8")
+            pat_f = bd / "staging/pat_err.json"
+            pat_f.write_text(json.dumps({"family_id": "ERR_OLD", "patterns": [{"pattern_id": "P1", "pattern": "Lỗi cũ"}]}), encoding="utf8")
+            hits = bd / "staging/hits.jsonl"
+            args = ["--workspace", str(ws), "sweep-family", "--novel", "SYNTH_ERR", "--batch", bid,
+                    "--pattern-file", str(pat_f), "--out", str(hits)]
             rdr_sha_before = cm.sha256_file(bd / "Reader_CURRENT.txt")
-            sp_res, _ = radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_ERR", "--pattern-file", str(pat_f)])
-            self.assertTrue(sp_res["read_only"])
-            self.assertEqual(sp_res["total_hits"], 2)
-            self.assertEqual([h["chapter_id"] for h in sp_res["hits"]], [1, 3])
+            radar._dispatch(args)
+            self.assertEqual([json.loads(row)["chapter_id"] for row in hits.read_text("utf8").splitlines()], [1, 3])
+            saved = hits.read_bytes()
+            with self.assertRaises(cm.NWUError) as collision:
+                radar._dispatch(args)
+            self.assertEqual(collision.exception.code, "OUTPUT_ALREADY_EXISTS")
+            self.assertEqual(hits.read_bytes(), saved)
             self.assertEqual(cm.sha256_file(bd / "Reader_CURRENT.txt"), rdr_sha_before)
-            # --posted-history alias on sweep-family also works read-only
-            sp_alias, _ = radar._dispatch(["--workspace", str(ws), "sweep-family", "--novel", "SYNTH_ERR", "--pattern-file", str(pat_f), "--posted-history", "--chapters", "3"])
-            self.assertEqual(sp_alias["total_hits"], 1)
-            self.assertEqual(sp_alias["hits"][0]["chapter_id"], 3)
 
-            # Tier-2 Astra P0: sweep-posted --out exclusive-create never overwrites an existing file
-            ex_out = nd / "staging" / "sweep_posted_once.jsonl"
-            sp_w, _ = radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_ERR", "--pattern-file", str(pat_f), "--out", str(ex_out)])
-            self.assertEqual(sp_w["total_hits"], 2)
-            self.assertTrue(ex_out.is_file())
-            with self.assertRaises(cm.NWUError) as ctx_ex:
-                radar._dispatch(["--workspace", str(ws), "sweep-posted", "--novel", "SYNTH_ERR", "--pattern-file", str(pat_f), "--out", str(ex_out)])
-            self.assertEqual(ctx_ex.exception.code, "OUTPUT_ALREADY_EXISTS")
-
-            # Scope 1: apply-reader --ceo-override-posted --reason "..." auto-backs up & updates CHAPTER_MAP.csv atomically via WAL!
+            # Repair chapters 1 and 3 on Reader_CURRENT.txt; preserve archived legacy posted copy untouched
             pf = bd / "staging" / "err_patch.json"
             pf.write_text(json.dumps({
                 "expected_before_sha": rdr_sha_before,
@@ -731,36 +608,41 @@ class TestBuild2WP5SurgicalPostedErrata(unittest.TestCase):
             ap, _ = guarded_patch._dispatch([
                 "--workspace", str(ws), "apply-reader",
                 "--novel", "SYNTH_ERR", "--batch", bid, "--patch-file", str(pf),
-                "--ceo-override-posted", "--reason", "Fix confirmed typo in C1 & C3",
             ])
-            self.assertEqual(ap["updated_posted_chapters"], [1, 3])
-            bak_p = nd / ap["posted_backup_relpath"]
-            self.assertTrue(bak_p.is_file())
-            self.assertEqual(cm.sha256_file(bak_p), rdr_sha_before)
+            self.assertEqual(cm.sha256_file(archived), rdr_sha_before)
+            self.assertFalse(any("PRE_ERRATA" in p.name for p in (bd / "history").iterdir()))
 
-            # Record FIX in ledger + refresh mark-reviewed + export --chapters 1,3 --publish-only!
-            after_sha = ap["after_sha"]
-            recs.append(_lr("FX1", 1, "verified", act="FIX", ast="applied_verified", rmode="INDEPENDENT", verd="PASS", rsha=after_sha))
-            recs.append(_lr("FX3", 3, "verified", act="FIX", ast="applied_verified", rmode="INDEPENDENT", verd="PASS", rsha=after_sha))
-            (bd / "QA_LEDGER.jsonl").write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
-            batch._dispatch(["--workspace", str(ws), "mark-reviewed", "--novel", "SYNTH_ERR", "--batch", bid, "--chapters", "1,3", "--input-sha", raw0_sha])
-
+            # Scoped --chapters 1,3 --publish-only export omits Reader & chapter 2, writes verified output without receipt
             exp_dir = bd / "exports" / "errata_c1_3"
             exp_res, _ = export._dispatch([
                 "--workspace", str(ws), "w5-export",
                 "--novel", "SYNTH_ERR", "--batch", bid,
                 "--chapters", "1,3", "--publish-only",
                 "--out-dir", str(exp_dir),
-                "--ceo-override-posted", "--reason", "Publish errata C1 & C3",
             ])
             self.assertTrue(exp_res["publish_only"])
-            self.assertTrue(exp_res["full_reader_omitted"])
-            self.assertIsNone(exp_res["full_reader_path"])
-            self.assertEqual(exp_res["hako_chapters"], [1, 3])
-            self.assertFalse(any("FULL_Reader" in p.name for p in exp_dir.iterdir()))
-            rcpt = json.loads(Path(exp_res["receipt_path"]).read_text(encoding="utf-8"))
-            self.assertEqual(rcpt["reader_current_sha"], after_sha)
-            self.assertEqual(rcpt["source_reader_relpath"], f"batches/{bid}/Reader_CURRENT.txt")
+            self.assertFalse(exp_res["reader_exported"])
+            self.assertEqual(exp_res["chapters"], [1, 3])
+            self.assertTrue(exp_res["verified_after_write"])
+            self.assertFalse(any("Reader" in p.name for p in exp_dir.iterdir()))
+            pub_text = Path(exp_res["publish_path"]).read_text(encoding="utf-8")
+            self.assertIn("Bản đã vá ở chương một.", pub_text)
+            self.assertIn("Bản đã vá ở chương ba.", pub_text)
+            self.assertNotIn("chương hai", pub_text)
+
+            # Close guard: pending W4 draft blocks close, accepting draft lets close finish cleanly
+            batch._dispatch(["--workspace", str(ws), "begin-w4", "--novel", "SYNTH_ERR", "--batch", bid])
+            with self.assertRaises(cm.NWUError) as draft_blk:
+                batch._dispatch(["--workspace", str(ws), "close", "--novel", "SYNTH_ERR", "--batch", bid])
+            self.assertEqual(draft_blk.exception.code, "DRAFT_PENDING")
+            self.assertTrue((bd/"staging/W4.txt").is_file())
+
+            draft_sha = cm.sha256_file(bd / "staging" / "W4.txt")
+            batch._dispatch(["--workspace", str(ws), "accept-w4", "--novel", "SYNTH_ERR", "--batch", bid, "--accept", draft_sha])
+            cl_res, _ = batch._dispatch(["--workspace", str(ws), "close", "--novel", "SYNTH_ERR", "--batch", bid])
+            self.assertEqual(cl_res["closed"], "reader")
+            self.assertEqual(cm.load_batch_state(ws,bd)["stage"],"CLOSED")
+
 
 
 class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
@@ -805,7 +687,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertTrue(diag_doc["workspace_valid"])
         self.assertEqual(
             set(diag_doc["helper_imports"].keys()),
-            {"batch", "integrity", "patch", "export", "radar", "crawl", "publish", "context_budget", "tool_obligations"},
+            {"batch", "integrity", "patch", "export", "radar", "crawl", "publish"},
         )
         self.assertTrue(all(v == "ok" for v in diag_doc["helper_imports"].values()))
 
@@ -866,14 +748,22 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertTrue(claude_p.is_file())
         self.assertLessEqual(len(claude_p.read_text(encoding="utf-8").splitlines()), 20)
 
-        # docs/ intentionally excluded from CORE_TRACKED_ROOTS so PDF guides stay flexibly replaceable
+        # Tracked Core includes launcher, CLAUDE.md, and official docs guides; excludes private user workspace files
         tracked = cm.collect_tracked_core_files(NWU_ROOT)
-        self.assertIn("nwu.py", tracked)
-        self.assertIn("CLAUDE.md", tracked)
-        self.assertFalse(any(k.startswith("docs/") for k in tracked))
+        for req_core in (
+            "nwu.py",
+            "CLAUDE.md",
+            "docs/QUICK_START_VI.pdf",
+            "docs/QUICK_START_EN.pdf",
+            "docs/GEMINI_TASK_USER_SKILL.md",
+        ):
+            self.assertIn(req_core, tracked)
+        self.assertNotIn("WORKSPACE.json", tracked)
+        self.assertFalse(any(k.startswith("user_config/") for k in tracked))
+        self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.6.0")
+        self.assertEqual(pyp["project"]["version"], "1.6.2")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -924,7 +814,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             (gd / "preDict.txt").write_text("", encoding="utf-8", newline="\n")
             (gd / "postDict.txt").write_text("Kỳ Hạm Vũ Trụ\tWrong\n", encoding="utf-8", newline="\n")
             g_errs = GalTranslAdapter().verify_delivery(delivery_dir=gd, master_glossary=mg_e04, novel_profile={})
-            self.assertTrue(any("ceo_lock" in e for e in g_errs), g_errs)
+            self.assertTrue(any("current target" in e for e in g_errs), g_errs)
 
         # 4. Adoption negated markers classified as draft, conflicting markers as CONFLICT_REVIEW
         with tempfile.TemporaryDirectory() as tmp:
@@ -953,34 +843,43 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             (ad / "post_translation.json").write_text(json.dumps([{"src": "Vũ Trụ", "dst": "X"}]), encoding="utf-8")
             a2_errs = AiNieeAdapter().verify_delivery(delivery_dir=ad, master_glossary=mg_e04, novel_profile={})
             self.assertTrue(any("W2_APPROVED_TERM_OMITTED" in e for e in a2_errs), a2_errs)
-            self.assertTrue(any("ceo_lock" in e for e in a2_errs), a2_errs)
+            self.assertTrue(any("current target" in e for e in a2_errs), a2_errs)
 
     def test_w5_track_a_behavioral_contracts_and_size_caps(self) -> None:
-        """Verify Track A orchestration invariants, zero hardcoded global constants, and AGENTS.md <= 24 KB."""
+        """Check live stage routes and independent review boundaries."""
         agents_p = NWU_ROOT / "AGENTS.md"
         agents_txt = agents_p.read_text(encoding="utf-8")
-        self.assertLessEqual(agents_p.stat().st_size, 24000)
-        for token in ("Warm Reuse", "Shrink Window", "Handoff + Rotate", "Parallel Cold", "3-Branch Post-Compaction", "cache_hit %"):
-            self.assertIn(token, agents_txt)
+        for stage in (NWU_ROOT / "workflow" / "stages").glob("W[1-6]*.md"):
+            self.assertIn(stage.relative_to(NWU_ROOT).as_posix(), agents_txt)
+        for retired in ("context-budget", "tool_obligations", "light_mode", "mark-posted", "QA_LEDGER", "check-a51"):
+            self.assertNotIn(retired, agents_txt)
+        for live_tok in ("w3-record", "begin-w4", "build-review-pkg", "accept-w4"):
+            self.assertIn(live_tok, agents_txt)
 
         w2_txt = (NWU_ROOT / "workflow" / "stages" / "W2_TERMINOLOGY.md").read_text(encoding="utf-8")
-        self.assertIn("Same Entity Only", w2_txt)
-        self.assertIn("--check-only", w2_txt)
+        self.assertIn("Chỉ nối nhiều dạng bằng `|` khi thực sự cùng một thực thể", w2_txt)
+        for tok in ("reduce-staging", "patch term", "w4_watchlist"):
+            self.assertIn(tok, w2_txt)
 
         w4_txt = (NWU_ROOT / "workflow" / "stages" / "W4_READER_QA.md").read_text(encoding="utf-8")
-        for token in ("radar_window_index.json", "INDEX_ONLY_NOT_SEMANTIC_SUBSTITUTE", "SCHEMA_AND_STRUCTURAL_ONLY_NOT_SEMANTIC_PASS", "Continuous Warm Reuse Enabled for Layer 3"):
+        for token in ("begin-w4", "radar scan --draft", "slice-window --mode w4-semantic", "build-review-pkg", "independent.json", "accept-w4"):
             self.assertIn(token, w4_txt)
+        self.assertNotIn("w4-blind-reader.md", w4_txt)
+        self.assertNotIn("QA_LEDGER", w4_txt)
 
         hunter_txt = (NWU_ROOT / "workflow" / "subagents" / "w4-failure-family-hunter.md").read_text(encoding="utf-8")
-        self.assertIn("continuous warm reuse", hunter_txt.lower())
+        for token in ("sweep-family", "NEGATIVE_KEEP.jsonl", "glossary-query"):
+            self.assertIn(token, hunter_txt)
 
-        blind_txt = (NWU_ROOT / "workflow" / "subagents" / "w4-blind-reader.md").read_text(encoding="utf-8")
-        self.assertIn("BLIND_CONTEXT_CONTAMINATED", blind_txt)
-        self.assertIn("radar_window_index.json", blind_txt)
+        self.assertFalse((NWU_ROOT / "workflow" / "subagents" / "w4-blind-reader.md").exists())
+        ind_txt = (NWU_ROOT / "workflow" / "subagents" / "independent-qa-reviewer.md").read_text(encoding="utf-8")
+        for token in ("build-review-pkg", "independent.json"):
+            self.assertIn(token, ind_txt)
+        self.assertIn("trung lập", ind_txt)
 
         upgrade_txt = (NWU_ROOT / "UPGRADE.md").read_text(encoding="utf-8")
-        self.assertIn("-17.06%", upgrade_txt)
-        self.assertNotIn("97.6% payload reduction", upgrade_txt)
+        self.assertIn("novels/", upgrade_txt)
+        self.assertIn("user_config/", upgrade_txt)
 
 
 if __name__ == "__main__":

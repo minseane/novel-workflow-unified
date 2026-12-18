@@ -1,89 +1,115 @@
-# Entity Resolution & Style Authoring Reference (`nwu-terminology`)
+# Tài Liệu Giải Quyết Thực Thể & Soạn Hướng Dẫn Giọng (`nwu-terminology`)
 
-Detailed decision rules, schemas, and generic examples for NWU Stage W2 (`JOB2_TERMINOLOGY`).
+Các quy tắc nghiệp vụ, ví dụ đối chiếu và danh mục kiểm tra chuyên sâu cho giai đoạn `W2`.
 
-## 1. Four-Input Zero-Omission Mining Checklist
-Mine systematically across all four sources before finalizing `BATCH_GLOSSARY.json`:
+---
 
-| Input | Purpose | Failure Caught |
+## 1. Đọc Cảnh Trước Khi Khóa Tên & Xưng Hô
+
+1. **Không tách từ khỏi cảnh hội thoại:**
+   - Đọc cả đoạn xung quanh trước khi chốt một thuật ngữ: kiểm tra cụm dài hơn, alias, cách dùng như từ phổ thông ở câu trước, và ai là người đầu tiên dùng cách gọi đó.
+   - Ví dụ: cùng một từ chỉ ánh sáng/ngọn đèn có thể vừa là đèn hiệu bến cảng vừa là đèn lồng cầm tay; trong truyện hai anh em thay phiên gác đêm, cụm "giữ đèn" có thể mang nghĩa nhận ca trực gắn với lời hứa với mẹ — hãy đưa manh mối phân xử đó cho người dịch thay vì chỉ ghi một từ dịch trần trụi.
+2. **Phân biệt hai chiều xưng hô và lời người kể:**
+   - Quan hệ có thể ngang hàng nhưng đại từ xưng hô vẫn bất đối xứng (`A -> B` khác `B -> A`).
+   - Phân biệt cách nhân vật gọi nhau nơi công khai với lời người kể: ghi rõ *"Tại nhà ga, Lâm gọi Trần là trưởng ga"* thay vì tự suy tuổi tác của Trần hay ép lời người kể gọi theo cách đó.
+   - Khi gặp mốc thay vai, đổi danh tính hoặc người ngoài rời khỏi phòng khiến cách gọi chuyển từ công khai sang thân mật, ghi rõ **mốc chương và hoàn cảnh** vào `CANON_STYLE.md` / brief để người dịch `W3` nắm mạch và không để lộ bí mật trước cảnh.
+
+---
+
+## 2. Đối Chiếu Nguồn, IP & Kỷ Luật Đổi Gốc
+
+| Nguồn đối chiếu | Vai trò | Lỗi thường chặn được |
 |---|---|---|
-| `MASTER_GLOSSARY.json` | Canonical memory of prior locked entities, aliases, `scope`, and `ceo_lock`. | Regressing an established character/place name in a new batch. |
-| Latest approved `Reader` | Ground truth of how prior chapters rendered recurring pronouns, titles, and informal nicknames. | Glossary drift where `Reader` was fixed in W4/W5 before `MASTER` was synced. |
-| Full `SOURCE_CLEAN.txt` | Complete CJK text of current batch (scan full text or adaptive `batch.py slice-window` chunks). | Single-occurrence proper nouns, newly introduced artifacts, chapter titles, and compound names. |
-| `batch.py pending-terms` output | Deterministic high-frequency CJK n-gram pre-scan against `MASTER_GLOSSARY.json`. | Recurring unspoken entities or faction names missed during manual skimming. |
+| `MASTER_GLOSSARY.json` | Trí nhớ chuẩn về thực thể, alias, phạm vi, điều kiện và quyết định đã chốt. | Tự đổi tên nhân vật/địa danh đã ổn định ở các lô trước. |
+| `Reader` đã duyệt gần nhất (đúng ấn bản) | Bằng chứng thực tế về cách gọi, biệt danh, xưng hô đã sửa trong quá trình biên tập. | Lệch giữa bản đã đọc và `MASTER` chưa đồng bộ. |
+| Toàn bộ `SOURCE_CLEAN.txt` (kể cả tiêu đề) | Chính văn đầy đủ của lô, đọc qua `slice-window --mode w2-source`. | Bỏ sót tên trong tiêu đề chương (ví dụ tên kiểu `阿丑`), thực thể xuất hiện 1 lần nhưng quan trọng, cụm dài mới. |
+| `pending-terms` & `glossary-query` | Quét cụm lặp và tra cứu đầy đủ lịch sử/ghi chú khi cần. | Bỏ sót tổ chức/địa danh lặp nhiều lần hoặc đổi phạm vi nhầm mục. |
 
-**External Evidence Verification:** When researching historical idioms, classical allusions, or technical/domain terms via `search_web` or `v8-playwright`, always inspect the term together with its surrounding Chinese sentence context from `SOURCE_CLEAN.txt` — never translate isolated strings without verifying contextual fit.
+**Kỷ luật tra cứu ngoài & giữ nguyên văn nguồn:**
+- Với IP (game, anime, lịch sử, tác phẩm phái sinh): kiểm đúng tác phẩm, loại thực thể, phiên bản và ngôn ngữ đích. Phân biệt rõ tên ca khúc với tên tổ chức dù chuỗi chữ gần giống nhau. Canon tham chiếu không tự xóa trò nhại của tác giả hay lựa chọn đã chốt của người dùng. Nếu chưa kiểm được, ghi rõ là tạm đề xuất.
+- Khi **đổi gốc** một mục cũ: tìm toàn bộ cụm dài chứa nó, alias, tên lồng trong tên, dạng phồn/giản và mọi quyết định còn hiệu lực liên quan; mở tiếp các trang kết quả tra cứu nếu còn khả năng trùng. Giữ nguyên `canonical_id` khi chỉ thu hẹp hoặc mở rộng phạm vi của cùng một thực thể.
+- **Không chuẩn hóa thô bạo chuỗi nguồn:** Giữ nguyên hoa/thường, chữ gốc và khác biệt hệ chữ (script); không đồng loạt gộp hoa/thường, chuẩn hóa NFKC hay đưa từ về gốc. Chỉ dùng tìm gần đúng để gợi ý rồi mở cảnh kiểm tra.
 
-## 2. 3-Branch Polysemy Routing & 4-Field `W4_WATCHLIST`
+---
 
-| Branch | Condition | `BATCH_GLOSSARY.json` | `STYLE.yaml` | `W4_WATCHLIST` Entry |
-|---|---|---|---|---|
-| **Branch A** | Unambiguous proper noun, unique artifact, or fixed domain term (e.g., `青云剑宗` -> `Thanh Vân Kiếm Tông`). | **Include** | Not needed | None |
-| **Branch B** | Dominant proper noun/term in this novel, but can occasionally appear in an ordinary literal sense (e.g., `赤霄` = named blade `Xích Tiêu`, rarely literal "crimson sky"). | **Include** | Brief note if helpful | Required (`branch: "B"`) |
-| **Branch C** | Common everyday Chinese word that is also a codename, rank, or proper noun in specific scenes (e.g., `银铃` = ordinary "chuông bạc" in most scenes, but character name `Ngân Linh` in dialogue). | **Omit** *(prevents corrupting ordinary prose)* | Include concise contextual rule + example | Required (`branch: "C"`) |
+## 3. Định Tuyến 3 Nhánh Đa Nghĩa & Tách Đích Đọc Với Đích Thay
 
-**Strict 4-Field `W4_WATCHLIST` JSON Item Schema:**
+Cần tách rõ hai mục đích chiếu từ cùng một `MASTER_GLOSSARY.json`:
+- **Chọn để thay cứng (Lane A · App phẳng):** Chỉ đưa chuỗi ít va chạm; tránh đưa dạng ngắn đa nghĩa dễ phá hỏng câu thường.
+- **Chọn để đọc theo cảnh (Lane B · Direct & `W4`):** Phải mang đủ cả **Nhánh C**, alias, nghĩa trái, ngoại lệ, quan hệ và điều kiện cảnh để người dịch/người soát thấy đúng ở vị trí cần dùng — nhưng không biến Nhánh C thành lệnh thay chữ cứng.
+
+| Nhánh | Điều kiện | App phẳng (`BATCH_GLOSSARY.json`) | Direct & `W4_WATCHLIST` |
+|---|---|---|---|
+| **Nhánh A** | Tên riêng/thuật ngữ đơn nghĩa (ví dụ `青云剑宗` -> `Thanh Vân Kiếm Tông`). | Đưa vào bảng. | Áp chuẩn theo ngữ cảnh. |
+| **Nhánh B** | Chủ đạo là tên riêng, thỉnh thoảng dùng theo nghĩa thường (ví dụ `赤霄` = thanh kiếm *Xích Tiêu*, hiếm khi là "trời đỏ"). | Đưa nghĩa tên chủ đạo vào bảng. | Ghi `w4_watchlist` (`branch: "B"`) kèm lưu ý nghĩa thường; không tự đổi sang C chỉ để tắt cảnh báo. |
+| **Nhánh C** | Từ ngắn trùng từ phổ thông (ví dụ `银铃` thường là *chuông bạc*, chỉ vài cảnh là tên *Ngân Linh*). | **Bỏ dạng ngắn**, chỉ đưa cụm dài rõ nghĩa (nếu có). | **Truyền đủ dạng C + điều kiện** vào cửa sổ Direct, gợi ý ngắn trong `STYLE.yaml` nếu có ích, và ghi `w4_watchlist` (`branch: "C"`). |
+
+**Cấu trúc 4 trường `w4_watchlist`:**
 ```json
 {
   "term_cn": "银铃",
   "branch": "C",
   "expected_target": "Ngân Linh",
-  "ordinary_senses_note": "Keep literal 'chuông bạc' when referring to an actual silver bell; use 'Ngân Linh' only when addressing or naming the character."
+  "ordinary_senses_note": "Giữ nghĩa 'chuông bạc' khi chỉ đồ vật; chỉ dịch 'Ngân Linh' khi gọi hoặc nhắc tên nhân vật."
 }
 ```
-Every item in `w4_watchlist[]` MUST have all 4 fields (`term_cn`, `branch` in `{"B", "C"}`, `expected_target`, `ordinary_senses_note`) or `integrity.py verify-w2-delivery` / `verify-w2-zip` fails with exit `3`.
 
-## 3. Contextual Taxonomy & Longest-Match Compound Protection
-1. **Semantic Category vs. Merge Scope:** In `MASTER_GLOSSARY.json`, strictly separate semantic `category` (`<domain>.<type>`: `entity.*`, `lore.*`, `mechanic.*`, `object.*`, `media.*`, `language.*`, `ui.*`) from merge `scope` (`global`, `arc`, `chapter`, `contextual`). Merge keys in Tier-2 commits use `(normalized_source, scope)` plus a global alias collision check.
-2. **Compound Ordering & Isolation:**
-   - Suppose a batch contains `玄铁` (`Huyền Thiết`, material) and `玄铁重剑` (`Trọng Kiếm Huyền Thiết`, named weapon).
-   - Register **both** entries explicitly with semantic categories (`object.material` / `object.item`) and appropriate `scope` (`global` / `arc` / `chapter` / `contextual`) so longest-match matching selects `玄铁重剑` before `玄铁`.
-   - Never rely on partial substring concatenation to produce Vietnamese word order (Chinese modifier-head order frequently inverts in natural Vietnamese).
-3. **Zero-Hit & Gate `G5b` TBL v1.9.2 Projection Rules:**
-   - If a `MASTER_GLOSSARY.json` entry has `0` occurrences in `SOURCE_CLEAN.txt`, **keep it in `MASTER_GLOSSARY.json`** and **omit it from `BATCH_GLOSSARY.json`**.
-   - Project `MASTER_GLOSSARY.category` (`<domain>.<type>`) into flat TBL semantic dropdown values (`character`, `location`, `organization`, `item`, `skill`, `title`, `creature`, `event`, `term`, `other`), combine same-identity active variants with TBL-native `SourceA|SourceB` pipe syntax (non-empty unique segments), and emit optional lowercase `gender` (`male | female | neutral` only; omit when `unknown` or `not_applicable`; never emit capitalized `Gender` or extra keys).
-   - Preserve the locked Vietnamese `target` of every `ceo_lock` term when projecting matching hits into `BATCH_GLOSSARY.json` (never emit a `ceo_lock` metadata key inside `BATCH_GLOSSARY.json`).
+---
 
-## 4. Single-Key `STYLE.yaml` Specification
-`STYLE.yaml` is consumed directly by the external translation tool. It MUST have **exactly 1 top-level key (`translation: |-`)**, **0 level-2 YAML keys**, and **zero internal metadata**.
+## 4. Cụm Dài Trước, Vệ Sinh `|` & Xuất `CAST` Đúng Nhân Vật Thật
 
-**Valid Generic Template:**
+1. **Cụm dài trước (`Longest-Match`):**
+   - Ví dụ khi nguồn có cả `玄铁` (*Huyền Thiết*, vật liệu) và `玄铁重剑` (*Trọng Kiếm Huyền Thiết*, vũ khí): đăng ký cả hai mục rõ ràng để cụm dài được đối chiếu trước, tránh ghép máy móc ngược trật tự danh từ tiếng Việt.
+   - Nhớ rằng longest-match giúp **tìm đúng chỗ cần xem**, không tự động phân xử nghĩa khi hai cụm cạnh tranh nhau về ngữ cảnh.
+2. **Vệ sinh dấu `|` (Chỉ cùng một thực thể):**
+   - Chỉ nối `DạngA|DạngB` cho các tên viết tắt/biến thể của **chính cùng một thực thể** (ví dụ họ tên đầy đủ và cách gọi tắt của đúng một người).
+   - Tuyệt đối không gộp hai nhân vật, hai kỹ năng hay hai địa danh khác nhau vào một hàng nối `|`.
+3. **Xuất `CAST` theo nhân vật thật trong cảnh:**
+   - Không tạo nhân vật ma từ chuỗi con nằm trong tên dài hơn (ví dụ không dựng ra `Manmon` chỉ vì chuỗi đó nằm bên trong `Akmanmon`).
+   - Không loại bỏ một nhân vật thật (ví dụ nhân vật tên `Tiêu`) chỉ vì tên đó trùng từ phổ thông hoặc chưa xác định giới tính.
+   - Không cắt mất người đang nói trong cảnh chỉ vì giới hạn số mục hiển thị; nếu app có giới hạn, đưa phần dư cần dùng tới đúng cảnh qua kênh style hoặc ghi chú cho `W4`.
+
+---
+
+## 5. Soạn `STYLE.yaml` (Lane A) & Brief Hiệu Lực (Lane B Direct)
+
+### `STYLE.yaml` 1 khóa cho app ngoài
+Đúng **1 khóa cấp 1 (`translation: |-`)**, **0 khóa cấp 2**, **không chứa** mã hash, mã lỗi nội bộ, nhật ký thay đổi hay đường dẫn file.
+
 ```yaml
 translation: |-
-  Tone & Voice:
-  - Keep narration natural, idiomatic Vietnamese; avoid stiff word-for-word Sino-Vietnamese calques in everyday dialogue.
-  - Preserve formal Sino-Vietnamese register for classical titles, techniques, and proclamations.
+  Giọng kể & sắc thái:
+  - Giữ tiếng Việt tự nhiên, thoát cú pháp convert trong hội thoại đời thường.
+  - Giữ sắc thái Hán–Việt trang trọng cho danh hiệu, chiêu thức, nghi thức cổ điển.
 
-  Pronouns & Address:
-  - Junior to elder or master: "đệ tử / vãn bối - sư phụ / tiền bối" in formal sects; "con - chú / bác" in village scenes.
-  - Peers on friendly terms: "ta - ngươi" or "tôi - cậu" consistently per novel setting; do not switch mid-scene without emotional shift.
+  Xưng hô có hướng:
+  - Bối cảnh tông môn: hậu bối gọi "đệ tử / vãn bối - sư phụ / tiền bối"; đời thường trong làng: "con - chú / bác".
+  - Nơi công khai dùng chức danh; khi chỉ còn người nhà mới chuyển sang cách gọi thân mật (không đổi sớm trước mốc cảnh).
 
-  Polysemy & Disambiguation (Branch C):
-  - "银铃": translate as "Ngân Linh" when used as a person's name; translate as "chuông bạc" when describing an ordinary bell.
+  Khẩu ngữ & chửi thề:
+  - Dịch đúng sắc thái và cường độ theo tông truyện; không để nguyên tiếng lóng/từ viết tắt tiếng Trung chưa dịch.
 
-  Concrete Error Examples:
-  - CN: "他眼中闪过一丝寒芒。" -> Avoid: "Trong mắt hắn lóe qua một sợi hàn mang." -> Use: "Ánh mắt hắn thoáng lóe lên tia lạnh lẽo."
-  - CN: "青云剑宗长老" -> Avoid: "Trưởng lão tông kiếm mây xanh" -> Use: "Trưởng lão Thanh Vân Kiếm Tông"
+  Đa nghĩa cần chú ý (Nhánh C):
+  - "银铃": dịch "Ngân Linh" khi là tên người; dịch "chuông bạc" khi chỉ đồ vật.
+
+  Ví dụ Trước -> Sau:
+  - Gốc: "他眼中闪过一丝寒芒。" -> Tránh: "Trong mắt hắn lóe qua một sợi hàn mang." -> Dùng: "Ánh mắt hắn thoáng lóe lên tia lạnh lẽo."
+  - Gốc: "青云剑宗长老" -> Tránh: "Trưởng lão tông kiếm mây xanh" -> Dùng: "Trưởng lão Thanh Vân Kiếm Tông"
 ```
 
-**Forbidden in `STYLE.yaml` (causes exit `3` in `verify-w2-delivery` / `verify-w2-zip`):**
-- Extra top-level keys (e.g., `version:`, `metadata:`, `novel_id:`, `changelog:`).
-- Level-2 nested YAML mappings under `translation`.
-- SHA-256 hashes, `ISS-` issue IDs, `W1/W2/W4` workflow chatter, or internal audit logs.
+### Brief hiệu lực cho Direct (Lane B)
+- Lấy đúng brief của lô hiện tại, ghép phần quy tắc mới đã chốt trong `CANON_STYLE.md` còn thiếu và loại bỏ đoạn trùng lặp thật sự.
+- Không để một bản brief cũ có sẵn che mất thay đổi mới trong `CANON_STYLE.md`; nếu phát hiện hai bản trái nhau, xác định rõ bản đúng trước khi dịch phần bị ảnh hưởng.
+- Kèm đoạn mẫu đã sửa (nếu vừa chốt giọng mẫu) để người dịch đối chiếu ngay.
 
-## 5. Delivery Receipt & Lineage Contract
-Before calling `nwu-file-integrity` (`integrity.py verify-w2-delivery` or `verify-w2-zip`), prepare the delivery receipt JSON with:
-- `delivery_id`, `batch_id`, `novel_id`, `edition_id`
-- `lineage_proven: true` (proving `BATCH_GLOSSARY.json` was projected directly from the committed `MASTER_GLOSSARY.json`)
-- `master_sha256` (64-hex SHA-256 of live committed `novels/<novel_id>/MASTER_GLOSSARY.json`)
-- `source_clean_sha`, `batch_glossary_sha`, `style_yaml_sha`
-- `w4_watchlist[]` (all Branch B & C entries conforming to the 4-field schema)
-- `w2_ceo_gate_status: "APPROVED"` (recorded after mandatory `grilling`)
+---
 
-## 6. W2 Pre-Delivery Verification Checklist
-- [ ] All 4 inputs (`MASTER_GLOSSARY.json`, latest approved `Reader`, full `SOURCE_CLEAN.txt`, `pending-terms`) audited with 0 unresolved recurring terms.
-- [ ] Every polysemous term routed to Branch A, B, or C; all Branch B/C entries present in 4-field `w4_watchlist[]`.
-- [ ] Zero-hit `MASTER` terms kept in `MASTER_GLOSSARY.json` and omitted from `BATCH_GLOSSARY.json`.
-- [ ] Longest-match compounds explicitly registered; zero global alias collisions.
-- [ ] `STYLE.yaml` has strictly 1 key (`translation: |-`) and zero metadata bloat.
-- [ ] W2 CEO Gate completed via `grilling`; Tier-2 deltas committed by `nwu-file-integrity`; `lineage_proven == true` and `master_sha256` verified.
+## 6. Chuẩn JSONL `reduce-staging` & Danh Mục Soát Chống Rơi Trước Chốt
+
+- Mọi đầu vào cho `reduce-staging --stage w2 --inputs ... --out <JSONL trong staging>` dùng thống nhất `op` thuộc `new_term | adjust_master | watchlist` và các trường `term_cn`, `proposed_target`, `variants`, `anchor_quote`, `chapters`, `evidence` (+ điều kiện có ích).
+- **Danh mục soát trước khi trình điểm chốt `W2`:**
+  - [ ] Đã đọc đủ 100% dải `SOURCE_CLEAN.txt` kể cả tiêu đề chương và đoạn nối liền trước.
+  - [ ] So tên ở tiêu đề, biến thể trong thoại, trường hợp đồng tự khác người và đoạn nối.
+  - [ ] Các thay đổi cũ có hệ quả và mục đa nghĩa khó được tách rõ trong trao đổi với người dùng; trước chốt ghi rõ là đề xuất.
+  - [ ] Mọi mục Nhánh `B`/`C` đều có đủ 4 trường `w4_watchlist`; dạng `C` vẫn đi tới được cửa sổ Direct và `W4`.
+  - [ ] Tra lại tên vừa cập nhật và mở đầu ra đúng chương, đúng ấn bản.

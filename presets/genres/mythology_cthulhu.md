@@ -1,7 +1,7 @@
 # Genre Seed: Thần Thoại / Văn Minh / Quỷ Dị Cthulhu / Tây Huyễn Cổ Thần (`mythology_cthulhu`)
 
-> **Phạm vi:** Tiểu thuyết thần thoại cổ đại, kiến tạo/diễn hóa văn minh, quỷ dị phong cách Cthulhu / Lovecraftian (khắc hệ / quỷ dị siêu nhiên phương Tây), kỳ huyễn cổ thần, thần quyền và sử thi huyền bí. Dùng làm hạt giống 1 lần tại `/new` (`Zero Live-Link`).
-> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `/new` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
+> **Phạm vi:** Tiểu thuyết thần thoại cổ đại, kiến tạo/diễn hóa văn minh, quỷ dị phong cách Cthulhu / Lovecraftian (khắc hệ / quỷ dị siêu nhiên phương Tây), kỳ huyễn cổ thần, thần quyền và sử thi huyền bí. Dùng làm hạt giống 1 lần tại `NEW` (`Zero Live-Link`).
+> **Quy ước nhãn quy tắc:** `[HARD]` bắt buộc · `[DEFAULT]` mặc định theo thể loại · `[STYLE_OPTION]` lựa chọn phong cách khóa tại `NEW` · `[EXCEPTION]` ngoại lệ bảo vệ dụng ý văn học.
 
 ---
 

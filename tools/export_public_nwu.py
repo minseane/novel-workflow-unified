@@ -91,7 +91,7 @@ _STUB_RE = re.compile(r"\[\[FILL:|\bTO" + r"DO\b|\bTB" + r"D\b")
 def _is_reparse_or_symlink(path: Path) -> bool:
     try:
         st = path.lstat()
-    except OSError:
+    except FileNotFoundError:
         return False
     if stat.S_ISLNK(st.st_mode):
         return True
@@ -99,7 +99,9 @@ def _is_reparse_or_symlink(path: Path) -> bool:
         import ctypes
 
         attrs = ctypes.windll.kernel32.GetFileAttributesW(str(path))
-        if attrs != 0xFFFFFFFF and (attrs & 0x0400):  # FILE_ATTRIBUTE_REPARSE_POINT
+        if (attrs & 0xFFFFFFFF) == 0xFFFFFFFF:
+            raise ctypes.WinError(ctypes.windll.kernel32.GetLastError())
+        if attrs & 0x0400:  # FILE_ATTRIBUTE_REPARSE_POINT
             return True
     return False
 
@@ -122,11 +124,52 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _public_workspace(raw: bytes) -> dict[str, Any]:
+    """Only the neutral distribution template may cross this boundary."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("DUPLICATE_WORKSPACE_KEY")
+        return obj
+
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    if not isinstance(doc, dict) or not isinstance(doc.get("release"), dict):
+        raise ValueError("INVALID_PUBLIC_WORKSPACE")
+    version = doc["release"].get("active_version")
+    date = doc.get("updated_date")
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+(?:\.[0-9]+)?", str(version)) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", str(date)):
+        raise ValueError("INVALID_DISTRIBUTION_VERSION")
+    expected = {'schema_version': 2,
+     'workspace_id': 'nwu-standalone-workspace',
+     'name': 'Novel Workflow Unified',
+     'workspace_type': 'standalone_generic_novel_workflow',
+     'external_translation_lane': {'nwu_stage': False,
+                                   'operator': 'user',
+                                   'input_zip_members': ['SOURCE_CLEAN.txt',
+                                                         'BATCH_GLOSSARY.json',
+                                                         'STYLE.yaml'],
+                                   'output_artifact': 'RAW0',
+                                   'raw0_intake_policy': 'auto_detect_vietnamese_and_tbl_suffix_zero_ceremony'},
+     'direct_translation_lane': {'nwu_stage': True,
+                                 'stage_id': 'W3_DIRECT',
+                                 'skill_path': '.agents/skills/nwu-direct-translate/SKILL.md',
+                                 'worker_brief': 'workflow/subagents/w3-chunk-translator.md',
+                                 'output_artifact': 'RAW0'},
+     'novel_isolation': {'novels_root': 'novels',
+                         'template_path': 'novels/_template',
+                         'registered_novels': []},
+     'release': {'active_version': version, 'candidate_release': version, 'releases_dir': 'releases'},
+     'updated_date': date}
+    if json.dumps(doc,sort_keys=True) != json.dumps(expected,sort_keys=True):
+        raise ValueError("PRIVATE_OR_CUSTOM_WORKSPACE")
+    return doc
+
+
 def _load_workspace_active_version(root: Path) -> str:
     ws_path = root / "WORKSPACE.json"
     if not ws_path.is_file() or _is_reparse_or_symlink(ws_path):
         raise ValueError(f"WORKSPACE_JSON_MISSING: {ws_path}")
-    ws_doc = json.loads(ws_path.read_text(encoding="utf-8"))
+    ws_doc = _public_workspace(ws_path.read_bytes())
     ver = str((ws_doc.get("release") or {}).get("active_version") or "").strip()
     if not re.match(r"\Av[0-9]+\.[0-9]+(?:\.[0-9]+)?\Z", ver):
         raise ValueError(f"INVALID_ACTIVE_VERSION: {ver!r}")
@@ -150,7 +193,7 @@ def _load_extra_denylist_patterns(denylist_file: Path | None) -> list[tuple[int,
     return out
 
 
-def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
+def _collect_allowlisted_files(source: Path, *, source_only: bool = False) -> dict[str, bytes]:
     """Read exact allowlisted public files into memory after fail-closed containment checks."""
     src = source.resolve(strict=True)
     active_ver = _load_workspace_active_version(src)
@@ -162,6 +205,8 @@ def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
         if not fp.is_file():
             raise ValueError(f"MISSING_ALLOWLISTED_FILE: {rel_posix}")
         collected[rel_posix] = fp.read_bytes()
+        if rel_posix == "WORKSPACE.json":
+            _public_workspace(collected[rel_posix])
 
     for rel in ALLOWLIST_ROOT_FILES:
         _add_file(rel)
@@ -183,6 +228,8 @@ def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
                 _assert_safe_tree_no_links(src, fp)
                 rel_posix = fp.relative_to(src).as_posix()
                 collected[rel_posix] = fp.read_bytes()
+        if rel_posix == "WORKSPACE.json":
+            _public_workspace(collected[rel_posix])
 
     for rel in SHARED_PATCH_KEEP_FILES:
         if rel.endswith(".jsonl") and not (src / rel).is_file():
@@ -196,14 +243,14 @@ def _collect_allowlisted_files(source: Path) -> dict[str, bytes]:
     else:
         collected["releases/.gitkeep"] = b""
 
+    if source_only:
+        return dict(sorted(collected.items()))
     active_rel_dir = src / "releases" / active_ver
     _assert_safe_tree_no_links(src, active_rel_dir)
     if not active_rel_dir.is_dir():
         raise ValueError(f"MISSING_ACTIVE_RELEASE_DIR: releases/{active_ver}")
     for req_rel_file in (
         f"releases/{active_ver}/RELEASE_MANIFEST.json",
-        f"releases/{active_ver}/POST_BUILD_QA_REPORT.md",
-        f"releases/{active_ver}/RELEASE_ACCEPTANCE_RECEIPT.md",
     ):
         _add_file(req_rel_file)
 
@@ -287,6 +334,7 @@ def verify_public_export(
     *,
     source: Path | None = None,
     extra_denylist: Path | None = None,
+    source_only: bool = False,
 ) -> tuple[list[str], dict[str, Any]]:
     """Fail-closed verification of zero-leak, legal/FSF parity, structural purity, and functional parity."""
     _assert_no_symlink_components_raw(dest)
@@ -315,7 +363,8 @@ def verify_public_export(
 
     rel_dir = root / "releases"
     if rel_dir.is_dir() and active_ver:
-        extra_releases = sorted(p.name for p in rel_dir.iterdir() if p.name not in {".gitkeep", active_ver})
+        permitted = {".gitkeep"} if source_only else {".gitkeep", active_ver}
+        extra_releases = sorted(p.name for p in rel_dir.iterdir() if p.name not in permitted)
         if extra_releases:
             errors.append(f"FORBIDDEN_LEGACY_RELEASES_PRESENT: {extra_releases}")
 
@@ -432,7 +481,7 @@ def verify_public_export(
         vs_mod = _load_module_from_root(root, "_nwu_export_vs_dest", "workflow/tests/validate_schemas.py")
         cm_mod = _load_module_from_root(root, "_nwu_export_cm_dest", "workflow/helpers/_common.py")
         ws_doc = vs_mod.strict_json_loads((root / "WORKSPACE.json").read_text(encoding="utf-8"))
-        ws_schema = vs_mod.load_schema(root / "workflow" / "schemas", "WORKSPACE.schema.json")
+        ws_schema = vs_mod.load_schema(root / "workflow" / "schemas", "WORKSPACE.schema.json", ws_doc)
         errors.extend(vs_mod.validate_json_schema(ws_doc, ws_schema))
         errors.extend(vs_mod.validate_workspace_invariants(ws_doc, workspace_root=root))
 
@@ -445,10 +494,14 @@ def verify_public_export(
         if sv_doc.get("tracked_files") != dest_tracked:
             errors.append("SYSTEM_VERSIONS_TRACKED_FILES_DRIFT")
 
-        if active_ver:
+        if active_ver and not source_only:
             man_path = root / "releases" / active_ver / "RELEASE_MANIFEST.json"
             if man_path.is_file():
                 man_doc = vs_mod.strict_json_loads(man_path.read_text(encoding="utf-8"))
+                errors.extend(vs_mod.validate_release_manifest_invariants(man_doc))
+                errors.extend(vs_mod.validate_json_schema(man_doc, vs_mod.load_schema(root / "workflow" / "schemas", "RELEASE_MANIFEST.schema.json")))
+                if man_doc.get("version") != active_ver:
+                    errors.append("RELEASE_VERSION_MISMATCH")
                 if man_doc.get("core_files") != dest_tracked:
                     errors.append(f"RELEASE_MANIFEST_CORE_FILES_DRIFT: {active_ver}")
             else:
@@ -467,6 +520,7 @@ def verify_public_export(
     return errors, {
         "dest": str(root),
         "active_version": active_ver,
+        "source_only": source_only,
         "exported_files": file_count,
         "core_tracked_files": len(dest_tracked),
         "manifest_sha256": manifest_sha,
@@ -491,7 +545,7 @@ def _is_verified_exporter_dest(dst: Path) -> bool:
     if not ws_p.is_file() or _is_reparse_or_symlink(ws_p):
         return False
     try:
-        ws_doc = json.loads(ws_p.read_text(encoding="utf-8"))
+        ws_doc = _public_workspace(ws_p.read_bytes())
     except Exception:
         return False
     if ws_doc.get("workspace_id") != "nwu-standalone-workspace":
@@ -535,6 +589,7 @@ def export_public_nwu(
     *,
     extra_denylist: Path | None = None,
     prune_unmanaged: bool = False,
+    source_only: bool = False,
 ) -> dict[str, Any]:
     """Perform staged, verified-before-write, idempotent, fail-closed 1-way export to clean Public dest."""
     _assert_no_symlink_components_raw(dest)
@@ -551,7 +606,11 @@ def export_public_nwu(
                 f"DEST_NOT_EMPTY_UNKNOWN_OR_OPERATIONAL_DIR: refusing to prune/overwrite {dst}"
             )
 
-    files_map = _collect_allowlisted_files(src)
+    if source_only and (dst / "releases").exists():
+        _assert_safe_tree_no_links(dst, dst / "releases")
+        if any(item.name != ".gitkeep" for item in (dst / "releases").iterdir()):
+            raise ValueError("Source-only export requires a destination without releases.")
+    files_map = _collect_allowlisted_files(src, source_only=source_only)
 
     # Stage & verify 100% in an isolated TemporaryDirectory BEFORE mutating dst!
     with tempfile.TemporaryDirectory(prefix="nwu_export_stage_") as stage_tmp:
@@ -566,6 +625,7 @@ def export_public_nwu(
             stage_root,
             source=src,
             extra_denylist=extra_denylist,
+            source_only=source_only,
         )
         if stage_errors:
             stage_summary["dest"] = str(dst)
@@ -670,7 +730,7 @@ def export_public_nwu(
                 tmp.unlink(missing_ok=True)
         written += 1
 
-    final_errors, summary = verify_public_export(dst, source=src, extra_denylist=extra_denylist)
+    final_errors, summary = verify_public_export(dst, source=src, extra_denylist=extra_denylist, source_only=source_only)
     if not final_errors:
         man_payload = json.dumps(
             {
@@ -703,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source", default=None, help="Operational NWU source root (default: repo root of this script).")
     parser.add_argument("--dest", required=True, help="Target clean Public repository directory (or '.' with --verify-only).")
     parser.add_argument("--verify-only", action="store_true", help="Only run zero-leak, legal, and parity gates on --dest.")
+    parser.add_argument("--source-only", action="store_true", help="Stage source without releases. Does not verify a release.")
     parser.add_argument("--extra-denylist", default=None, help="Optional operator-local regex denylist file (one regex per line).")
     parser.add_argument("--prune-unmanaged", action="store_true", help="Explicit opt-in to delete unmanaged files in --dest (e.g., one-time migration of a pre-manifest public clone).")
     parser.add_argument("--json", action="store_true", help="Emit JSON output.")
@@ -719,7 +780,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.verify_only:
             src_opt = Path(args.source) if args.source else None
-            errors, summary = verify_public_export(dest_path, source=src_opt, extra_denylist=deny_path)
+            errors, summary = verify_public_export(dest_path, source=src_opt, extra_denylist=deny_path, source_only=args.source_only)
             summary["status"] = "FAIL" if errors else "PASS"
             summary["errors"] = errors
         else:
@@ -729,6 +790,7 @@ def main(argv: list[str] | None = None) -> int:
                 dest_path,
                 extra_denylist=deny_path,
                 prune_unmanaged=bool(args.prune_unmanaged),
+                source_only=args.source_only,
             )
     except Exception as exc:
         err_payload = {"status": "FAIL", "errors": [str(exc)]}

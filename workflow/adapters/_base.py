@@ -2,64 +2,42 @@
 
 from __future__ import annotations
 
+from workflow.helpers.terms import normalize_watch
 import abc
 import hashlib
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-CAST_GENDER_LIMIT = 80
+import re
 VALID_CAST_GENDERS = frozenset({"male", "female", "neutral"})
 
 
-def always_inject_cast_gender_block(
-    terms: list[dict[str, Any]],
-    *,
-    limit: int = CAST_GENDER_LIMIT,
-    source_text: str | None = None,
-) -> str:
-    """Build a deterministic, KV-cache-friendly `# CAST - CHARACTER GENDERS` block (<=80 entries).
+def forms(term):
+    primary = term.get("source") or term.get("term_cn") or term.get("term_source") or ""
+    return list(dict.fromkeys(s.strip() for part in [primary, *(term.get("source_variants") or term.get("variants") or [])]
+                              if isinstance(part,str) for s in part.split("|") if s.strip()))
 
-    When ``source_text`` is provided (pass the full batch SOURCE_CLEAN.txt so prompt prefixes
-    stay byte-identical across chunks), prioritizes characters that actually appear in the
-    current batch instead of truncating blindly to the first 80 terms by canonical_id.
-    """
-    eligible: list[tuple[int, str, str, str, str]] = []
-    for term in terms:
-        if not isinstance(term, dict):
-            continue
-        if term.get("decision_status") in {"deprecated", "branch_c_watchlist"}:
-            continue
-        gender = str(term.get("gender", "")).strip().lower()
-        if gender not in VALID_CAST_GENDERS:
-            continue
-        cid = str(term.get("canonical_id", ""))
-        src = str(term.get("source", "")).strip()
-        dst = str(term.get("target", "")).strip()
-        if not (src and dst):
-            continue
-        if source_text is not None:
-            variants = [str(v).strip() for v in (term.get("source_variants") or []) if isinstance(v, str) and v.strip()]
-            seen_aliases = dict.fromkeys([src, *variants])
-            hits = sum(source_text.count(al) for al in seen_aliases if al in source_text)
-            if hits <= 0:
-                continue
-            eligible.append((hits, cid, src, dst, gender))
-        else:
-            eligible.append((0, cid, src, dst, gender))
 
-    capped_limit = min(CAST_GENDER_LIMIT, max(0, int(limit)))
-    if capped_limit == 0 or not eligible:
-        return ""
-    if source_text is not None and len(eligible) > capped_limit:
-        eligible.sort(key=lambda item: (-item[0], item[1], item[2], item[3], item[4]))
-        selected = sorted(eligible[:capped_limit], key=lambda item: (item[1], item[2], item[3], item[4]))
-    else:
-        eligible.sort(key=lambda item: (item[1], item[2], item[3], item[4]))
-        selected = eligible[:capped_limit]
-    lines = ["# CAST - CHARACTER GENDERS"]
-    for _hits, _cid, src, dst, gender in selected:
-        lines.append(f"- {dst} ({src}): {gender}")
-    return "\n".join(lines) + "\n"
+def present(token, text):
+    if not token or token not in text:
+        return False
+    # Latin names must not create phantom cast inside longer names. Han script runs are unsegmented.
+    left = r"(?<![A-Za-zÀ-ÖØ-öø-ÿĀ-žẠ-ỹ0-9_])" if token[0].isascii() and token[0].isalnum() else ""
+    right = r"(?![A-Za-zÀ-ÖØ-öø-ÿĀ-žẠ-ỹ0-9_])" if token[-1].isascii() and token[-1].isalnum() else ""
+    return not (left or right) or re.search(left+re.escape(token)+right,text) is not None
+
+
+def always_inject_cast_gender_block(terms, *, source_text=None):
+    rows = []
+    for term in active_projected_terms(terms,source_text=source_text,include_branch_c=True):
+        gender = term.get("gender")
+        category = str(term.get("category") or "").strip().lower().removeprefix("entity.").split(".",1)[0]
+        if gender == "not_applicable" or (category not in {"character","person"} if category else gender not in VALID_CAST_GENDERS):
+            continue
+        names = [s for s in forms(term) if source_text is None or present(s,source_text)]
+        condition = " · only for this character" if term.get("decision_status")=="branch_c_watchlist" else ""
+        rows.append(f"- {term['target']} ({' | '.join(names)}): {gender or 'unknown'}{condition}")
+    return "# CAST - CHARACTER GENDERS\n" + "\n".join(dict.fromkeys(rows)) + "\n" if rows else ""
 
 
 def active_projected_terms(
@@ -79,12 +57,51 @@ def active_projected_terms(
         if status == "branch_c_watchlist" and not include_branch_c:
             continue
         if source_text is not None:
-            candidates = [term.get("source", "")] + list(term.get("source_variants") or [])
-            if not any(isinstance(c, str) and c and c in source_text for c in candidates):
+            if not any(present(c,source_text) for c in forms(term)):
                 continue
         selected.append(term)
     selected.sort(key=lambda t: (-len(str(t.get("source", ""))), str(t.get("canonical_id", "")), str(t.get("source", ""))))
     return selected
+
+
+def sense_notes(term):
+    """Conditions shared by the external brief and scene window."""
+    senses = term.get("senses") or []
+    for sense in senses:
+        meaning = sense["meaning"].strip()
+        if len(senses) == 1 and meaning == term["target"] and sense.get("usage_type") in {"proper", "proper_noun"}:
+            continue
+        yield f"{sense.get('sense_id', '')} {sense.get('usage_type', 'Sense')}: {meaning}".strip()
+    guards = term.get("negative_guards") or []
+    if guards:
+        yield "Avoid: " + "; ".join(guards)
+
+
+def contextual_notes(terms):
+    """Keep actual distinctions, without repeating the dictionary in the brief."""
+    for term in terms:
+        details = list(sense_notes(term))
+        if term.get("remark"):
+            details.append("Reference (may include superseded usage): " + term["remark"])
+        details = [" ".join(note.split()) for note in details]
+        scope = term.get("scope", "global")
+        if scope != "global" or term.get("decision_status") == "branch_b_watchlist":
+            details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
+        if term.get("decision_status")=="branch_c_watchlist":
+            details.insert(0,"Only in the stated context. No automatic substitution.")
+        if details:
+            yield f"- {term['source']} → {term['target']} · " + " · ".join(details)
+
+
+def verify_context(path, glossary, source):
+    terms = active_projected_terms(glossary.get("terms", []), source_text=source,include_branch_c=True)
+    notes = list(contextual_notes(terms))
+    if not notes:
+        return []
+    if not path.is_file():
+        return ["W2_CONTEXT_MISSING: select a delivery with a translator brief for conditional terms"]
+    actual = {line.strip() for line in path.read_text(encoding="utf-8").splitlines()}
+    return [f"W2_CONTEXT_MISSING: {line.split(' → ')[0]}" for line in notes if line.strip() not in actual]
 
 
 def verify_projected_glossary_semantics(
@@ -139,17 +156,12 @@ def verify_projected_glossary_semantics(
             if len(targets) > 1:
                 errors.append(f"W2_GLOSSARY_ALIAS_COLLISION:{artifact_label}:{alias}:targets={sorted(targets)!r}")
 
-        locked_targets: dict[str, str] = {}
         active_targets: dict[str, str] = {}
         branch_c_aliases: set[str] = set()
         for term in terms:
             status = term.get("decision_status", "approved")
             mtarget = term.get("target")
-            aliases = [
-                str(v)
-                for v in (term.get("source"), *(term.get("source_variants") or []))
-                if isinstance(v, str) and v
-            ]
+            aliases = forms(term)
             if status == "deprecated":
                 continue
             if status == "branch_c_watchlist":
@@ -159,11 +171,8 @@ def verify_projected_glossary_semantics(
             if not isinstance(mtarget, str):
                 continue
             nt = norm(mtarget)
-            is_locked = term.get("target_lock") == "ceo_lock"
             for al in aliases:
                 na = norm(al)
-                if is_locked:
-                    locked_targets[na] = nt
                 active_targets[na] = nt
 
         for bc_extra in extra_branch_c_shorts or ():
@@ -173,7 +182,7 @@ def verify_projected_glossary_semantics(
             for tok in w2_decisions.get("branch_c_short_forms") or []:
                 if isinstance(tok, str) and tok.strip():
                     branch_c_aliases.add(norm(tok.strip()))
-            for wl_item in w2_decisions.get("w4_watchlist") or []:
+            for wl_item in normalize_watch(w2_decisions.get("w4_watchlist") or []):
                 if isinstance(wl_item, dict) and str(wl_item.get("branch", "")).upper() in {"C", "BRANCH_C", "BRANCH_C_WATCHLIST"}:
                     tok = str(wl_item.get("term_cn") or wl_item.get("term_source") or "").strip()
                     if tok:
@@ -190,11 +199,7 @@ def verify_projected_glossary_semantics(
                 errors.append(f"W2_BRANCH_C_SHORT_FORM_IN_BATCH_GLOSSARY:{artifact_label}:{bc}")
 
         for idx, s, d in ordered_pairs:
-            if s in locked_targets and d != locked_targets[s]:
-                errors.append(
-                    f"W2_CEO_LOCK_VIOLATION:terms[{idx}]:{s}:expected={locked_targets[s]}:got={d}"
-                )
-            elif check_master_drift and s in active_targets and d != active_targets[s]:
+            if s in active_targets and d != active_targets[s]:
                 errors.append(
                     f"W2_MASTER_TARGET_DRIFT:terms[{idx}]:{s}:expected={active_targets[s]}:got={d}"
                 )
@@ -203,25 +208,14 @@ def verify_projected_glossary_semantics(
             status = term.get("decision_status", "approved")
             if status in {"deprecated", "branch_c_watchlist"}:
                 continue
-            is_ceo_lock = term.get("target_lock") == "ceo_lock"
             is_branch_b = check_branch_b_required and status == "branch_b_watchlist"
-            is_approved_req = check_master_drift and status == "approved"
-            if not (is_ceo_lock or is_branch_b or is_approved_req):
+            is_approved_req = status == "approved"
+            if not (is_branch_b or is_approved_req):
                 continue
-            mvars = list(
-                dict.fromkeys(
-                    str(v)
-                    for v in (term.get("source"), *(term.get("source_variants") or []))
-                    if isinstance(v, str) and v
-                )
-            )
-            missing_vars = [v for v in mvars if v in source_text and norm(v) not in by_src and norm(v) not in branch_c_aliases]
+            mvars = forms(term)
+            missing_vars = [v for v in mvars if present(v, source_text) and norm(v) not in by_src and norm(v) not in branch_c_aliases]
             if missing_vars:
-                if is_ceo_lock:
-                    errors.append(
-                        f"W2_CEO_LOCK_TERM_OMITTED:{term.get('source')}:missing={','.join(missing_vars)}"
-                    )
-                elif is_branch_b:
+                if is_branch_b:
                     errors.append(
                         f"W2_BRANCH_B_TERM_OMITTED:{term.get('source')}:missing={','.join(missing_vars)}"
                     )
@@ -230,22 +224,20 @@ def verify_projected_glossary_semantics(
                         f"W2_APPROVED_TERM_OMITTED:{term.get('source')}:missing={','.join(missing_vars)}"
                     )
     else:
-        lock_map: dict[str, set[str]] = {}
+        alias_targets: dict[str, set[str]] = {}
         for term in terms:
             if term.get("decision_status", "approved") in {"deprecated", "branch_c_watchlist"}:
-                continue
-            if term.get("target_lock") != "ceo_lock":
                 continue
             tgt = norm(str(term.get("target", "")))
             for al in dict.fromkeys(
                 str(v) for v in (term.get("source"), *(term.get("source_variants") or [])) if isinstance(v, str) and v
             ):
-                if al in source_text:
-                    lock_map.setdefault(norm(al), set()).add(tgt)
-        for al in sorted(lock_map):
-            if len(lock_map[al]) > 1:
+                if present(al, source_text):
+                    alias_targets.setdefault(norm(al), set()).add(tgt)
+        for al in sorted(alias_targets):
+            if len(alias_targets[al]) > 1:
                 errors.append(
-                    f"W2_GLOSSARY_ALIAS_COLLISION:{artifact_label}:{al}:targets={sorted(lock_map[al])!r}"
+                    f"W2_GLOSSARY_ALIAS_COLLISION:{artifact_label}:{al}:targets={sorted(alias_targets[al])!r}"
                 )
 
     if w2_decisions is not None:
@@ -253,13 +245,13 @@ def verify_projected_glossary_semantics(
         if isinstance(wl_raw, list):
             wl_terms = {
                 str(w.get("term_cn") or w.get("term_source") or "")
-                for w in wl_raw
+                for w in normalize_watch(wl_raw)
                 if isinstance(w, dict)
             }
             for term in terms:
                 if term.get("decision_status") in {"branch_b_watchlist", "branch_c_watchlist"}:
                     src = str(term.get("source", ""))
-                    if src and src in source_text and src not in wl_terms:
+                    if any(present(v,source_text) for v in forms(term)) and not wl_terms.intersection(forms(term)):
                         errors.append(f"W2_WATCHLIST_MISSING_APPROVED_TERM:{term.get('decision_status')}:{src}")
     return errors
 
@@ -298,7 +290,8 @@ class BaseAdapter(abc.ABC):
 
     def expected_delivery_files(self, delivery_dir: Path) -> list[str]:
         """Return deterministic list of declared filenames owned by this adapter inside delivery_dir."""
-        return sorted(p.name for p in delivery_dir.iterdir() if p.is_file())
+        from workflow.helpers._common import work_members
+        return sorted(p.name for p in work_members(delivery_dir) if p.is_file())
 
     def primary_glossary_filename(self, delivery_dir: Path) -> str:
         """Primary glossary/contract filename pinned into batch_glossary_sha."""

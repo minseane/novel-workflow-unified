@@ -39,7 +39,12 @@ jobs:
           "
       - name: Public Legal, Zero-Leak & Core Parity Gate
         shell: bash
-        run: python -B tools/export_public_nwu.py --verify-only --dest .
+        run: |
+          if compgen -G 'releases/*/RELEASE_MANIFEST.json' > /dev/null; then
+            python -B tools/export_public_nwu.py --verify-only --dest .
+          else
+            python -B tools/export_public_nwu.py --verify-only --dest . --source-only
+          fi
       - name: Full Unit & E2E Test Suite
         shell: bash
         run: python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
