@@ -72,12 +72,12 @@
       "bytes": 1605
     },
     "LICENSE": {
-      "sha256": "8d56b405468aad11f87ab5763f901e276e08d9646ff5c8481b1762b6b789e9ed",
-      "bytes": 34524
+      "bytes": 34524,
+      "sha256": "8d56b405468aad11f87ab5763f901e276e08d9646ff5c8481b1762b6b789e9ed"
     },
     "NOTICE": {
-      "sha256": "7484534b8eebce6336c02e44a12636c05a0e86d0d4652cdc0d7c772106c8e3f2",
-      "bytes": 613
+      "bytes": 613,
+      "sha256": "7484534b8eebce6336c02e44a12636c05a0e86d0d4652cdc0d7c772106c8e3f2"
     },
     "README.md": {
       "sha256": "34b27e36f9f41139dda1038fa9c22b48e19277e74dea576d3eaa79ec3933073d",

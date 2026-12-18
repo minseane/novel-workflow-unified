@@ -12,6 +12,9 @@
 *.toml text eol=lf
 .gitignore text eol=lf
 .gitattributes text eol=lf
+LICENSE text eol=lf
+NOTICE text eol=lf
+*.pdf binary
 
 # Preserve exact raw bytes (intentional CRLF / GB18030 traps) inside test fixtures.
 workflow/tests/fixtures/** -text
