@@ -87,6 +87,54 @@ def _copy_isolated_workspace(tmp_root: Path) -> Path:
 
 
 class TestBuild2WP3Adapters(unittest.TestCase):
+    def test_live_retention_and_post_conflicts(self):
+        import hashlib
+        from workflow.adapters.galtransl import _format_warnings
+        from workflow.adapters.linguagacha import _literal
+
+        self.assertEqual(_literal("A.B C++-字/🍎[1]\\"), "A\\.B C\\+\\+-字/🍎\\[1\\]\\\\")
+        warnings = list(_format_warnings(["A#B\tZ", "A->B#C\tZ", "^^x\tZ"], [],
+                                         ["mono\tX", "A    B\tZ", "1^X\tY", r"a\n" + "\tb"]))
+        self.assertEqual(len(warnings), 6)
+        terms = [dict(source="玉", target="Đá quý", deprecated_targets=[
+            dict(source_exact="玉", stale_target=old, replacement="Đá quý", rationale="obsolete")
+            for old in ("Ngọc", "Đá cũ")]),
+            dict(source="白玉", target="Bạch Ngọc"), dict(source="A.B", target="A.B")]
+        for i, term in enumerate(terms):
+            term.update(canonical_id=f"T{i}", category="object.weapon", decision_status="approved")
+        data = dict(master_glossary={"terms": terms}, novel_profile=dict(
+            novel_id="demo", source_language="zh", target_language="vi", effective_config={}))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            src = root / "source.txt"
+            src.write_bytes("第1章 石\n玉 A.B".encode())
+            for adapter, name in [(AiNieeAdapter(), "ainiee"), (GalTranslAdapter(), "galtransl"),
+                                  (LinguaGachaAdapter(), "linguagacha")]:
+                folder = root / name
+                adapter.serialize_delivery(out_dir=folder, source_clean_path=src, style_text="Crisp.",
+                                           batch_id="demo", **data)
+                def verify():
+                    return adapter.verify_delivery(delivery_dir=folder, expected_source_sha=hashlib.sha256(
+                        src.read_bytes()).hexdigest(), w2_decisions={}, **data)
+                self.assertEqual(verify(), [])
+                if name != "linguagacha":
+                    post = folder / ("postDict.txt" if name == "galtransl" else "post_translation.json")
+                    self.assertIn("Đá cũ", post.read_text(encoding="utf8"))
+                    self.assertNotIn("Ngọc", post.read_text(encoding="utf8"))
+                    self.assertIn("Bạch Ngọc", (folder / "TRANSLATOR_BRIEF.md").read_text(encoding="utf8"))
+                    original = post.read_bytes()
+                    post.write_bytes(("Ngọc\tĐá quý\n" if name == "galtransl" else
+                                      json.dumps([dict(src="Ngọc", dst="Đá quý")])).encode())
+                    self.assertIn("would mutate", str(verify()))
+                    post.write_bytes(original)
+                if name != "galtransl":
+                    path = folder / ("exclusion_list.json" if name == "ainiee" else "text_preserve.json")
+                    key, value = ("markers", "A.B") if name == "ainiee" else ("src", r"A\.B")
+                    self.assertEqual(json.loads(path.read_bytes())[0][key], value)
+                    for bad in [[], [{"src":"A.B","info":""}], [{key:".*","info":""}]]:
+                        path.write_bytes(json.dumps(bad).encode())
+                        self.assertTrue(verify())
+
     def test_all_adapters_shared_validator_ainiee_galtransl_and_cast_priority(self) -> None:
         self.assertEqual(len(EXTERNAL_ADAPTER_IDS), 6)
         self.assertEqual(len(ADAPTER_IDS), 7)
@@ -146,11 +194,11 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             ai_dir = tdir / "ainiee"
             AiNieeAdapter().serialize_delivery(out_dir=ai_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
             ex = json.loads((ai_dir / "exclusion_list.json").read_text(encoding="utf-8"))
-            self.assertEqual([r["src"] for r in ex], ["AI"])
+            self.assertEqual([r["markers"] for r in ex], ["AI"])
             self.assertIn("普通魔物", (ai_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8"))
             self.assertEqual(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
             # Tamper exclusion_list with negative guard -> fail
-            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"src": "普通魔物", "info": "bad"}]), encoding="utf-8")
+            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"markers": "普通魔物", "info": "bad"}]), encoding="utf-8")
             self.assertTrue(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d))
 
             # GalTransl NEW-02: CR/LF/TAB sanitized on GPT字典.txt & postDict.txt + warning
@@ -191,6 +239,52 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             # RCE rejected
             self.assertTrue(any("SECURITY" in e for e in validate_custom_adapter_config({**cust_cfg, "python": "import os"})))
             self.assertTrue(validate_custom_adapter_config({**cust_cfg, "filename": "hook.py"}))
+
+    def test_custom_default_delivery(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = _copy_isolated_workspace(Path(tmp).resolve())
+            res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_EXT", "--default-w3-adapter", "custom"])
+            self.assertEqual(res_init["status"], "OK")
+            nd = ws / "novels" / "SYNTH_EXT"
+            prof_p = nd / "NOVEL_PROFILE.json"
+            prof_doc = json.loads(prof_p.read_text(encoding="utf-8"))
+            prof_doc["source_authority_state"] = "PINNED_PRIMARY"
+            prof_doc["editions"][0]["status"] = "PRIMARY"
+            prof_p.write_text(json.dumps(prof_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
+            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_EXT", "--range", "1-1"])
+            bid = res_st["batch_id"]
+            bd = nd / "batches" / bid
+            src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
+            src.write_text("第1章 开端\n\n林风拔出长剑，走向远方山谷。\n", encoding="utf-8", newline="\n")
+            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "SYNTH_EXT", "--batch", bid, "--source", str(src), "--build-map"])
+
+            args = ["--novel", nd.name, "--batch", bid]
+            cfg = nd / "custom_adapter.json"
+            def run(cmd, name, *flags):
+                return integrity._dispatch(["--workspace", str(ws), cmd, *args, "--out-dir",
+                                            str(bd/"deliveries"/name), *flags])
+            with self.assertRaises(cm.NWUError) as err:
+                run("project-w2-delivery", "custom1")
+            self.assertEqual(err.exception.code, "MISSING_CUSTOM_ADAPTER_CONFIG")
+            cfg.write_bytes(b"{}")
+            with self.assertRaises(cm.NWUError) as err:
+                run("project-w2-delivery", "custom1")
+            self.assertEqual(err.exception.code, "INVALID_CUSTOM_ADAPTER_CONFIG")
+            override = nd/"override.json"
+            override.write_bytes(json.dumps(dict(format="csv", filename="words.csv",
+                columns=[dict(header="s",field="source"),dict(header="d",field="target")])).encode())
+            run("project-w2-delivery", "custom1", "--adapter-config", str(override))
+            cfg.write_bytes(override.read_bytes())
+            run("project-w2-delivery", "custom2")
+            run("verify-w2-delivery", "custom2")
+            (bd/"deliveries/custom2/extra.txt").write_bytes(b"other")
+            with self.assertRaises(cm.NWUError) as err:
+                run("verify-w2-delivery", "custom2")
+            self.assertEqual(err.exception.code, "WRONG_DELIVERY_MEMBERS")
 
     def test_cli_project_verify_switch_adapter_invalidation_and_intake(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -763,7 +857,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.6.4")
+        self.assertEqual(pyp["project"]["version"], "1.6.5")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -802,7 +896,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             (dd / "prompt_dictionary.json").write_text(json.dumps([{"src": "星舰", "dst": "Tinh Hạm", "info": "lore"}]), encoding="utf-8")
             (dd / "pre_translation.json").write_text("[]", encoding="utf-8")
             (dd / "post_translation.json").write_text("[]", encoding="utf-8")
-            (dd / "exclusion_list.json").write_text(json.dumps([{"src": "BAD_TOKEN", "dst": "", "info": ""}]), encoding="utf-8")
+            (dd / "exclusion_list.json").write_text(json.dumps([{"markers": "BAD_TOKEN", "dst": "", "info": ""}]), encoding="utf-8")
             a_errs = AiNieeAdapter().verify_delivery(delivery_dir=dd, master_glossary=mg_e04, novel_profile={})
             self.assertTrue(any("non-retention" in e for e in a_errs), a_errs)
 

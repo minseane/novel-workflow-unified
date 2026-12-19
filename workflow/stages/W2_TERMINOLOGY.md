@@ -143,6 +143,20 @@ Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ dấu / thuộc tên t
 | **Lane B · Direct** | **Trong cùng workspace:** dùng trực tiếp nguồn tại chỗ, brief hiệu lực và cửa sổ tri thức (có đủ nghĩa liên quan, kể cả **dạng C**, alias, ngoại lệ, quan hệ, điều cần tránh; ghép phần `CANON_STYLE.md` còn thiếu, bỏ trùng thực; không biến dạng C thành lệnh thay chữ cứng). Không tạo hợp đồng trung gian riêng hay sao chép thừa nguồn chỉ để đủ gói; chỉ gửi thêm phần nội dung thật còn thiếu khi chuyển sang host khác. |
 | **W4 (song ngữ & độc lập)** | Tìm theo cảnh nguồn và cả hai vế đích. Mang theo nghĩa trái, guard, ghi chú hữu ích, mốc chuyển, cảnh báo app và thuật ngữ tạm liên quan; thu gọn phần lặp khi hiển thị; cho phép tra sâu ngoài lát cắt. Không gửi lời biện hộ của người sửa cho người soát độc lập. |
 
+### External apps
+
+Mọi gói có SOURCE_CLEAN.txt. Ba app sau có TRANSLATOR_BRIEF.md để đọc, chỉ đưa giọng đã duyệt vào app. Bỏ qua bảng rỗng. Rà hậu thay toàn cục và dòng bị cảnh báo trước khi bật.
+| App | Tệp và khóa | Giọng |
+|---|---|---|
+| TBL | BATCH_GLOSSARY.json: name, source_lang, target_lang, terms[] (category, source, target, gender?) | STYLE.yaml → translation |
+| AiNiee | prompt_dictionary.json (src,dst,info), exclusion_list.json (markers,info), pre_translation.json & post_translation.json (src,dst,info?) | Writing Style |
+| LinguaGacha | glossary.json (src,dst,info,regex=false,case_sensitive=true), text_preserve.json (src: JS regex giu,info) | Giữ chỉ dẫn nền khi bật prompt riêng. Bảo vệ chữ chọn custom trong app, không phân biệt hoa thường |
+| GalTransl | gt_input: TXT. GPT字典.txt (source TAB target TAB note), preDict.txt & postDict.txt (source TAB target) | translation_guideline.md (dự án), giữ Basic.md |
+
+Nếu app đổi hoặc nhập rỗng, kiểm đúng bảng đã bật và một hàng thật theo mẫu hoặc tài liệu đúng bản. Đúng định dạng thì sửa cách nạp. Nếu chỉ thiếu/đổi một tệp phụ nhập rời, giữ gói chính, giao riêng tệp đã so mẫu ngoài deliveries và ZIP, nói rõ ngoài verify. Nếu bắt buộc đóng chung mà chưa hỗ trợ, báo giới hạn. Không sửa Core.
+
+Khi một bảng phẳng là đủ, trước RAW0 giữ phần đã dịch, nếu cần chuyển thì chạy batch switch-w3-lane --novel ID --batch B --lane external_adapter --adapter custom. Lệnh chỉ đổi lô này. W2 tạo hoặc dùng lại novels/<id>/custom_adapter.json theo mẫu (format csv/tsv/json_array, filename, columns gồm header và field ánh xạ đủ source,target, giữ include_style_md=true). Xuất vào thư mục mới, so tên, UTF-8, cột, dấu phân cách, một hàng khó và giọng trước verify. Trên Drive đồng bộ cấu hình riêng cùng truyện theo quyền. Đã gắn RAW0 thì giữ nguyên, chỉ áp cho lô sau.
+
 ### Kiểm tra thực tế tại đầu nhận
 - Ở lần cấp đầu tiên của truyện, khi đổi lựa chọn hoặc khi đổi lane dịch, **mở thẳng đầu ra liên quan để nhìn bằng mắt thứ người dịch/người soát thực sự nhận được** — kiểm tra nghĩa và điều kiện (kể cả dạng C, alias, thay đổi mới trong `CANON_STYLE.md`) đã thực sự đi tới câu dịch hoặc điểm soát hay chưa, thay vì suy đoán từ số lượng mục.
 - Giữ nguyên văn dạng chữ nguồn (không đồng loạt gộp hoa/thường, không tự chuẩn hóa NFKC hay đưa từ về gốc); chỉ dùng tìm gần đúng để gợi ý và mở cảnh khi nhập nhằng.

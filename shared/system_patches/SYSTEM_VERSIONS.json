@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 26,
+  "rules_version": 27,
   "updated_at": "2026-12-19",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
@@ -60,8 +60,8 @@
       "bytes": 16984
     },
     "CHANGELOG.md": {
-      "sha256": "c9bc653462148ad03639b7a025746389d733519f11a8a3c9975edf6b76828962",
-      "bytes": 40453
+      "sha256": "e13787ae9ef3736e2ea4b203746d25ec3ff1da1d94d58c725a1fdeb284f928e7",
+      "bytes": 40783
     },
     "CLAUDE.md": {
       "sha256": "140145046fbc5f2d4f403f3c5bca4ffa941396108f6d8762cd3e718af9b9c14a",
@@ -144,7 +144,7 @@
       "bytes": 1239
     },
     "nwu.py": {
-      "sha256": "d0949286c7934a71e6ea5b5876d8502208233ebb8593ae89fa17dc1aa5fa3b7c",
+      "sha256": "edb18ecc38b408c94034864ccd565a6b13a5006e52dc29723ed3c2c6daf34fc1",
       "bytes": 20909
     },
     "presets/RARE_CASE_INDEX.md": {
@@ -196,7 +196,7 @@
       "bytes": 13902
     },
     "pyproject.toml": {
-      "sha256": "23f157dd7b81868847da500e82dcd7628c98d053b448bf0be5407d94658855d9",
+      "sha256": "7b62ccee18cf76a7923b22012766784ff84e6a4372db24107c413fca252ca490",
       "bytes": 1268
     },
     "tools/export_public_nwu.py": {
@@ -216,32 +216,32 @@
       "bytes": 1455
     },
     "workflow/adapters/_base.py": {
-      "sha256": "5d3593f1b9c5428dba08c47385f5af910052003f8cbec502fb991c150b2d6e2c",
-      "bytes": 13744
+      "sha256": "66c64b96e5dddd1c0de4fa1447c8dfabc6fd585acf8134e091e72fd1197346bd",
+      "bytes": 14534
     },
     "workflow/adapters/agent_direct.py": {
       "sha256": "e328151670df8293b92429c507003860cc313c49f940741807862f5d497406a4",
       "bytes": 3719
     },
     "workflow/adapters/ainiee.py": {
-      "sha256": "39cc735fd22a3c570f447efe62389c670910483bd070e12707db56c16761ad88",
-      "bytes": 11488
+      "sha256": "5024c5dd38b4a48f498daae497f8f1149d48f147ff4fdff32c7ad158fba0e33d",
+      "bytes": 12245
     },
     "workflow/adapters/custom.py": {
       "sha256": "1ab299b6901a4955567ecbe14493081aa7400f1f7815f2d8dbcd006ad546c6a1",
       "bytes": 20848
     },
     "workflow/adapters/galtransl.py": {
-      "sha256": "597db8c8e21596220045230b75ead709db4b5b76e55aa9304ff6a01fd110acd8",
-      "bytes": 8625
+      "sha256": "c5dbb5f9722044f6cb427d6b3b75a7506f2729bff98a2e34444cc167620b6805",
+      "bytes": 9585
     },
     "workflow/adapters/generic_csv_md.py": {
       "sha256": "6b17401260760300635d671d471ad8f439feb7c58f0ae263d636749e918b5c8b",
       "bytes": 5172
     },
     "workflow/adapters/linguagacha.py": {
-      "sha256": "fe1fac5c176c14435cf85ea4e9a734ba958d7c3dbcb4eed28972b8651a37130b",
-      "bytes": 6519
+      "sha256": "9cdeb6e5520299bd568486133370dad1eac9ebc41e0071badbff6fb8c6bf50c5",
+      "bytes": 7011
     },
     "workflow/adapters/tbl.py": {
       "sha256": "122f92d6d8bb9274b7722972c8837300ee58b9a663f56ecf25fa976ae20d1018",
@@ -260,8 +260,8 @@
       "bytes": 40603
     },
     "workflow/helpers/CLI_INTERFACE.md": {
-      "sha256": "8f667e64021d9a31dee184a99175516f5ed044577f6e42da6c55347a57cc81c2",
-      "bytes": 24575
+      "sha256": "2bfe6519e3cc7e7dca5f6acb704c62f22e18ff5d1f05f56c40889d7a804901c6",
+      "bytes": 24644
     },
     "workflow/helpers/__init__.py": {
       "sha256": "69427d7207014fbef2bd1b82359fa650ccfccbfc72e5673abed2bf3b31304ab0",
@@ -288,8 +288,8 @@
       "bytes": 13774
     },
     "workflow/helpers/integrity.py": {
-      "sha256": "636a8feaa479e33da8ea95296b27ead96a2ce09befb9e680b54a0973c0d8d257",
-      "bytes": 119612
+      "sha256": "dbb0663ea1564cb1253c15fb11f306159b1cb6eb0796641d0da32fe67089719f",
+      "bytes": 119950
     },
     "workflow/helpers/radar.py": {
       "sha256": "30106d427c4e97ceba27c10d2fa7ba469789d5957e0f968ea85d69f28d5f5222",
@@ -360,20 +360,20 @@
       "bytes": 3787
     },
     "workflow/stages/NEW.md": {
-      "sha256": "98fb571ca7bbb3a1e89d433d8b80e37e0af56eb4859bfd6cd71fcaa98da3c07d",
-      "bytes": 12552
+      "sha256": "1876d6aed0ed0b0a0e0891efe9cd5391a232ddbaa4c75d451fac27be8128479e",
+      "bytes": 13022
     },
     "workflow/stages/W1_SOURCE.md": {
       "sha256": "b7d7dd72c1f42c50ffed690682c5d667503b315c623ff0349d0bce3740b0564c",
       "bytes": 9716
     },
     "workflow/stages/W2_TERMINOLOGY.md": {
-      "sha256": "b1a83dac1f05b2d6cfca4845bc0d2cf66385f4d57f9bc9427c9350be8370976e",
-      "bytes": 20508
+      "sha256": "4751b771b613f9176266a9dca945096d7d2635f20c3dfcdd523a905e56ea932c",
+      "bytes": 22642
     },
     "workflow/stages/W3_DIRECT.md": {
-      "sha256": "095c816704d47ba7b0fd02e50c4034fb91dd238accc2e1d383e417ddb7abb8bb",
-      "bytes": 15177
+      "sha256": "c3665bd5bc858b23e57a40db2c27bb092addb649247341e7a13d3b0f39ec8b1a",
+      "bytes": 14922
     },
     "workflow/stages/W4_READER_QA.md": {
       "sha256": "c86a5778736958e76c1c4c21d381122a63d6144e271e54f3494ee7743cb812be",
@@ -536,8 +536,8 @@
       "bytes": 54346
     },
     "workflow/tests/test_build2_parity.py": {
-      "sha256": "c3ff23eac8174d7c34913a12dfcef8746e21174aa910be3d9d7ed9cfecad2791",
-      "bytes": 54580
+      "sha256": "9e533a5ed946df7ecd75af183a816b3ed7088b58fb855830492375f8a78b42a8",
+      "bytes": 60895
     },
     "workflow/tests/test_e05_evolution.py": {
       "sha256": "3cc016732ecb162d9f682d7bbc923c731bd380628197e827dd6b18d37836be95",

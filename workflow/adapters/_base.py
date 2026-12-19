@@ -300,3 +300,20 @@ class BaseAdapter(abc.ABC):
     def primary_style_filename(self, delivery_dir: Path) -> str:
         """Primary style/brief filename pinned into style_yaml_sha / style_projection_sha."""
         return "TRANSLATOR_BRIEF.md"
+
+def retention_tokens_for(glossary, source):
+    """Expected literal tokens from the projected master, independent of the delivered files."""
+    terms = active_projected_terms(glossary.get("terms", []), source_text=source, include_branch_c=False)
+    return {s for t in terms for s in [t["source"], *(t.get("source_variants") or [])] if s and s == t["target"]}
+
+
+def post_targets(glossary, normalize=str):
+    return sorted({normalize(t["target"]) for t in glossary.get("terms", [])
+            if isinstance(t, dict) and t.get("target")
+            and t.get("decision_status", "approved") in {"approved", "branch_b_watchlist"}})
+
+
+def post_conflict(targets, old, new):
+    if old and old != new:
+        return next((target for target in targets if old in target), None)
+    return None

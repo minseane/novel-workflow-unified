@@ -35,6 +35,7 @@ Trước khi tạo thư mục hay ghi cấu hình, xác định đúng yêu cầ
 2. **Chỉ hỏi điều còn thiếu để làm được việc:** Kế thừa những thiết lập lâu dài đã biết của người dùng nhưng luôn cho phép đổi lại cho truyện hoặc lô này.
 3. **Tách riêng phần giới thiệu tính năng hữu ích** cho người mới chưa biết, ngắn gọn và thực dụng (không trộn lẫn vào câu hỏi bắt buộc):
    - Dịch trực tiếp trong AI IDE (**Direct** / Lane B) so với app dịch ngoài (**TBL** và các adapter hỗ trợ).
+   - App ngoài, một lần khi thiết lập: tra nhanh tài liệu chính thức đúng bản đang dùng, đối chiếu [bảng W2](W2_TERMINOLOGY.md#external-apps). Offline dùng mặc định đã ổn hoặc xin mẫu nhỏ. Khớp thì dùng sẵn, một bảng phẳng khác chọn --default-w3-lane external_adapter --default-w3-adapter custom, phức tạp hơn nêu giới hạn. Chỉ ghi lựa chọn và dẫn mẫu, W2 mới tạo cấu hình và gói.
    - Chạy tiếp trên điện thoại qua **Gemini Tasks** hoặc điều khiển máy ở nhà qua **Remote Control** (nếu phù hợp môi trường).
    - Xuất file đọc/đăng cục bộ, tích hợp **Hako** (chỉ gợi ý sâu khi người dùng thực sự dùng Hako), và cách quản lý chú thích.
 4. **Phân biệt rõ 4 lớp quyết định:**

@@ -809,15 +809,18 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
             deliveries_dir = assert_no_junction_escape(deliveries_dir, batch_dir)
 
         extra_inputs: list[Path] = []
-        adapter_cfg: dict[str, Any] | None = None
-        if getattr(args, "adapter_config", None):
-            cfg_p = check_input_path(args.adapter_config, workspace, novel_id=args.novel)
-            extra_inputs.append(cfg_p)
+        def load_config(cfg_p):
             raw_cfg = read_json_file(cfg_p, exit_on_bad_json=EXIT_USAGE)
             cfg_errs = validate_custom_adapter_config(raw_cfg)
             if cfg_errs:
                 raise NWUError(EXIT_USAGE, "INVALID_CUSTOM_ADAPTER_CONFIG", cfg_errs[0], {"errors": cfg_errs})
-            adapter_cfg = raw_cfg
+            return raw_cfg
+
+        adapter_cfg = None
+        if getattr(args, "adapter_config", None) is not None:
+            cfg_p = check_input_path(args.adapter_config, workspace, novel_id=args.novel)
+            extra_inputs.append(cfg_p)
+            adapter_cfg = load_config(cfg_p)
 
         style_override: Path | None = None
         if getattr(args, "style_file", None):
@@ -849,7 +852,11 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
             except ValueError as exc:
                 raise NWUError(EXIT_USAGE, "UNKNOWN_ADAPTER", str(exc)) from exc
             if eff_adapter == "custom" and adapter_cfg is None:
-                raise NWUError(EXIT_USAGE, "MISSING_CUSTOM_ADAPTER_CONFIG", "custom adapter requires --adapter-config <file.json>")
+                path = novel_dir / "custom_adapter.json"
+                if not (path.exists() or path.is_symlink()):
+                    raise NWUError(EXIT_USAGE, "MISSING_CUSTOM_ADAPTER_CONFIG", "Set --adapter-config or save custom_adapter.json in the novel folder")
+                assert_no_junction_escape(path, novel_dir)
+                adapter_cfg = load_config(check_input_path(path, workspace, novel_id=args.novel))
 
             src_clean = assert_no_junction_escape(batch_dir / "SOURCE_CLEAN.txt", batch_dir)
             if not src_clean.is_file():
@@ -2237,7 +2244,7 @@ def build_parser() -> NWUArgumentParser:
     p_pw2.add_argument("--batch", required=True, help="Batch ID")
     p_pw2.add_argument("--out-dir", required=True, help="Target empty/new delivery folder inside batches/<id>/deliveries/")
     p_pw2.add_argument("--adapter", default=None, choices=["tbl", "ainiee", "linguagacha", "galtransl", "generic_csv_md", "custom", "agent_direct"], help="Target W3 adapter ID (defaults to batch w3_adapter)")
-    p_pw2.add_argument("--adapter-config", default=None, help="Declarative JSON config path (required for --adapter custom; 0 Python execution)")
+    p_pw2.add_argument("--adapter-config", default=None, help="Custom JSON override (default: novels/<id>/custom_adapter.json)")
     p_pw2.add_argument("--style-file", default=None, help="Optional style Markdown file inside novels/<id>/ (defaults to CANON_STYLE.md)")
 
     p_w2d = sub.add_parser("verify-w2-delivery", help="Verify W2 artifacts (legacy 3-file TBL or adapter-projected bundle, optional ZIP)")

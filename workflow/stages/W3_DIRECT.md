@@ -20,8 +20,7 @@ App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùn
 ## 1. Lane A — Dịch Qua App Ngoài
 
 1. **Đúng hợp đồng từng app:**
-   - **TBL:** dùng đúng 3 file `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml` theo đúng tên, cấu trúc và quy ước của app.
-   - Giữ đủ các adapter **AiNiee**, **LinguaGacha**, **GalTransl**, **generic** và **custom** kèm hướng dẫn đủ dùng; mỗi app nhận đúng định dạng của nó. **Không** ép nhánh Direct phải đóng gói ZIP kiểu TBL.
+   - Xem [bảng W2 và cách xử lý khi app đổi hoặc nhập lỗi](W2_TERMINOLOGY.md#external-apps). Không ép Direct đóng ZIP.
    - Khi người dùng tự chạy app ngoài, nói rõ file nào cần đưa vào, hạn chế đã biết của app và cần trả về file nào. **Không** suy ra rằng app đã import thành công chỉ vì gói kiểm hợp lệ.
 2. **Nhận bản dịch trả về từ app ngoài (`integrity intake-raw0`):**
    - Giữ nguyên nhánh đã xác minh của lô và nạp file trả về thật bằng `integrity intake-raw0` — **không dịch lại bằng Direct**.

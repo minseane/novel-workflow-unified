@@ -9,10 +9,16 @@ from typing import Any
 from workflow.adapters._base import (
     BaseAdapter,
     active_projected_terms,
+    retention_tokens_for,
     always_inject_cast_gender_block,
     contextual_notes, verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests.validate_schemas import strict_json_loads
+
+
+def _literal(token: str) -> str:
+    """RegExp constructor with Unicode mode rejects Python's escaped spaces and hyphens."""
+    return "".join("\\" + c if c in ".*+?^${}()|[]\\" else c for c in token)
 
 
 class LinguaGachaAdapter(BaseAdapter):
@@ -52,7 +58,7 @@ class LinguaGachaAdapter(BaseAdapter):
                 )
                 if s == target_str and s not in seen_preserve:
                     seen_preserve.add(s)
-                    text_preserve.append({"src": s, "info": info})
+                    text_preserve.append({"src": _literal(s), "info": info})
 
         dest_g = out_dir / "glossary.json"
         dest_tp = out_dir / "text_preserve.json"
@@ -107,6 +113,9 @@ class LinguaGachaAdapter(BaseAdapter):
             return errors
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
+        expected = {_literal(token) for token in retention_tokens_for(master_glossary, src_text)}
+        if {row["src"] for row in tp} != expected:
+            errors.append("LinguaGacha text_preserve.json must match active literal retention tokens")
         projected_pairs = [(item["src"], item["dst"]) for item in gl]
         errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(

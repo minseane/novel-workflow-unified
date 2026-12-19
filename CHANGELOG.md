@@ -8,6 +8,11 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.6.5] - 2026-12-19 — External translation handoff
+
+- Correct AiNiee exclusions and LinguaGacha literal preservation. Check missing entries, skip conflicting post-replacements and flag GalTransl syntax risks.
+- Reuse per-book custom mappings at W2. Explain how to handle changed imports without modifying verified bundles.
+
 ## [1.6.4] - 2026-12-19 — Dialogue continuity and CLI usability
 
 W2–W6 now carry forward address and narrative viewpoint when characters return. Read-only `publish inspect --novel` uses unambiguous Hako ledger values. Successful sync/manage operations remember the category. After RAW0 and full chunk validation, `batch resume --json` shows counts. Add `--verbose` for the original full response.
