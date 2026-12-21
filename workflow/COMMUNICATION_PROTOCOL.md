@@ -18,6 +18,7 @@ In conversation, answer the question in the reader’s own language. At handoff,
   - Approving translation prose or closing `W4` does **not** authorize remote publishing or overwriting unrelated files.
   - Saving a working draft (`staging/W4.txt` or a temporary Drive draft) does **not** make it the canonical approved Reader.
   - Sharing a Google Drive folder or holding Editor access is **not** permission to upload unrequested files; conversely, do **not** re-ask Drive write permission that is already explicitly clear just because a session is ending, while always honoring mandatory host confirmation prompts.
+  - In Gemini Tasks, automatically save every complete Gate or handoff document, including end-of-session reading copies, as a Google Docs preview in `_drive_superseded/previews/` and send the verified link immediately without asking separately. Respect read-only or no-upload instructions and mandatory host prompts. Reuse an identical verified preview. This permission covers previews only.
   - Preparing a local W2 delivery or W5 export does **not** mean an external app imported it or a platform published it.
 - **Local privacy by default:** Keep private source text, drafts, credentials, and browser profiles local unless explicitly authorized for that specific novel and service.
 
