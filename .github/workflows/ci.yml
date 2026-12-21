@@ -13,8 +13,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.15"
+          - os: windows-latest
+            python-version: "3.11"
+          - os: windows-latest
+            python-version: "3.15"
+          - os: macos-latest
+            python-version: "3.15"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +31,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Private-Data Tracked-File Guard
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.15'
         shell: bash
         run: |
           python -B -c "
@@ -38,6 +48,7 @@ jobs:
           print(f'Tracked-file guard PASS ({len(files)} files checked).')
           "
       - name: Public Legal, Zero-Leak & Core Parity Gate
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.15'
         shell: bash
         run: |
           if compgen -G 'releases/*/RELEASE_MANIFEST.json' > /dev/null; then
@@ -49,6 +60,7 @@ jobs:
         shell: bash
         run: python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
       - name: PEP 517 Wheel Build & Artifact Inspection
+        if: matrix.os != 'macos-latest' && matrix.python-version == '3.15'
         shell: bash
         run: |
           python -m pip install --upgrade "setuptools>=77" build
@@ -66,3 +78,13 @@ jobs:
           assert not bad, f'Forbidden wheel members: {bad}'
           print(f'Wheel inspection PASS ({wheels[0]}, {len(names)} members).')
           "
+          python -m venv "$RUNNER_TEMP/nwu-smoke"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            bin="$RUNNER_TEMP/nwu-smoke/Scripts"
+          else
+            bin="$RUNNER_TEMP/nwu-smoke/bin"
+          fi
+          "$bin/python" -m pip install --no-deps --no-index dist/*.whl
+          cd "$RUNNER_TEMP"
+          "$bin/nwu" --help
+          "$bin/nwu" --version

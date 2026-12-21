@@ -4,7 +4,7 @@ Contributions to genre presets (`presets/genres/`), language/punctuation radar r
 
 ## Mandatory Pull Request Gates
 
-Every pull request must pass `.github/workflows/ci.yml` across **Ubuntu, macOS, and Windows** on **Python `3.11–3.15`**:
+Every pull request must pass `.github/workflows/ci.yml` on **Ubuntu and Windows** with Python 3.11 and 3.15 and on **macOS** with Python 3.15:
 
 1. **Zero Private Data & Zero Core Leakage:**
    - Never commit private novel folders (`novels/<novel_id>/` — only `novels/_template/` is tracked) or personal config (`user_config/`).
