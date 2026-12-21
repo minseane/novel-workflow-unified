@@ -1827,7 +1827,12 @@ def cmd_slice_window(workspace,args):
         raise cm.NWUError(cm.EXIT_CONFLICT,"CHAPTER_NOT_IN_BATCH",str(wanted))
     rows = {}
     w4 = args.mode in ("w4-semantic","w4-native")
-    target = cm.indexed_chapters(cm.read_bytes_strict(cm.w4_target(bd)),profile) if w4 else {}
+    target = {}
+    snapshot = {}
+    if w4:
+        draft = cm.read_bytes_strict(cm.w4_target(bd))
+        target = cm.indexed_chapters(draft, profile)
+        snapshot["draft_sha256"] = cm.sha256_bytes(draft)
     scope = cm.draft_scope(bd) if w4 else None
     if scope is not None and not set(wanted) <= scope:
         raise cm.NWUError(cm.EXIT_CONFLICT,"CHAPTER_OUT_OF_W4_SCOPE",str(sorted(set(wanted)-scope)))
@@ -1840,7 +1845,7 @@ def cmd_slice_window(workspace,args):
         out.mkdir(parents=True,exist_ok=False)
         data = cm.dump_json_bytes(pack)
         cm.atomic_write_bytes(out/"window.json",data,create_only=True)
-        return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()))
+        return dict(out=str(out/"window.json"),chapters=order,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
     terms = cm.read_json_file(nd/"MASTER_GLOSSARY.json")["terms"]
     records = scoped_notes(cm.read_negative_keep(workspace,nd),state,wanted)
     watch = state["w4_watchlist"] if "w4_watchlist" in state else _watch(bd)
@@ -1895,7 +1900,7 @@ def cmd_slice_window(workspace,args):
     out.mkdir(parents=True,exist_ok=False)
     data = cm.dump_json_bytes(pack)
     cm.atomic_write_bytes(out/"window.json",data,create_only=True)
-    return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()))
+    return dict(out=str(out/"window.json"),chapters=wanted,mode=args.mode,size_bytes=len(data),text_chars=len(data.decode()),**snapshot)
 
 
 def cmd_reduce_staging(workspace,args):

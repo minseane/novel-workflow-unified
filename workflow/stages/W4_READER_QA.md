@@ -64,6 +64,8 @@ Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu c�
 ```text
 python -B nwu.py batch slice-window --mode w4-semantic
 ```
+Với lô lớn, chạy `slice-window --mode w4-semantic` không kèm `--radar` và lọc `radar_scan.jsonl` chung theo dải khi cần, giữ cả cảnh báo toàn lô.
+
 *(Mặc định đọc bản nháp `staging/W4.txt`. Chi tiết kỹ thuật đọc giao cho [w4-chunk-semantic-reviewer.md](../subagents/w4-chunk-semantic-reviewer.md).)*
 
 - **Đọc đủ `SOURCE ↔ bản đích` trên toàn bộ phạm vi**, kể cả những chương không phát sinh chỉnh sửa.
@@ -89,6 +91,8 @@ python -B nwu.py patch apply-reader --draft
 - **Bảo toàn bố cục:** Sửa nhiều dòng phải giữ dòng trống có dụng ý; xóa dòng rác theo đúng chính sách cảnh thay vì thay bằng chuỗi rỗng rồi để thừa khoảng trắng. Đọc lại toàn đoạn thay và hai đầu biên.
 
 ---
+
+Chỉ giao `out` vừa tạo thành công ở thư mục mới, đúng chế độ, dải và `draft_sha256` khớp nháp hiện hành. Cắt Native sau sửa của Hunter. Lỗi cắt thì dừng nhánh, không đọc lại đường cũ.
 
 Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua mọi sóng. Trước Independent, dùng batch slice-window --mode w4-native đọc **toàn bộ bản đích** theo trần AGENTS. Sau mỗi lát liền 20–25 chương, trả ngay dải đã đọc cùng câu neo và tín hiệu hoặc báo không thấy rồi mới mở lát kế. Kiểm mối nối, giảm lát khi bị cắt. Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính và logic. Không đề xuất đổi tên, thuật ngữ hay meme. Main đối chiếu SOURCE, CANON_STYLE, MASTER_GLOSSARY và NEGATIVE_KEEP trước khi sửa. Tại Gate nêu đề xuất sửa từ điển gốc nếu có.
 
@@ -124,6 +128,8 @@ python -B nwu.py batch build-review-pkg --keep staging/keep.json --out-dir <mớ
 
 ## 5. Chốt thật với người dùng và ghi nhận bản chốt
 
+Delta chỉ gửi tọa độ trung lập, không gợi đáp án. Đọc kết luận độc lập ở lượt công cụ riêng trước khi trình, không ghép với `accept-w4`. Còn NEEDS_FIX, chưa đọc hoặc thiếu phạm vi thì giữ nháp, xử lý và kiểm lại đúng phần liên quan kể cả từ điển.
+
 **Báo cáo chỉnh sửa.** So bản đầu W4 với bản giao bằng Python `difflib`. Đếm khối đổi cuối cùng riêng với số thao tác. Chỉ dùng bảng Chương | Trước | Sau | Lý do khi có ≤ 25 mục và mỗi câu ở cả hai phía < 120 ký tự.
 Với lô khác, chia bốn phần: (1) số liệu và nhóm lỗi, (2) quyết định lớn và nét gốc cố ý giữ, (3) mục lục có số sửa và liên kết đến đúng chương, (4) chi tiết theo `### Chương X`. Mỗi mục đánh số gồm ba dòng:
 
@@ -132,6 +138,10 @@ Với lô khác, chia bốn phần: (1) số liệu và nhóm lỗi, (2) quyết
    - **Sau:** …
 
 Bôi đậm đúng cụm đổi bằng `**...**` ở mỗi phía có chữ đổi. Đoạn > 180 ký tự chỉ trích ±60 ký tự quanh từng chỗ đổi, gộp cửa sổ chồng nhau và dùng `...` nơi cắt. Giữ trọn đoạn khi thêm, xóa hoặc tách đoạn.
+- Đưa khoảng trắng ra ngoài `**...**`, chỉ bôi đậm chữ đổi.
+- Gom sửa cơ học y hệt cùng điều kiện ở ≥ 5 chỗ thành một dòng kèm số lượt và đủ chương, giữ nguyên diff từng chỗ cho QA.
+- Viết lý do bằng tiếng người đọc, bỏ mã nội bộ (RAD_, TERM_, S123, L123) khỏi diễn giải. Trình 2–3 cặp trước/sau trọn câu nếu có.
+
 Sau khi đóng W4, nếu sửa hàng loạt > 20 dòng `Reader_CURRENT.txt`, theo W5 phân loại vai trò ngữ nghĩa trước khi thay, đọc mẫu ở biên câu và chạy `radar sweep-family`. Sau mọi sửa bù, xuất lại báo cáo theo bản đọc cuối, giữ liên kết dễ mở.
 
 Đọc hai phía mọi check_seam kể cả giữa chương, rà cả lô theo họ lỗi vừa sửa (phẩy trước thoại/âm thanh, đổi người nói, thuật ngữ), kiểm đúng câu neo ảnh. Ưu tiên `--full-scenes` khi vừa sức, mở rộng cảnh gốc ở `sliced_chapters` trước khi phán.

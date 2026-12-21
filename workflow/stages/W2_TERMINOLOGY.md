@@ -1,6 +1,8 @@
 # Quy Trình Giai Đoạn `W2` — Từ Câu Nguồn Đến Quyết Định & Đầu Nhận Thực Tế
 
 ### Từ đề xuất tới bản giao
+Từ cùng tập đã chốt, so ID, biến thể, đích và điều kiện với patch trước ghi rồi với `terms` đọc kiểm sau WAL. Xử lý `needs_research` trước khi duyệt. Nếu nhãn ghép bằng `/` vắng nhưng từng vế có trong nguồn, tách cách gọi khác nghĩa hoặc dùng biến thể khi cùng nghĩa. Trả nghi vấn nguồn về ghi chú W1 kèm vị trí trước khi dịch.
+
 Đổi new_term/adjust_master thành add/update qua patch term --patch-file. Dùng ID thật, giữ alias, nghĩa, chứng cứ và mốc còn hiệu lực. Không đoán giới tính. A dùng approved, B branch_b_watchlist vẫn đưa tên chính vào app, C branch_c_watchlist bỏ dạng ngắn khỏi bảng phẳng kể cả khi người dùng đã duyệt. Ví dụ cập nhật mục đã có đích Ảnh bằng JSONL và quyết định lô tương ứng.
  
 ```json

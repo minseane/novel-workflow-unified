@@ -77,7 +77,7 @@ Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu c�
    - Kiểm tra bản dịch đã nằm trên đĩa và phiên làm việc còn sống trước khi giao lại.
    - Giữ lại lần giao cũ nếu chưa có thay đổi; chỉ mở lượt dịch mới cho phần thực sự chưa hoàn thành.
 3. **Xem trước & ghi nhận khối thật:**
-   - Người dịch có thể chạy kiểm đọc-chỉ bằng `validate-w3-chunk` để tự rà định dạng, thiếu dòng, biên chương, số liệu, chữ nguồn sót — bản xem trước này không thay cho bước ghi nhận.
+   - Người dịch tự đối chiếu định dạng, đủ dòng, biên chương, số liệu và chữ nguồn sót. Main kiểm khi ghi bằng `w3-record`.
    - Main ghi nhận từng khối thật đã hoàn thành bằng `w3-record` (lưu đúng đường dẫn, dải và đầu vào thật, tránh trùng, sai thứ tự hay trộn hai lần dịch).
    - **Không** ghi nhận trước khi có file bản dịch; **không** ép phải có ID người dịch, dấu nhiễm chéo, file TSV thuật ngữ mới rỗng hay file chứng minh thủ tục.
    - Nếu đổi nhánh giữa chừng trước khi khóa `RAW0.txt`, giữ lại phần đã dịch tốt và xác định rõ phần còn phải giao.
@@ -122,7 +122,7 @@ Giữ giọng cũ trong hướng dẫn chung. Chỉ gửi --sample-guidance sau 
 
 Mở phiên mới để soát song ngữ từ bản dịch vừa nhận.
 
-Ghi quy ước hoa tiêu đề và ví dụ trong sample_guidance.md sau chốt mẫu, nạp qua --sample-guidance. Trước intake, rà bản ghép, mối nối, \n{3,}, ngoặc thẳng và —— theo văn phong. Sửa khối lỗi rồi ghi nhận và ghép lại. Đọc staging/w3_newterms_merged.json nếu có. Khi terms hoặc check có nội dung, giữ đúng đường trên Drive và chuyển W4. Không sửa RAW0 đã nhận.
+Ghi kiểu ngoặc thoại, quy ước hoa tiêu đề và ví dụ trong sample_guidance.md sau chốt mẫu, nạp qua --sample-guidance. Trước intake, đọc hai dòng không trống mỗi bên từng mối nối, mở rộng khi đổi vai nói. Rà bản ghép, \n{3,}, ngoặc thẳng và —— theo văn phong. Sửa khối lỗi rồi ghi nhận và ghép lại. Đọc staging/w3_newterms_merged.json nếu có. Khi terms hoặc check có nội dung, giữ đúng đường trên Drive và chuyển W4. Không sửa RAW0 đã nhận.
 
 Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương.
 

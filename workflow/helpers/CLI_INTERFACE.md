@@ -75,6 +75,9 @@ python -B nwu.py patch term --novel demo --update --source 阿宁 --target "A Ni
 
 Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --condition. “Từ nay” chỉ áp dụng lần dịch tiếp theo. Khi hai tên cùng hợp lệ trong gói phẳng, giữ trong brief và đối chiếu theo cảnh.
 
+`--sense-id` đặt đích theo phạm vi trong `uses[]`. Để sửa nghĩa gốc, đọc mục theo ID rồi gửi toàn bộ danh sách `senses` đã sửa bằng `patch term --patch-file` hoặc `--stdin`, không kèm phạm vi. Ví dụ cho mục chỉ có một nghĩa.
+`{"op":"update","canonical_id":"T1","senses":[{"sense_id":"S1","meaning":"A Ninh","usage_type":"proper"}]}`
+
 `apply-reader` · --novel ID --chapter N --before TEXT --after TEXT. Add --previous or --next for repeated lines. Use --batch ID --draft for W4. --stdin or --patch-file accepts {"chapter_id":1,"before":"…","after":"…"} or an array of original-coordinate edits. Use line (physical, from 1) for repeated text, LF for multiple lines and delete_line for full line deletion. A detached --reader needs a new --out.
 
 `bulk-replace` · --novel ID --chapters RANGE --find TEXT --replace TEXT. Use --check-only for a broad preview, then examine ambiguous matches before writing. --rules-file matches the original line from left to right. A whole phrase takes priority over its components. Resolve partial overlaps or conflicting edits to the same text before writing. No chaining. Preview a separate pass for deliberate follow-up edits. Reader edits preserve other chapters and exports.

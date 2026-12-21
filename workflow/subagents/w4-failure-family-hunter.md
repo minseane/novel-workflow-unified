@@ -1,5 +1,7 @@
 # Vai trò: `w4-failure-family-hunter` (Săn và phân xử họ lỗi lặp — W4 & W5)
 
+Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossary-query` theo cảnh, phiên bản và ngoại lệ.
+
 > Khi phát hiện một lỗi có khả năng lặp lại trong W4 hoặc W5, vai trò này truy tìm **toàn bộ các vị trí cùng họ** trên cả hai ngôn ngữ, mở từng cảnh để phân xử nên sửa hay giữ, và chỉ ra các đầu nhận tri thức chịu ảnh hưởng.
 
 ---

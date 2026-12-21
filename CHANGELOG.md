@@ -8,6 +8,11 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.6.11] - 2026-12-22 — Candidate
+
+- Protect unresolved terms, identify W4 input snapshots and flag mixed quotation styles and potentially stale exports.
+- Clarify W3 handoff, independent review, Google Docs previews and verified split-export ZIP delivery.
+
 ## [1.6.10] - 2026-12-21 — Candidate
 
 - Handle read-only Windows staging folders and desktop.ini during cleanup. Wait for temporary upload links to clear before accepting a file.

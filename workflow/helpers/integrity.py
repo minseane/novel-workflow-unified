@@ -10,6 +10,7 @@ import json
 import math
 import os
 import re
+from collections import Counter
 import shutil
 import stat
 import sys
@@ -1029,7 +1030,23 @@ def cmd_verify_w2_delivery(workspace, args):
         state["updated_at"] = utc_now_iso()
         state["w4_watchlist"] = (decisions or {}).get("w4_watchlist",[])
         atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified", check_name_meanings=mismatches(master["terms"]))
+        grouped = []
+        for item in state["w4_watchlist"]:
+            label = item["term_cn"]
+            if "/" in label and label.encode() not in source:
+                names = [s.strip() for s in label.split("/")]
+                if all(s and s.encode() in source for s in names):
+                    grouped.append(f"{label}: check separate watch entries or source_variants")
+        return dict(delivery_id=folder.name,files=files,adapter=adapter_id,app_import="unverified",
+                    check_name_meanings=mismatches(master["terms"]), **({"warnings": grouped} if grouped else {}))
+
+
+def _quote_mix(text):
+    from workflow.helpers.inline_notes import without_note_markup
+    body = without_note_markup(text, body=True)
+    straight = body.count('"')
+    curved = body.count("“") + body.count("”")
+    return [dict(check="mixed double quotes", straight=straight, curved=curved)] if straight and curved else []
 
 
 def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
@@ -1146,7 +1163,8 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             meta = batch_dir/"BATCH_STATE.json"
             cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
                 targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
-            return {"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True}
+            return {"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
+                    "warnings":_quote_mix(raw0_bytes.decode("utf-8"))}
 
 
 def _check_w3_repetition_source_aware(src_text: str, out_text: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1362,7 +1380,7 @@ def validate_chunk(workspace,args,*,record=False):
                 if (_detect_chinese_content(section.body_text)["is_chinese"]
                         or _assess_vietnamese_density(section.body_text)["lang_status"] == "NON_VI_FAIL"):
                     raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(section.chapter_num))
-        warnings = []
+        warnings = _quote_mix(text)
         from workflow.helpers.inline_notes import without_note_markup
         def quotes(s):
             return re.findall(r"""[“”「」『』"]|‘|(?<!\w)’|’(?!\w)""",without_note_markup(s,body=True))
@@ -1386,7 +1404,10 @@ def validate_chunk(workspace,args,*,record=False):
         for label,fn in (("dialogue",dialogue),
                          ("paragraphs",lambda s:sum(bool(p.strip()) for p in s.splitlines()))):
             if fn(src)!=fn(text):
-                warnings.append(dict(check=label,source=fn(src),target=fn(text)))
+                alert = dict(check=label,source=fn(src),target=fn(text))
+                if label == "dialogue":
+                    alert.update(source_marks=dict(Counter(quotes(src))), target_marks=dict(Counter(quotes(text))))
+                warnings.append(alert)
         if count_cjk_chars(text):
             warnings.append(dict(check="source script",count=count_cjk_chars(text)))
         if len(src) and not 0.5<len(text)/len(src)<6:
@@ -1467,6 +1488,9 @@ def cmd_merge_w3_direct(workspace,args):
             merged += "\n"
         elif not profile.get("trailing_eol",True):
             merged = merged.rstrip("\n")
+        mix = _quote_mix(merged)
+        if mix and not any(s.get("check") == "mixed double quotes" for issue in issues for s in issue["signals"] if isinstance(s, dict)):
+            issues.append(dict(chapters=active, signals=mix))
         data = merged.encode()
         if list(cm.indexed_chapters(data,profile))!=active:
             raise NWUError(EXIT_CONFLICT,"MERGE_ORDER",str(active))

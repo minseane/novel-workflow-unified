@@ -191,6 +191,45 @@ class TestReader(HelperTestBase):
 
 
 
+    def test_unresolved_and_advisory_terms(self):
+        folder = self.nd/"staging"
+        folder.mkdir(exist_ok=True)
+        path = folder/"approved.json"
+        master = self.nd/"MASTER_GLOSSARY.json"
+        def submit(row, *flags, **kw):
+            path.write_text(json.dumps(row), encoding="utf8")
+            return self.cli("patch","term", "--patch-file", path, *flags, **kw)
+        initial = master.read_bytes()
+        new = dict(source="雨木", target="Rain")
+        for row in [dict(new, op="add", needs_research=True),
+                    dict(op="add", needs_research=True, term=new),
+                    dict(op="add", term=dict(new, decision_status="approved", needs_research=True))]:
+            for flags in [(), ("--check-only",)]:
+                submit(row, *flags, error="NEEDS_RESEARCH")
+                self.assertEqual(master.read_bytes(), initial)
+        preview = submit(dict(new, op="add", remark="verify official", target="Rain (nick)"), "--check-only")
+        self.assertGreaterEqual(len(preview["warnings"]), 2)
+        self.assertEqual(master.read_bytes(), initial)
+        done = submit(dict(new, op="add", target="Misha (Mikhail-Char)", needs_research=False))
+        term = done["terms"][0]
+        self.assertFalse(done["warnings"])
+        self.assertNotIn("needs_research", term)
+        snapshot = master.read_bytes()
+        submit(dict(op="update", canonical_id=term["canonical_id"], needs_research=True, target="Rain"),
+               error="NEEDS_RESEARCH")
+        self.assertEqual(master.read_bytes(), snapshot)
+        senses = [dict(sense_id="S2", meaning="Other", usage_type="proper"),
+                  dict(sense_id="S1", meaning="Rain", usage_type="proper")]
+        update = dict(op="update", canonical_id=term["canonical_id"], target="Rain", senses=senses)
+        self.assertEqual(submit(update)["terms"][0]["senses"], senses)
+        self.assertEqual(json.loads(master.read_bytes())["terms"][-1]["senses"], senses)
+
+    def test_dialogue_mix_is_advisory(self):
+        from workflow.helpers.integrity import _quote_mix
+        self.assertFalse(_quote_mix("「彼の『本』」 She's here."))
+        self.assertFalse(_quote_mix('「A」 "B"'))
+        self.assertTrue(_quote_mix('"A" “B”'))
+
     def test_release_alias_merge_replace_and_nested_update(self):
         
         stage=self.nd/"staging"
@@ -440,7 +479,12 @@ class TestReader(HelperTestBase):
         self.cli("batch","accept-w4","--accept",digest,error="outside scope")
         self.draft.write_bytes(self.draft.read_bytes().replace(b"BX\n",b"B\n"))
         new = self.draft.read_bytes()
-        self.cli("batch","accept-w4","--accept",digest)
+        exports = self.bd/"exports"
+        exports.mkdir(exist_ok=True)
+        (exports/"old.zip").write_bytes(b"old")
+        accepted = self.cli("batch","accept-w4","--accept",digest)
+        self.assertIn("C1", accepted["warnings"][0])
+        self.assertEqual((exports/"old.zip").read_bytes(), b"old")
         self.assertEqual(self.reader.read_bytes(),new)
         self.assertEqual(self.raw.read_bytes(),raw)
         self.assertFalse(self.draft.exists())
@@ -497,7 +541,7 @@ class TestReader(HelperTestBase):
                     anchor_ref="C1:L2",source_exact="rượu lửa",verdict_tag="KEEP_EXACT",reason="Chỉ trong quán rượu",
                     provenance="test")
         (nd/"NEGATIVE_KEEP.jsonl").write_bytes(cm.dump_jsonl_bytes([keep]))
-        for key,n,translated in [("a",1,"Chương 1: Ushi\nĐây là thứ rượu lửa rất ngon."),("b",2,"Chương 2: Bò\nMột loại nước khác.")]:
+        for key,n,translated in [("a",1,"Chương 1: Ushi\n\"Đây\" là thứ rượu lửa rất ngon."),("b",2,"Chương 2: Bò\n“Một loại nước khác.”")]:
             part = batch("w3-next","--chapters",str(n),"--chunk-id",key)
             c = cm.read_json_file(bd/"BATCH_STATE.json")["w3_chunks"][-1]
             dest = bd/c["output_relpath"]
@@ -515,15 +559,18 @@ class TestReader(HelperTestBase):
             self.assertIn("updated_at",json.loads(before))
             dest.write_bytes(translated.encode())
             batch("w3-record","--chunk-id",key,"--output",dest)
-        integrity("merge-w3-direct")
+        report = integrity("merge-w3-direct")
+        self.assertIn("mixed double quotes",str(report["check"]))
         merged = next(stage.glob("merged*.txt"))
         self.assertIn("ngon.\nChương 2",cm.read_utf8_strict(merged))
         integrity("intake-raw0","--delivery-id","other","--raw0",merged,error="WRONG_DELIVERY")
         integrity("intake-raw0","--raw0",merged)
         self.assertFalse((bd/"Reader_CURRENT.txt").exists())
         batch("begin-w4")
-        batch("slice-window","--chapters","1-2","--mode","w4-semantic","--out-dir",stage/"semantic")
+        semantic = batch("slice-window","--chapters","1-2","--mode","w4-semantic","--out-dir",stage/"semantic")
         native = batch("slice-window","--chapters","1-2","--mode","w4-native","--out-dir",stage/"native")
+        self.assertEqual(semantic["draft_sha256"], cm.sha256_file(merged))
+        self.assertEqual(native["draft_sha256"], semantic["draft_sha256"])
         self.check_sizes(native,stage/"native/window.json")
         pkg = batch("build-review-pkg","--out-dir",stage/"review")
         self.check_sizes(pkg,stage/"review/independent.json")

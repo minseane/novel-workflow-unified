@@ -1,5 +1,7 @@
 # W5 · Sửa qua nhiều lượt, xuất đúng bản và thao tác Hako
 
+Sau sửa Reader, xuất lại phần bị ảnh hưởng từ bản hiện hành và kiểm dải, nội dung trước khi giao hoặc đăng. Giữ bản cũ riêng, không tự chuyển, xóa hay đồng bộ Hako.
+
 Dò toàn dải Reader hiện làm, mở rộng khi có căn cứ cùng lỗi, chỉ sửa trong quyền. Đọc lại bản mới nhất sau ghi. Chỉ thêm --use-publish-index vào w5-export khi đã xác nhận số hiển thị theo edition, từng chương tương ứng, không gộp/tách. Reader gốc vẫn dùng số nguồn.
 
 

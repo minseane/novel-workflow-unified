@@ -15,7 +15,7 @@
 - [W3_DIRECT.md](../stages/W3_DIRECT.md), [.agents/skills/nwu-direct-translate/SKILL.md](../../.agents/skills/nwu-direct-translate/SKILL.md), [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md).
 - Gói dữ liệu khối do `batch w3-next --chapters --chunk-id` cấp.
 - Kho preset thể loại (chỉ đọc khi khối xuất hiện sắc thái, nghi lễ hoặc chuyên ngành mới chưa có trong hướng dẫn lô).
-- Chạy kiểm đọc-chỉ bằng `validate-w3-chunk` nếu muốn tự rà trước khi nộp (không chạy `w3-record` từ phiên dịch viên).
+- Tự đối chiếu bản dịch với nguồn, để Main kiểm và ghi một lần qua `w3-record`.
 
 ### Chỉ được ghi đúng file của khối được giao
 - File bản dịch khối theo đường dẫn được giao trong `staging/w3_chunks/`.
@@ -73,4 +73,4 @@ Gửi báo cáo ngắn gọn về Main gồm:
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
 - Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**.
 
-For read-only integrity validate-w3-chunk use --candidate-file PATH in this batch’s staging area or --candidate-file - via stdin from a separate sandbox instead of --output. Keep TSV in staging. Only Main records the assigned output.
+Giữ TSV trong staging.
