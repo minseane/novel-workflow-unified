@@ -3,6 +3,7 @@
 novels/*
 !novels/_template/
 !novels/_template/**
+raw_sources/
 user_config/
 
 # Runtime locks, temp files, staging scratch, Tier-3 queues, and local caches

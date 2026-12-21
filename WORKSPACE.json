@@ -27,8 +27,8 @@
     "registered_novels": []
   },
   "release": {
-    "active_version": "v1.6.9",
-    "candidate_release": "v1.6.9",
+    "active_version": "v1.6.10",
+    "candidate_release": "v1.6.10",
     "releases_dir": "releases"
   },
   "updated_date": "2026-12-16"

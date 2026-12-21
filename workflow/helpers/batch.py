@@ -257,7 +257,9 @@ def cmd_recover(workspace,args):
     nd = cm.get_novel_dir(workspace,args.novel)
     def approved(folder, intent):
         pending = cm._iter_intent_files(folder)
-        return (len(pending)==1 and pending[0].name==args.intent
+        # Match only the discovered name or the exact path printed by WAL_PENDING.
+        requested = args.intent.replace("\\", "/")
+        return (len(pending)==1 and requested in (pending[0].name, pending[0].relative_to(folder).as_posix())
                 and cm.read_json_file(pending[0])==intent)
     with cm.novel_commit_lock(nd,recover=True,authorize_recovery=approved) as results:
         return dict(recovered=results)
@@ -3514,7 +3516,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp = sub.add_parser("recover", help="After checking original write authority, recover the named pending transaction")
     cm.add_global_flags(sp,suppress_defaults=True)
     sp.add_argument("--novel", required=True)
-    sp.add_argument("--intent", required=True)
+    sp.add_argument("--intent", required=True, help="Journal filename or exact relative path shown by WAL_PENDING")
     for name in ("resume", "close"):
         sp = sub.add_parser(name)
         cm.add_global_flags(sp, suppress_defaults=True)

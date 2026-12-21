@@ -1,6 +1,6 @@
 # W4 · Biên tập song ngữ và kiểm độc lập đúng bản
 
-Bắt đầu phiên mới cả app lẫn Direct. Soát song ngữ toàn dải. Khi dùng lại KEEP sau sửa, định vị lại theo cảnh trong nháp cuối và gửi kèm text nguyên dòng đã đối chiếu. Không lấy chữ ở tọa độ cũ cho qua kiểm. Independent kiểm lại sửa nghĩa muộn cùng cảnh và họ lỗi trước Gate.
+Bắt đầu phiên mới cả app lẫn Direct. Mở mọi tệp `*HANDOFF*` trong `staging/` và đọc đủ 100% `staging/w3_newterms_merged.json` nếu có, dùng Python duyệt toàn bộ từng mục khi tệp dài, không bỏ phần giữa. Soát song ngữ toàn dải. Khi dùng lại KEEP sau sửa, định vị lại theo cảnh trong nháp cuối và gửi kèm text nguyên dòng đã đối chiếu. Không lấy chữ ở tọa độ cũ cho qua kiểm. Independent kiểm lại sửa nghĩa muộn cùng cảnh và họ lỗi trước Gate.
 
 
 Phiên mới, soát song ngữ toàn phạm vi. Đọc đích rồi nguồn ngay từng cảnh. Nếu mất ý hoặc đảo trật tự, dựng lại diễn tiến từ nguồn. Khi cuối chương đổi người nghe, mở tới lời đáp hoặc hành động. Người nghe có tham gia chính hành động này không? Cùng phe vẫn có thể phải dùng “chúng tôi”. So cả ca đối lập và các vị trí cùng họ. Bản đã chốt vẫn đọc và xuất được khi soát lại.
@@ -124,7 +124,16 @@ python -B nwu.py batch build-review-pkg --keep staging/keep.json --out-dir <mớ
 
 ## 5. Chốt thật với người dùng và ghi nhận bản chốt
 
-Khi sửa nhiều, giao một bảng Markdown theo chương với trước → sau, lý do cụ thể và liên kết dễ hiểu, đếm theo khối thay đổi cuối cùng và tách số thao tác khỏi số chỗ đã giao.
+**Báo cáo chỉnh sửa.** So bản đầu W4 với bản giao bằng Python `difflib`. Đếm khối đổi cuối cùng riêng với số thao tác. Chỉ dùng bảng Chương | Trước | Sau | Lý do khi có ≤ 25 mục và mỗi câu ở cả hai phía < 120 ký tự.
+Với lô khác, chia bốn phần: (1) số liệu và nhóm lỗi, (2) quyết định lớn và nét gốc cố ý giữ, (3) mục lục có số sửa và liên kết đến đúng chương, (4) chi tiết theo `### Chương X`. Mỗi mục đánh số gồm ba dòng:
+
+1. **[Nhóm]** Lý do cụ thể trong cảnh
+   - **Trước:** …
+   - **Sau:** …
+
+Bôi đậm đúng cụm đổi bằng `**...**` ở mỗi phía có chữ đổi. Đoạn > 180 ký tự chỉ trích ±60 ký tự quanh từng chỗ đổi, gộp cửa sổ chồng nhau và dùng `...` nơi cắt. Giữ trọn đoạn khi thêm, xóa hoặc tách đoạn.
+Sau khi đóng W4, nếu sửa hàng loạt > 20 dòng `Reader_CURRENT.txt`, theo W5 phân loại vai trò ngữ nghĩa trước khi thay, đọc mẫu ở biên câu và chạy `radar sweep-family`. Sau mọi sửa bù, xuất lại báo cáo theo bản đọc cuối, giữ liên kết dễ mở.
+
 Đọc hai phía mọi check_seam kể cả giữa chương, rà cả lô theo họ lỗi vừa sửa (phẩy trước thoại/âm thanh, đổi người nói, thuật ngữ), kiểm đúng câu neo ảnh. Ưu tiên `--full-scenes` khi vừa sức, mở rộng cảnh gốc ở `sliced_chapters` trước khi phán.
 Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa chọn và trạng thái vào nháp hiện có hoặc một ghi chú staging nếu thiếu. Khi tiếp quản, đối chiếu từng mục đến khi giải quyết hoặc hỏi.
 
