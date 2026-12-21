@@ -24,6 +24,10 @@ def changes(old, new):
                        before_line=old.start_line+i, after_line=new.start_line+k)
 
 
+def _sliced_chapters(scenes):
+    return sorted(num for num, scene in scenes.items() if scene.get("source_sliced") or scene.get("target_sliced"))
+
+
 def compact_scene(scene, changes):
     """Keep one continuous envelope. Exact coordinates always refer to the original files."""
     import bisect, math
@@ -126,6 +130,8 @@ def process(workspace, args, nd, bd):
     require(state.get("novel_id", nd.name)==nd.name and state.get("batch_id", bd.name)==bd.name, "Wrong project or batch")
     cur, raw, src = path("Reader_CURRENT.txt"), path("RAW0.txt"), path("SOURCE_CLEAN.txt")
     draft, meta = path("staging/W4.txt"), path("staging/W4.json")
+    if not cur.exists() and cm.reader_interrupted(bd, state):
+        raise cm.NWUError(cm.EXIT_CONFLICT, "READER_MISSING", f"Check Drive copies before using RAW0: {cur}")
     base = cur if cur.exists() else raw
     original = cm.read_bytes_strict(base)
     before = cm.indexed_chapters(original, profile)
@@ -207,7 +213,9 @@ def process(workspace, args, nd, bd):
             packet["sample_guidance"] = state["sample_guidance"]
         if raw.exists():
             packet["raw0"] = str(raw)
-        cm.atomic_write_bytes(out / "independent.json", json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode(), create_only=True)
+        text = json.dumps(packet,ensure_ascii=False,separators=(",",":"),allow_nan=False)
+        data = text.encode()
+        cm.atomic_write_bytes(out / "independent.json", data, create_only=True)
         if not getattr(args,"json",True):
             for item in items[:5]:
                 if "after" not in item:
@@ -215,8 +223,9 @@ def process(workspace, args, nd, bd):
                 a,b = item["before"],item["after"]
                 i = next((k for k,(x,y) in enumerate(zip(a,b)) if x!=y),min(len(a),len(b)))
                 print(f'C{item["chapter_id"]} L{item["after_line"]}', a[max(i-20,0):i+50].strip(), "→", b[max(i-20,0):i+50].strip())
-        return {"output":str(out), "changes":sum("after" in x for x in items),
+        return {"output":str(out), "size_bytes":len(data), "text_chars":len(text), "changes":sum("after" in x for x in items),
                 "keep":sum("keep" in x for x in items), "required_chapters":required,
+                "sliced_chapters":_sliced_chapters(scenes),
                 "included_chapters":sorted(scenes), "remaining_chapters":sorted(set(required)-set(scenes)),
                 "candidate_sha":digest,"independent_work_needed":bool(required)}
     require(args.accept == digest, "Draft changed since presentation. Review affected text and ask about the new result.")

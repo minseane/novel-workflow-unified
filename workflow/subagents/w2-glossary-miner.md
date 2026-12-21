@@ -89,3 +89,5 @@ Main chuyển đề xuất phẳng new_term → add, adjust_master → update sa
 {"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
 {"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
 ```
+
+Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ biến thể cũ đúng dù vắng ở lô này. Tách kính ngữ, chức vụ, đời máy và tên rút gọn khi khác cách dùng.

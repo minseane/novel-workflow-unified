@@ -15,7 +15,7 @@ Tuân thủ hợp đồng giai đoạn [workflow/stages/W2_TERMINOLOGY.md](../..
    - Ghi dạng gặp, biến thể, nghĩa, đề xuất và chỗ phân biệt. Người cũ tái xuất dù không có từ mới, so S01 với cảnh tương đương đúng ấn bản. Tách hai chiều gọi, tự xưng, lời trích, ngôi kể và mốc đổi vai.
    - Sau mỗi đợt miner, Main gộp lưu ý vào mục **Quan hệ & ngôi kể đáng chú ý** trong nháp W2 trên đĩa. Khi nối việc, đọc lại mục này. Chỉ trình bảng ba cột theo W2 nếu có cặp mới, thiếu tiền lệ hoặc đổi mốc.
    - Tra IP/nguồn ngoài cẩn trọng (canon tham chiếu không tự xóa trò nhại hay lựa chọn người dùng); khi đổi gốc phải tìm cụm dài, alias, tên lồng tên, phồn/giản và mở tiếp trang kết quả nếu còn phần trùng.
-   - Chỉ gọi phản biện độc lập khi còn hai cách hiểu làm đổi nghĩa có bằng chứng phân xử (không mớm đáp án, không biến thành vòng duyệt mặc định); nếu chỉ còn gu, hỏi thẳng người dùng.
+   - Kiểm độc lập trước Gate theo bước 5 của W2, kể cả khi Main tự đào.
 2. **Gom chống rơi bằng `reduce-staging`:**
    - Chạy `reduce-staging --stage w2 --inputs ... --out <JSONL trong staging>` với chuẩn `op` (`new_term` / `adjust_master` / `watchlist`), `term_cn`, `proposed_target`, `variants`, `anchor_quote`, `chapters`, `evidence` và điều kiện có ích.
    - Dùng trực tiếp file đã gom làm đề xuất; rà điểm dễ rơi (tên trong tiêu đề chương, alias, tên lặp, cách gọi trái nhau, ngoại lệ) mà không sinh sổ lý do cho mọi mục loại.

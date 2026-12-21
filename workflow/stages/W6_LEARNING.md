@@ -79,3 +79,5 @@ Ca thực tế ở *Người Chơi* (**NK-NC-001 / NK-NC-003**) cho thấy hai r
 Dù tiếp từ bước sửa, mở lại đoạn bản dịch ban đầu RAW0, brief đã giao và bản đọc hiện hành để phân biệt lỗi dịch với lỗi phát sinh khi sửa.
 
 Nhắc chương tiếp nối và quyết định cần mang sang lô sau.
+
+So rule_id, cặp, dải và mốc trước khi gộp tại chỗ. Xem hai dòng cuối KEEP, kiểm trực tiếp Reader. Dùng absolute_line với L<n> toàn tệp hoặc anchor_quote duy nhất. Không chép neo ghép nhiều vị trí.

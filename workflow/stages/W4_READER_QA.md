@@ -47,7 +47,7 @@ Mọi thao tác sửa trong W4 (kể cả phản hồi của người dùng tạ
 
 ## 3. Đọc song ngữ, rà họ lỗi và áp sửa trên bản nháp
 
-Không ép bốn lượt việc độc lập bắt buộc. Tùy dung lượng và mức độ phức tạp của lô, Main trực tiếp làm hoặc điều phối vai trò phù hợp trên ba mũi việc gắn chặt sau:
+Theo trần AGENTS, soát song ngữ toàn phạm vi, rà họ lỗi rồi đọc thuần đích trước Independent.
 
 ### 3.1 Quét tín hiệu trên bản nháp (`radar scan --draft`)
 ```text
@@ -58,6 +58,9 @@ python -B nwu.py radar scan --draft
 - **Không** đóng từng hit một cách máy móc và **không** suy radar sạch là đã soát ngữ nghĩa.
 
 ### 3.2 Soát ngữ nghĩa song ngữ đủ 100% phạm vi (`batch slice-window --mode w4-semantic`)
+
+Không tự thêm `—` hay cặp `— ... —` để chen ý. Chỉ giữ khi nguyên tác thật sự ngắt mạch và cách ngắt ấy tự nhiên trong ngôn ngữ đích. Tôn trọng quy ước thoại đã chọn. Tiếng Việt không dùng `——`, rất hạn chế `—` đơn. Ưu tiên viết liền mạch hoặc dùng `, : ; . ... (...)`.
+Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu cửa miệng và lặp có dụng ý, sửa chỗ lặp do quán tính.
 ```text
 python -B nwu.py batch slice-window --mode w4-semantic
 ```
@@ -68,7 +71,7 @@ python -B nwu.py batch slice-window --mode w4-semantic
 - **Cảnh tái xuất.** Nếu cách gọi hoặc ngôi kể đổi mà nguồn chưa rõ lý do, Main so với S01 và một cảnh tương đương trong Reader đúng ấn bản. Giao căn cứ cần thiết cho người soát song ngữ. Theo tiếp các câu vắng tên, giữ chuyển giọng có căn cứ, kể cả đổi điểm nhìn trong cùng đoạn.
   - Khi số đoạn hai phía lệch nhau, **căn theo ý và diễn biến**, mở rộng đọc đến hết cảnh hoặc hết chương thay vì tin chỉ số đoạn.
   - Đọc câu kế tiếp để thử hệ quả của cách hiểu. Lưu ý các đại từ phản thân như **自己** có thể đổi chủ thể ngay trong đoạn tùy điểm nhìn.
-- **Tích hợp trọn vẹn góc nhìn độc giả thuần Việt ngay trong lần đọc song ngữ** *(bỏ hẳn vai trò Blind Reviewer riêng)*:
+- **Tích hợp trọn vẹn góc nhìn độc giả thuần Việt ngay trong lần đọc song ngữ** *(giữ lượt đọc thuần đích bắt buộc, bỏ file vai trò blind riêng)*:
   - Tự hỏi người chỉ biết tiếng Việt có hiểu rõ ai làm gì không; câu đó là lời kể khách quan hay phỏng đoán/tin đồn/ngộ nhận của nhân vật; nhịp văn có bị gãy không; có cụm Hán-Việt dày đặc khó hiểu, cụm ghép vô nghĩa/tự mâu thuẫn, nhầm đồng âm Hán-Việt, lặp ý hay dịch sát từng chữ gây cứng không.
   - Sửa trực tiếp văn gượng rõ; **giữ** cách nói lạ có chủ ý và các khác biệt thuần gu. **Không** cấm từ theo mật độ.
 
@@ -87,7 +90,7 @@ python -B nwu.py patch apply-reader --draft
 
 ---
 
-Main giao một cửa sổ liền 10–20 chương bằng batch slice-window --mode w4-native sau soát song ngữ, trước Independent và Gate. Lô ≤20 đọc hết. Đọc hết cả lô lớn nếu lỗi rải rác hoặc người dùng yêu cầu. Chỉ đọc bản đích để phát hiện câu gượng, lặp, xưng hô, giới tính và logic. Không sửa glossary hay đoán tên IP. Main đối chiếu nguồn, CANON_STYLE và MASTER_GLOSSARY, rà cả họ trước khi sửa.
+Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua mọi sóng. Trước Independent, dùng batch slice-window --mode w4-native đọc **toàn bộ bản đích** theo trần AGENTS. Sau mỗi lát liền 20–25 chương, trả ngay dải đã đọc cùng câu neo và tín hiệu hoặc báo không thấy rồi mới mở lát kế. Kiểm mối nối, giảm lát khi bị cắt. Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính và logic. Không đề xuất đổi tên, thuật ngữ hay meme. Main đối chiếu SOURCE, CANON_STYLE, MASTER_GLOSSARY và NEGATIVE_KEEP trước khi sửa. Tại Gate nêu đề xuất sửa từ điển gốc nếu có.
 
 ## 4. Independent QA phương án A
 
@@ -120,6 +123,11 @@ python -B nwu.py batch build-review-pkg --keep staging/keep.json --out-dir <mớ
 ---
 
 ## 5. Chốt thật với người dùng và ghi nhận bản chốt
+
+Khi sửa nhiều, giao một bảng Markdown theo chương với trước → sau, lý do cụ thể và liên kết dễ hiểu, đếm theo khối thay đổi cuối cùng và tách số thao tác khỏi số chỗ đã giao.
+Đọc hai phía mọi check_seam kể cả giữa chương, rà cả lô theo họ lỗi vừa sửa (phẩy trước thoại/âm thanh, đổi người nói, thuật ngữ), kiểm đúng câu neo ảnh. Ưu tiên `--full-scenes` khi vừa sức, mở rộng cảnh gốc ở `sliced_chapters` trước khi phán.
+Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa chọn và trạng thái vào nháp hiện có hoặc một ghi chú staging nếu thiếu. Khi tiếp quản, đối chiếu từng mục đến khi giải quyết hoặc hỏi.
+
 
 1. **Trình bày trong chat rõ ràng, có trọng tâm:**
    - Nêu rõ: phạm vi đã đọc, phần chưa xong (nếu có), các họ lỗi chính, ví dụ trước/sau kèm lý do, những chỗ giữ nguyên có thể tranh luận, rủi ro còn lại và đề nghị cụ thể.

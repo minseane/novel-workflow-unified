@@ -12,6 +12,8 @@
     "scope"
   ],
   "properties": {
+    "keep_id": {"type": "string"},
+    "unchanged_verified": {"type": "boolean"},
     "type": {
       "type": "string",
       "enum": [

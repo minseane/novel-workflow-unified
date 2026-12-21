@@ -146,12 +146,12 @@ def normalize_watch(rows, *, strict=False):
         names = {str(item.pop(k) or "").strip() for k in ("source","term_source","term_cn") if k in item} - {""}
         if len(names) != 1:
             raise ValueError("Conflicting or missing watch source")
-        item["term_cn"] = names.pop()
+        name = item["term_cn"] = names.pop()
         if strict:
-            key = (item["term_source"],item["ordinary_senses_note"],item.get("condition"),item.get("context_condition"))
+            key = (name,item["ordinary_senses_note"],item.get("condition"),item.get("context_condition"))
             value = (item["branch"],item["expected_target"])
             if seen.setdefault(key,value)!=value:
-                raise ValueError("Conflicting watch decisions for "+item["term_source"])
+                raise ValueError("Conflicting watch decisions for "+name)
         result.append(item)
     return result
 

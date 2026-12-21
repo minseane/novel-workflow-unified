@@ -71,6 +71,11 @@ python -B nwu.py export w5-export --chapters <dải hoặc danh sách chương>
 
 Với bản đã đăng, nói ngay bản nào sẽ được sửa, khác biệt có chủ ý giữa hai bản và lý do có lúc phải chờ. Dùng một luồng theo từng tập. Kiểm nội dung trước khi gửi, rồi đối chiếu câu đã đọc lại trên Hako với câu đã duyệt, kể cả tiêu đề, ảnh và chú thích. Báo riêng số chương đã đối soát, các nhóm đã kiểm nghĩa, ca còn treo và phần local khác bản đăng.
 
+Khi cần dịch chữ trên ảnh, mở [kỹ năng ảnh](../../.agents/skills/nwu-asset-localization/SKILL.md). Nếu thiếu link trực tiếp, gợi ý [ImgBB](https://imgbb.com) hoặc nơi lưu ảnh tương đương.
+Trước khi tạo chương có ảnh, mở tệp link được giao hoặc dùng đủ link đã dán, đối chiếu số ảnh, thứ tự, URL HTTPS và từng câu neo. Chỉ hỏi phần thiếu hay mâu thuẫn.
+Giữ bố cục khi sửa chữ. Nếu cần đổi ảnh ở bài đã đăng, hướng dẫn chỉnh trên web. Phân biệt người dùng báo đã sửa với chính mình đã đọc lại từ Hako và xác nhận vị trí.
+
+
 Ưu tiên ngang nhau cho **xóa chương**, **đăng một/nhiều chương** và **sửa lỗi đã đăng**; tiếp đến là **di chuyển** và **gắn note đúng vị trí**. Luôn tách bạch khâu chuẩn bị/xem trước (`sync --packet`, `manage` preview) với khâu ghi thật (`--apply` chỉ chạy khi người dùng đồng ý rõ đúng đích và phạm vi).
 
 | Yêu cầu | Cách thực hiện trên `publishers/hako.py` |
@@ -88,3 +93,7 @@ Với bản đã đăng, nói ngay bản nào sẽ được sửa, khác biệt 
 - **Ràng buộc môi trường:** Nếu host hiện tại thiếu công cụ, phiên đăng nhập hoặc bị chặn, chuyển sang PC / Remote Control được phép hoặc chuẩn bị bản sẵn đăng thủ công cho Mobile-only. **Không** truyền cookie, **không** lách giới hạn và **không** báo đã đăng khi mới tạo tệp local.
 
 Khi có bài học dùng lại được, đề nghị lưu cho lô sau. Trước khi gửi liên kết hiện hành, kiểm lại ID Drive.
+
+Sau vá, trước w5-export, chạy một lượt radar --json sweep-family mỗi lô với --regex và --pattern "(?i)\bông\b" --pattern "(?i)\bcô ta\b" (thay bằng họ thực tế). Dùng --out mới trong staging để xét hết hit kể cả đầu câu. Kiểm ngoại lệ trong cảnh, ngoài phạm vi chỉ báo. Giữ exports_dir theo CLI_INTERFACE.md.
+
+`publish inspect --series S --category C` chỉ liệt kê tập. Chỉ rõ `--book` để đọc chương. Với một truyện, host và tập đã có, lặp `--packet A --packet B` theo thứ tự trong `publish manage` (create/batch hoặc riêng edit) hay `publish sync` (update). Xem trước cả chuỗi, chỉ `--apply` sau khi duyệt đúng nội dung. Nếu dở, kiểm sổ, reconcile từng gói nghi vấn, xem trước lại phần còn lại. Không gửi lại mù. Batch từ chối HTML kể cả ảnh, ghi chú và dòng bắt đầu bằng `***` sau bỏ trắng trái. Chương mới có cấu trúc dùng create HTML, chỉ escape phần chữ với `quote=False` và kiểm đọc lại neo. Chương đã đăng sửa tại chỗ.

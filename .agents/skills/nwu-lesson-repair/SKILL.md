@@ -17,3 +17,5 @@ Làm theo đúng hợp đồng [W6_LEARNING.md](../../../workflow/stages/W6_LEAR
    - Được đọc Core để tìm nguyên nhân, nhưng **không** sửa stage, role, skill, preset chung, mã nguồn hay cơ chế cập nhật; báo lỗi công cụ chung tách riêng và không kèm văn bản truyện.
 
 Xem [ví dụ chẩn đoán và ca đối lập](references/lesson-promotion.md).
+
+Theo W6, kiểm phạm vi cũ và neo thực trước ghi.

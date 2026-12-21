@@ -1,6 +1,6 @@
 # Quy Trình Giai Đoạn `W1` — Làm Sạch, Kiểm Nguồn & Chốt Dải Chương
 
-Kiểm đúng tập chương, cả dải không liền, thân, thứ tự và biên hai phía. check-source chỉ xem trước. Dùng --build-map để ghi lô thật, sau đó trình Gate W1 kể cả nguồn sạch. Không sửa nguồn đã gắn RAW0.
+Kiểm đúng tập chương, cả dải không liền, thân, thứ tự và biên hai phía. check-source chỉ xem trước. Dùng --build-map để ghi lô thật, sau đó trình Gate W1 kể cả nguồn sạch. Không sửa nguồn đã gắn RAW0. Main kiểm lại dấu lỗi nguồn đã ghi trong DOMAIN_ERRORS_AND_LORE.md theo cảnh và ngoại lệ trước khi chốt, kể cả khi tự soát, để tránh xóa nhầm số liệu thật.
 
 
 So hai phía đầu đề nghi ngờ, kiểm thân, VIP, ngắt cảnh, phần dẫn và lời tác giả. Chỉ dùng --title-only khi xác minh chương thật sự chỉ có tiêu đề. Báo cả nguồn sạch và đợi chốt W1 trước W2. --build-map ghi bản đồ cùng nguồn đã kiểm. Khi loại chương theo quyết định, so lại tập chương thực trong file, kể cả tiêu đề và đoạn cuối.
@@ -96,3 +96,5 @@ Khi thực sự dùng bản phụ để bù hoặc phân xử, lưu bản đối
 Ví dụ lấy chương 1 và 3 — batch start --novel ID --range 1-3 → batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope".
 
 Nguồn đã chốt. Mình chuyển sang rà tên và xưng hô nhé?
+
+Rà watermark nghi vấn “[零一二三四五六七八九十百千万]{2,5}” và dấu hỏi ASCII xen giữa chữ Hán (?<=[一-鿿])\?(?=[一-鿿]). Đọc hai phía, giữ câu hỏi thật và nguyên bản.

@@ -53,10 +53,12 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - Mở đoạn nối của Reader đúng ấn bản, kể cả vai người nói vừa đổi. Kiểm cả tên chương và từ đã có cách dùng ở bản đích.
 - Với truyện mới hoàn toàn (lô đầu, `MASTER_GLOSSARY.json` đang rỗng), đi thẳng từ `SOURCE_CLEAN.txt` và `pending-terms`.
 - Dùng `slice-window --mode w2-source`, `glossary-query` và `pending-terms` để tìm ứng viên ngay trong cảnh. Mô hình **phải thấy nguyên câu và người nói** kể cả khi câu không có từ khớp sẵn trong glossary.
+- Tiêu đề, regex và kết quả gom chỉ gợi ý ứng viên. Chưa đọc hết thì báo đúng phần còn thiếu và nối từ đó.
 - Khi đã chia cửa sổ cho [w2-glossary-miner.md](../subagents/w2-glossary-miner.md) đọc đủ, **không bắt Main đọc lại toàn bộ phần miner đã đọc đủ** — Main tập trung gom, đối chiếu xung đột, xử lý nhóm cần tra sâu và soát điểm dễ rơi.
 - Khi lô bước sang tuyến/thể loại mới (ví dụ nghi lễ triều đình, pháp y, hệ thống), tra chỉ đọc kho preset (`presets/genres/`) và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md) ngay ở `W2`, nhưng **chỉ đưa vào quy tắc lô những gì thực sự xuất hiện trong `SOURCE_CLEAN.txt`**.
 
 ### Bước 2 — Ghi ngay tại chỗ & gom theo thực thể
+- Với cụm ghép hay đề xuất sửa mục cũ, xem từ trong cửa sổ rồi tra **gốc tên hoặc bí danh** bằng `glossary-query` theo chương và ấn bản. Tra cả cụm có thể bỏ sót gốc. Đọc `remark`, `senses` và điều kiện của đúng mục, đối chiếu cảnh và `CANON_STYLE.md` trước khi quyết. Không gộp chỉ vì trùng chữ.
 - Đọc tới đâu ghi ngay dạng gặp, biến thể (`variants`), nghĩa đang dùng, đề xuất (`proposed_target`) và chỗ cần phân biệt.
 - Gom các dạng cùng một thực thể để tra một lần. Đối chiếu rạch ròi: tên thật, chức danh/vai, biệt hiệu, kẻ mạo danh, người/vật trùng tên, tên chế nhại và nghĩa phổ thông.
 - Xem đầy đủ **hai chiều xưng hô** (`A gọi B` khác `B gọi A`), tự xưng, lời trích dẫn lại, điểm chuyển vai và mốc thời gian. So cùng chiều trước và sau điểm chuyển. Đổi giọng có thể chỉ cần đổi nhịp câu hay cách gọi. Nếu nhân vật thực sự đổi xưng hô, giữ đúng mốc đó. Để trống điều chưa biết thay vì đoán.
@@ -75,10 +77,15 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - Giữ nguyên `canonical_id` khi chỉ thay đổi phạm vi áp dụng của cùng một thực thể.
 - **Chỉ nối nhiều dạng bằng `|` khi thực sự cùng một thực thể** theo hợp đồng adapter; không bao giờ gộp hai nhân vật, kỹ năng hay địa danh khác nhau vào cùng một hàng.
 
-### Bước 5 — Phản biện độc lập có chọn lọc (không làm vòng duyệt mặc định)
-- Chỉ khi sau bước tự kiểm vẫn còn **hai cách hiểu làm đổi nghĩa** và **có bằng chứng thực sự để phân xử**, mới mời một người đọc độc lập xem cảnh đối lập, nguồn tra cứu và quyết định người dùng còn hiệu lực — **không mớm đáp án**.
+### Bước 5 — Kiểm độc lập trước Gate
+
+Danh nhân chỉ được nhắc dùng `entity.historical_ref`, điển tích dùng `lore.culture` khi phù hợp. Giữ người thật sự tham gia cảnh trong dàn nhân vật.
+Tách mục thêm và sửa, nêu cách đối chiếu, số gửi so với số cần kiểm và phần thực kiểm được xác nhận. Rà cùng họ khi đích thay đổi.
+Khi giao W3, chuyển đúng khối các lời báo nghỉ ngoài truyện, câu neo ảnh, tên chuỗi nhiều phần và quy ước nhấn giọng cho bản chữ thuần.
+
+Sau gom và phân xử, bắt buộc kiểm độc lập cả khi Main tự đào. Chỉ miễn lô không đổi hoặc câu hỏi lẻ 1–2 từ ngoài lô. Giao các quyết định đã chọn từ đầu ra reduce-staging hoặc nháp Main, S01, ID, nghĩa, phạm vi và đích dự kiến. Giữ cùng họ alias một người. Không gửi lời biện hộ. Người kiểm tự mở cảnh SOURCE, glossary-query và tra IP khi được phép. Chỉ kiểm lại họ thay đổi sau sửa. Theo trần AGENTS.
 - Ví dụ: đối chiếu chuỗi đa nghĩa như `火水` với cảnh mời rượu cụ thể, hoặc phân biệt hai tên cùng xuất hiện trong một cảnh với nghĩa phổ thông ở cảnh khác.
-- Nếu hai phương án chỉ khác nhau về gu thẩm mỹ, **hỏi thẳng người dùng** thay vì gọi thêm AI (một nhánh kiểm tràn lan có thể đốt gần một triệu token đầu vào mà vẫn bỏ sót nhân vật quan trọng).
+- Nếu hai phương án chỉ khác nhau về gu thẩm mỹ, **hỏi thẳng người dùng** thay vì gọi thêm AI.
 
 ### Bước 6 — Chống rơi kết quả ngay chỗ gom (`reduce-staging`) & giữ mạch cho `W3`
 - Gom toàn bộ staging về một file đề xuất thống nhất bằng:
@@ -86,7 +93,7 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
   python -B nwu.py batch reduce-staging --novel demo --batch C1_5 --stage w2 --inputs <danh_sách_file_staging> --out <JSONL_trong_staging>
   ```
   Đầu vào chuẩn thống nhất dùng các thao tác `op`: `new_term`, `adjust_master`, `watchlist`, cùng các trường `term_cn`, `proposed_target`, `variants`, `anchor_quote`, `chapters`, `evidence` và các điều kiện có ích (tool vẫn đọc được cách ghi cũ đã biết như `master_adjustment`, nhưng mọi vai trò mới đều dùng thống nhất `adjust_master`).
-- **Dùng trực tiếp file JSONL đã gom làm đề xuất** — không tự dựng lại danh sách bằng tay. Đưa thẳng mọi mục chưa hiểu hoặc mâu thuẫn có hệ quả ra trước mắt người tích hợp.
+- **Dùng trực tiếp file JSONL đã gom làm đề xuất** — không tự dựng lại danh sách bằng tay. Xử lý cả trường thiếu và xung đột trong `resolve_first` trước khi trình. Ghi `canonical_id` cho `adjust_master` và `ordinary_senses_note` cho watchlist hoặc nhánh B/C.
 - **Soát điểm có nguy cơ rơi trước khi trình chốt:** Đối chiếu tên xuất hiện ở **tiêu đề chương** (như `阿丑` ở tiêu đề chương hay tên đặc thù kiểu `玄冬林擒`), alias, tên lặp, cách gọi trái nhau và các ngoại lệ quan trọng với đầu ra. Không sinh sổ giải thích lý do cho mọi mục bị loại, và không coi mọi chuỗi vắng mặt là lỗi.
 - **Giữ mạch cho W3.** Khi người cũ tái xuất, kể cả không có từ mới, đối chiếu S01 và một cảnh tương đương trong Reader hiện hành đúng ấn bản nếu đoạn nối chưa đủ. Tách hai chiều xưng hô khỏi cách người kể gọi từng người. Ghi mốc đổi vai, ai đã biết bí mật, chuyển giọng công khai/riêng tư hoặc đổi tuyến ảnh hưởng chia khối ngay lúc đọc.
 - Sau mỗi đợt miner, Main gộp ngay lưu ý có hệ quả vào mục **Quan hệ & ngôi kể đáng chú ý** trong nháp đề xuất W2 trên đĩa. Tiếp quản thì mở lại mục này. Giữ nguyên JSONL thuật ngữ, không thêm op hay tạo sổ riêng.
@@ -128,7 +135,7 @@ Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ dấu / thuộc tên t
    ```
    Sau khi chốt nhiều mục, lọc trên dữ liệu đã gom. Chỉ đưa quyết định đã duyệt vào `patch term --novel demo --patch-file <tệp.jsonl>`. Mỗi dòng dùng `op` là `add` hoặc `update`, đổi `term_cn` thành `source`, `proposed_target` thành `target`. Ví dụ `{"op":"update","source":"阿宁","target":"A Ninh","from_chapter":101}`. Nếu ghi `source_variants`, giữ đủ cả biến thể cũ còn đúng. Không lấy chương tìm thấy làm mốc đổi tên. Giữ câu hỏi chưa rõ trong watchlist.
 2. **Trước khi chốt phải ghi rõ đây là đề xuất:**
-   - Hiển thị đủ mọi mục mới — **kể cả nghĩa mới có điều kiện không thành hàng trong app phẳng** — gom theo nhóm dễ tra.
+   - Hiển thị đủ mọi mục mới — **kể cả nghĩa mới có điều kiện không thành hàng trong app phẳng** — mỗi mục một chỗ, gom theo nhóm dễ tra. Bảng dài gửi thành tệp có liên kết, trong chat tập trung vào thay đổi đáng kể và lựa chọn còn mở.
    - Tách riêng các thay đổi đối với mục cũ có hệ quả lớn và các mục đa nghĩa/khó quyết.
 - Trong chat, nêu một câu thật theo cảnh cho mỗi lựa chọn còn mở, giải nghĩa ngắn và đề xuất cách dịch. Gọi tên sự khác biệt về nghĩa bằng lời thường, giữ nhãn nhánh và lệnh ở phần tự kiểm.
    - Mở kiểm bản Markdown đã xuất ở đúng nơi giao để chắc chắn không chép thiếu mục nguồn/biến thể/đích so với file đề xuất (tránh lỗi hàng chục mục có trong đề xuất nhưng mất dấu khi dựng Markdown). **Không** tạo file manifest kèm theo chỉ để xác nhận đã render.
@@ -140,7 +147,7 @@ Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ dấu / thuộc tên t
 |---|---|
 | **Project** | MASTER_GLOSSARY.json giữ tên, biến thể, mốc và nghĩa. CANON_STYLE.md giữ giọng và quan hệ. |
 | **Lane A · App phẳng** | Dùng `integrity project-w2-delivery` và kiểm bằng `verify-w2-delivery` (gộp cả kiểm gói ZIP thật khi giao TBL dạng ZIP). A ánh xạ rõ; B giữ nghĩa tên chủ đạo + lưu ý nghĩa thường; C tránh thay dạng ngắn va chạm, ưu tiên cụm rõ; tận dụng kênh style app hiểu; chuyển phần không biểu diễn được kèm câu và điều kiện sang W4. **CAST** xuất đúng nhân vật thật trong cảnh — không dựng tên thừa từ chuỗi con (kiểu `Manmon` nằm trong `Akmanmon`), không loại nhân vật trùng nghĩa thường (kiểu `Tiêu`) hay thiếu giới tính, và không cắt mất người nói vì giới hạn số mục. |
-| **Lane B · Direct** | **Trong cùng workspace:** dùng trực tiếp nguồn tại chỗ, brief hiệu lực và cửa sổ tri thức (có đủ nghĩa liên quan, kể cả **dạng C**, alias, ngoại lệ, quan hệ, điều cần tránh; ghép phần `CANON_STYLE.md` còn thiếu, bỏ trùng thực; không biến dạng C thành lệnh thay chữ cứng). Không tạo hợp đồng trung gian riêng hay sao chép thừa nguồn chỉ để đủ gói; chỉ gửi thêm phần nội dung thật còn thiếu khi chuyển sang host khác. |
+| **Lane B · Direct** | **Trong cùng workspace:** dùng trực tiếp nguồn tại chỗ, brief hiệu lực và cửa sổ tri thức (có đủ nghĩa liên quan, kể cả **dạng C**, alias, ngoại lệ, quan hệ, điều cần tránh; ghép phần `CANON_STYLE.md` còn thiếu, bỏ trùng thực; không biến dạng C thành lệnh thay chữ cứng). Không tạo hợp đồng trung gian riêng hay sao chép thừa nguồn chỉ để đủ gói; chỉ gửi thêm phần nội dung thật còn thiếu khi chuyển sang host khác. Sau chốt, `integrity project-w2-delivery --adapter agent_direct` dựng brief ở thư mục giao mới. Cùng truyện, lô và thư mục, chỉ `integrity verify-w2-delivery --w2-decisions <bảng đã chốt>` thành công mới ghi `delivery_id` và chuyển sang W3. Đối chiếu B/C, CAST và gói W3 nhận thật sau mỗi thay đổi. |
 | **W4 (song ngữ & độc lập)** | Tìm theo cảnh nguồn và cả hai vế đích. Mang theo nghĩa trái, guard, ghi chú hữu ích, mốc chuyển, cảnh báo app và thuật ngữ tạm liên quan; thu gọn phần lặp khi hiển thị; cho phép tra sâu ngoài lát cắt. Không gửi lời biện hộ của người sửa cho người soát độc lập. |
 
 ### External apps
@@ -170,3 +177,9 @@ Main chuyển đề xuất phẳng new_term → add, adjust_master → update sa
 ```
 
 Chốt ở Gate W2 cách dịch tiếp theo, dịch trực tiếp hay qua ứng dụng ngoài. Nhắc lựa chọn hiện hành và chỉ hỏi nếu chưa rõ.
+
+Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ biến thể cũ đúng dù vắng ở lô này. Tách kính ngữ, chức vụ, đời máy và tên rút gọn khi khác cách dùng. Trình mục cũ thay đổi trước. Chỉ khi đích cũ hết hiệu lực mới bắt buộc deprecated_targets (stale_target, replacement). Dùng uses cho mốc còn đúng. Remark một câu sạch. Chốt rồi mới ghi add/update. Kết thúc W2, khuyên mở phiên W3 mới, không chạy batch close.
+
+Khi gặp lại nhân vật, danh xưng hoặc nhóm, đối chiếu ghi chú với cảnh và S01 trước khi giao gói cho ứng dụng dịch ngoài, chỉ đưa vào S01 quy ước xưng hô, ngôi kể hoặc số ít/số nhiều đã chốt còn thiếu đúng mốc, không chép tình tiết tương lai hay ép xuất cả ghi chú bằng guard.
+
+Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa chọn và trạng thái vào nháp hiện có hoặc một ghi chú staging nếu thiếu. Khi tiếp quản, đối chiếu từng mục đến khi giải quyết hoặc hỏi.

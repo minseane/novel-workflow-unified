@@ -38,11 +38,15 @@ Khi mở lại ở phiên mới, nêu tên truyện, thư mục và việc muố
 
 Khi dùng **Gemini Tasks + Google Drive**, xem đầy đủ mẫu A (Hybrid) và mẫu B (chỉ điện thoại) tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). Mặc định AI gom lưu Drive một lần cuối phiên (hoặc sớm hơn khi bạn yêu cầu/cần bảo toàn công việc); không hỏi lại quyền ghi đã rõ nhưng vẫn tôn trọng xác nhận bắt buộc của ứng dụng. Duyệt bản dịch chưa tự cấp quyền ghi đè Drive hay đăng web.
 
+**Dịch chữ trên ảnh.** Gửi bìa hoặc thư mục ảnh và nhắn “Chuyển chữ sang tiếng Việt, giữ nét tranh và bản gốc.” Tùy công cụ sẵn có, AI lưu bản mới vào nơi bạn chọn hoặc thư mục ảnh của truyện và gửi liên kết.
+
 ## Đưa bản đã duyệt lên trang truyện (Hako)
 
 > “Xem trước việc đăng chương 21–24 vào tập 2. Chương 22 có chú thích, giữ đúng vị trí. Chưa gửi gì lên Hako.”
 
 Bạn chỉ cần nói rõ truyện và việc cần làm. Trợ lý chuẩn bị tệp, đối chiếu đúng tập và ID chương rồi trình phần sẽ thay đổi trước khi gửi. Nếu một chương cần giữ định dạng hoặc chú thích, tách chương đó khỏi lô TXT tạo mới.
+
+Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link trực tiếp. Gom mã HTML hoặc link ảnh vào một tệp, ghi rõ đoạn cần chèn rồi gửi AI. “Chèn ảnh vào đúng đoạn trong chương, đăng lên Hako và kiểm lại vị trí.”
 
 | Bạn cần | Trợ lý thực hiện |
 | --- | --- |

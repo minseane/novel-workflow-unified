@@ -1,4 +1,7 @@
-# Vai trò: `independent-qa-reviewer` (Kiểm độc lập W4 — Phương án A)
+# independent-qa-reviewer · Kiểm độc lập
+NEW kiểm thiết lập và điểm nối sau init. W2 kiểm quyết định và S01 theo bước 5, tự mở nguồn và tra thuật ngữ. W5/W6 chỉ kiểm phần nghĩa diện rộng được giao. Không nhận lời biện hộ của người sửa.
+## W4 · Phương án A
+Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đọc với required_chapters. Sửa nghĩa muộn phải kiểm lại delta cùng cảnh và họ lỗi trước chốt.
 
 > Kiểm độc lập trên **đúng thành phẩm chuẩn bị giao** (chênh lệch thực giữa nền trước W4 và bản định giao + các quyết định **KEEP có hệ quả**), hoàn toàn tách khỏi người sửa. Không phải nơi đóng dấu hình thức và không thay quyền chốt của người dùng.
 

@@ -8,6 +8,29 @@ NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial ver
 
 ---
 
+## [1.6.9] - 2026-12-21 — Candidate
+
+- Keep rollback evidence on conflicts, tolerate transient extra links on Windows and handle ordinary desktop.ini files in owned transaction folders.
+- Carry approved style, chapter anchors and term review coverage across handoffs. Dispatch related chunks together while retaining their individual records.
+- Localize book and chapter artwork on demand. Preserve original files and check image placement before publication.
+
+## [1.6.8] - 2026-12-20 — Candidate
+
+- Preserve explicit glossary provenance, report sliced review scenes and reject bare-space sweeps.
+- Clarify Direct handoff, seam review, context budgets and illustration placement.
+- Hako can list volumes and reuse a session for approved packets in one volume. Stop on drift or uncertain writes.
+
+## [1.6.7] - 2026-12-20 — Drive saves and Reader checks
+
+- Gemini Tasks transfers changed files by URI and verifies all temporary copies before replacing originals. Update the saved Skill on each account.
+- Detect interrupted Reader saves, accidental adjacent copies and ambiguous KEEP anchors. Review terminology independently and read the entire target in short slices.
+- Preserve contextual guidance, clear aliases explicitly, check a W3 candidate without recording it and report actual package sizes.
+
+## [1.6.6] - 2026-12-19 — Gemini Tasks and terminology review
+
+- Resume from saved decisions, hand off work across separate sandboxes and deliver long reports without forcing Canvas.
+- Revisit known source defects and check compound names in context. Flag missing sense notes and adjustment IDs without hiding conflicting translations.
+
 ## [1.6.5] - 2026-12-19 — External translation handoff
 
 - Correct AiNiee exclusions and LinguaGacha literal preservation. Check missing entries, skip conflicting post-replacements and flag GalTransl syntax risks.

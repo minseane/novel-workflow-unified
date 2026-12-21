@@ -3,7 +3,7 @@
 Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
 
 
-> Đọc đối chiếu **100% cửa sổ chương được giao** giữa nguyên tác tiếng Trung (`SOURCE`) và bản đích tiếng Việt trên bản nháp W4 (do `batch slice-window --mode w4-semantic` cắt — mặc định đọc bản nháp `staging/W4.txt`). Tích hợp trọn vẹn góc nhìn **độc giả thuần Việt** ngay trong lần đọc song ngữ; **không** dùng luồng Blind Reviewer tách rời.
+> Đọc đối chiếu **100% cửa sổ chương được giao** giữa nguyên tác tiếng Trung (`SOURCE`) và bản đích tiếng Việt trên bản nháp W4 (do `batch slice-window --mode w4-semantic` cắt — mặc định đọc bản nháp `staging/W4.txt`). Tích hợp trọn vẹn góc nhìn **độc giả thuần Việt** ngay trong lần đọc song ngữ; sau song ngữ vẫn phải đọc w4-native toàn phạm vi theo stage.
 
 ---
 

@@ -21,6 +21,8 @@ Record what each person actually says in context. Keep an uncertain identity or 
 
 ## Section `S03_SLANG_MEME_AND_TONE` — Slang, Memes, Parody & Scene Registers
 - Render internet slang, idioms, humor, and dialogue banter for Vietnamese reader comprehension and emotional tone rather than literal character-by-character glosses, preserving comedic timing and character voice.
+- Không tự thêm `—` hay cặp `— ... —` để chen ý. Chỉ giữ khi nguyên tác thật sự ngắt mạch và cách ngắt ấy tự nhiên trong ngôn ngữ đích. Tôn trọng quy ước thoại đã chọn. Tiếng Việt không dùng `——`, rất hạn chế `—` đơn. Ưu tiên viết liền mạch hoặc dùng `, : ; . ... (...)`.
+- Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu cửa miệng và lặp có dụng ý, sửa chỗ lặp do quán tính.
 
 ## Section `S04_CONCRETE_ERROR_EXAMPLES` — Good vs Bad Translation Examples
 - Eliminate stiff machine-translation calques (`BEFORE (wrong) -> AFTER (right)`): `"hắn tiến hành một phen quan sát đối với hoàn cảnh xung quanh" -> "hắn quét mắt quan sát xung quanh"`; `"nói không ra lời tới" -> "cứng họng chẳng nói nên lời"`.

@@ -1142,7 +1142,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             if bs.get("w3_adapter")=="agent_direct" and bs.get("w3_merged_sha") != raw0_sha:
                 raise NWUError(EXIT_CONFLICT,"W3_MERGED_RAW0_SHA_MISMATCH",str(raw0_src))
             from workflow.helpers import _common as cm
-            bs["stage"] = "W4"
+            bs.update(stage="W4",updated_at=cm.utc_now_iso())
             meta = batch_dir/"BATCH_STATE.json"
             cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
                 targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
@@ -1315,9 +1315,15 @@ def validate_chunk(workspace,args,*,record=False):
             raise NWUError(EXIT_CONFLICT,"NO_ACTIVE_CHUNK",str(args.chunk_id) + next(
                 (f" — use --chunk-id {row['chunk_id']}" for row in state.get("w3_chunks",[])
                  if Path(row.get("output_relpath","")).parent.name==args.chunk_id and row.get("output_relpath")),""))
-        actual = check_input_path(args.output,workspace,nd.name)
         path = batch._chunk_path(bd,chunk.get("output_relpath"))
-        if path!=actual:
+        candidate = None if record else getattr(args, "candidate_file", None)
+        def staged(name):
+            source = cm.assert_no_junction_escape(Path(name).absolute(), bd/"staging")
+            if not source.is_file() or check_input_path(name,workspace,nd.name) != source:
+                raise NWUError(EXIT_CONFLICT,"INVALID_CANDIDATE",str(name))
+            return source
+
+        if candidate is None and path != check_input_path(args.output,workspace,nd.name):
             raise NWUError(EXIT_CONFLICT,"WRONG_ASSIGNMENT",str(path))
         source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
         if sha256_bytes(source)!=state.get("source_clean_sha"):
@@ -1330,7 +1336,10 @@ def validate_chunk(workspace,args,*,record=False):
             or sha256_file(path.parent/"input.md")!=chunk["pack_sha"]
             or read_utf8_strict(batch._chunk_path(bd,chunk["prefix"]))!=inputs["style"]):
             raise NWUError(EXIT_CONFLICT,"CHUNK_INPUT_CHANGED","Reopen affected text and reissue this chunk")
-        data = read_bytes_strict(path)
+        if candidate == "-":
+            data = sys.stdin.buffer.read()
+        else:
+            data = read_bytes_strict(staged(candidate) if candidate is not None else path)
         text = data.decode("utf-8")
         src = inputs["source"]
         if not text.strip() or "\ufffd" in text or _detect_chinese_content(text)["is_chinese"]:
@@ -1386,7 +1395,7 @@ def validate_chunk(workspace,args,*,record=False):
             warnings.extend(items)
         terms = []
         if args.newterms:
-            terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(check_input_path(args.newterms,workspace,nd.name)),
+            terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(staged(args.newterms) if candidate is not None else check_input_path(args.newterms,workspace,nd.name)),
                                                       read_json_file(nd/"MASTER_GLOSSARY.json"))
             if errors:
                 raise NWUError(EXIT_CONFLICT,"NEWTERMS_ERROR",str(errors))
@@ -1394,9 +1403,12 @@ def validate_chunk(workspace,args,*,record=False):
                                         read_json_file(nd/"MASTER_GLOSSARY.json")["terms"],state.get("edition_id"))
             warnings.extend(alerts)
         if record:
-            chunk.update(status="validated", output_sha256=sha256_bytes(data),newterms=terms,warnings=warnings)
-            state.pop("w3_merged_sha",None)
-            atomic_write_json(bd/"BATCH_STATE.json",state)
+            fields = dict(status="validated", output_sha256=sha256_bytes(data),newterms=terms,warnings=warnings)
+            if chunk | fields != chunk:
+                chunk.update(fields)
+                state.pop("w3_merged_sha",None)
+                state["updated_at"] = cm.utc_now_iso()
+                atomic_write_json(bd/"BATCH_STATE.json",state)
         return dict(recorded=record,chapters=chunk["chapters"],warnings=warnings,newterms=terms)
 
 
@@ -1467,8 +1479,9 @@ def cmd_merge_w3_direct(workspace,args):
         notes_path = assert_no_junction_escape(bd/"staging"/"w3_newterms_merged.json",bd)
         if notes or issues or notes_path.exists():
             atomic_write_json(notes_path,dict(terms=notes,check=issues))
-        state.update(w3_merged_sha=sha)
-        atomic_write_json(bd/"BATCH_STATE.json",state)
+        if state.get("w3_merged_sha") != sha:
+            state.update(w3_merged_sha=sha, updated_at=cm.utc_now_iso())
+            atomic_write_json(bd/"BATCH_STATE.json",state)
         return dict(output=str(file),chapters=active,newterms=notes,check=issues)
 
 
@@ -2272,7 +2285,9 @@ def build_parser() -> NWUArgumentParser:
         sp.add_argument("--batch",required=True)
         if name=="validate-w3-chunk":
             sp.add_argument("--chunk-id",required=True)
-            sp.add_argument("--output",required=True)
+            source = sp.add_mutually_exclusive_group(required=True)
+            source.add_argument("--output",help="Assigned translation path")
+            source.add_argument("--candidate-file",help="Read-only draft in this batch staging directory, or - for UTF-8 stdin")
             sp.add_argument("--newterms")
 
     p_rec = sub.add_parser("upgrade-recover", help="Recover or roll back an interrupted upgrade swap journal")

@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.6.5"
+_FALLBACK_VERSION = "1.6.9"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -320,29 +320,27 @@ def hydrate(argv):
 
 def _novel_issues(nd):
     junction = getattr(os.path,"isjunction",lambda p: bool(getattr(p.lstat(),"st_file_attributes",0)&1024))
-    def check(folder, expected):
-        for path in folder.iterdir():
-            name = path.name
-            clean = name.removesuffix(".gdoc").replace(" (1)","")
-            if clean!=name and (clean in expected or (folder/clean).is_file() or any(Path(k).stem==clean for k in expected)):
-                yield f"CHECK_DRIVE_COPY:{nd.name}/{folder.name}/{name}"
-        for key in expected:
-            if not (folder/key).is_file():
-                yield f"MISSING_PROJECT_FILE:{nd.name}/{folder.name}/{key}"
+    try:
+        from workflow.helpers._common import drive_issues
+    except ImportError:
+        yield f"CHECK_PROJECT:{nd.name}"
+        return
     if nd.is_symlink() or junction(nd):
         return
     try:
-        yield from check(nd,("NOVEL_PROFILE.json","MASTER_GLOSSARY.json","CANON_STYLE.md"))
+        yield from drive_issues(nd)
         batches = nd/"batches"
         if batches.is_dir() and not batches.is_symlink() and not junction(batches):
             for folder in batches.iterdir():
                 state = folder/"BATCH_STATE.json"
-                if folder.is_symlink() or junction(folder) or not state.is_file() or state.is_symlink():
+                if folder.is_symlink() or junction(folder) or not folder.is_dir() or state.is_symlink():
                     continue
-                stage = json.loads(state.read_bytes()).get("stage")
-                expected = {"W2":["SOURCE_CLEAN.txt"],"W3":["SOURCE_CLEAN.txt"],"W4":["SOURCE_CLEAN.txt","RAW0.txt"],
-                            "W5":["Reader_CURRENT.txt"],"W6":["Reader_CURRENT.txt"]}
-                yield from check(folder,expected.get(stage,[]))
+                try:
+                    info = json.loads(state.read_bytes()) if state.is_file() else {}
+                    yield from (f"{issue.split(':',1)[0]}:{nd.name}/{issue.split(':',1)[1]}"
+                                for issue in drive_issues(folder, info))
+                except (OSError,ValueError,AttributeError):
+                    yield f"CHECK_PROJECT:{nd.name}/{folder.name}"
     except (OSError,ValueError,AttributeError):
         yield f"CHECK_PROJECT:{nd.name}"
 

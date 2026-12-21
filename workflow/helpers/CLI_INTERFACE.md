@@ -1,7 +1,8 @@
 # NWU Python CLI Interface & Exit-Code Contract
 
-batch probe-source --source FILE --novel ID --chapters 1,3 kiểm profile trước lô. check-source chỉ ghi với --build-map. radar sweep-family --side reader hỗ trợ --regex --limit --offset. W5 --use-publish-index chỉ đổi nhãn xuất local đã xác nhận. Hoàn tác từ xa thuộc manage op undo khi có quyền. PowerShell 5.1 ưu tiên --patch-file UTF-8.
+batch probe-source --source FILE --novel ID --chapters 1,3 kiểm profile trước lô. check-source chỉ ghi với --build-map. radar sweep-family --side reader hỗ trợ --regex --limit --offset. W5 --use-publish-index chỉ đổi nhãn xuất local đã xác nhận. Hoàn tác từ xa thuộc manage op undo khi có quyền.
 
+PowerShell 5.1 ưu tiên tệp UTF-8 và `--patch-file` nếu có, hoặc dùng here-string với `python -X utf8 -B -`. Nếu shell con chưa dùng UTF-8, đặt `$OutputEncoding = [Text.UTF8Encoding]::new($false)` trước khi truyền chữ và kiểm `$LASTEXITCODE` ngay sau mỗi lệnh ngoài.
 
 Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
 
@@ -54,7 +55,7 @@ Chạy qua launcher gốc `python -B nwu.py <group> [args...]` (hoặc gọi tr�
 |---|---|---|
 | `project-w2-delivery` | `--novel <id> --batch <id> --out-dir <new_dir_in_deliveries> [--adapter <id>] [--adapter-config <json>] [--style-file <md>]` | Chiếu gói W2 cho adapter (`tbl`, `ainiee`, `linguagacha`, `galtransl`, `generic_csv_md`, `custom`, hoặc `agent_direct` sinh `W3_DIRECT_BRIEF.md`). Bị khóa sau khi có `RAW0.txt`. Custom mặc định dùng novels/<id>/custom_adapter.json, cờ --adapter-config ưu tiên. |
 | `verify-w2-delivery` | `--novel <id> --batch <id> --out-dir <delivery_dir> [--w2-decisions <json>] [--zip <path> \| --out-zip <path>] [--adapter <id>]` | Xác minh đầy đủ gói giao W2 theo hợp đồng adapter (không lộ metadata trong `BATCH_GLOSSARY.json`/`STYLE.yaml`, đủ ghi chú đa nghĩa cho `agent_direct`, khớp `SOURCE_CLEAN.txt`), tạo hoặc đối chiếu ZIP nếu dùng app ngoài, ghim `delivery_id`, `delivery_files`, `w4_watchlist` vào `BATCH_STATE.json`. Không bao giờ khẳng định app ngoài đã import. |
-| `validate-w3-chunk` | `--novel <id> --batch <id> --chunk-id <id> --output <file> [--newterms <tsv>]` | Kiểm đọc-chỉ một khối `W3_DIRECT`: đầu vào chưa đổi, UTF-8 sạch, không phải nguồn Trung, đúng tiêu đề/thân chương, kiểm `newterms` (3 cột, báo mâu thuẫn để Main đối chiếu từng cảnh), trả tín hiệu cảnh báo (`dialogue`, `paragraphs`, `source script`, `length`, lặp câu) để tự đọc và sửa trước khi `batch w3-record`. |
+| `validate-w3-chunk` | `--novel <id> --batch <id> --chunk-id <id> (--output <file> or --candidate-file PATH/-) [--newterms <tsv>]` | Kiểm đọc-chỉ một khối `W3_DIRECT`: đầu vào chưa đổi, UTF-8 sạch, không phải nguồn Trung, đúng tiêu đề/thân chương, kiểm `newterms` (3 cột, báo mâu thuẫn để Main đối chiếu từng cảnh), trả tín hiệu cảnh báo (`dialogue`, `paragraphs`, `source script`, `length`, lặp câu) để tự đọc và sửa trước khi `batch w3-record`. |
 | `merge-w3-direct` | `--novel <id> --batch <id>` | Kiểm toàn bộ `w3_chunks` đã `validated`, phủ kín đúng thứ tự `active_chapters` (gồm cả phần tách dòng), ghép thành `staging/merged_<sha16>.txt`, gom `staging/w3_newterms_merged.json` (nếu có) và ghim `w3_merged_sha`. |
 | `intake-raw0` | `--novel <id> --batch <id> --raw0 <file> [--delivery-id <id>] [--origin <external_tbl\|external_adapter\|w3_direct>]` | App ngoài cần `--delivery-id` khớp đúng gói đã giao. Direct dùng bản ghép đã kiểm. Kiểm, UTF-8 sạch, không lẫn chữ Trung/non-VI, khớp đúng dải `active_chapters` (bỏ qua thân chương `TITLE_ONLY`), khớp `w3_merged_sha` nếu là `agent_direct`, rồi gắn bất biến `RAW0.txt` (giữ nguyên `Reader_CURRENT.txt` không tự ghi đè). |
 | `sha256` | `--file <path> [--expect <hex>]` | Tính hoặc đối chiếu SHA-256 tệp (exit `6` nếu sai). |
@@ -151,3 +152,20 @@ Hako · publish manage · request.json — combine one operation below with site
 {"op":"edit","id":"71","before_sha256":"<editor digest>","reason":"Typo","edits":[["old","new"]]}
 {"op":"delete","ids":["71","72"],"expected_order":["71","72","73"],"expected_titles":{"71":"C1","72":"C2"},"reason":"Duplicates"}
 ```
+
+- patch term --update --clear-source-variants clears all aliases on one term. Never combine with alias, scope, file or stdin.
+- An adjacent duplicate stops the edit. Inspect --check-only and SOURCE. For intentional repetition use "confirm_adjacent_duplicate": true only on that single apply-reader edit.
+- validate-w3-chunk accepts a candidate inside this batch’s staging directory or stdin (-). w3-record requires the assigned output.
+- exports_dir with --batch is batches/<id>/exports/<fresh-name>/ under the novel. Across batches use novels/<id>/exports/<fresh-name>/. Keep the same relative paths on Drive.
+
+### Direct · W2 → W3
+
+Sau chốt, `integrity project-w2-delivery --adapter agent_direct` dựng brief ở thư mục giao mới. Cùng truyện, lô và thư mục, chỉ `integrity verify-w2-delivery --w2-decisions <bảng đã chốt>` thành công mới ghi `delivery_id` và chuyển sang W3. Đối chiếu B/C, CAST và gói W3 nhận thật sau mỗi thay đổi.
+
+`integrity project-w2-delivery --novel N --batch B --out-dir D --adapter agent_direct`
+
+`integrity verify-w2-delivery --novel N --batch B --out-dir D --w2-decisions decisions.json`
+
+### Hako
+
+`publish inspect --series S --category C` chỉ liệt kê tập. Chỉ rõ `--book` để đọc chương. Với một truyện, host và tập đã có, lặp `--packet A --packet B` theo thứ tự trong `publish manage` (create/batch hoặc riêng edit) hay `publish sync` (update). Xem trước cả chuỗi, chỉ `--apply` sau khi duyệt đúng nội dung. Nếu dở, kiểm sổ, reconcile từng gói nghi vấn, xem trước lại phần còn lại. Không gửi lại mù. Batch từ chối HTML kể cả ảnh, ghi chú và dòng bắt đầu bằng `***` sau bỏ trắng trái. Chương mới có cấu trúc dùng create HTML, chỉ escape phần chữ với `quote=False` và kiểm đọc lại neo. Chương đã đăng sửa tại chỗ.

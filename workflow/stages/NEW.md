@@ -41,7 +41,7 @@ Trước khi tạo thư mục hay ghi cấu hình, xác định đúng yêu cầ
 4. **Phân biệt rõ 4 lớp quyết định:**
    - **Gu lâu dài của người dùng:** thói quen ngôn ngữ, mức giải thích chữ gốc, lựa chọn công cụ ưa dùng.
    - **Thiết lập của riêng truyện:** `NOVEL_PROFILE.json`, mẫu tiêu đề chương, chính sách dòng/ngoặc, preset/mixin giọng văn, `CANON_STYLE.md`.
-   - **Lựa chọn theo từng lô:** dải chương, nhánh dịch (Direct hay app ngoài), mức soát độc lập.
+   - **Lựa chọn theo từng lô:** dải chương, nhánh dịch (Direct hay app ngoài).
    - **Khả năng của host hiện tại:** môi trường thực thi lúc này (máy cá nhân hay đám mây, có công cụ nào sẵn sàng).
 5. **Điều cấm tuyệt đối:**
    - Không tự bật chế độ không hỏi (`no-ask`).
@@ -62,6 +62,7 @@ Không lặp lại mọi thao tác dò đã làm và không chỉ tìm dẫn ch�
    - Tra danh mục sẵn có (`preset-list`), chỉ gắn mixin khi nó thực sự ảnh hưởng tới giọng văn hoặc cách dịch.
    - Ví dụ: một truyện có yếu tố "bí ẩn" chưa chắc cần kéo cả hướng dẫn pháp y/hình sự; đừng chất thêm hướng dẫn không dùng tới.
 3. **Nghiệp vụ riêng khi tiếp quản truyện đang dịch dở:**
+   - Xin gộp phần còn thiếu của bộ quy tắc đang dùng và một chương người đọc ưng ý. So mạch, cách gộp thoại và cử chỉ, đưa lựa chọn vào hồ sơ. Với `plain_txt`, diễn đạt nhấn giọng bằng lời.
    - Nhận diện và tách bạch 5 loại dữ liệu: **(a) bản nguồn gốc**, **(b) bản dịch nháp**, **(c) bản người dùng đang đọc**, **(d) bản thực sự đã đăng**, và **(e) tri thức kế thừa** (bảng tên, quy tắc giọng, ghi chú lore cũ).
    - Giữ lại các khác biệt có ý nghĩa giữa các bản thay vì gộp phẳng.
    - **Không** coi dữ liệu cũ vừa nhận là canon đã khóa chỉ vì nó vừa được nhập vào.

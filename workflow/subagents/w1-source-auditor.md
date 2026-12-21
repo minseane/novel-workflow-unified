@@ -54,3 +54,5 @@
 
 1. Ghi các phát hiện có cấu trúc vào đúng file staging được giao (mỗi dòng gồm số chương, vị trí/ngữ cảnh hai phía, mức độ, phân loại và đề xuất xử lý).
 2. Trả tóm tắt ngắn gọn về Main gồm: phạm vi chương đã đọc, đường dẫn file staging, số lượng mục Chặn / Cảnh báo / Ghi chú chuyển W2-W4, danh sách `TITLE_ONLY` / `BODY_MISSING`, các đề xuất `false_heading_guards[]` và câu hỏi cần đưa ra điểm chốt `W1`. Nếu gặp chỗ thiếu ngữ cảnh hoặc nguồn mâu thuẫn không thể tự phân xử, dừng ngay và báo rõ điểm vướng thay vì lặp vòng vô ích.
+
+Kiểm cả hai mẫu nhiễu ở W1_SOURCE, trích cảnh để Main xét.

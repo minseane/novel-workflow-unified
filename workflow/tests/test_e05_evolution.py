@@ -1683,6 +1683,32 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
         )
         self.assertIn("Tinh Lan Điện sáng rực đèn hoa.",rdr_p.read_text(encoding="utf-8"))
 
+    def test_rollback_metadata_and_unexpected_member(self):
+        from unittest.mock import patch
+        nd = self.create_novel("M2_LOCAL")
+        d = nd / "batches" / "C7_8"
+        d.mkdir(parents=True)
+        hist = nd / "history"
+        with patch.dict(cm.os.environ, NWU_TEST_MODE="1", NWU_TEST_CRASH_AFTER_TARGET_INDEX="0"), \
+             patch.object(cm.os, "_exit", side_effect=SystemExit(99)), self.assertRaises(SystemExit):
+            cm.execute_write_ahead_transaction(nd, hist, operation="batch.start",
+                created_dirs=["batches/C7_8"], targets=[(d/"a", b"a"), (d/"b", b"b")])
+        journal, = hist.glob("intent_*.json")
+        stage, = hist.glob(".intent_stage_*")
+        (stage / "desktop.ini").touch()
+        (d / "desktop.ini").touch()
+        (d / "user").touch()
+        with self.assertRaises(cm.NWUError):
+            cm.recover_pending_intents(nd, authorize=lambda *_: True)
+        self.assertTrue(journal.exists() and (d/"a").exists() and (d/"user").exists())
+        (d/"user").unlink()
+        with patch.object(cm.os, "walk", side_effect=lambda path, onerror: onerror(PermissionError()) or []):
+            with self.assertRaises(cm.NWUError):
+                cm.recover_pending_intents(nd, authorize=lambda *_: True)
+        self.assertTrue(journal.exists() and (d/"a").exists())
+        cm.recover_pending_intents(nd, authorize=lambda *_: True)
+        self.assertFalse(journal.exists() or stage.exists() or d.exists())
+
     def test_diagnose_pending_wal_corrupt_active_batches_probe_and_schema_hints(self) -> None:
         nd, bd, _ = self._seed_batch("SYNTH_DIAG", [(1, "一", "林青来了。"), (2, "二", "林青走了。")])
 
@@ -1696,6 +1722,7 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
         errs = vs.validate_json_schema({"bad_only": True}, vs.load_schema(REPO_ROOT / "workflow" / "schemas", "BATCH_STATE.schema.json"))
         self.assertTrue(any("| example:" in e for e in errs), errs)
 
+        (bd.parent / "Desktop.INI").touch()
         # 3. nwu diagnose detects pending WAL intent file read-only
         intent_p = bd / "history" / "intent_OP_20261216T000000_deadbeef.json"
         intent_p.parent.mkdir(parents=True, exist_ok=True)

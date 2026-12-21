@@ -24,3 +24,5 @@ Tuân thủ hợp đồng giai đoạn [workflow/stages/W3_DIRECT.md](../../../w
    - Xem trước đọc-chỉ bằng `validate-w3-chunk` (không thay cho ghi nhận); Main ghi nhận khối thật bằng `w3-record` (không ghi trước khi có bản dịch, không đòi ID người dịch, dấu nhiễm chéo, TSV rỗng hay file chứng minh).
    - Ghép bằng `integrity merge-w3-direct`: coi cảnh báo gộp đoạn/sót chữ/ngoặc/tỷ lệ là tín hiệu để mở đúng đoạn đọc, không chặn máy móc; phân biệt xung đột thật với đa nghĩa hợp lệ (*“Thơ Hoàn Hồn”* vs *“hoàn hồn”*).
    - Chốt `RAW0.txt` bằng `integrity intake-raw0` và bàn giao sang phiên `W4` độc lập (người đã dịch trực tiếp lô này không làm người soát độc lập của lô đó).
+
+Theo bước cuối W3, rà tiêu đề, mối nối và chuyển phát hiện thuật ngữ trước khi sang W4.

@@ -72,3 +72,5 @@ Gửi báo cáo ngắn gọn về Main gồm:
 - Đường dẫn file bản dịch khối vừa hoàn thành (và file thuật ngữ mới nếu có).
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
 - Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**.
+
+For read-only integrity validate-w3-chunk use --candidate-file PATH in this batch’s staging area or --candidate-file - via stdin from a separate sandbox instead of --output. Keep TSV in staging. Only Main records the assigned output.

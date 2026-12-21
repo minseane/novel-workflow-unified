@@ -39,6 +39,9 @@ App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùn
 - Quản lý tiến độ khối dịch qua **một danh sách khối duy nhất trong `BATCH_STATE.json`** — không tách vòng đời lập kế hoạch riêng và không tạo hợp đồng trung gian riêng cho Direct.
 
 ### Nghề dịch & tự đối chiếu ngay tại chỗ
+
+Không tự thêm `—` hay cặp `— ... —` để chen ý. Chỉ giữ khi nguyên tác thật sự ngắt mạch và cách ngắt ấy tự nhiên trong ngôn ngữ đích. Tôn trọng quy ước thoại đã chọn. Tiếng Việt không dùng `——`, rất hạn chế `—` đơn. Ưu tiên viết liền mạch hoặc dùng `, : ; . ... (...)`.
+Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu cửa miệng và lặp có dụng ý, sửa chỗ lặp do quán tính.
 1. **Đọc đủ ngữ cảnh trước khi đặt bút:** Đọc đoạn dẫn và cảnh đủ để biết ai đang nhìn, ai đang nói, ai biết sự thật gì. Giữ nguyên hàm ý, phủ định, mức độ chắc chắn, sắc thái giễu nhại, nhịp hành động và ranh giới lời kể.
 2. **Đọc lại trong mạch tiếng Việt & tự sửa ngay:** Vừa dịch vừa đọc lại câu trong dòng chảy tiếng Việt; phát hiện lỗi thì tự sửa ngay. Được phép tra cứu thuật ngữ/preset (Cold-Shelf chỉ đọc `presets/genres/` và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md)) và quay lại chỉnh câu trước — **không** thêm dây chuyền đánh bóng hay vai trò đánh bóng riêng.
 3. **Không nhét giải thích vào truyện & không đẩy lỗi đã biết sang `W4`:**
@@ -118,3 +121,12 @@ Không bao giờ tự động đánh dấu hỏng hàng loạt chương phía sa
 Giữ giọng cũ trong hướng dẫn chung. Chỉ gửi --sample-guidance sau phản hồi trên mẫu đã dịch, chỉ kèm quyết định và đoạn mẫu được chọn. Dùng --direct khi người dùng yêu cầu dịch thẳng. Khi giao lô, trích 1–2 đoạn tiêu biểu từ phần mới dịch sau mẫu. Không gửi nhật ký chia việc.
 
 Mở phiên mới để soát song ngữ từ bản dịch vừa nhận.
+
+Ghi quy ước hoa tiêu đề và ví dụ trong sample_guidance.md sau chốt mẫu, nạp qua --sample-guidance. Trước intake, rà bản ghép, mối nối, \n{3,}, ngoặc thẳng và —— theo văn phong. Sửa khối lỗi rồi ghi nhận và ghép lại. Đọc staging/w3_newterms_merged.json nếu có. Khi terms hoặc check có nội dung, giữ đúng đường trên Drive và chuyển W4. Không sửa RAW0 đã nhận.
+
+Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương.
+
+Giữ nhịp gộp cử chỉ và thoại của chương ưng ý ngay từ mẫu đầu, tách đúng người nói. Giữ tên chung của chuỗi, neo ảnh và lời thoại nhắc nghỉ. Xử lý lời nhắn ngoài truyện theo phạm vi đã duyệt. Với chữ thuần, tránh dấu định dạng.
+Gói cấp sẵn không tự nhận thuật ngữ vừa đổi. Tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Main gộp tiến độ, chỉ mở lại phần cần đối chiếu.
+Sau khi nhập bản thô, chỉ dọn bản sao tạm hết tham chiếu trong quyền đã có. Giữ gói, bản dịch, brief còn dùng và bàn giao W4.
+Khi giao nháp, nêu phần thực kiểm và nhắc mở phiên W4 mới để soát nghĩa, gọt văn.

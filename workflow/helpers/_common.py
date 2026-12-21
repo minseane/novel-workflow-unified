@@ -1178,8 +1178,8 @@ def _release_intent_stage(root, stage, targets):
                 with contextlib.suppress(OSError, NWUError):
                     if t.get(field) and _intent_sha(root, path) == t[field]:
                         path.unlink()
-    with contextlib.suppress(OSError):
-        stage.rmdir()
+    with contextlib.suppress(OSError, NWUError):
+        _rmdir_owned(root, stage)
 
 
 def _created_scope(root, created, targets):
@@ -1298,6 +1298,7 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
             action = "finalized_already_rolled_back_intent"
         else:
             # Pre-validate EVERY target before overwriting/unlinking: fail closed if an unexpected out-of-band SHA exists!
+            scanned = {}
             known_target_reals = {
                 os.path.normcase(os.fspath(resolve_real(novel_dir / t["relpath"])))
                 for t in targets
@@ -1307,13 +1308,18 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
                 if paths_equal(dpath, novel_dir):
                     raise NWUError(EXIT_CONFLICT, "INTENT_DIR_ESCAPE", f"Intent created_dir escapes novel: {rel_dir}")
                 if dpath.is_dir():
-                    for dp, dirs, fns in os.walk(dpath):
+                    errors = []
+                    scanned[rel_dir] = []
+                    for dp, dirs, fns in os.walk(dpath, onerror=errors.append):
+                        scanned[rel_dir].append(Path(dp))
                         for name in dirs:
                             child = assert_no_junction_escape(Path(dp) / name, novel_dir, code="INTENT_DIR_ESCAPE")
                             if not any(child in Path(target).parents for target in known_target_reals):
                                 raise NWUError(EXIT_CONFLICT, "INTENT_RECOVERY_UNEXPECTED_FILE_IN_DIR",
                                                f"Unrelated directory in rollback scope: {child}")
                         for fn in fns:
+                            if os_metadata(Path(dp) / fn):
+                                continue
                             fpath_real = os.path.normcase(os.fspath(resolve_real(Path(dp) / fn)))
                             if fpath_real not in known_target_reals:
                                 raise NWUError(
@@ -1321,6 +1327,8 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
                                     "INTENT_RECOVERY_UNEXPECTED_FILE_IN_DIR",
                                     f"Unexpected out-of-band file {fn!r} inside created_dir {rel_dir}; refusing destructive cleanup",
                                 )
+                    if errors:
+                        raise NWUError(EXIT_IO, "INTENT_RECOVERY_CLEANUP_FAILED", str(errors[0])) from errors[0]
 
             for tgt in targets:
                 tpath = assert_no_junction_escape(novel_dir / tgt["relpath"], novel_dir, code="INTENT_TARGET_ESCAPE")
@@ -1418,8 +1426,11 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
                     raise NWUError(EXIT_CONFLICT, "INTENT_DIR_ESCAPE", f"Intent created_dir escapes novel: {rel_dir}")
                 if dpath.is_dir():
                     try:
-                        for dp, _, _ in os.walk(dpath, topdown=False):
-                            os.rmdir(dp)
+                        for folder in reversed(scanned.get(rel_dir, ())):
+                            if os.path.lexists(folder):
+                                _rmdir_owned(novel_dir, folder)
+                        if os.path.lexists(dpath):
+                            raise OSError(errno.ENOTEMPTY, "Directory changed after preflight", str(dpath))
                     except OSError as exc:
                         raise NWUError(
                             EXIT_CONFLICT,
@@ -1991,12 +2002,12 @@ def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]
             rec = strict_json_loads(line)
         except (json.JSONDecodeError, ValueError) as exc:
             raise NWUError(EXIT_USAGE, "NEGATIVE_KEEP_JSON_ERROR", f"Invalid JSON at line {idx}: {exc}") from exc
-        if isinstance(rec,dict):
-            rec.pop("keep_id",None)
-            rec.pop("unchanged_verified",None)
         errs = vs.validate_json_schema(rec, schema)
         if errs:
             raise NWUError(EXIT_USAGE, "INVALID_NEGATIVE_KEEP", f"Line {idx} invalid: {errs[0]}", {"errors": errs})
+        if isinstance(rec,dict):
+            rec.pop("keep_id",None)
+            rec.pop("unchanged_verified",None)
         records.append(rec)
     return records
 
@@ -2046,6 +2057,48 @@ def historical_chapters(nd, profile, chapters, edition):
     return result
 
 
+def drive_issues(folder, state=None):
+    """Check names only. Never select, rename or repair a Drive copy."""
+    if state is None:
+        expected = ["NOVEL_PROFILE.json", "MASTER_GLOSSARY.json", "CANON_STYLE.md"]
+        known = set(expected) | {"NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
+    else:
+        stage = state.get("stage")
+        expected = ["SOURCE_CLEAN.txt"] if stage in ("W2","W3","W4") else []
+        if stage == "W4":
+            expected.append("RAW0.txt")
+        if stage in ("W5","W6") or state.get("completed") == "reader":
+            expected.append("Reader_CURRENT.txt")
+        elif not (folder/"Reader_CURRENT.txt").is_file() and (folder/"staging/W4.json").is_file():
+            # A resumed draft can be the only surviving evidence of a prior Reader.
+            try:
+                draft = read_json_file(assert_no_junction_escape(folder/"staging/W4.json", folder))
+                if not isinstance(draft, dict) or draft.get("base") != "RAW0.txt":
+                    expected.append("Reader_CURRENT.txt")
+            except (OSError, ValueError, NWUError):
+                yield f"CHECK_DRIVE_COPY:{folder.name}/staging/W4.json"
+                expected.append("Reader_CURRENT.txt")
+        known = {"BATCH_STATE.json","SOURCE_CLEAN.txt","Reader_CURRENT.txt","RAW0.txt"}
+    names = {p.name for p in folder.iterdir()}
+    for name in sorted(names):
+        clean = name.partition("__tmp")[0].removesuffix(".gdoc").replace(" (1)", "")
+        if name == clean:
+            continue
+        key = next((k for k in known if clean in (k, Path(k).stem)), None)
+        if key or clean in names or "__tmp" in name:
+            yield f"CHECK_DRIVE_COPY:{folder.name}/{name}"
+            if key and key not in expected:
+                expected.append(key)
+    for key in expected:
+        if not (folder/key).is_file():
+            yield f"MISSING_PROJECT_FILE:{folder.name}/{key}"
+
+
+def reader_interrupted(bd, state):
+    return any(issue.startswith("MISSING_PROJECT_FILE:") and issue.endswith("/Reader_CURRENT.txt")
+               for issue in drive_issues(bd, state))
+
+
 def reader_chapters(novel_dir, profile, chapters, *, edition_id=None, batch_id=None, origins_out=None):
     """Resolve only requested current chapters. An explicit batch disambiguates overlap."""
     edition = edition_id or profile.get("primary_edition_id", "default")
@@ -2062,10 +2115,16 @@ def reader_chapters(novel_dir, profile, chapters, *, edition_id=None, batch_id=N
     found, origins = {}, {}
     for folder in candidates:
         path = assert_no_junction_escape(folder / "Reader_CURRENT.txt", novel_dir)
-        if not path.is_file():
+        if not folder.is_dir():
             continue
         meta = assert_no_junction_escape(folder / "BATCH_STATE.json", novel_dir)
         state = read_json_file(meta) if meta.exists() else {}
+        if not path.is_file():
+            covered = state.get("active_chapters")
+            if (state.get("edition_id", edition) == edition and
+                    not (wanted and covered and set(wanted).isdisjoint(covered)) and reader_interrupted(folder,state)):
+                raise NWUError(EXIT_CONFLICT, "READER_MISSING", str(path))
+            continue
         if state.get("edition_id", profile.get("primary_edition_id", "default")) != edition:
             continue
         if not state.get("edition_id") and len(profile.get("editions", [])) > 1:
@@ -2112,7 +2171,8 @@ def protected_spans(records, chapter, *, uncertain=False):
         if scope != "line":
             spans.extend((n, text) for n in hits)
             continue
-        anchor = rec["anchor_ref"].strip()
+        anchor = (rec.get("anchor_ref") or "").strip()
+        mode = rec.get("coord_mode")
         combined = re.fullmatch(r"C(\d+):(.+)", anchor)
         if combined:
             if int(combined[1]) != chapter.chapter_num:
@@ -2122,21 +2182,21 @@ def protected_spans(records, chapter, *, uncertain=False):
             anchor = combined[2]
         number = None
         m = re.fullmatch(r"L?(\d+)", anchor)
-        par = re.fullmatch(r"P?(\d+)(?::(.*))?" if rec["coord_mode"] == "nonempty_index" else r"P(\d+)(?::(.*))?", anchor)
-        if m and rec["coord_mode"] == "absolute_line":
+        par = re.fullmatch(r"P?(\d+)(?::(.*))?" if mode == "nonempty_index" else r"P(\d+)(?::(.*))?", anchor)
+        if m and mode == "absolute_line":
             number = int(m[1])
-        elif par and rec["coord_mode"] in {"nonempty_index", "anchor_quote"}:
+        elif par and mode in {"nonempty_index", "anchor_quote"}:
             nonempty = [n for n, s in lines.items() if s.strip()]
             pos = int(par[1]) - (0 if combined else chapter.nonempty_before)
             if 1 <= pos <= len(nonempty):
                 number = nonempty[pos-1]
             if par[2]:
                 hits = [n for n in hits if par[2] in lines[n]]
-        elif rec["coord_mode"] == "anchor_quote":
+        elif mode == "anchor_quote":
             hits = [n for n in hits if anchor in lines[n]]
         if number in hits:
             spans.append((number, text))
-        elif len(hits) == 1 or uncertain:
+        elif uncertain or (number is None and len(hits) == 1 and (not anchor or mode == "anchor_quote")):
             spans.extend((n, text) for n in hits)
     return spans
 
@@ -2548,6 +2608,7 @@ def emit_output(payload: dict[str, Any], as_json: bool) -> None:
                     "Read current Reader" if "Reader_CURRENT.txt" in payload.get("existing",[]) else
                     "Continue "+str(stage))
             payload = dict(batch=payload["batch_id"], stage=stage, next_step=todo, pending=payload["pending"],
+                           warnings=payload.get("warnings",[]),
                            chunks=unfinished, validated=len(chunks)-len(unfinished),edition=payload["edition"],
                            existing=payload["existing"],notes=payload.get("notes"))
         if "changed_count" in payload:
@@ -2871,12 +2932,42 @@ def work_members(folder):
     return (entry for entry in folder.iterdir() if not os_metadata(entry))
 
 
+def _rmdir_owned(root, folder):
+    folder = assert_no_junction_escape(folder, root)
+    entries = list(folder.iterdir())
+    if not all(os_metadata(p) for p in entries):
+        raise OSError(errno.ENOTEMPTY, "Unowned directory entry", str(folder))
+    for p in entries:
+        assert_no_junction_escape(p, root)
+        if not os_metadata(p):
+            raise OSError(errno.EBUSY, "Metadata changed", str(p))
+        p.unlink()
+    folder.rmdir()
+
+
 def unique_link(path):
-    before = path.stat()
-    if before.st_nlink==1:
+    """Wait only for a transient extra link to the same regular file."""
+    first = path.lstat()
+    if not stat.S_ISREG(first.st_mode) or getattr(first, "st_file_attributes", 0) & 1024:
+        return False
+    if first.st_nlink == 1:
         return True
-    after = path.stat()
-    return os.path.samestat(before,after) and after.st_nlink==1
+    if first.st_nlink < 2 or not first.st_ino:
+        return False
+    deadline = time.monotonic() + .350
+    for delay in ((0, .025, .050, .100, .150) if os.name == "nt" else (0,)):
+        if delay:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(delay, left))
+        now = path.lstat()
+        if (time.monotonic() > deadline or not os.path.samestat(first, now)
+                or not stat.S_ISREG(now.st_mode) or getattr(now, "st_file_attributes", 0) & 1024):
+            return False
+        if now.st_nlink <= 1:
+            return now.st_nlink == 1
+    return False
 
 
 def lane_defaults(workspace, novel, lane, adapter, profile, fallback):

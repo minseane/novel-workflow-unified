@@ -77,18 +77,36 @@ def sense_notes(term):
         yield "Avoid: " + "; ".join(guards)
 
 
+def _app_remark(text, source, target):
+    """Remove only whole administrative fragments. Projected usage follows ' · '."""
+    redundant = {target, f"{source} → {target}", f"{source} -> {target}", f"{source} = {target}"}
+    admin = (r"(?:chờ Main tra|pending (?:Main )?review|[\w.-]+_TERM_\d+|"
+             r"(?:auto[- ]?)?(?:imported|migrated)(?: from (?:legacy|v\d+(?:\.\d+)*|MASTER_GLOSSARY(?:\.json)?))?|"
+             r"(?:nhập|di chuyển) từ (?:bản cũ|v\d+(?:\.\d+)*))[.!]?")
+    notes = []
+    for fragment in text.split(" · "):
+        part = re.sub(r"(?i)(?:^|\s*\|\s*)(?:prior:\s*)?migrated from historical milestones\b[^|]*",
+                      "", fragment).strip(" |")
+        if part and part not in redundant and not re.fullmatch(admin, part, re.I):
+            notes.append(part)
+    return " · ".join(notes)
+
+
 def contextual_notes(terms):
     """Keep actual distinctions, without repeating the dictionary in the brief."""
     for term in terms:
         details = list(sense_notes(term))
-        if term.get("remark"):
-            details.append("Reference (may include superseded usage): " + term["remark"])
         details = [" ".join(note.split()) for note in details]
         scope = term.get("scope", "global")
         if scope != "global" or term.get("decision_status") == "branch_b_watchlist":
             details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
         if term.get("decision_status")=="branch_c_watchlist":
             details.insert(0,"Only in the stated context. No automatic substitution.")
+        if not details and not term.get("uses"):
+            continue
+        remark = _app_remark(term.get("remark") or "", term["source"], term["target"])
+        if remark:
+            details.append("Reference (may be outdated): " + " ".join(remark.split()))
         if details:
             yield f"- {term['source']} → {term['target']} · " + " · ".join(details)
 

@@ -743,17 +743,14 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 if (nk.get("scope") in {"line", "chapter"} and nk.get("coord_mode") == "absolute_line")
                 else None
             )
-            intact = src_exact in full_ch_text
+            intact = bool(cm.protected_spans([nk], sl))
             ctx_target_rel = 0
-            if line_m is not None:
-                anchored_line = int(line_m.group(1))
-                if sl.start_line <= anchored_line <= sl.end_line:
-                    ch_lines = [b.decode("utf-8") for b in sl.raw_bytes.splitlines(keepends=False)]
-                    rel_idx = anchored_line - sl.start_line
-                    intact = 0 <= rel_idx < len(ch_lines) and (src_exact in ch_lines[rel_idx])
-                    ctx_target_rel = rel_idx
-                else:
-                    intact = bool(use_draft and cm.protected_spans([nk], sl))
+            if line_m:
+                rel = int(line_m[1]) - sl.start_line
+                if 0 <= rel <= sl.end_line - sl.start_line:
+                    ctx_target_rel = rel
+                    if nk.get("scope") == "chapter":
+                        intact = src_exact in full_ch_text.splitlines()[rel]
             if not intact:
                 emit(
                     "negative_keep_drift",
@@ -762,11 +759,10 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     _extract_context_sentences(full_ch_text, target_line_idx=ctx_target_rel),
                     {
                         "file": reader_label,
-                        "reason": nk["reason"],
-                        "type": nk["type"],
+                        "type": nk.get("type", ""),
                         "source_exact": src_exact,
-                        "anchor_ref": nk["anchor_ref"],
-                        "verdict_tag": nk["verdict_tag"],
+                        "anchor_ref": nk.get("anchor_ref", ""),
+                        "verdict_tag": nk.get("verdict_tag", ""),
                         "reason": nk["reason"],
                         "scope": nk["scope"],
                     },
@@ -2155,7 +2151,7 @@ def _compile_family(doc):
                 f"Pattern {idx} has unsupported mode {mode!r}; expected one of {sorted(valid_modes)}",
             )
         pat_str = item.get("pattern") or item.get("query") or item.get("vi_pattern") or item.get("source_pattern")
-        if not isinstance(pat_str, str) or not pat_str:
+        if not isinstance(pat_str, str) or not pat_str.strip():
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_STRING", f"Pattern {idx} missing non-empty 'pattern'")
 
         pid = str(item.get("pattern_id") or item.get("id") or f"PAT_{idx:03d}")
@@ -2172,11 +2168,11 @@ def _compile_family(doc):
                     "INVALID_PATTERN_REGEX",
                     f"Invalid regex in pattern {pid!r}: {exc}",
                 ) from exc
-            if _has_zero_width_probe_match(rx):
+            if rx.fullmatch(" ") or _has_zero_width_probe_match(rx):
                 raise cm.NWUError(
                     cm.EXIT_USAGE,
                     "INVALID_PATTERN_REGEX",
-                    f"Zero-width regex match forbidden in pattern {pid!r}: {pat_str!r}",
+                    f"Zero-width or bare space regex match forbidden in pattern {pid!r}: {pat_str!r}",
                 )
         else:
             re_flags = 0 if case_sensitive is True else re.IGNORECASE
@@ -2196,7 +2192,7 @@ def _compile_family(doc):
         if mode == "source_to_vi" and item.get("cn_pattern") is None and item.get("cn_expected") is None:
             cn_pat = None
         if cn_pat is not None:
-            if not isinstance(cn_pat, str) or not cn_pat:
+            if not isinstance(cn_pat, str) or not cn_pat.strip():
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CN_PATTERN", f"Pattern {pid!r} has invalid 'cn_pattern'")
             if item.get("cn_is_regex") is True:
                 try:
@@ -2207,11 +2203,11 @@ def _compile_family(doc):
                         "INVALID_CN_PATTERN_REGEX",
                         f"Invalid cn_pattern regex in {pid!r}: {exc}",
                     ) from exc
-                if _has_zero_width_probe_match(cn_rx):
+                if cn_rx.fullmatch(" ") or _has_zero_width_probe_match(cn_rx):
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
                         "INVALID_CN_PATTERN_REGEX",
-                        f"Zero-width cn_pattern regex match forbidden in {pid!r}: {cn_pat!r}",
+                        f"Zero-width or bare space cn_pattern regex match forbidden in {pid!r}: {cn_pat!r}",
                     )
             else:
                 cn_rx = re.compile(re.escape(cn_pat))
@@ -2219,7 +2215,7 @@ def _compile_family(doc):
         vi_rx: re.Pattern[str] | None = None
         vi_pat = item.get("target_pattern") if item.get("target_pattern") is not None else item.get("vi_expected")
         if vi_pat is not None:
-            if not isinstance(vi_pat, str) or not vi_pat:
+            if not isinstance(vi_pat, str) or not vi_pat.strip():
                 raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_STRING", f"Pattern {pid!r} has invalid 'target_pattern'")
             if item.get("target_is_regex") is True:
                 try:
@@ -2230,11 +2226,11 @@ def _compile_family(doc):
                         "INVALID_PATTERN_REGEX",
                         f"Invalid target_pattern regex in {pid!r}: {exc}",
                     ) from exc
-                if _has_zero_width_probe_match(vi_rx):
+                if vi_rx.fullmatch(" ") or _has_zero_width_probe_match(vi_rx):
                     raise cm.NWUError(
                         cm.EXIT_USAGE,
                         "INVALID_PATTERN_REGEX",
-                        f"Zero-width target_pattern regex match forbidden in {pid!r}: {vi_pat!r}",
+                        f"Zero-width or bare space target_pattern regex match forbidden in {pid!r}: {vi_pat!r}",
                     )
             else:
                 vi_rx = re.compile(re.escape(vi_pat), re.IGNORECASE)
@@ -2311,7 +2307,7 @@ def _aligned_source_context(
     if cn_rx is not None:
         matches = list(cn_rx.finditer(src_full))
         if any(m.start() == m.end() for m in matches):
-            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CN_PATTERN_REGEX", "Zero-width cn_pattern regex match forbidden")
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_CN_PATTERN_REGEX", "Zero-width or bare space cn_pattern regex match forbidden")
         if len(matches) == 1:
             return _extract_context_sentences(src_full, needle=matches[0].group(0)), True
         if len(matches) > 1:
@@ -2353,7 +2349,7 @@ def _aligned_reader_context(
     if vi_rx is not None:
         matches = list(vi_rx.finditer(rdr_full))
         if any(m.start() == m.end() for m in matches):
-            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_REGEX", "Zero-width target_pattern regex match forbidden")
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_PATTERN_REGEX", "Zero-width or bare space target_pattern regex match forbidden")
         if len(matches) == 1:
             return _extract_context_sentences(rdr_full, needle=matches[0].group(0)), True
         if len(matches) > 1:
@@ -2403,10 +2399,9 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     patterns = _parse_pattern_file(pattern_path) if pattern_path else _compile_family([
         dict(pattern=pat, mode="regex" if args.regex else "literal",target_side=args.side) for pat in args.pattern])
     profile = cm.load_novel_profile(workspace, novel_dir)
-    if (batch_dir/"BATCH_STATE.json").exists():
-        cm.load_batch_state(workspace,batch_dir)
+    state = cm.load_batch_state(workspace,batch_dir) if (batch_dir/"BATCH_STATE.json").exists() else {}
     coord_mode: str = profile["coord_mode"]
-    nk_records = cm.read_negative_keep(workspace, novel_dir)
+    nk_records = scoped_notes(cm.read_negative_keep(workspace, novel_dir),state)
 
     needs_reader = any(p["target_side"] == "reader" for p in patterns)
     rdr_by_ch: dict[int, cm.ChapterSlice] = {}
@@ -2507,7 +2502,7 @@ def cmd_sweep_family(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                         raise cm.NWUError(
                             cm.EXIT_USAGE,
                             "INVALID_PATTERN_REGEX",
-                            f"Zero-width regex match forbidden in pattern {spec['pattern_id']!r}: {spec['pattern']!r}",
+                            f"Zero-width or bare space regex match forbidden in pattern {spec['pattern_id']!r}: {spec['pattern']!r}",
                         )
                     matched_text = m.group(0)
                     anchor = _format_anchor(coord_mode, entry["abs_line"], entry["nonempty_idx"], ltxt)

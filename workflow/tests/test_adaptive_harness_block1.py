@@ -815,7 +815,10 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             ])
             self.assertFalse(w2_chk["written"])
             self.assertEqual(w2_chk["items"], 3)
-            self.assertEqual(len(w2_chk["resolve_first"]), 2)
+            issues = w2_chk["resolve_first"]
+            self.assertEqual([x.get("missing") for x in issues if "missing" in x], [["canonical_id"]])
+            self.assertIn({"source": "星核", "alternatives": ["Tinh Hạch", "Hạch Sao"]}, issues)
+            self.assertEqual([x["unknown"]["op"] for x in issues if "unknown" in x], ["unknown_op"])
 
             w2_out = stg / "w2_reduced.jsonl"
             w2_res, _ = batch._dispatch([
@@ -824,7 +827,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "--inputs", str(w2_in), "--out", str(w2_out),
             ])
             self.assertTrue(w2_res["written"])
-            self.assertEqual(len(w2_res["resolve_first"]), 2)
+            self.assertEqual(w2_res["resolve_first"], issues)
             reduced_rows = [json.loads(ln) for ln in w2_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
             self.assertEqual(reduced_rows[1]["op"], "adjust_master")
             # create_only=True prevents silent overwrite of existing staging output

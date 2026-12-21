@@ -1432,7 +1432,7 @@ class TestV102SelectiveUpgrades(HelperTestBase):
         self.assertEqual(by_name["bad_xxe.xml"]["artifact_type"], "xml_unsafe_dtd")
         self.assertIn("XML_DOCTYPE_OR_ENTITY_REJECTED", by_name["bad_xxe.xml"]["warnings"])
 
-        # 3. Minimal adopted legacy term auto-normalizes cleanly under --stage-context new-adoption (distinct ADOPT_0001/0002 & preserved ID on update)
+        # 3. Only the explicitly attributed legacy row inherits adoption provenance.
         rc_i, out_i, err_i = self.run_cli("batch.py", ["init-novel", "--novel", "SYNTH_ADNORM", "--title", "Adopt Norm"])
         self.assertEqual(rc_i, 0, (out_i, err_i))
         nd = self.ws / "novels" / "SYNTH_ADNORM"
@@ -1440,7 +1440,7 @@ class TestV102SelectiveUpgrades(HelperTestBase):
         deltas_p = nd / "staging" / "ad_norm_deltas.jsonl"
         deltas_p.parent.mkdir(parents=True, exist_ok=True)
         delta_lines = [
-            json.dumps({"target": "MASTER_GLOSSARY.json", "op": "upsert", "term": {"source": "青云宗", "target": "Thanh Vân Tông", "category": "organization"}}, ensure_ascii=False),
+            json.dumps({"target": "MASTER_GLOSSARY.json", "op": "upsert", "term": {"source": "青云宗", "target": "Thanh Vân Tông", "category": "organization", "provenance": "adopted_legacy"}}, ensure_ascii=False),
             json.dumps({"target": "MASTER_GLOSSARY.json", "op": "upsert", "term": {"source": "玄天剑", "target": "Huyền Thiên Kiếm", "category": "item"}}, ensure_ascii=False),
         ]
         _write_bytes(deltas_p, ("\n".join(delta_lines) + "\n").encode("utf-8"))
@@ -1456,6 +1456,7 @@ class TestV102SelectiveUpgrades(HelperTestBase):
         self.assertEqual(len(cids), 2)
         self.assertEqual(mg_after["terms"][0]["category"], "entity.organization")
         self.assertEqual(mg_after["terms"][0]["provenance"], "adopted_legacy")
+        self.assertEqual(mg_after["terms"][1]["provenance"], "manual_patch")
 
         # 4. EPUB 3 Export Gate validates clean EPUB & rejects corrupted mimetype and duplicate spine hrefs
         good_epub = nwu_export._build_epub_bytes("Test Title", "SYNTH_EP", [(1, "Chương 1: Khởi đầu\n\nNội dung chương một.\n".encode("utf-8"))])
