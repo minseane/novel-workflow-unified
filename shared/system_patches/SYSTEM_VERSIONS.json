@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 35,
+  "rules_version": 36,
   "updated_at": "2026-12-22",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
@@ -8,8 +8,8 @@
       "bytes": 5372
     },
     ".agents/skills/nwu-asset-localization/SKILL.md": {
-      "sha256": "f5523af9ca00b0588cf27c85a0c69483fc7a1cc251941c1f711eadb582705f20",
-      "bytes": 5183
+      "sha256": "9c625e57fedbff8a1603927b311cfde00a99f5ab359b7a36e6952c7cea9338d0",
+      "bytes": 6345
     },
     ".agents/skills/nwu-direct-translate/SKILL.md": {
       "sha256": "103846d8760f8f8e836842a595042e712673f6865bb564276ecfd7229f81b21b",
@@ -44,8 +44,8 @@
       "bytes": 7315
     },
     ".agents/skills/nwu-scene-illustrator/SKILL.md": {
-      "sha256": "cdbcec2b54b46e2960ae971a5e71fa412b0f8c6eab2c46a2f98a31924b0b7e53",
-      "bytes": 4329
+      "sha256": "faa03153550bb14deee06df189be14a5c9298c1fb2b461ea8f9c3cdfcfb58c8b",
+      "bytes": 7449
     },
     ".agents/skills/nwu-source/SKILL.md": {
       "sha256": "df9c6abd22e96c4387f683d45c1c4b0b107682ad7b76c1d7c34ce7a993837756",
