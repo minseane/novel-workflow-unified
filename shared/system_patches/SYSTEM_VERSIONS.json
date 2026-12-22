@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 36,
+  "rules_version": 37,
   "updated_at": "2026-12-22",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
@@ -88,12 +88,12 @@
       "bytes": 613
     },
     "README.md": {
-      "sha256": "afb70a8cdaf9f0f3d6cf016c26580deb557b9ad2d2c40af308761859d3750133",
-      "bytes": 35391
+      "sha256": "1f0ac7937564866fda0c9c50f95eb2c63dc4891ec089bc8795935a31fbb9dbdc",
+      "bytes": 36337
     },
     "START_HERE.md": {
-      "sha256": "57e665305dd8c8d21027ee7affa5191be16b1a0bdea68b62627a20b4ca948c9c",
-      "bytes": 10155
+      "sha256": "4679282f2be64556148d402645ba191c33a30f94edd269d6ac5fb58b6458e8ff",
+      "bytes": 11097
     },
     "THIRD_PARTY_LICENSES.md": {
       "sha256": "d49f4103e1f4d75a810850eb91318caea2dc0ed93666b431df2786801eb86141",
@@ -120,12 +120,12 @@
       "bytes": 18302
     },
     "docs/QUICK_START_EN.pdf": {
-      "sha256": "c8cd7c964fbd734cf595ebdb417423e65fe2f28209397ee73392952538c1ea78",
-      "bytes": 164872
+      "sha256": "8057586647e8c8dee04dda6d9f67af5ee2cfc55badf991ff914c240e89af0291",
+      "bytes": 1781513
     },
     "docs/QUICK_START_VI.pdf": {
-      "sha256": "863535830e2b8c39d68f9800a1bac07b3df02d720bacb707168754f690a2d317",
-      "bytes": 186007
+      "sha256": "26d74582d43454aa02904af02615a7b879c85f19f01b5e1e587897d07b9ce089",
+      "bytes": 1799107
     },
     "novels/_template/CANON_STYLE.md": {
       "sha256": "46262d1169590bd6ac445c05b0bf669f9ca60316448743225b19834aac66fedf",

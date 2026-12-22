@@ -40,6 +40,14 @@ Khi dùng **Gemini Tasks + Google Drive**, xem đầy đủ mẫu A (Hybrid) và
 
 **Dịch chữ trên ảnh.** Gửi bìa hoặc thư mục ảnh và nhắn “Chuyển chữ sang tiếng Việt, giữ nét tranh và bản gốc.” Tùy công cụ sẵn có, AI lưu bản mới vào nơi bạn chọn hoặc thư mục ảnh của truyện và gửi liên kết.
 
+**Vẽ minh họa.** Gửi đoạn truyện hoặc chỉ rõ cảnh bạn muốn vẽ. “Bà đưa thư mỉm cười, chìa lá thư có dấu sáp đỏ. Con rồng cúi đầu, nhẹ nhàng ngậm lấy mép thư. Vẽ bằng mực và màu nước, khung ngang 3:2.”
+
+**Thiết kế bìa.** “Đọc chương 1–100 rồi làm bìa dọc. Gợi mâu thuẫn chính nhưng đừng tiết lộ kết cục. Chừa chỗ cho tên truyện và kiểm tra khi thu nhỏ.”
+
+**Giữ đúng nhân vật.** “Giữ khuôn mặt và trang phục ở ảnh 1, dùng nét vẽ của ảnh 2. Đổi sang cảnh tựa lan can uống trà.” Nếu vẽ nhiều cảnh, bạn có thể yêu cầu bảng mẫu nhân vật từ nhiều góc.
+
+Nếu phiên chat không có công cụ vẽ, hãy nhờ AI soạn câu lệnh kèm thứ tự ảnh mẫu để dùng ở công cụ khác. [Xem ví dụ ở trang 6](docs/QUICK_START_VI.pdf#page=6).
+
 ## Đưa bản đã duyệt lên trang truyện (Hako)
 
 > “Xem trước việc đăng chương 21–24 vào tập 2. Chương 22 có chú thích, giữ đúng vị trí. Chưa gửi gì lên Hako.”
