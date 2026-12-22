@@ -7,7 +7,7 @@ Mỗi workflow có thể đọc user_config/USER_PREFERENCES.json riêng. Chỉ 
 
 Một Main ghi cho một truyện. Các lô của cùng truyện nối tiếp. Khi giao việc, nêu câu hỏi, phạm vi được sửa, cảnh chỉ đọc, đường dẫn và đầu ra riêng trong staging. Dùng role đúng việc trong workflow/subagents và skill tương ứng dưới .agents/skills. Nếu thiếu công cụ host, làm tuần tự và giữ nguyên tiêu chuẩn độc lập W4.
 
-**Chia việc.** Dùng người Nhanh–Khỏe đủ năng lực văn học, suy nghĩ vừa–cao. Independent dùng mức cao, tối đa một người ngang Main (inherit hoặc tương đương) mỗi bước kể cả kiểm lại. Người làm không tự duyệt. Thiếu người độc lập thì giữ nháp và nêu phần còn thiếu. Một người theo trọn chương. Đếm ký tự thực, giảm lát khi nén, cắt hoặc nhầm cảnh. Giới hạn tính cả run_workflow. Mốc theo tải, tính đồng thời PC 2–4, Tasks 4–6, thuần đích và QA độc lập 1–2, tổng phiên theo việc. Ưu tiên model nhanh đủ nghề, suy luận cao nếu có. Thử đọc mẫu, giữ shell khi cần CLI trong bản cô lập. Sau gián đoạn chỉ giao lại phần thiếu. Khi đã qua 6–8 thao tác nhẹ, 10+ thao tác nặng hay 180–220k ngữ cảnh, xem lại sức nhớ, đổi sớm hơn nếu cần và mở mới cho cụm nặng tiếp theo.
+**Chia việc.** Chọn rõ worker W2–W4 Nhanh–Khỏe mid-tier đủ nghề văn, suy luận vừa–cao. Independent QA main-tier (inherit hoặc tương đương), suy luận cao, tối đa một người mỗi bước kể cả kiểm lại. Người làm không tự duyệt. Thiếu người độc lập thì giữ nháp và nêu phần còn thiếu. Một người theo trọn chương. Đếm ký tự thực, giảm lát khi nén, cắt hoặc nhầm cảnh. Giới hạn tính cả run_workflow. Mốc theo tải, tính đồng thời PC 2–4, Tasks 4–6, thuần đích và QA độc lập 1–2, tổng phiên theo việc. Ưu tiên model nhanh đủ nghề, suy luận cao nếu có. Thử đọc mẫu, giữ shell khi cần CLI trong bản cô lập. Sau gián đoạn chỉ giao lại phần thiếu. Khi đã qua 6–8 thao tác nhẹ, 10+ thao tác nặng hay 180–220k ngữ cảnh, xem lại sức nhớ, đổi sớm hơn nếu cần và mở mới cho cụm nặng tiếp theo.
 
 | Bước | Thực hiện | Independent |
 |---|---|---|
@@ -69,7 +69,7 @@ Use only the stage that serves the user's request. A direct request (clean a sou
 - **W4** (`/w4`): [workflow/stages/W4_READER_QA.md](workflow/stages/W4_READER_QA.md) + `.agents/skills/nwu-reader-qa/SKILL.md` + `nwu-file-integrity`
 - **W5** (`/w5`): [workflow/stages/W5_CORRECTION_EXPORT.md](workflow/stages/W5_CORRECTION_EXPORT.md) + `.agents/skills/nwu-reader-qa/SKILL.md` + `nwu-file-integrity`
 - **W6** (`/w6`): [workflow/stages/W6_LEARNING.md](workflow/stages/W6_LEARNING.md) + `.agents/skills/nwu-lesson-repair/SKILL.md`
-- Làm bìa, banner, bản đồ hoặc dịch chữ trong ảnh, kể cả thư mục ảnh, mở [kỹ năng ảnh](.agents/skills/nwu-asset-localization/SKILL.md) khi cần.
+- [Vẽ cảnh, nhân vật, bìa hoặc banner mới](.agents/skills/nwu-scene-illustrator/SKILL.md) theo yêu cầu. [Dịch chữ trên ảnh sẵn có](.agents/skills/nwu-asset-localization/SKILL.md) kể cả bản đồ và thư mục ảnh.
 - **Utilities & Diagnostics:** Root CLI `python -B nwu.py` ([workflow/helpers/CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md)), `/clean-source` (`batch clean-source`), `batch split-source`, read-only `python -B nwu.py diagnose --json`, and `/upgrade` ([UPGRADE.md](UPGRADE.md) via `python -B nwu.py upgrade` / `integrity upgrade-zip`).
 
 ## 4. Orchestration, Independence & Interruption Recovery

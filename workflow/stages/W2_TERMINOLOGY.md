@@ -56,7 +56,7 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - Với truyện mới hoàn toàn (lô đầu, `MASTER_GLOSSARY.json` đang rỗng), đi thẳng từ `SOURCE_CLEAN.txt` và `pending-terms`.
 - Dùng `slice-window --mode w2-source`, `glossary-query` và `pending-terms` để tìm ứng viên ngay trong cảnh. Mô hình **phải thấy nguyên câu và người nói** kể cả khi câu không có từ khớp sẵn trong glossary.
 - Tiêu đề, regex và kết quả gom chỉ gợi ý ứng viên. Chưa đọc hết thì báo đúng phần còn thiếu và nối từ đó.
-- Khi đã chia cửa sổ cho [w2-glossary-miner.md](../subagents/w2-glossary-miner.md) đọc đủ, **không bắt Main đọc lại toàn bộ phần miner đã đọc đủ** — Main tập trung gom, đối chiếu xung đột, xử lý nhóm cần tra sâu và soát điểm dễ rơi.
+- Main dùng cửa sổ gốc và kết quả Miner để phân xử xung đột và kiểm mục rơi, không đọc lại cả lát. Khi tự đào, Main cũng tự tra web mọi ca cần nguồn ngoài được phép. Báo người dùng phần chưa xác minh nếu cả nhóm thiếu công cụ hoặc quyền.
 - Khi lô bước sang tuyến/thể loại mới (ví dụ nghi lễ triều đình, pháp y, hệ thống), tra chỉ đọc kho preset (`presets/genres/`) và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md) ngay ở `W2`, nhưng **chỉ đưa vào quy tắc lô những gì thực sự xuất hiện trong `SOURCE_CLEAN.txt`**.
 
 ### Bước 2 — Ghi ngay tại chỗ & gom theo thực thể
@@ -85,7 +85,7 @@ Danh nhân chỉ được nhắc dùng `entity.historical_ref`, điển tích d�
 Tách mục thêm và sửa, nêu cách đối chiếu, số gửi so với số cần kiểm và phần thực kiểm được xác nhận. Rà cùng họ khi đích thay đổi.
 Khi giao W3, chuyển đúng khối các lời báo nghỉ ngoài truyện, câu neo ảnh, tên chuỗi nhiều phần và quy ước nhấn giọng cho bản chữ thuần.
 
-Sau gom và phân xử, bắt buộc kiểm độc lập cả khi Main tự đào. Chỉ miễn lô không đổi hoặc câu hỏi lẻ 1–2 từ ngoài lô. Giao các quyết định đã chọn từ đầu ra reduce-staging hoặc nháp Main, S01, ID, nghĩa, phạm vi và đích dự kiến. Giữ cùng họ alias một người. Không gửi lời biện hộ. Người kiểm tự mở cảnh SOURCE, glossary-query và tra IP khi được phép. Chỉ kiểm lại họ thay đổi sau sửa. Theo trần AGENTS.
+Sau gom, kiểm độc lập cả khi Main tự đào. Chỉ miễn câu hỏi lẻ 1–2 từ ngoài lô hoặc lô không đổi, không còn nghi vấn tái xuất. Không có từ mới vẫn phải kiểm nếu còn nợ. Nếu cửa sổ cũ thiếu ID, tra theo dạng gặp hoặc tạo lại đúng lát. Giao cửa sổ w2-source gốc, S01, quyết định dự kiến theo ID, nghĩa và phạm vi, không kèm lời biện hộ. Independent đối chiếu cả shared_terms với đề xuất để bắt ID bị bỏ sót, tự mở cảnh, glossary-query và tra nguồn ngoài khi cần và được phép. Thiếu công cụ thì báo giới hạn, giữ nháp. Bỏ tra, bịa nguồn hoặc sai căn cứ thì trả NEEDS_FIX. Giữ cùng họ alias một người và chỉ kiểm lại họ đổi theo trần AGENTS.
 - Ví dụ: đối chiếu chuỗi đa nghĩa như `火水` với cảnh mời rượu cụ thể, hoặc phân biệt hai tên cùng xuất hiện trong một cảnh với nghĩa phổ thông ở cảnh khác.
 - Nếu hai phương án chỉ khác nhau về gu thẩm mỹ, **hỏi thẳng người dùng** thay vì gọi thêm AI.
 
@@ -129,7 +129,7 @@ Cấu trúc 4 trường bắt buộc cho mỗi mục `w4_watchlist` (Nhánh `B` 
 ## 4. Một Quyết Định, Nhiều Cách Trình Bày & Điểm Chốt `W2`
 
 Chỉ gộp source_variants khi cùng nghĩa và cùng cách dịch. Tách danh xưng cần đích khác theo cảnh.
-Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ dấu / thuộc tên thật. Dành remark cho lưu ý còn hiệu lực, tách bằng chứng và giữ tiểu sử cũ.
+Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ căn cứ cũ còn đúng. Hết lời nhắc chưa đủ chứng minh đã tra. Giữ dấu / thuộc tên thật. Trong remark, thay đúng lời nhắc đã xử lý bằng nguồn kiểm lại được cho nghĩa này, căn cứ tác giả tự đặt hoặc lựa chọn đích danh. Giữ lore, mốc chương, tiểu sử và điều kiện còn hiệu lực. Để chứng cứ dài riêng. Khi lập patch và đọc lại terms sau WAL, đối chiếu mọi lựa chọn gán cho người dùng với lời chốt đúng từ. “OK chốt bảng” không xác minh nguồn hay từng từ.
 ### Trình đề xuất & chốt tự nhiên với người dùng
 1. **Giữ một nguồn sự thật trong staging:** Dùng chính file JSONL đề xuất đã đối chiếu (và phần người dùng sửa) để dựng báo cáo Markdown, cập nhật project và chiếu sang đầu nhận dịch:
    ```text

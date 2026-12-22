@@ -36,9 +36,9 @@
    - **Nhánh B:** chủ đạo tên riêng, thỉnh thoảng có nghĩa thường -> đưa vào `BATCH_GLOSSARY.json` + kèm mục `watchlist` (4 trường).
    - **Nhánh C:** dạng ngắn va chạm mạnh từ thường -> bỏ dạng ngắn khỏi app phẳng, đề xuất cụm dài rõ nghĩa (nếu có) + ghi mục `watchlist` (`branch: "C"`) để truyền đủ nghĩa và điều kiện tới Direct và `W4`.
    - **Vệ sinh `|`:** chỉ gom vào `variants` / nối `|` các dạng bề mặt của **cùng một thực thể duy nhất**.
-4. **Tránh lặp lại tra cứu tốn kém khi chạy nhiều cửa sổ:**
-   - Với các mục tên IP chính thức, điển cố, từ lóng hoặc tên ngoại quốc chưa chắc chắn cần tra nguồn ngoài, đặt `"needs_research": true` kèm `term_cn`, `chapters`, `anchor_quote` và ghi chú ngắn để Main gom theo nhóm thực thể và tra **một lần duy nhất**.
-   - Nếu đang chạy một mình hoặc được giao phụ trách tra cứu nhóm đó, dùng truy vấn tối thiểu trên nguồn phù hợp, không dán đoạn văn bản thảo riêng lên công cụ tìm kiếm công khai; nếu chưa kiểm được thì ghi rõ chưa kiểm được.
+4. **Xác minh ngay trong lát được giao.**
+   - Mở cả mục dùng chung trong window.json. Tra glossary-query theo ID khi chỉ gặp bí danh. Gom cùng thực thể và nghĩa, tự tra web mọi ca cần nguồn ngoài, không giới hạn số mục. Chỉ tìm từ khóa công khai được phép, không gửi văn bản thảo.
+   - Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào evidence. Không tra lại nghĩa đã chốt có căn cứ và hết nghi vấn. Nếu thiếu quyền, công cụ hoặc chưa xác minh được, báo Main rõ lý do và giữ needs_research=true. Không suy ra tác giả tự đặt vì tìm không thấy.
 
 ---
 
@@ -79,7 +79,7 @@ Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên 
 
 Trả tóm tắt ngắn gọn về Main (không bắt Main phải đọc lại cả lát cắt đã đọc đủ):
 - Đường dẫn file JSONL đã ghi và **phạm vi chương đã đọc đủ** (kể cả chương không phát sinh thuật ngữ mới).
-- Số lượng mục `new_term`, `adjust_master`, `watchlist`, và danh sách nhóm `needs_research` cần tra một lần.
+- Báo số mục new_term, adjust_master, watchlist và ID còn nghi vấn cùng đường dẫn cửa sổ gốc, kể cả khi không có từ mới.
 - Người cũ tái xuất dù không có từ mới, đối chiếu S01 và đoạn nối. Báo trong tóm tắt cho Main chiều gọi, ngôi kể riêng, chương/cảnh và mốc đổi vai hoặc danh tính đáng chú ý. Chưa có tiền lệ tương đương thì nêu rõ để Main tra Reader. Không nhét lưu ý này vào JSONL.
 - Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn.
 

@@ -1071,6 +1071,22 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
 class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
     """W2 pending-terms, W2/W4 reduce-staging, slice-window, gate report & W4 review scene packages."""
 
+    def test_unresolved_window_identity(self):
+        from workflow.helpers.batch import _window_glossary
+        def line(cid, note):
+            return dict(canonical_id=cid, source="光", target="Light", remark=note,
+                        decision_status="approved", scope="global")
+        for note in ("verify exact official", "Verify if official", "cần kiểm tra", "cần xác minh",
+                     "cần đối chiếu", "chưa xác nhận", "tạm dịch", "needs research", "cần tra cứu",
+                     "cần kiểm chứng", "cần xác nhận", "verify spelling. Verified unrelated title"):
+            with self.subTest(note=note):
+                rows = _window_glossary([line("T1", note), line("T2", "Verified title"),
+                                         line("T3", "Named by the author")], [], "光")[0]
+                self.assertIn("T1", rows[0])
+                self.assertIn(note, rows[0])
+                self.assertNotIn("T2", rows[1])
+                self.assertNotIn("T3", rows[2])
+
     def test_pending_terms_longest_match_masking_stopwords_and_boundary_compounds(self) -> None:
         terms = [
             _make_master_term("T1", "星瀾殿", "Tinh Lan Điện", category="entity.location", gender="not_applicable"),

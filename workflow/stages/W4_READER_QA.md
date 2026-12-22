@@ -94,7 +94,7 @@ python -B nwu.py patch apply-reader --draft
 
 Chỉ giao `out` vừa tạo thành công ở thư mục mới, đúng chế độ, dải và `draft_sha256` khớp nháp hiện hành. Cắt Native sau sửa của Hunter. Lỗi cắt thì dừng nhánh, không đọc lại đường cũ.
 
-Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua mọi sóng. Trước Independent, dùng batch slice-window --mode w4-native đọc **toàn bộ bản đích** theo trần AGENTS. Sau mỗi lát liền 20–25 chương, trả ngay dải đã đọc cùng câu neo và tín hiệu hoặc báo không thấy rồi mới mở lát kế. Kiểm mối nối, giảm lát khi bị cắt. Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính và logic. Không đề xuất đổi tên, thuật ngữ hay meme. Main đối chiếu SOURCE, CANON_STYLE, MASTER_GLOSSARY và NEGATIVE_KEEP trước khi sửa. Tại Gate nêu đề xuất sửa từ điển gốc nếu có.
+Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua mọi sóng. Trước Independent, dùng batch slice-window --mode w4-native đọc **toàn bộ bản đích** theo trần AGENTS. Sau mỗi lát liền 20–25 chương, trả ngay dải đã đọc cùng câu neo và tín hiệu hoặc báo không thấy rồi mới mở lát kế. Kiểm mối nối, giảm lát khi bị cắt. Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính và logic. Không đề xuất đổi tên, thuật ngữ hay meme. Main so SOURCE, CANON_STYLE và NEGATIVE_KEEP trước khi sửa. Chỉ mở mục Master liên quan khi gặp chỗ cấn, mâu thuẫn hoặc còn dấu cần kiểm. Giữ nghĩa đã chốt có căn cứ, không tra lặp. Phân biệt Reader lệch Master với cần đổi Master. Chỉ đề xuất đổi Master tại Gate khi có nguồn đối chiếu thật, lý do cho người đọc và canonical_id kèm số chỗ theo chương. Thiếu căn cứ thì giữ nguyên.
 
 ## 4. Independent QA phương án A
 
