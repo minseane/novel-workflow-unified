@@ -83,11 +83,4 @@ Trả tóm tắt ngắn gọn về Main (không bắt Main phải đọc lại c
 - Người cũ tái xuất dù không có từ mới, đối chiếu S01 và đoạn nối. Báo trong tóm tắt cho Main chiều gọi, ngôi kể riêng, chương/cảnh và mốc đổi vai hoặc danh tính đáng chú ý. Chưa có tiền lệ tương đương thì nêu rõ để Main tra Reader. Không nhét lưu ý này vào JSONL.
 - Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn.
 
-Main chuyển đề xuất phẳng new_term → add, adjust_master → update sau khi đối chiếu nguồn. Kiểm lại 0-hit với bí danh và ấn bản, tên IP chưa chắc thì để tra, chưa approved. category bắt đầu bằng entity., lore., mechanic., object., media., language. hoặc ui. Ghi gender theo căn cứ, chưa biết dùng unknown. 
-`patch term --patch-file` (JSONL)
-```jsonl
-{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
-{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
-```
-
-Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ biến thể cũ đúng dù vắng ở lô này. Tách kính ngữ, chức vụ, đời máy và tên rút gọn khi khác cách dùng.
+Đọc đủ read_parts theo thứ tự và đối chiếu legacy_verify_ids theo cảnh, kể cả khi không có từ mới.

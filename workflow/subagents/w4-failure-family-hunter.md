@@ -46,3 +46,5 @@ Trình bày gọn theo từng họ lỗi đã dò:
 3. **Ảnh hưởng tri thức cần nối theo (nếu có):** Ghi ngắn nếu phát hiện thiếu alias, sai nghĩa trong `MASTER_GLOSSARY.json`, thiếu bẫy trong `DOMAIN_ERRORS_AND_LORE.md` hoặc cần bổ sung quy ước xưng hô trong `CANON_STYLE.md`.
 
 Rà từ đầu phạm vi kể cả các sóng trước khi phát hiện họ mới.
+
+Mở read_parts của phạm vi được giao, kiểm cả biến thể và ca dễ bắt oan.

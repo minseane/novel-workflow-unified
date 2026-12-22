@@ -74,3 +74,5 @@ Gửi báo cáo ngắn gọn về Main gồm:
 - Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**.
 
 Giữ TSV trong staging.
+
+Đọc brief và lần lượt read_parts nếu có, nếu không đọc input.md. Tự soát nghĩa, để w3-record kiểm cơ học, không tự viết shell đếm lại.

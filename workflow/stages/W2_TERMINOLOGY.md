@@ -185,3 +185,13 @@ Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ 
 Khi gặp lại nhân vật, danh xưng hoặc nhóm, đối chiếu ghi chú với cảnh và S01 trước khi giao gói cho ứng dụng dịch ngoài, chỉ đưa vào S01 quy ước xưng hô, ngôi kể hoặc số ít/số nhiều đã chốt còn thiếu đúng mốc, không chép tình tiết tương lai hay ép xuất cả ghi chú bằng guard.
 
 Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa chọn và trạng thái vào nháp hiện có hoặc một ghi chú staging nếu thiếu. Khi tiếp quản, đối chiếu từng mục đến khi giải quyết hoặc hỏi.
+
+Main chuyển đề xuất phẳng new_term → add, adjust_master → update sau khi đối chiếu nguồn. Kiểm lại 0-hit với bí danh và ấn bản, tên IP chưa chắc thì để tra, chưa approved. category bắt đầu bằng entity., lore., mechanic., object., media., language. hoặc ui. Ghi gender theo căn cứ, chưa biết dùng unknown. 
+`patch term --patch-file` (JSONL)
+```jsonl
+{"op":"add","source":"雨木","target":"Amaki","category":"entity.character","gender":"unknown"}
+{"op":"update","canonical_id":"T1","source_variants":["雨木君"]}
+```
+
+Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ biến thể cũ đúng dù vắng ở lô này. Tách kính ngữ, chức vụ, đời máy và tên rút gọn khi khác cách dùng.
+Khi chuyển giữ mốc, trích dẫn và nợ có bằng chứng. Kiểm warning_count và liên đới. Đối chiếu từng legacy_verify_ids trước khi chốt.

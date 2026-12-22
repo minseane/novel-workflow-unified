@@ -1760,6 +1760,11 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 except inline_notes.InlineNoteError as exc:
                     raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
 
+                if apply_hako_prefix:
+                    for number,line in enumerate(rendered_txt.splitlines()[1:],2):
+                        if line.lstrip().startswith("***"):
+                            raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
+                                              f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
                 heading_line = raw_txt.splitlines()[0].strip() if raw_txt.splitlines() else f"Chương {ch}"
                 if publish_format == "markdown":
                     heading_for_check = heading_line.lstrip("#").strip()
@@ -2136,6 +2141,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             "lang": effective_lang,
             "rtl": effective_rtl,
             "explicit_profanity_hits": explicit_profanity_hits_doc,
+            "publish_authorized": False,
             "verified_after_write": True,
             "verification": verification,
             "recovered_intents": recovered,

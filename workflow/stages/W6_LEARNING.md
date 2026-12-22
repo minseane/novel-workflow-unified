@@ -81,3 +81,5 @@ Dù tiếp từ bước sửa, mở lại đoạn bản dịch ban đầu RAW0, 
 Nhắc chương tiếp nối và quyết định cần mang sang lô sau.
 
 So rule_id, cặp, dải và mốc trước khi gộp tại chỗ. Xem hai dòng cuối KEEP, kiểm trực tiếp Reader. Dùng absolute_line với L<n> toàn tệp hoặc anchor_quote duy nhất. Không chép neo ghép nhiều vị trí.
+
+Kiểm dấu vết bài học đã chốt và các lỗi cùng họ. Trường stage không chứng minh W6 đã xong.

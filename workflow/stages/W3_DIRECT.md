@@ -130,3 +130,7 @@ Giữ nhịp gộp cử chỉ và thoại của chương ưng ý ngay từ mẫu
 Gói cấp sẵn không tự nhận thuật ngữ vừa đổi. Tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Main gộp tiến độ, chỉ mở lại phần cần đối chiếu.
 Sau khi nhập bản thô, chỉ dọn bản sao tạm hết tham chiếu trong quyền đã có. Giữ gói, bản dịch, brief còn dùng và bàn giao W4.
 Khi giao nháp, nêu phần thực kiểm và nhắc mở phiên W4 mới để soát nghĩa, gọt văn.
+
+Giao brief và read_parts theo thứ tự nếu có, nếu không dùng pack. Kiểm temp_merged_files trước khi bàn giao, chỉ dọn khi có quyền.
+
+Khi nối, so tuyến dịch và mẫu đã chốt với unrecorded_on_disk trước khi giao phần thiếu.

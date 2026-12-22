@@ -495,7 +495,7 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
-        return dict(changed_count=len(set(changed)),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
+        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
 
 
 def cmd_apply_reader(workspace,args):

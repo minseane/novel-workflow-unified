@@ -95,6 +95,8 @@ Trước khi chuyển sang `W2`, trình bày rõ trong chat để người dùng
 Khi thực sự dùng bản phụ để bù hoặc phân xử, lưu bản đối chứng được phép một lần dưới tên mới trong SOURCE/WITNESSES/, dùng lại nếu đã có. Ghi rõ nguồn, ấn bản, chương và đoạn lấy vào ghi chú đang dùng. Không sửa bản đã lưu.
 Ví dụ lấy chương 1 và 3 — batch start --novel ID --range 1-3 → batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope".
 
-Nguồn đã chốt. Mình chuyển sang rà tên và xưng hô nhé?
+Nguồn đã chốt. Chuyển sang rà tên và xưng hô nhé?
 
 Rà watermark nghi vấn “[零一二三四五六七八九十百千万]{2,5}” và dấu hỏi ASCII xen giữa chữ Hán (?<=[一-鿿])\?(?=[一-鿿]). Đọc hai phía, giữ câu hỏi thật và nguyên bản.
+
+Đối chiếu dải chương đã giao với nguồn thật và mốc hai đầu, kể cả khi nối lô.

@@ -189,6 +189,20 @@ class TestReaderExport(unittest.TestCase):
     # 2. Single-batch legacy path & chapters=None when batch is explicit
     # ------------------------------------------------------------------
 
+    def test_reserved_prefix_is_checked_only_for_hako(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = self._make_workspace(td)
+            nd = self._setup_novel(ws, "demo")
+            b = self._write_batch(nd,"C1_1",_chapter_block(1,"Title","Body.\n   ****!\n*** False title"))
+            paths = b / "exports"
+            args = ["w5-export","--novel","demo","--batch",b.name,"--chapters","1","--publish-only"]
+            with self.assertRaisesRegex(cm.NWUError, "reserved"):
+                self._run_export(ws,args+["--publish-format","hako_txt","--out-dir",str(paths/"a")])
+            self.assertFalse((paths/"a").exists())
+            res = self._run_export(ws,args+["--publish-format","plain_txt","--out-dir",str(paths/"b")])
+            self.assertFalse(res["publish_authorized"])
+            self.assertIn("****!",Path(res["publish_path"]).read_text(encoding="utf8"))
+
     def test_single_batch_legacy_path_and_implicit_batch_chapters(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             ws = self._make_workspace(td)

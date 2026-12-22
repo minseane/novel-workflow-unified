@@ -99,3 +99,7 @@ Khi có bài học dùng lại được, đề nghị lưu cho lô sau. Trước
 Sau vá, trước w5-export, chạy một lượt radar --json sweep-family mỗi lô với --regex và --pattern "(?i)\bông\b" --pattern "(?i)\bcô ta\b" (thay bằng họ thực tế). Dùng --out mới trong staging để xét hết hit kể cả đầu câu. Kiểm ngoại lệ trong cảnh, ngoài phạm vi chỉ báo. Giữ exports_dir theo CLI_INTERFACE.md.
 
 `publish inspect --series S --category C` chỉ liệt kê tập. Chỉ rõ `--book` để đọc chương. Với một truyện, host và tập đã có, lặp `--packet A --packet B` theo thứ tự trong `publish manage` (create/batch hoặc riêng edit) hay `publish sync` (update). Xem trước cả chuỗi, chỉ `--apply` sau khi duyệt đúng nội dung. Nếu dở, kiểm sổ, reconcile từng gói nghi vấn, xem trước lại phần còn lại. Không gửi lại mù. Batch từ chối HTML kể cả ảnh, ghi chú và dòng bắt đầu bằng `***` sau bỏ trắng trái. Chương mới có cấu trúc dùng create HTML, chỉ escape phần chữ với `quote=False` và kiểm đọc lại neo. Chương đã đăng sửa tại chỗ.
+
+Lấy đường dẫn đã kiểm từ kết quả xuất, đối chiếu link và ZIP. Xuất xong chưa có quyền đăng.
+
+Đối chiếu đúng chương và Reader với mục xuất hoặc đăng trong CLI_INTERFACE.md trước khi thao tác.

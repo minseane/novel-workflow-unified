@@ -95,3 +95,5 @@ Không lặp lại mọi thao tác dò đã làm và không chỉ tìm dẫn ch�
    - **Không** dùng AI đọc cả bộ truyện trong `NEW` và **không** làm `W2` sớm.
 
 Bạn muốn bắt đầu xử lý nguồn từ chương nào?
+
+Khi tiếp quản, đối chiếu hồ sơ, ấn bản, cặp ngôn ngữ và quyền dùng nguồn trước khi tạo mới.

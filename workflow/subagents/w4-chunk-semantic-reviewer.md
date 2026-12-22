@@ -50,3 +50,5 @@ Trình bày gọn, đi thẳng vào nội dung giúp Main áp sửa và mở r�
 3. **Các mục KEEP có hệ quả:** Ghi rõ `chapter_id`, `line`, `text` (nguyên câu đang giữ) và vì sao có hệ quả — để Main quyết định đưa vào `build-review-pkg --keep`.
 4. **Mẫu họ lỗi & phạm vi cần mở rộng:** Ngay khi thấy dấu hiệu lặp (cả tiếng Trung, tiếng Việt, biến thể, xưng hô), gửi kèm mẫu tìm kiếm và phạm vi chương nên quét để Main xử lý hoặc giao săn họ lỗi.
 5. **Điểm còn chưa chắc / cần mở rộng cảnh hoặc hỏi người dùng** (ví dụ chạm nghi lỗi nguồn/edition).
+
+Đọc đủ read_parts song ngữ theo thứ tự. Khi nối cùng mạch chỉ mở lại tài liệu tĩnh đã đổi.

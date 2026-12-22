@@ -1155,7 +1155,8 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             if raw.exists():
                 if read_bytes_strict(raw) != raw0_bytes:
                     raise NWUError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND_CONFLICT","Preserve the existing RAW0")
-                return {"status":"NOOP","raw0":str(raw)}
+                from workflow.helpers import _common as cm
+                return {"status":"NOOP","raw0":str(raw),**cm.merged_hint(batch_dir,raw0_sha)}
             if bs.get("w3_adapter")=="agent_direct" and bs.get("w3_merged_sha") != raw0_sha:
                 raise NWUError(EXIT_CONFLICT,"W3_MERGED_RAW0_SHA_MISMATCH",str(raw0_src))
             from workflow.helpers import _common as cm
@@ -1163,7 +1164,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             meta = batch_dir/"BATCH_STATE.json"
             cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
                 targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
-            return {"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
+            return {**cm.merged_hint(batch_dir,raw0_sha),"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
                     "warnings":_quote_mix(raw0_bytes.decode("utf-8"))}
 
 
@@ -1350,6 +1351,8 @@ def validate_chunk(workspace,args,*,record=False):
             raise NWUError(EXIT_CONFLICT,"LEGACY_CHUNK","Compare the existing translation and reissue just this assignment with w3-next --reissue")
         parts = cm.indexed_chapters(source,profile,"source")
         inputs = batch._direct_pack(nd,bd,profile,state,parts,chunk)
+        if batch._compact_mode(chunk):
+            cm.read_parts(path.parent,read_bytes_strict(path.parent/"input.md"),direct=True,verify=True)
         if (sha256_bytes(dump_json_bytes(inputs))!=chunk["input_sha"]
             or sha256_file(path.parent/"input.md")!=chunk["pack_sha"]
             or read_utf8_strict(batch._chunk_path(bd,chunk["prefix"]))!=inputs["style"]):
@@ -1409,7 +1412,9 @@ def validate_chunk(workspace,args,*,record=False):
                     alert.update(source_marks=dict(Counter(quotes(src))), target_marks=dict(Counter(quotes(text))))
                 warnings.append(alert)
         if count_cjk_chars(text):
-            warnings.append(dict(check="source script",count=count_cjk_chars(text)))
+            hits = [(n, m.group()) for n, line in enumerate(text.splitlines(),1) for m in cm.CJK_RE.finditer(line)]
+            if hits:
+                warnings.insert(0, dict(check="source script",count=len(hits),line_samples=hits[:5]))
         if len(src) and not 0.5<len(text)/len(src)<6:
             warnings.append(dict(check="length",source=len(src),target=len(text)))
         for items in _check_w3_repetition_source_aware(src,text):

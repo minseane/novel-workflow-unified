@@ -58,3 +58,5 @@ Independent nhận independent.json từ nền thật đến nháp đã ghép, m
 Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu. Truyền cùng danh sách giữ nguyên đầy đủ cho từng gói. Hợp included_chapters phải phủ đủ required_chapters của cùng bản, kể cả chương chỉ giữ nguyên có chủ ý. Đối chiếu toàn cảnh từ source và target, tra terms theo chỉ mục từ 0 trong shared_terms của chính gói. Mở rộng quanh dòng sửa khi cần. Không tự cắt JSON. Kiểm lại thay đổi muộn cùng họ lỗi, mã duyệt vẫn áp cho toàn nháp.
 
 Mở gói trực tiếp, đối chiếu before/after và KEEP. Nếu source_sliced thiếu cảnh, đọc tệp theo đường dẫn hoặc yêu cầu --full-scenes. Không nạp lại tài liệu điều phối đã giao cho Main.
+
+Đọc trọn read_parts và kiểm cả thay đổi, dòng xóa, KEEP theo neo. Tự xét cả câu bên cạnh.

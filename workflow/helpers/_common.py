@@ -24,6 +24,7 @@ import errno
 import hashlib
 import io
 import json
+import unicodedata
 import math
 import os
 import re
@@ -1143,8 +1144,9 @@ def _intent_sha(root: Path, path: Path) -> str | None:
     path = assert_no_junction_escape(path, root, code="INTENT_TARGET_ESCAPE")
     if not os.path.lexists(path):
         return None
+    started = time.monotonic()
     if not path.is_file() or not unique_link(path):
-        raise NWUError(EXIT_CONFLICT, "INTENT_TARGET_ESCAPE", f"Invalid or aliased target {path}")
+        raise NWUError(EXIT_CONFLICT, "INTENT_TARGET_ESCAPE", "WAL hash: invalid or aliased target "+_link_detail(path, started))
     return sha256_file(path)
 
 
@@ -1170,16 +1172,13 @@ def _check_members(root, paths):
 
 def _release_intent_stage(root, stage, targets):
     """Remove only owned payloads whose digest still matches the journal."""
+    owned = []
     for t in targets:
         for key, field, prefix in (("backup_name", "before_sha", "before"), ("staged_name", "after_sha", "after")):
             name = t.get(key)
             if isinstance(name, str) and re.fullmatch(prefix + r"_[0-9]+\.bin", name):
-                path = stage / name
-                with contextlib.suppress(OSError, NWUError):
-                    if t.get(field) and _intent_sha(root, path) == t[field]:
-                        path.unlink()
-    with contextlib.suppress(OSError, NWUError):
-        _rmdir_owned(root, stage)
+                owned.append((stage/name,t.get(field)))
+    _release_owned(root, stage, owned)
 
 
 def _created_scope(root, created, targets):
@@ -2059,6 +2058,12 @@ def historical_chapters(nd, profile, chapters, edition):
 
 def drive_issues(folder, state=None):
     """Check names only. Never select, rename or repair a Drive copy."""
+    history = folder/"history"
+    if history.is_dir() and not history.is_symlink() and not getattr(history.lstat(),"st_file_attributes",0) & 1024:
+        for item in history.glob(".intent_stage_*"):
+            op = item.name.removeprefix(".intent_stage_")
+            if not os.path.lexists(history/f"intent_{op}.json"):
+                yield f"WAL_STAGE_RETAINED:{folder.name}/history/{item.name}"
     if state is None:
         expected = ["NOVEL_PROFILE.json", "MASTER_GLOSSARY.json", "CANON_STYLE.md"]
         known = set(expected) | {"NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
@@ -2993,3 +2998,135 @@ def lane_defaults(workspace, novel, lane, adapter, profile, fallback):
     if not lane:
         lane = ("agent_direct" if adapter=="agent_direct" else ("external_tbl" if adapter=="tbl" else "external_adapter") if adapter else fallback)
     return lane, adapter or ("agent_direct" if lane=="agent_direct" else "tbl")
+
+def read_parts(folder, data, *, direct=False, verify=False):
+    """Small Direct packs already are the reading copy. Bind every other part to its assignment."""
+    lines = data.decode("utf-8").splitlines(True)
+    if direct and len(data) <= 36000 and len(lines) <= 750:
+        if any(folder.glob("read_part_*.md")):
+            raise NWUError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Unexpected reading part")
+        return []
+    digest = sha256_bytes(data)
+    parts, buf = [], bytearray()
+    count = 0
+    # Reserve the first physical line for provenance. Prefer whole lines.
+    for line in lines:
+        raw = line.encode()
+        if buf and (count >= 749 or len(buf)+len(raw) > 35500):
+            parts.append(bytes(buf))
+            buf.clear()
+            count = 0
+        while len(raw) > 35500:
+            cut = 35500
+            while raw[cut] & 192 == 128:
+                cut -= 1
+            # Keep a base with its combining marks when a long paragraph spans files.
+            previous = cut
+            while cut and unicodedata.category(raw[cut:cut+4].decode("utf8","ignore")[0]).startswith("M"):
+                cut -= 1
+                while raw[cut] & 192 == 128:
+                    cut -= 1
+            cut = cut or previous
+            if raw[cut-1:cut+1] == b"\r\n":
+                cut -= 1
+            parts.append(raw[:cut])
+            raw = raw[cut:]
+        buf.extend(raw)
+        count += 1
+    if buf:
+        parts.append(bytes(buf))
+    if not parts or b"".join(parts) != data:
+        raise NWUError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Incomplete reading copy")
+    files = []
+    for i, body in enumerate(parts, 1):
+        path = folder / f"read_part_{i:02d}.md"
+        header = f"# {folder.name} {i}/{len(parts)} pack_sha={digest}\n".encode()
+        expected = header + body
+        if len(expected) > 36000:
+            raise NWUError(EXIT_CONFLICT, "READ_PART_MISMATCH", path.name)
+        if not verify:
+            atomic_write_bytes(path, expected, create_only=True)
+        assert_no_junction_escape(path, folder)
+        if not path.is_file() or not unique_link(path) or path.read_bytes() != expected:
+            raise NWUError(EXIT_CONFLICT, "READ_PART_MISMATCH", path.name)
+        files.append(str(path))
+    if set(folder.glob("read_part_*.md")) != set(map(Path,files)):
+        raise NWUError(EXIT_CONFLICT, "READ_PART_MISMATCH", "Unexpected reading part")
+    return files
+
+
+def scene_text(pack):
+    """Resolve shared indices before presentation. Native scenes only carry target text."""
+    def render(value):
+        return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,separators=(",",":"))
+    rows = [f"{key}: {render(val)}" for key,val in pack.items()
+            if key not in ("chapters","items","shared_terms")]
+    refs = {}
+    for n,scene in pack["chapters"].items():
+        for idx in scene.get("terms",[]):
+            if type(idx) is int:
+                if not 0 <= idx < len(pack["shared_terms"]):
+                    raise NWUError(EXIT_CONFLICT,"READ_PART_MISMATCH","Invalid shared term index")
+                refs.setdefault(idx,[]).append(str(n))
+    rows.extend("C"+",".join(chapters)+" · "+render(pack["shared_terms"][idx]) for idx,chapters in refs.items())
+    for n,scene in pack["chapters"].items():
+        rows.append(f"\n## C{n}")
+        for key,val in scene.items():
+            if key == "terms":
+                rows.extend(render(v) for v in val if type(v) is not int)
+            elif key in ("source","target","context_only"):
+                rows.append(f"### {key} {scene.get(key+'_line','')}\n{val}")
+            elif val or val == 0:
+                rows.append(f"{key}: {render(val)}")
+    return "\n".join(rows)+"\n"
+
+
+def merged_hint(bd, digest):
+    # A stale merge from another attempt is not evidence of a disposable copy.
+    path = bd / "staging" / f"merged_{digest[:16]}.txt"
+    try:
+        assert_no_junction_escape(path, bd)
+        if path.is_file() and path.lstat().st_nlink == 1 and sha256_file(path) == digest:
+            return {"temp_merged_files": [path.name]}
+    except (OSError, NWUError):
+        pass
+    return {}
+
+
+def _release_owned(root, stage, owned):
+    """Retry only a still-identical, journal-bound payload after publication."""
+    for src, digest in owned:
+        if not digest:
+            continue
+        try:
+            assert_no_junction_escape(src, root)
+            first = src.lstat()
+            for attempt in range(2):
+                try:
+                    if _intent_sha(root, src) != digest:
+                        break
+                    assert_no_junction_escape(src, root)
+                    now = src.lstat()
+                    if (os.path.samestat(first, now) and now.st_nlink == 1 and stat.S_ISREG(now.st_mode)
+                            and not getattr(now,"st_file_attributes",0) & 1024):
+                        src.unlink()
+                    break
+                except PermissionError:
+                    if attempt:
+                        break
+                    time.sleep(.05)
+        except (OSError, NWUError):
+            continue
+    with contextlib.suppress(OSError, NWUError):
+        _rmdir_owned(root, stage)
+    if os.path.lexists(stage):
+        print(f"WAL_STAGE_RETAINED: {stage.name}. Verify before cleanup.", file=sys.stderr)
+
+
+def _link_detail(path, started):
+    try:
+        info = path.lstat()
+        attrs = f"nlink={info.st_nlink}, reparse={bool(getattr(info,'st_file_attributes',0) & 1024)}"
+    except OSError:
+        attrs = "unavailable"
+    return f"{path.name} ({attrs}, elapsed={time.monotonic()-started:.3f}s)"

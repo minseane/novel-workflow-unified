@@ -172,3 +172,7 @@ Sau chốt, `integrity project-w2-delivery --adapter agent_direct` dựng brief 
 ### Hako
 
 `publish inspect --series S --category C` chỉ liệt kê tập. Chỉ rõ `--book` để đọc chương. Với một truyện, host và tập đã có, lặp `--packet A --packet B` theo thứ tự trong `publish manage` (create/batch hoặc riêng edit) hay `publish sync` (update). Xem trước cả chuỗi, chỉ `--apply` sau khi duyệt đúng nội dung. Nếu dở, kiểm sổ, reconcile từng gói nghi vấn, xem trước lại phần còn lại. Không gửi lại mù. Batch từ chối HTML kể cả ảnh, ghi chú và dòng bắt đầu bằng `***` sau bỏ trắng trái. Chương mới có cấu trúc dùng create HTML, chỉ escape phần chữ với `quote=False` và kiểm đọc lại neo. Chương đã đăng sửa tại chỗ.
+
+Dùng sync khi sửa chương đã ánh xạ. Khi đăng nối cùng quyển đã duyệt, lặp --packet trong cùng một lần manage. Nếu bị ngắt hãy đối soát trước. Muốn xóa alias cũ cần replace_source_variants: true và danh sách thay thế rõ ràng.
+
+Đọc theo thứ tự read_parts khi có, nếu không dùng pack và brief của khối. resume trả must_read cùng ID unrecorded_on_disk khi có bài chưa ghi nhận. W2 kiểm legacy_verify_ids và warning_count. QA dùng candidate_sha hiện hành. Chỉ gửi link đã kiểm trong exported_files hoặc out_zip. publish_authorized luôn false khi chỉ xuất.
