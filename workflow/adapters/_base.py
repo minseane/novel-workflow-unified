@@ -12,6 +12,16 @@ import re
 VALID_CAST_GENDERS = frozenset({"male", "female", "neutral"})
 
 
+def watch_matches_term(watch_item: dict, term: dict) -> bool:
+    """A pinned ID must agree with the supplied names. Legacy rows match by name."""
+    names = set(forms(watch_item))
+    wid = str(watch_item.get("canonical_id") or "").strip()
+    tid = str(term.get("canonical_id") or "").strip()
+    if wid and tid:
+        return wid == tid and (not names or bool(names.intersection(forms(term))))
+    return bool(names.intersection(forms(term)))
+
+
 def forms(term):
     primary = term.get("source") or term.get("term_cn") or term.get("term_source") or ""
     return list(dict.fromkeys(s.strip() for part in [primary, *(term.get("source_variants") or term.get("variants") or [])]
@@ -202,9 +212,7 @@ def verify_projected_glossary_semantics(
                     branch_c_aliases.add(norm(tok.strip()))
             for wl_item in normalize_watch(w2_decisions.get("w4_watchlist") or []):
                 if isinstance(wl_item, dict) and str(wl_item.get("branch", "")).upper() in {"C", "BRANCH_C", "BRANCH_C_WATCHLIST"}:
-                    tok = str(wl_item.get("term_cn") or wl_item.get("term_source") or "").strip()
-                    if tok:
-                        branch_c_aliases.add(norm(tok))
+                    branch_c_aliases.update(norm(name) for name in forms(wl_item))
             for key_c in ("decisions", "terms"):
                 for dec_it in w2_decisions.get(key_c) or []:
                     if isinstance(dec_it, dict) and str(dec_it.get("branch", "")).upper() in {"C", "BRANCH_C", "BRANCH_C_WATCHLIST"}:
@@ -261,15 +269,11 @@ def verify_projected_glossary_semantics(
     if w2_decisions is not None:
         wl_raw = w2_decisions.get("w4_watchlist")
         if isinstance(wl_raw, list):
-            wl_terms = {
-                str(w.get("term_cn") or w.get("term_source") or "")
-                for w in normalize_watch(wl_raw)
-                if isinstance(w, dict)
-            }
+            watchlist_rows = normalize_watch(wl_raw)
             for term in terms:
                 if term.get("decision_status") in {"branch_b_watchlist", "branch_c_watchlist"}:
                     src = str(term.get("source", ""))
-                    if any(present(v,source_text) for v in forms(term)) and not wl_terms.intersection(forms(term)):
+                    if any(present(v,source_text) for v in forms(term)) and not any(watch_matches_term(w, term) for w in watchlist_rows):
                         errors.append(f"W2_WATCHLIST_MISSING_APPROVED_TERM:{term.get('decision_status')}:{src}")
     return errors
 

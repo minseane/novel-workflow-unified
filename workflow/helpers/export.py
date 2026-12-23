@@ -1170,6 +1170,8 @@ def _verify_written_member_bytes(
     if "\ufffd" in text:
         raise cm.NWUError(cm.EXIT_IO, "POST_WRITE_ENCODING_ERROR", f"Replacement char U+FFFD in written file {label}")
 
+    if fmt == "hako_txt" and (not data.endswith(b"\n") or data.endswith((b"\n\n", b"\r\n"))):
+        raise cm.NWUError(cm.EXIT_IO, "HAKO_EOF", f"Expected exactly one final LF in {label}")
     if fmt in {"txt", "hako_txt", "plain_txt"}:
         parsed = cm.parse_chapters_from_bytes(data, profile, mode="reader")
         got_chs = [sl.chapter_num for sl in parsed]

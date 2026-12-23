@@ -5,9 +5,9 @@ Bắt đầu phiên mới cả app lẫn Direct. Mở mọi tệp `*HANDOFF*` tr
 
 Phiên mới, soát song ngữ toàn phạm vi. Đọc đích rồi nguồn ngay từng cảnh. Nếu mất ý hoặc đảo trật tự, dựng lại diễn tiến từ nguồn. Khi cuối chương đổi người nghe, mở tới lời đáp hoặc hành động. Người nghe có tham gia chính hành động này không? Cùng phe vẫn có thể phải dùng “chúng tôi”. So cả ca đối lập và các vị trí cùng họ. Bản đã chốt vẫn đọc và xuất được khi soát lại.
 
-Independent nhận independent.json từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
+Main chuyển đủ `candidate_sha`, `read_parts`, `changes`, `keep`, `included_chapters`, `required_chapters` từ `build-review-pkg --json`, không mớm đáp án. Chỉ dùng `--keep` khi có KEEP hệ quả. Independent đọc tuần tự đủ read_part_*.md, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
 
-`python -B nwu.py batch build-review-pkg --novel demo --batch C1_2 --out-dir novels/demo/batches/C1_2/staging/review1`
+`python -B nwu.py batch build-review-pkg --json --novel demo --batch C1_2 --out-dir novels/demo/batches/C1_2/staging/review1`
 
 
 > **Phạm vi:** Soát và sửa bản dịch trong phạm vi được giao trên bản làm việc nháp, kiểm độc lập đúng thành phẩm chuẩn bị giao (phương án A), trình kết quả để người dùng chốt thật rồi mới ghi nhận bản chốt.
@@ -101,7 +101,7 @@ Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua
 ### 4.1 Nguồn công việc là bản chuẩn bị giao
 Dựng gói kiểm độc lập bằng:
 ```text
-python -B nwu.py batch build-review-pkg --keep staging/keep.json --out-dir <mới trong staging>
+python -B nwu.py batch build-review-pkg --json --novel N --batch B --out-dir D [--keep FILE]
 ```
 - Tool so sánh **chênh lệch thực** giữa nền trước W4 và thành phẩm định giao theo từng chương, cộng thêm danh sách **KEEP có hệ quả** được truyền qua `--keep`, sinh gói trung lập **`independent.json`**.
 - Phải gom **toàn bộ thay đổi thực tế**: sửa cơ học, sửa tay đã tích hợp, chỉnh ngoài danh sách worker và cả khoảng trống ảnh hưởng cấu trúc. Nếu phát hiện thay đổi ngoài phạm vi được giao, xử lý sai phạm vi trước khi dựng gói.

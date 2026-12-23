@@ -10,7 +10,7 @@ Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đ�
 ## 1. Tính độc lập thật và giới hạn ngữ cảnh
 
 - **Được đọc:**
-  - Gói trung lập do `batch build-review-pkg --keep staging/keep.json --out-dir <mới trong staging>` sinh ra: **`independent.json`**.
+  - Gói trung lập do `batch build-review-pkg --json --novel N --batch B --out-dir D [--keep FILE]` sinh ra, đọc các phần theo thứ tự.
   - Nguyên tác (`SOURCE`), bản đích hiện hành, phần `RAW0` liên quan, và tri thức trung lập của truyện (có thể mở rộng đọc cả cảnh/chương và tra cứu đọc bằng `glossary-query` khi lát cắt trong gói chưa đủ cảnh).
   - Các điều kiện/lựa chọn mà người dùng đã xác lập trước đó.
 - **Tuyệt đối không được nhận hoặc dùng:**
@@ -53,7 +53,7 @@ Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đ�
 
 Khi người nghe đổi, mở tới lời đáp để xem họ có tham gia hành động không. Cùng phe vẫn có thể phải dùng “chúng tôi”.
 
-Independent nhận independent.json từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
+Independent đọc tuần tự đủ read_part_*.md, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
 
 Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu. Truyền cùng danh sách giữ nguyên đầy đủ cho từng gói. Hợp included_chapters phải phủ đủ required_chapters của cùng bản, kể cả chương chỉ giữ nguyên có chủ ý. Đối chiếu toàn cảnh từ source và target, tra terms theo chỉ mục từ 0 trong shared_terms của chính gói. Mở rộng quanh dòng sửa khi cần. Không tự cắt JSON. Kiểm lại thay đổi muộn cùng họ lỗi, mã duyệt vẫn áp cho toàn nháp.
 

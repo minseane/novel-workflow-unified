@@ -65,7 +65,7 @@ python -B nwu.py export w5-export --chapters <dải hoặc danh sách chương>
   - **Không** cắt mù từ dấu vạch ngang đầu tiên đến hết chương: phải nhận diện đúng khối lời tác giả thật, giữ nguyên ngắt cảnh và phần chính văn đứng sau nó; dấu vạch mơ hồ thì giữ lại và báo người dùng.
   - Phân biệt lời tác giả với inline note `[[note: ...]]` của người dịch, giữ đúng kiểu hiển thị từng đích.
   - Kiểm tra cảnh báo tục/nhạy cảm trong ngữ cảnh, tôn trọng cường độ/cách che đã chọn của truyện, nêu rủi ro nếu còn — không tự ý kiểm duyệt khi chỉ được giao xuất tệp.
-- **Xác minh thực bằng mở tệp sau ghi:** Mở kiểm tra trực tiếp tệp đã xuất (và các tệp bên trong ZIP): thứ tự chương, ranh giới đầu/cuối và chỗ cắt chương, encoding, mục lục EPUB, liên kết note, ngắt cảnh và hướng chữ RTL (khi áp dụng). Tự kiểm ngầm. Chỉ liên kết thành phẩm người đọc cần mở và nói rõ chương, điểm còn thiếu, tình trạng mục lục và phần nào chưa đăng.
+- **Kiểm sau xuất.** Dùng kết quả verification của từng tệp và ZIP. Mở đúng phần có cảnh báo và xem mẫu khi xuất lần đầu hoặc đổi định dạng để soát tiêu đề, chỗ cắt, lời tác giả, chú thích, mục lục và chiều chữ. Chỉ gửi liên kết đã kiểm, nêu dải chương, phần thiếu và phần chưa đăng.
 
 ---
 
