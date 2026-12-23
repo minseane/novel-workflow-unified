@@ -37,7 +37,7 @@
    - **Nhánh C:** dạng ngắn va chạm mạnh từ thường -> bỏ dạng ngắn khỏi app phẳng, đề xuất cụm dài rõ nghĩa (nếu có) + ghi mục `watchlist` (`branch: "C"`) để truyền đủ nghĩa và điều kiện tới Direct và `W4`.
    - **Vệ sinh `|`:** chỉ gom vào `variants` / nối `|` các dạng bề mặt của **cùng một thực thể duy nhất**.
 4. **Xác minh ngay trong lát được giao.**
-   - Mở cả mục dùng chung trong window.json. Tra glossary-query theo ID khi chỉ gặp bí danh. Gom cùng thực thể và nghĩa, tự tra web mọi ca cần nguồn ngoài, không giới hạn số mục. Chỉ tìm từ khóa công khai được phép, không gửi văn bản thảo.
+2A đọc trọn lát cả tiêu đề và legacy_verify_ids, không tra web. Ghi nghĩa, vị trí, biến thể và needs_research cho cả tên hiếm có rủi ro. Main gom bằng reduce-staging theo ID, nghĩa và ấn bản, số hàng research_groups tính từ 1. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B. Tra web ở 2B bằng từ khóa công khai, mở shared_terms và tra ID cho bí danh.
    - Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào evidence. Không tra lại nghĩa đã chốt có căn cứ và hết nghi vấn. Nếu thiếu quyền, công cụ hoặc chưa xác minh được, báo Main rõ lý do và giữ needs_research=true. Không suy ra tác giả tự đặt vì tìm không thấy.
 
 ---

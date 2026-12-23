@@ -103,3 +103,5 @@ Sau vá, trước w5-export, chạy một lượt radar --json sweep-family mỗ
 Lấy đường dẫn đã kiểm từ kết quả xuất, đối chiếu link và ZIP. Xuất xong chưa có quyền đăng.
 
 Đối chiếu đúng chương và Reader với mục xuất hoặc đăng trong CLI_INTERFACE.md trước khi thao tác.
+
+Xuất tệp và sửa hẹp không cần QA. Đổi nghĩa diện rộng cần một QA. So cả mẫu phải đổi và mẫu phải giữ, đúng tệp và số đối tượng thực.

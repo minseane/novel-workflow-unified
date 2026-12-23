@@ -1,6 +1,6 @@
 # AGENTS.md — Novel Workflow Unified (NWU)
 
-Mỗi workflow có thể đọc user_config/USER_PREFERENCES.json riêng. Chỉ lưu trực tiếp gu lâu dài đã xác nhận, giữ trường cũ. Đọc cả language_proficiency, ghi lang_proficiency. Không đồng bộ, không lưu quyền, bí mật hay dữ liệu truyện. Nếu xung đột thật thì hỏi. NEW cần QA độc lập sau tạo.
+Mỗi workflow đọc đầu phiên nếu có user_config/USER_PREFERENCES.json riêng. Chỉ lưu trực tiếp gu lâu dài đã xác nhận, giữ trường cũ. Đọc cả language_proficiency, ghi lang_proficiency. Không đồng bộ, không lưu quyền, bí mật hay dữ liệu truyện. Nếu xung đột thật thì hỏi. NEW cần QA độc lập sau tạo. Phiên được ghi, chạy kèm upgrade --check-reminder --json một lần, có available=true mới nhắc một dòng cuối câu trả lời đầu tiên. PowerShell 5.1 dùng UTF-8 cả $OutputEncoding và python -X utf8 -B - với here-string đơn. For requested upgrades follow UPGRADE.md and apply clean changes in one turn.
 
 
 **Tiếp quản.** Đọc đúng hồ sơ, ấn bản và stage trong workflow/stages. Đối chiếu lời giao với file thật và việc dở bằng `batch resume`. Chọn theo sản phẩm người dùng muốn. Sửa một câu đã chốt đi W5. Góp ý trên nháp đi W4. Chỉ xuất thì xuất luôn. Dữ liệu thiếu chỉ mục hoặc tên sai không phải lý do tạo truyện mới.
@@ -13,11 +13,11 @@ Một Main ghi cho một truyện. Các lô của cùng truyện nối tiếp. K
 |---|---|---|
 | NEW | Gọn Main, tiếp quản khó 1–2 | Đúng 1 QA độc lập sau init |
 | W1 | Main, auditor cho biên mơ hồ hoặc nguồn bẩn | Người dùng chốt nguồn |
-| W2 | Main đến 25–30k. Mỗi lượt PC 50–65k nguồn, Tasks 60–80k, lát 25–40k. Mặc định một cụm | Độc lập trừ lô không đổi và hết nghi vấn hoặc hỏi lẻ ngoài lô. Lượt đầu không mớm đáp án, giữ người kiểm cho delta nhỏ, delta ≤1 |
-| W3 Direct | Mẫu 5 chương một người, dùng tiếp sau chốt. Khối 5–6,5k, giao một lần mỗi cụm cùng mạch khoảng 35–40k nguồn. Lượt hai khi cùng mạch, nhớ đúng và ít thao tác | 0, mở phiên W4 mới cho cả Direct và app |
-| W4 | Đến 5 chương song ngữ Main. Mỗi lượt 100–130k song ngữ hoặc một họ lỗi. Hunter 0–1, tối đa 2 họ lớn riêng. Lượt hai khi nhẹ. Đọc thuần đích 400–500k ký tự/phiên, chồng biên | Kiểm diff và KEEP có hệ quả, khoảng 150–250 mục rồi kiểm lại phần đổi. Delta ≤1. Báo rõ nếu phạm vi rỗng |
-| W5, W6 | Main, tối đa 1 trợ giúp mỗi bước khi họ lỗi lan hàng trăm chương | 0, tối đa 1 nếu sửa nghĩa diện rộng |
-
+| W2 | Main ≤30k. 2A đọc 30–45k/lát, không tra. Gom rồi 2B theo số gốc cần tra, ≤20 Main, 21–70 một người, >70 chia 2–3 | Độc lập trừ lô không đổi và hết nghi vấn hoặc hỏi lẻ ngoài lô. Lượt đầu không mớm đáp án, giữ người kiểm cho delta nhỏ, delta ≤1 |
+| W3 Direct | Mẫu 5 chương, tối đa 10 chương cả mẫu cho người đó. 5–8k nguồn/khối, 30–38k/cụm. Tuần tự trong cụm, song song giữa cụm | 0, mở phiên W4 mới cho cả Direct và app |
+| W4 | Main ≤5 chương. 90–125k song ngữ, thuần đích 240–320k chồng một chương chỉ đọc. Hunter 0–1, tối đa 2 họ riêng | Kiểm diff và KEEP có hệ quả, khoảng 150–250 mục rồi kiểm lại phần đổi. Delta ≤1. Báo rõ nếu phạm vi rỗng |
+| W5 | Main, thêm một người nếu lan rộng | 0, một QA nếu đổi nghĩa diện rộng |
+| W6 | Main gửi diff dự kiến qua tin nhắn trước ghi | 1 QA chính inherit, delta ≤1. Miễn chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi quy tắc |
 
 Tra cú pháp ở workflow/helpers/CLI_INTERFACE.md. novels/<id>/ → NOVEL_PROFILE.json, MASTER_GLOSSARY.json, CANON_STYLE.md, DOMAIN_ERRORS_AND_LORE.md, NEGATIVE_KEEP.jsonl, CHAPTER_MAP.csv. novels/<id>/batches/<batch_id>/ → BATCH_STATE.json, SOURCE_CLEAN.txt, deliveries/, staging/, RAW0.txt, Reader_CURRENT.txt. Chỉ mở phần liên quan đã có ở bước này. Lấy batch_id thật từ danh sách thư mục rồi chạy batch resume với --novel và --batch. Nếu không thấy thư mục, dùng đường dẫn đã biết hoặc hỏi vị trí bản đọc thay vì đoán nhiều tên.
 

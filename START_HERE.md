@@ -69,7 +69,7 @@ Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link tr�
 
 ## Khi muốn nâng cấp
 
-Gửi `upgrade` để kiểm tra bản phát hành mới, xem trước các tệp Core sẽ đổi và giữ nguyên toàn bộ truyện, bảng tên và tùy chỉnh riêng. Xem chi tiết cách nâng cấp và khôi phục tại [UPGRADE.md](UPGRADE.md).
+Nhắn “Nâng cấp NWU”. AI kiểm tra và cập nhật ngay khi an toàn, giữ nguyên truyện và thiết lập riêng. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
 
 ## Giấy phép và quyền với thành phẩm
 

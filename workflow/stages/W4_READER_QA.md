@@ -168,3 +168,5 @@ Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu.
 Bạn muốn xuất bản đọc ngay hay sửa thêm vài chỗ trước khi xuất?
 
 Đọc read_parts, có thể nối 2–3 gói cùng mạch nếu còn nhẹ. Với delta chỉ gửi candidate_sha và chương/dòng kèm gói trung tính. So lại báo cáo theo bản cuối.
+
+Đọc nhãn [L<n>] theo từng tệp gốc. Nêu nghi vấn để Main gom tra một lần. Gặp họ lỗi lặp hoặc đảo nghĩa nghiêm trọng, rà từ đầu lô kể cả phần đã qua, giữ ngoại lệ. Khử trùng theo phiên bản, vị trí, nghĩa và sửa. Đưa bản đã sửa cho Native, không mớm lời giải. Báo cáo diff theo từ và dấu, khoảng trắng ngoài dấu đậm. QA kiểm hết CHANGE/KEEP và nguồn. Mở rộng cảnh nếu ước lượng, ngôi nói, phủ định hoặc liên chương. Gom kiểm cùng dữ liệu. Delta 1–3 dòng sau nghỉ dài và phiên nặng thì thay QA bằng phiên sạch với nguồn, trước/sau, KEEP, phạm vi cũ và SHA mới.

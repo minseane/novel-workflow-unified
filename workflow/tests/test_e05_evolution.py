@@ -2046,6 +2046,23 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
         self.assertEqual(reasons_by_tok.get("кириллица"), "cyrillic")
         self.assertEqual(reasons_by_tok.get("ελληνικά"), "greek")
 
+# Release 13 cases
+import unittest
+
+class TestRevision13(unittest.TestCase):
+    def test_related_and_watch_coverage(self):
+        from workflow.helpers import guarded_patch as g, integrity as i
+        root = dict(source="Ax",target="New",canonical_id="R")
+        rows = [dict(source=f"Ax{k}",target="Old",canonical_id=str(k)) for k in range(51)]
+        terms = [root,*rows,rows[-1],dict(rows[0],canonical_id="other",decision_status="deprecated")]
+        self.assertEqual(len(g._find_related_compound_review_candidates(dict(terms=terms), [dict(op="update",after=root)])),51)
+        item = dict(root,decision_status="branch_b_watchlist",source_variants=["Alias"])
+        w = dict(term_source="Alias",branch="B",expected_target="New")
+        self.assertEqual(i._watch_issues([item],[w],"Alias"),([],[]))
+        self.assertEqual(i._watch_issues([item],[dict(w,branch="C")],"Ax"),(["R"],[]))
+        self.assertEqual(i._watch_issues([item],[],"none"),([],[]))
+        self.assertEqual(i._watch_issues([dict(item,uses=[{}])],[],"Ax"),([],["R"]))
+
 
 if __name__ == "__main__":
     unittest.main()

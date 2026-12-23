@@ -1,5 +1,5 @@
 # independent-qa-reviewer · Kiểm độc lập
-NEW kiểm thiết lập và điểm nối sau init. W2 kiểm quyết định và S01 theo bước 5, tự mở nguồn và tra thuật ngữ. W5/W6 chỉ kiểm phần nghĩa diện rộng được giao. Không nhận lời biện hộ của người sửa.
+NEW kiểm thiết lập và điểm nối sau init. W2 kiểm quyết định và S01 theo bước 5, tự mở nguồn và tra thuật ngữ. W5 chỉ kiểm phần nghĩa diện rộng được giao. Không nhận lời biện hộ của người sửa.
 ## W4 · Phương án A
 Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đọc với required_chapters. Sửa nghĩa muộn phải kiểm lại delta cùng cảnh và họ lỗi trước chốt.
 
@@ -60,3 +60,6 @@ Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu.
 Mở gói trực tiếp, đối chiếu before/after và KEEP. Nếu source_sliced thiếu cảnh, đọc tệp theo đường dẫn hoặc yêu cầu --full-scenes. Không nạp lại tài liệu điều phối đã giao cho Main.
 
 Đọc trọn read_parts và kiểm cả thay đổi, dòng xóa, KEEP theo neo. Tự xét cả câu bên cạnh.
+
+## W6
+Trước khi ghi quy tắc dùng lại, Main gửi thẳng diff CANON_STYLE, DOMAIN_ERRORS_AND_LORE, thay đổi hồ sơ, ngoại lệ và preview patch term --check-only theo phần liên quan cho một Independent QA inherit. Không tạo tệp nháp. QA kiểm nguyên nhân gốc, độ phủ thật, phản ví dụ, nhất quán đích/nhánh/mốc và bài học bị sót. Neo Q1 C86 hoặc chương kèm câu ngắn. Chỉ ghi sau duyệt, đối chiếu kết quả, delta ≤1. Miễn khi chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi luật.

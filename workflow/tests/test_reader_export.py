@@ -728,6 +728,17 @@ class TestReaderExport(unittest.TestCase):
         for forbidden_token in ("check_a51_gate", "verify_bridge_guard", "resolve_choice", "_export_receipt.json", "QA_LEDGER"):
             self.assertNotIn(forbidden_token, src)
 
+# Release 13 cases
+import unittest
+
+class TestRevision13(unittest.TestCase):
+    def test_hako_paragraph_layout(self):
+        from workflow.helpers.export import _hako_spacing
+        inp="*** 1\r\n\u3000\u3000First.\r\n\u3000\u3000Second!\r\n\u3000\u3000verse"
+        expected="*** 1\n\nFirst.\n\nSecond!\n\u3000\u3000verse"
+        self.assertEqual(_hako_spacing(inp),expected)
+        self.assertEqual(_hako_spacing(expected),expected)
+
 
 if __name__ == "__main__":
     unittest.main()

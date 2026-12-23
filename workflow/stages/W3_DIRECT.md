@@ -124,7 +124,7 @@ Mở phiên mới để soát song ngữ từ bản dịch vừa nhận.
 
 Ghi kiểu ngoặc thoại, quy ước hoa tiêu đề và ví dụ trong sample_guidance.md sau chốt mẫu, nạp qua --sample-guidance. Trước intake, đọc hai dòng không trống mỗi bên từng mối nối, mở rộng khi đổi vai nói. Rà bản ghép, \n{3,}, ngoặc thẳng và —— theo văn phong. Sửa khối lỗi rồi ghi nhận và ghép lại. Đọc staging/w3_newterms_merged.json nếu có. Khi terms hoặc check có nội dung, giữ đúng đường trên Drive và chuyển W4. Không sửa RAW0 đã nhận.
 
-Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương.
+Các cụm độc lập chạy song song, dịch nối tiếp trong cụm. Người dịch mẫu tối đa 10 chương gồm cả 5 mẫu. Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương. Chỉ dùng --same-worker-prev ID khi giao trước khối liền kề cho cùng người, cùng phiên và brief. Đổi người, nén mất mạch hoặc bị ngắt thì --reissue không cờ và kiểm biên.
 
 Giữ nhịp gộp cử chỉ và thoại của chương ưng ý ngay từ mẫu đầu, tách đúng người nói. Giữ tên chung của chuỗi, neo ảnh và lời thoại nhắc nghỉ. Xử lý lời nhắn ngoài truyện theo phạm vi đã duyệt. Với chữ thuần, tránh dấu định dạng.
 Gói cấp sẵn không tự nhận thuật ngữ vừa đổi. Tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Main gộp tiến độ, chỉ mở lại phần cần đối chiếu.

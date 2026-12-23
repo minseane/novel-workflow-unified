@@ -533,6 +533,19 @@ def _format_publish_chapter_detailed(
     return rendered.encode("utf-8"), stripped_note, ambiguous
 
 
+def _hako_spacing(text: str) -> str:
+    """Expand indented prose only in the Hako derivative, leaving verse and blocks intact."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    out = [lines[0]]
+    for line in lines[1:]:
+        if line.startswith("\u3000\u3000") and line[2:3] and not line[2].isspace() and line.rstrip().endswith(tuple('。！？.!?…」』”"')):
+            if out[-1].strip():
+                out.append("")
+            line = line[2:]
+        out.append(line)
+    return "\n".join(out)
+
+
 def _format_hako_chapter(
     sl: cm.ChapterSlice,
     profile: dict[str, Any],
@@ -1761,6 +1774,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
 
                 if apply_hako_prefix:
+                    if profile.get("blank_line_policy") == "zero_blank_lines":
+                        rendered_txt = _hako_spacing(rendered_txt)
                     for number,line in enumerate(rendered_txt.splitlines()[1:],2):
                         if line.lstrip().startswith("***"):
                             raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
@@ -1802,7 +1817,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     )
                 return (
                     f"{stem_prefix}_Hako_{part_canon}.txt",
-                    _join_chapter_bytes(part_chunks, default_eol=default_eol_bytes, gap=1 if profile.get("blank_line_policy")=="zero_blank_lines" else 2, ensure_trailing_eol=ensure_trailing),
+                    _join_chapter_bytes(part_chunks, default_eol=b"\n", gap=2,
+                                        ensure_trailing_eol=False).rstrip(b"\r\n")+b"\n",
                 )
 
             if publish_format == "custom":

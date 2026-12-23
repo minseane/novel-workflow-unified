@@ -939,6 +939,24 @@ def cmd_project_w2_delivery(workspace: Path, args: Any) -> dict[str, Any]:
             }
 
 
+def _watch_issues(terms,watch,source):
+    missing,ambiguous=[],[]
+    for term in terms:
+        branch={"branch_b_watchlist":"B","branch_c_watchlist":"C"}.get(term.get("decision_status"))
+        names={term["source"],*term.get("source_variants",[])}
+        if not branch or not any(x and x in source for x in names):
+            continue
+        cid=term["canonical_id"]
+        matches=[w for w in watch if (w["canonical_id"]==cid if w.get("canonical_id") else
+                 names.intersection([w.get("term_source") or w.get("term_cn"),*w.get("source_variants",[])]))]
+        if any(w.get("branch")==branch and w.get("expected_target")==term["target"] for w in matches):
+            continue
+        uncertain = (term.get("uses") or len(matches)>1 or len(term.get("senses",[]))>1 or
+                     any(other is not term and other["source"] in names for other in terms))
+        (ambiguous if uncertain else missing).append(cid)
+    return missing,ambiguous
+
+
 def cmd_verify_w2_delivery(workspace, args):
     from workflow.adapters import load_adapter
     nd = get_novel_dir(workspace,args.novel)
@@ -981,6 +999,9 @@ def cmd_verify_w2_delivery(workspace, args):
                 decisions["w4_watchlist"] = normalize_watch(decisions["w4_watchlist"], strict=bool(args.w2_decisions))
             except ValueError as exc:
                 raise NWUError(EXIT_USAGE, "INVALID_W2_DECISIONS", str(exc)) from exc
+        watch_issues = _watch_issues(master["terms"],(decisions or {}).get("w4_watchlist",[]),source.decode("utf-8-sig"))
+        if args.w2_decisions and (decisions or {}).get("w4_watchlist") and watch_issues[0]:
+            raise NWUError(EXIT_CONFLICT,"W2_WATCHLIST_MISMATCH","Check missing or mismatched B/C decisions",{"ids":watch_issues[0]})
         files = adapter.expected_delivery_files(folder)
         if set(files)!={p.name for p in work_members(folder)}:
             raise NWUError(EXIT_CONFLICT,"WRONG_DELIVERY_MEMBERS",str(files))
@@ -1030,7 +1051,7 @@ def cmd_verify_w2_delivery(workspace, args):
         state["updated_at"] = utc_now_iso()
         state["w4_watchlist"] = (decisions or {}).get("w4_watchlist",[])
         atomic_write_json(bd/"BATCH_STATE.json",state)
-        grouped = []
+        grouped = ["Review B/C watchlist: "+cid for cid in watch_issues[0]+watch_issues[1]]
         for item in state["w4_watchlist"]:
             label = item["term_cn"]
             if "/" in label and label.encode() not in source:
@@ -1385,26 +1406,40 @@ def validate_chunk(workspace,args,*,record=False):
                     raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(section.chapter_num))
         warnings = _quote_mix(text)
         from workflow.helpers.inline_notes import without_note_markup
-        def quotes(s):
-            return re.findall(r"""[“”「」『』"]|‘|(?<!\w)’|’(?!\w)""",without_note_markup(s,body=True))
-        def dialogue(s):
-            return len(quotes(s))
-        left, right = ([x for x in t.splitlines() if x.strip()] for t in (src,text))
+        def quotes(line):
+            import unicodedata as ud
+            text = without_note_markup(line,body=True)
+            def apostrophe(i):
+                if not (0<i<len(text)-1):
+                    return False
+                pair = (text[i-1],text[i+1])
+                return all((c.isalnum() or c=="_" or ud.category(c).startswith("M")) and not
+                           ud.name(c,"").startswith(("CJK ","HIRAGANA ","KATAKANA ","HANGUL ")) for c in pair)
+            return "".join(c for i,c in enumerate(text) if c in '“”「」『』"‘’' and not (c=="’" and apostrophe(i)))
+        left,right=([quotes(x) for x in t.splitlines() if x.strip()] for t in (src,text))
         if len(left)==len(right):
-            offsets = [i for i,(x,y) in enumerate(zip(left,right),1) if dialogue(x)!=dialogue(y)]
+            offsets=[i for i,(x,y) in enumerate(zip(left,right),1) if len(x)!=len(y)]
             if offsets:
                 warnings.append(dict(check="dialogue by paragraph",paragraphs=offsets))
-        for side,lines in (("source",left),("target",right)):
-            uneven = [i for i,line in enumerate(lines,1) if dialogue(line)%2]
+            wrong=[i for i,(x,y) in enumerate(zip(left,right),1) if x!=y and sorted(x)==sorted(y)]
+            if wrong:
+                warnings.append(dict(check="quote order",paragraphs=wrong))
+        for side,lines,other in (("source",left,right),("target",right,left)):
+            uneven=[i for i,q in enumerate(lines,1) if len(q)%2 and
+                    (len(lines)!=len(other) or q!=other[i-1] or q not in ("“","「","『","‘"))]
             if uneven:
                 warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
+        right = [x for x in text.splitlines() if x.strip()]
+        dots=[i for i,x in enumerate(right,1) if re.search(r"\.{4,}",without_note_markup(x,body=True))]
+        if dots:
+            warnings.append(dict(check="repeated dots",paragraphs=dots))
         if str(profile.get("target_language","vi")).lower().startswith(("vi","en")):
             marks = [i for i,line in enumerate(right,1) if re.search(r"【[^】]+】|《[^》]+》",without_note_markup(line,body=True))]
             if marks:
                 warnings.append(dict(check="check target bracket convention",paragraphs=marks))
         if re.search(r"(?:\r?\n){3}",text):
             warnings.append(dict(check="extra blank lines"))
-        for label,fn in (("dialogue",dialogue),
+        for label,fn in (("dialogue",lambda s:len(quotes(s))),
                          ("paragraphs",lambda s:sum(bool(p.strip()) for p in s.splitlines()))):
             if fn(src)!=fn(text):
                 alert = dict(check=label,source=fn(src),target=fn(text))
@@ -1547,6 +1582,145 @@ def _workspace_upgrade(root, version):
     return path, original, updated, preview
 
 
+
+_PRODUCT = "novel-workflow-unified"
+_RELEASE = "https://github.com/minseane/"+_PRODUCT+"/releases/download/"
+
+
+def _version_tuple(version):
+    import re
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Invalid release version")
+    return tuple(map(int,version.split(".")))
+
+
+def _fetch_release(url, limit, *, reminder=False):
+    import http.client, time, urllib.request, urllib.error
+    attempts = 1 if reminder else 3
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=3 if reminder else 25) as response:
+                data = response.read(limit+1)
+                if len(data)>limit:
+                    raise ValueError("Release asset too large")
+                if int(response.headers.get("Content-Length",len(data)))!=len(data):
+                    raise OSError("Incomplete download")
+                return data
+        except (OSError,http.client.HTTPException) as exc:
+            if attempt+1==attempts:
+                raise
+            delay=attempt+1
+            if isinstance(exc,urllib.error.HTTPError):
+                if exc.code not in (408,429,500,502,503,504):
+                    raise
+                wait=exc.headers.get("Retry-After")
+                if wait:
+                    if not wait.isdecimal() or int(wait)>15:
+                        raise
+                    delay=int(wait)
+            time.sleep(delay)
+
+
+def _latest_release(workspace, *, reminder=False):
+    import json, tomllib
+    project=tomllib.loads((workspace/"pyproject.toml").read_text("utf-8-sig"))["project"]
+    if project["name"].replace("_","-")!=_PRODUCT:
+        raise ValueError("Wrong workspace product")
+    info=json.loads(_fetch_release("https://api.github.com/repos/minseane/"+_PRODUCT+"/releases/latest",2**20,reminder=reminder))
+    tag=info["tag_name"]
+    if info.get("draft") or info.get("prerelease") or not tag.startswith("v"):
+        raise ValueError("Stable releases only")
+    latest,current=_version_tuple(tag[1:]),_version_tuple(project["version"])
+    if latest<current and not reminder:
+        raise ValueError("Refusing downgrade")
+    return info,latest>current
+
+
+def _check_reminder(workspace, *, preview=False):
+    import json,datetime
+    from workflow.helpers import _common as common
+    today=datetime.date.today()
+    def read():
+        path=common.assert_no_junction_escape(workspace/"user_config"/"USER_PREFERENCES.json",workspace)
+        if path.is_symlink() or (path.exists() and (not path.is_file() or path.stat().st_nlink!=1)):
+            raise ValueError("Unsafe preferences")
+        data=common.read_json_file(path) if path.exists() else {}
+        if not isinstance(data,dict):
+            raise ValueError("Invalid preferences")
+        last=data.get("last_update_reminder_at")
+        days=data.get("update_reminder_interval_days",7)
+        due=data.get("update_reminder_enabled",True) is True and type(days) is int and 1<=days<=365 and (
+            not last or (today-datetime.date.fromisoformat(last)).days>=days)
+        return path,data,due
+    try:
+        path,prior,due=read()
+        if preview or not due:
+            return {"due":due}
+        info,available=_latest_release(workspace,reminder=True)
+        with NonBlockingFileLock(_system_lock_path(workspace)):
+            path,now,due=read()
+            if not due or now!=prior:
+                return {"due":False}
+            now["last_update_reminder_at"]=today.isoformat()
+            common.atomic_write_json(path,now)
+        return dict(due=True,available=available,tag=info["tag_name"])
+    except Exception:
+        # An optional reminder must never prevent normal work or advance the date on failure.
+        return dict(due=False,checked=False)
+
+
+def _download_release(workspace,folder):
+    import hashlib
+    info,_=_latest_release(workspace)
+    tag=info["tag_name"]
+    def asset(name,limit):
+        entry,=[a for a in info["assets"] if a["name"]==name]
+        url=_RELEASE+tag+"/"+name
+        if entry["browser_download_url"]!=url or not 0<entry["size"]<=limit:
+            raise ValueError("Wrong release asset")
+        data=_fetch_release(url,entry["size"])
+        digest=hashlib.sha256(data).hexdigest()
+        if len(data)!=entry["size"] or (entry.get("digest") and entry["digest"]!="sha256:"+digest):
+            raise ValueError("Asset digest or length mismatch")
+        return data,digest
+    filename=f"{_PRODUCT}-{tag[1:]}-source.zip"
+    sums,_=asset("SHA256SUMS.txt",65536)
+    expected,=[line.split()[0] for line in sums.decode("utf-8-sig").splitlines()
+               if len(line.split())==2 and line.split()[1].lstrip("*")==filename]
+    data,digest=asset(filename,256*1024*1024)
+    if digest!=expected.lower():
+        raise ValueError("Release SHA-256 mismatch")
+    target=folder/filename
+    with target.open("xb") as dest:
+        dest.write(data)
+    return target,tag,digest
+
+
+def _upgrade_entry(workspace,args):
+    import tempfile, argparse, http.client
+    if getattr(args,"check_reminder",False):
+        return _check_reminder(workspace,preview=args.check_only)
+    def run(options):
+        result=cmd_upgrade_zip(workspace,options)
+        result.update(saved_skill_sha256=options.saved_skill_sha256,
+                      prior_saved_skill_sha256=options.prior_saved_skill_sha256,
+                      saved_skill_changed=options.saved_skill_sha256!=options.prior_saved_skill_sha256)
+        return result
+    if not getattr(args,"latest",False):
+        return run(args)
+    if args.allow_retire:
+        raise NWUError(EXIT_USAGE,"RETIRE_REQUIRES_PINNED_ZIP","Use the reviewed ZIP for retirements")
+    with tempfile.TemporaryDirectory(prefix="upgrade-") as tmp:
+        try:
+            path,tag,digest=_download_release(workspace,Path(tmp))
+        except (OSError,ValueError,TypeError,KeyError,IndexError,AttributeError,http.client.HTTPException) as exc:
+            raise NWUError(EXIT_IO,"RELEASE_DOWNLOAD_FAILED",str(exc)) from exc
+        result=run(argparse.Namespace(**{**vars(args),"zip":str(path),"release_tag":tag,"release_digest":digest}))
+        result.update(tag=tag,asset=path.name)
+        result.pop("zip_path",None)
+        return result
+
+
 def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     """In-place zero-novel-copy Core upgrade from an official Release ZIP using SYSTEM_VERSIONS.json allowlist.
 
@@ -1627,6 +1801,11 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     if project.get("name") != "novel-workflow-unified" or not isinstance(project.get("version"), str) or not project["version"].strip():
         raise NWUError(EXIT_CONFLICT, "UPGRADE_WRONG_PRODUCT", "Check the release product and version.")
     inc_tracked: dict[str, dict[str, Any]] = inc_sv["tracked_files"]
+    skill_name = "docs/GEMINI_TASK_USER_SKILL.md"
+    args.saved_skill_sha256 = inc_tracked.get(skill_name,{}).get("sha256")
+    if getattr(args,"release_tag",None):
+        if args.release_tag!="v"+project["version"] or hashlib.sha256(zip_path.read_bytes()).hexdigest()!=args.release_digest:
+            raise NWUError(EXIT_CONFLICT,"RELEASE_MISMATCH","Product version or digest mismatch")
     incoming_payloads: dict[str, bytes] = {}
     for rel, meta in sorted(inc_tracked.items()):
         norm_rel = str(rel).replace("\\", "/")
@@ -1685,6 +1864,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 o_tracked = o_sv.get("tracked_files") if isinstance(o_sv.get("tracked_files"), dict) else {}
                 o_release = o_sv.get("rules_version")
         incoming = incoming_payloads | extra_updates
+        args.prior_saved_skill_sha256 = o_tracked.get(skill_name,{}).get("sha256")
         if not o_tracked or "nwu.py" not in o_tracked:
             raise NWUError(EXIT_CONFLICT, "UPGRADE_BASE_MISSING", "Use a clean installation beside this workspace. Its installed base is unknown.")
         base_dir = Path(args.base_dir).resolve(strict=True) if getattr(args, "base_dir", None) else None
@@ -2041,10 +2221,12 @@ def build_core_hydration_zip(workspace: Path, out_zip: Path | None = None) -> di
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         mi = zipfile.ZipInfo(_CORE_HYDRATION_META_NAME, date_time=(2026, 1, 1, 0, 0, 0))
+        mi.create_system = 0
         mi.compress_type = zipfile.ZIP_DEFLATED
         zf.writestr(mi, meta_bytes)
         for rel, raw in files_map.items():
             zi = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+            zi.create_system = 0
             zi.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(zi, raw)
     zip_bytes = buf.getvalue()
@@ -2325,7 +2507,10 @@ def build_parser() -> NWUArgumentParser:
 
     p_upg = sub.add_parser("upgrade-zip", help="In-place zero-novel-copy Core upgrade from an official Release ZIP")
     add_global_flags(p_upg, suppress_defaults=True)
-    p_upg.add_argument("--zip", required=True, help="Path to downloaded NWU Release ZIP")
+    origin = p_upg.add_mutually_exclusive_group(required=True)
+    origin.add_argument("--zip",help="Verified local release ZIP")
+    origin.add_argument("--latest",action="store_true",help="Use the latest official stable release")
+    origin.add_argument("--check-reminder",action="store_true",help="Check only when the reminder is due")
     p_upg.add_argument("--base-dir", help="Matching clean previous distribution for files outside the old manifest")
     p_upg.add_argument("--allow-retire", action="store_true", help="Allow removal of unchanged obsolete managed files after preview")
     p_upg.add_argument("--check-only", action="store_true", help="Read-only dry-run verifying ZIP manifest and diffing Core files (0 writes)")
@@ -2356,7 +2541,7 @@ def _dispatch(raw_argv: list[str]) -> tuple[dict[str, Any], bool]:
         "validate-w3-chunk": validate_chunk,
         "merge-w3-direct": cmd_merge_w3_direct,
         "upgrade-recover": cmd_upgrade_recover,
-        "upgrade-zip": cmd_upgrade_zip,
+        "upgrade-zip": _upgrade_entry,
         "core-hydration-zip": cmd_core_hydration_zip,
     }
     return handlers[args.subcommand](workspace, args), as_json

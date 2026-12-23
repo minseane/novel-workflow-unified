@@ -100,3 +100,5 @@ Nguồn đã chốt. Chuyển sang rà tên và xưng hô nhé?
 Rà watermark nghi vấn “[零一二三四五六七八九十百千万]{2,5}” và dấu hỏi ASCII xen giữa chữ Hán (?<=[一-鿿])\?(?=[一-鿿]). Đọc hai phía, giữ câu hỏi thật và nguyên bản.
 
 Đối chiếu dải chương đã giao với nguồn thật và mốc hai đầu, kể cả khi nối lô.
+
+Dùng probe-source --summary khi nguồn lớn. Nếu văn xuôi Hako mỗi dòng là một đoạn thụt hai khoảng rộng, chuẩn hóa ngay trên bản làm việc trước chốt hash. Giữ thơ, thư và bố cục đặc biệt, giữ nguyên ORIGINAL.

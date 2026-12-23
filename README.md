@@ -111,7 +111,7 @@ AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nh�
 
 > Tôi dùng điện thoại. Kiểm tra ZIP hoặc bản đã cài trong thư mục NWU trên Drive. Lấy phần chung và mẫu B từ docs/GEMINI_TASK_USER_SKILL.md để tạo Skill NWU. Chỉ đọc, không ghi Drive.
 
-Lưu phần chung và mẫu A hoặc B từ [hướng dẫn Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md) vào Saved Skill NWU trong Gemini Tasks. Sau mỗi lần nâng cấp, cập nhật Skill trên từng tài khoản.
+Lưu phần chung và mẫu A hoặc B từ [hướng dẫn Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md) vào Saved Skill NWU trong Gemini Tasks. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Nhắn “Nâng cấp NWU” để AI kiểm tra và áp dụng ngay khi an toàn. Mặc định AI kiểm tra bản mới mỗi 7 ngày.
 
 > “Gemini, cập nhật Saved Skill NWU từ bản mới nhất trên GitHub. Giữ mẫu A hoặc B tôi đang dùng.”
 

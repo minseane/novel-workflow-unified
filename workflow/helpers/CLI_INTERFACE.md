@@ -176,3 +176,5 @@ Sau chốt, `integrity project-w2-delivery --adapter agent_direct` dựng brief 
 Dùng sync khi sửa chương đã ánh xạ. Khi đăng nối cùng quyển đã duyệt, lặp --packet trong cùng một lần manage. Nếu bị ngắt hãy đối soát trước. Muốn xóa alias cũ cần replace_source_variants: true và danh sách thay thế rõ ràng.
 
 Đọc theo thứ tự read_parts khi có, nếu không dùng pack và brief của khối. resume trả must_read cùng ID unrecorded_on_disk khi có bài chưa ghi nhận. W2 kiểm legacy_verify_ids và warning_count. QA dùng candidate_sha hiện hành. Chỉ gửi link đã kiểm trong exported_files hoặc out_zip. publish_authorized luôn false khi chỉ xuất.
+
+Use `upgrade --latest` for a requested update, `--check-only` for preview or `upgrade --zip FILE` offline. `upgrade --check-reminder --json` is optional on writable sessions only. `hydrate --json` verifies a separate manifest. Use `probe-source --summary` for large lists. `reduce-staging` returns one-based research_groups in W2. `w3-next --same-worker-prev ID` requires contiguous work in one session. Use `--reissue` without it after interruption.

@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.6.12"
+_FALLBACK_VERSION = "1.6.13"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -128,7 +128,7 @@ def _print_help() -> None:
         "  radar      Deterministic Layer-1 zh->vi radar, Layer-3 sweep-family\n"
         "  crawl      Clean-room novel crawler / pull adapter (hako|doctor; 3 mirrors, resume, offline --rebuild)\n"
         "  publish    Clean-room publisher adapter (hako doctor|sync|export-bundle|plan-delete; optional Playwright)\n"
-        "  upgrade    In-place zero-novel-copy Core upgrade from an official Release ZIP (--zip <path> [--check-only])\n"
+        "  upgrade    In-place zero-novel-copy Core upgrade from an official Release ZIP (--latest | --zip <path> | --check-reminder) [--check-only]\n"
         "  hydrate    Verify an external manifest and extract Core into a clean folder\n"
         "  diagnose   Read-only workspace, Python, helper-import, lock/WAL & upgrade health check (0 writes)\n"
         "  --version  Print NWU version\n"
@@ -267,6 +267,7 @@ def hydrate(argv):
     parser = argparse.ArgumentParser(prog="nwu.py hydrate")
     for key in ("zip","target-dir","live-system-versions"):
         parser.add_argument("--"+key,required=True,type=Path)
+    parser.add_argument("--json",action="store_true")
     opt = parser.parse_args(argv)
     target = opt.target_dir.absolute()
     try:
@@ -314,7 +315,10 @@ def hydrate(argv):
             "--action","check-live-manifest","--live-system-versions",str(opt.live_system_versions.resolve()),"--json"],
             cwd=target,env={**os.environ,"NWU_ROOT":str(target)}).returncode
     except (OSError,KeyError,TypeError,ValueError,RuntimeError,zipfile.BadZipFile) as exc:
-        print("HYDRATION_REJECTED",exc,file=sys.stderr)
+        if opt.json:
+            print(json.dumps(dict(status="ERROR",code="HYDRATION_REJECTED",message=str(exc))))
+        else:
+            print("HYDRATION_REJECTED",exc,file=sys.stderr)
         return 2
 
 

@@ -335,7 +335,7 @@ def _find_related_compound_review_candidates(
                 continue
             if r_tgt.casefold() in c_tgt.casefold():
                 continue
-            key = (r_src, c_src)
+            key = (r_cid or r_src, c_cid or c_src)
             if key in seen_pairs:
                 continue
             seen_pairs.add(key)
@@ -352,7 +352,7 @@ def _find_related_compound_review_candidates(
                     "hint": "Longest-match protects this compound; review whether its target should align with the updated root term.",
                 }
             )
-    return candidates[:30]
+    return candidates
 
 
 def _meanings(term):
@@ -495,7 +495,7 @@ def cmd_term(workspace, args):
                     fields.append("decision_status")
                 if fields:
                     warnings.append(f"{cid} → {t['canonical_id']} {t['source']}: check {', '.join(fields)}")
-        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
+        return dict(warning_count=len(set(warnings)),changed_count=len(set(changed)),related_count=len(related),warnings=list(dict.fromkeys(warnings)),written=not args.check_only,related=related,terms=[t for t in terms if t["canonical_id"] in changed])
 
 
 def cmd_apply_reader(workspace,args):

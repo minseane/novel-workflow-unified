@@ -83,3 +83,5 @@ Nhắc chương tiếp nối và quyết định cần mang sang lô sau.
 So rule_id, cặp, dải và mốc trước khi gộp tại chỗ. Xem hai dòng cuối KEEP, kiểm trực tiếp Reader. Dùng absolute_line với L<n> toàn tệp hoặc anchor_quote duy nhất. Không chép neo ghép nhiều vị trí.
 
 Kiểm dấu vết bài học đã chốt và các lỗi cùng họ. Trường stage không chứng minh W6 đã xong.
+
+Trước khi ghi quy tắc dùng lại, Main gửi thẳng diff CANON_STYLE, DOMAIN_ERRORS_AND_LORE, thay đổi hồ sơ, ngoại lệ và preview patch term --check-only theo phần liên quan cho một Independent QA inherit. Không tạo tệp nháp. QA kiểm nguyên nhân gốc, độ phủ thật, phản ví dụ, nhất quán đích/nhánh/mốc và bài học bị sót. Neo Q1 C86 hoặc chương kèm câu ngắn. Chỉ ghi sau duyệt, đối chiếu kết quả, delta ≤1. Miễn khi chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi luật.

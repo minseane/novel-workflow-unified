@@ -56,7 +56,7 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 - Với truyện mới hoàn toàn (lô đầu, `MASTER_GLOSSARY.json` đang rỗng), đi thẳng từ `SOURCE_CLEAN.txt` và `pending-terms`.
 - Dùng `slice-window --mode w2-source`, `glossary-query` và `pending-terms` để tìm ứng viên ngay trong cảnh. Mô hình **phải thấy nguyên câu và người nói** kể cả khi câu không có từ khớp sẵn trong glossary.
 - Tiêu đề, regex và kết quả gom chỉ gợi ý ứng viên. Chưa đọc hết thì báo đúng phần còn thiếu và nối từ đó.
-- Main dùng cửa sổ gốc và kết quả Miner để phân xử xung đột và kiểm mục rơi, không đọc lại cả lát. Khi tự đào, Main cũng tự tra web mọi ca cần nguồn ngoài được phép. Báo người dùng phần chưa xác minh nếu cả nhóm thiếu công cụ hoặc quyền.
+- Main dùng cửa sổ gốc và kết quả Miner để phân xử xung đột và kiểm mục rơi, không đọc lại cả lát. Khi tự đào, ở 2B Main cũng tự tra web mọi ca cần nguồn ngoài được phép. Báo người dùng phần chưa xác minh nếu cả nhóm thiếu công cụ hoặc quyền.
 - Khi lô bước sang tuyến/thể loại mới (ví dụ nghi lễ triều đình, pháp y, hệ thống), tra chỉ đọc kho preset (`presets/genres/`) và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md) ngay ở `W2`, nhưng **chỉ đưa vào quy tắc lô những gì thực sự xuất hiện trong `SOURCE_CLEAN.txt`**.
 
 ### Bước 2 — Ghi ngay tại chỗ & gom theo thực thể
@@ -195,3 +195,6 @@ Main chuyển đề xuất phẳng new_term → add, adjust_master → update sa
 
 Alias mới phải có hit thật, đồng nghĩa và cùng cách dịch. Giữ biến thể cũ đúng dù vắng ở lô này. Tách kính ngữ, chức vụ, đời máy và tên rút gọn khi khác cách dùng.
 Khi chuyển giữ mốc, trích dẫn và nợ có bằng chứng. Kiểm warning_count và liên đới. Đối chiếu từng legacy_verify_ids trước khi chốt.
+
+2A đọc trọn lát cả tiêu đề và legacy_verify_ids, không tra web. Ghi nghĩa, vị trí, biến thể và needs_research cho cả tên hiếm có rủi ro. Main gom bằng reduce-staging theo ID, nghĩa và ấn bản, số hàng research_groups tính từ 1. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B.
+Một QA chung, kiểm cả nợ cũ, đích trái ghi chú và mọi B/C có hiệu lực trước bàn giao. Lô lớn thu stdout patch term theo byte một lần, xem hết warnings và related theo cặp ID, so terms đọc lại theo nhóm. Không chạy lại lệnh ghi khi hiển thị bị cắt.

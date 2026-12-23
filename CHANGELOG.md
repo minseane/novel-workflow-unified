@@ -1,5 +1,10 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 1.6.13 (2026-12-24)
+
+Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.
+
+
 ## Versioning Policy (`Epoch-Locked Pragmatic SemVer`)
 NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial version inflation:
 - **Default (`PATCH`, `Z`: `v1.0.1 -> v1.0.2 -> v1.0.3`):** All backward-compatible upgrades — bugfixes, reliability/security hardening, UX/documentation polish, Python version support, genre presets/mixins, and additive non-breaking CLI helpers.

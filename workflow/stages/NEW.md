@@ -97,3 +97,5 @@ Không lặp lại mọi thao tác dò đã làm và không chỉ tìm dẫn ch�
 Bạn muốn bắt đầu xử lý nguồn từ chương nào?
 
 Khi tiếp quản, đối chiếu hồ sơ, ấn bản, cặp ngôn ngữ và quyền dùng nguồn trước khi tạo mới.
+
+Chốt hai mức cùng hồ sơ. Tên riêng, hệ thống và IP theo cách gọi cộng đồng đích có căn cứ, đúng ấn bản và lựa chọn người dùng. Từ thường ưu tiên văn phong tự nhiên. Tách định dạng nguồn khỏi định dạng xuất.

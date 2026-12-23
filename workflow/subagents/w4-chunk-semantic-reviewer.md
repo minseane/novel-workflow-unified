@@ -52,3 +52,5 @@ Trình bày gọn, đi thẳng vào nội dung giúp Main áp sửa và mở r�
 5. **Điểm còn chưa chắc / cần mở rộng cảnh hoặc hỏi người dùng** (ví dụ chạm nghi lỗi nguồn/edition).
 
 Đọc đủ read_parts song ngữ theo thứ tự. Khi nối cùng mạch chỉ mở lại tài liệu tĩnh đã đổi.
+
+Đọc nhãn [L<n>] theo từng tệp gốc. Nêu nghi vấn để Main gom tra một lần. Gặp họ lỗi lặp hoặc đảo nghĩa nghiêm trọng, rà từ đầu lô kể cả phần đã qua, giữ ngoại lệ.
