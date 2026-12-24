@@ -2,7 +2,17 @@
 
 Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. Nếu chỉ muốn xem, nhắn “Kiểm tra bản mới, chưa nâng cấp”. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Xem [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md).
 
+**PC · Run once in the installed workspace**
+
+```text
+python -B nwu.py upgrade --latest --json
+```
+
 The assistant handles these steps. Skip the separate reminder on upgrade turns. Use `upgrade --latest` for a requested upgrade or add `--check-only` for a preview. If the installed launcher predates this flag, use the verified release launcher and ZIP procedure below. On the first writable turn, `upgrade --check-reminder` checks at most once every seven days by default. Mention a newer version in one line at the end of the first reply. Never run this in read-only mode.
+
+Use the returned `post_check` for both apply and NOOP. Only when absent, verify the version and run `diagnose --json` once in the target. No developer suites or manuscript inspection during a user update. A same-tag refresh needs an explicit upgrade request because the weekly reminder compares version numbers.
+
+**Cloud.** Pin one official release, including same-tag updates. Fetch its `-source.zip` asset and `CORE_HYDRATION.zip` with `SHA256SUMS.txt` (prefer `curl -fsSL --retry 3` on Linux). Verify both SHA-256 values, the source manifest and release identity before use. Stop on mixed builds. Use the official cache directly in a fresh empty sandbox directory. Never rebuild it in the sandbox or clear an old directory. Use the verified ZIP procedure there. Before replacing full-tree files, check Drive against the opening baseline, hashing uncertain files even at equal size. Keep the merged WORKSPACE.json. Write only changes, with the cache after Core and SYSTEM_VERSIONS.json last. Follow the archive and recovery rules in [the Skill](docs/GEMINI_TASK_USER_SKILL.md). After readback, require hydrate MATCH against the independent live manifest, restore the live marker, check version and diagnose. Report Drive, PC sync and each account's Skill separately.
 
 ---
 
@@ -23,7 +33,7 @@ The assistant handles these steps. Skip the separate reminder on upgrade turns. 
 
 ---
 
-## 3. Path A — In-Place Release ZIP Upgrade (Recommended, PC & Cloud-Only)
+## 3. Path A — Pinned ZIP, offline or legacy launcher
 
 **From 1.6.2.** Extract the verified new release separately. Run the commands below from that new folder with `--workspace` pointing to your existing installation. The old launcher cannot merge the workspace version. Run the final checks from the upgraded folder itself.
 
@@ -67,17 +77,17 @@ If `nwu.py` cannot run (for example, missing Python setup or a damaged Core scri
 
 For Gemini Tasks, prefer PC and Drive sync for larger upgrades (roughly 15–20 files or more) when available. For multi-file Cloud swaps keep temporary ID notes in the sandbox and recheck Drive after compaction. Before reporting, revisit `workflow/COMMUNICATION_PROTOCOL.md` and distinguish temporary readback, final Drive verification and PC sync.
 
-1. **Verify the runtime:**
+1. **Only if the installed launcher did not return post_check**, run in the updated folder.
    ```powershell
    $env:PYTHONDONTWRITEBYTECODE='1'
    python -B nwu.py --version
    python -B nwu.py diagnose --json
    ```
 2. Report the verified version and any unresolved issues.
-3. **Refresh the Gemini Tasks hydration package (when used):** Check the automatic refresh result first. Only if missing or stale after a successful Core upgrade, rebuild `_gemini_tasks/CORE_HYDRATION.zip` from the upgraded distribution using `python -B nwu.py integrity core-hydration-zip --action build`. If cache refresh fails, keep the successful Core upgrade, report clearly that the cached ZIP is stale, and rely on verified Core files directly until the cache is rebuilt.
+3. **Refresh the Gemini Tasks hydration package (PC only):** Check the automatic refresh result first. Only if missing or stale after a successful Core upgrade, rebuild `_gemini_tasks/CORE_HYDRATION.zip` from the upgraded distribution using `python -B nwu.py integrity core-hydration-zip --action build`. If cache refresh fails, keep the successful Core upgrade, report clearly that the cached ZIP is stale, and rely on verified Core files directly until the cache is rebuilt.
 4. Use upgrade --latest with verified release metadata and SHA-256. For an explicit upgrade, preflight and apply in one turn if clean (no active write, pending WAL, local conflict or removal). A preview request stays read-only. Stop on ambiguity, preserve backups and book data. Use post_check from the installed launcher. If absent after apply or NOOP, run diagnose --json once at the target and verify its version. Report warnings or incomplete checks separately from the Core result. Always verify hydrate on Cloud. No developer suites or book inspection.
 Hybrid uses the PC as authority, then waits for sync. In an established four-file Cloud workspace, replace only the launcher, workspace marker, Core cache and system manifest (last). Never reduce a full installation to four files. In a full Cloud installation, batch managed changes with the same ID, archive and rollback safeguards as normal saves. Keep old IDs until verified. Do not upload a sandbox workspace.
-At final IDs verify every changed file's unique name, parent, size and raw non-Docs type. Compare all available SHA-256 or MD5 metadata to local bytes in batches. Read back individual missing checksums. If the host exposes none at all, avoid bulk downloads over 20 files. Always read back SHA-256 for all four critical files and every suspect file. Any mismatch stops completion. Hydrate the downloaded cache into an empty folder against the independent live manifest and require MATCH. Report reduced coverage when checksums are unavailable.
+At final IDs verify every changed file's unique name, parent, size and raw non-Docs type. Compare all available SHA-256 or MD5 metadata to local bytes in batches. If some checksums are present, read back individual missing checksums. If the host exposes none at all, avoid bulk downloads over 20 files. Always read back SHA-256 for all four critical files and every suspect file. Any mismatch stops completion. Hydrate the downloaded cache into an empty folder against the independent live manifest and require MATCH. Report reduced coverage when checksums are unavailable.
 Compare saved_skill_sha256 to the previous template. If changed, update this account's saved Skill automatically when supported, preserving A/B and user choices. Verify by reading it back. Otherwise supply the exact replacement if needed. Leave an unchanged Skill alone.
 
 ---

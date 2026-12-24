@@ -59,12 +59,12 @@ Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một b
 
 Mở Antigravity, Codex hoặc ứng dụng AI bạn dùng rồi gửi nguyên câu này.
 
-> Kiểm tra giúp mình máy đã có Python 3.11–3.15 chưa. Nếu thiếu thì cài giúp mình. Sau đó tải NWU từ <https://github.com/minseane/novel-workflow-unified>, giải nén và chỉ mình cách mở thư mục dự án.
+> Kiểm tra Python 3.11–3.15 và cài nếu thiếu. Tải và kiểm tra bản phát hành NWU mới nhất từ https://github.com/minseane/novel-workflow-unified rồi giải nén vào thư mục NWU mới. Chỉ mình cách mở dự án và bắt đầu dùng.
 
 <details>
 <summary>Muốn tự tải bằng ZIP hoặc Git?</summary>
 
-Mở trang phát hành (**Releases**) tại [NWU Releases](https://github.com/minseane/novel-workflow-unified/releases/latest), kéo xuống mục **Assets (Tệp tải xuống)**, tải tệp có tên kết thúc bằng `-source.zip`, giải nén vào thư mục đặt tên gọn như **NWU** rồi dùng **Mở thư mục** trong ứng dụng AI. Máy cần Python 3.11–3.15. Nếu không rành thao tác, bạn chỉ cần **gửi link GitHub cho AI** để AI tải tệp ZIP về cho bạn, sau đó nhờ AI giải nén thẳng vào thư mục trên máy tính hay **Google Drive** (nếu AI có kết nối với tài khoản Google Drive của bạn, áp dụng được cho cả người dùng điện thoại).
+Mở [NWU trên GitHub](https://github.com/minseane/novel-workflow-unified), chọn bản mới nhất trong **Releases**, kéo xuống mục **Assets (Tệp tải xuống)**, tải tệp có tên kết thúc bằng `-source.zip`, giải nén vào thư mục đặt tên gọn như **NWU** rồi dùng **Mở thư mục** trong ứng dụng AI. Máy cần Python 3.11–3.15.
 
 ```bash
 git clone https://github.com/minseane/novel-workflow-unified.git
@@ -93,39 +93,37 @@ AI sẽ hỏi phần còn thiếu và cho xem thiết lập để bạn xác nh�
 
 ### Gemini Tasks và Google Drive
 
-**Dành cho người dùng tài khoản Google.**
+**Mẫu A** dành cho người dùng Antigravity trên máy tính kết hợp Gemini Tasks, đồng bộ dự án qua Google Drive. **Mẫu B** dành cho người chỉ dùng điện thoại, làm việc trực tiếp với Gemini Tasks và Google Drive.
 
-### A. Dùng Antigravity trên máy tính và Gemini Tasks
+### A. Antigravity trên máy tính + Gemini Tasks, đồng bộ qua Google Drive
 
-1. Tải và mở [Google Drive cho máy tính](https://www.google.com/drive/download/). Đăng nhập tài khoản Google bạn sẽ dùng trong Gemini Tasks.
+1. Tải và cài [Google Drive cho máy tính (Google Drive for desktop)](https://www.google.com/drive/download/). Đăng nhập tài khoản Google bạn sẽ dùng trong Gemini Tasks.
 2. Vào **Home**, bấm **Add more folders to sync** rồi chọn thư mục dự án đã giải nén. Chờ Drive đồng bộ xong.
-3. Mở Gemini Tasks bằng đúng tài khoản đó trên máy tính, hoặc điện thoại khi cần. Gửi câu dưới đây để lấy hướng dẫn tạo Skill một lần. Dùng tên thư mục thực tế của bạn, chẳng hạn **NWU** hoặc **UNTW**.
+3. Mở Gemini Tasks bằng tài khoản đó và gửi câu sau. Dùng tên thư mục thực tế nếu khác **NWU**.
 
-> Trong thư mục NWU trên Drive, đọc docs/GEMINI_TASK_USER_SKILL.md. Gửi phần chung và mẫu A để tạo Skill NWU. Chỉ đọc, không ghi lên Drive.
+> Đọc docs/GEMINI_TASK_USER_SKILL.md trong thư mục NWU trên Drive. Tạo hoặc cập nhật Saved Skill NWU cho tài khoản này bằng phần chung và mẫu A. Giữ nguyên mọi tệp trên Drive.
 
-### B. Chỉ dùng điện thoại (không dùng máy tính)
+### B. Chỉ dùng điện thoại (Mobile-Only) · Cài trực tiếp trên Google Drive
 
-1. Trên điện thoại, vào trang phát hành (**Releases**) tại [NWU Releases](https://github.com/minseane/novel-workflow-unified/releases/latest), kéo xuống mục **Assets (Tệp tải xuống)** để tải tệp kết thúc bằng `-source.zip` (hoặc **gửi link GitHub cho AI** có kết nối **Google Drive** để AI tải tệp ZIP về cho bạn, sau đó nhờ AI giải nén thẳng vào thư mục Drive).
-2. Trong Google Drive, bấm **+** để tạo thư mục. Mở thư mục mới, chọn **Tải lên** và đưa tệp ZIP vào đó.
-3. Mở Gemini Tasks trên điện thoại bằng cùng tài khoản Google. Gửi câu mẫu dưới đây với tên thư mục đã tạo. AI sẽ kiểm tra gói ZIP ở vùng tạm và hướng dẫn bạn tạo Skill.
+Mở Gemini Tasks và gửi một tin nhắn. Gemini sẽ chuẩn bị thư mục và Saved Skill cho bạn.
 
-> Tôi dùng điện thoại. Kiểm tra ZIP hoặc bản đã cài trong thư mục NWU trên Drive. Lấy phần chung và mẫu B từ docs/GEMINI_TASK_USER_SKILL.md để tạo Skill NWU. Chỉ đọc, không ghi Drive.
+> Cài bản phát hành NWU mới nhất trên Drive từ https://github.com/minseane/novel-workflow-unified theo docs/GEMINI_TASK_USER_SKILL.md trong gói nguồn. Dùng lại thư mục NWU hoặc tạo nếu thiếu. Tạo hoặc cập nhật Saved Skill NWU gồm phần chung và mẫu B rồi chỉ mình cách bắt đầu.
 
-Lưu phần chung và mẫu A hoặc B từ [hướng dẫn Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md) vào Saved Skill NWU trong Gemini Tasks. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Nhắn “Nâng cấp NWU” để AI kiểm tra và áp dụng ngay khi an toàn. Mặc định AI kiểm tra bản mới mỗi 7 ngày.
+Xem [hướng dẫn Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md). Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Nhắn “Nâng cấp NWU” để AI kiểm tra và áp dụng ngay khi an toàn. Mặc định AI kiểm tra bản mới mỗi 7 ngày.
 
 > “Gemini, cập nhật Saved Skill NWU từ bản mới nhất trên GitHub. Giữ mẫu A hoặc B tôi đang dùng.”
 
 **Dùng nhiều tài khoản Google để dịch truyện?**
 
-1. Từ tài khoản đang sở hữu thư mục Drive, chọn **Chia sẻ** trên **thư mục chính của dự án**. Với mẫu A, đó là chính thư mục đang đồng bộ với máy tính.
-2. Nhập địa chỉ Gmail hoặc địa chỉ đăng nhập tài khoản Google muốn dùng, chọn quyền **Chỉnh sửa** rồi bấm **Gửi**.
-3. Mở Gemini Tasks bằng **từng tài khoản muốn dùng để dịch**. Mỗi tài khoản tạo Skill một lần bằng **mẫu A nếu dùng máy tính** hoặc **mẫu B nếu chỉ dùng điện thoại**. Gọi đúng **tên thư mục được chia sẻ (NWU hoặc UNTW)** để các tài khoản có thể tiếp tục công việc trên cùng một dự án mà không cần thiết lập lại.
+1. Từ tài khoản Google sở hữu thư mục NWU, chia sẻ cả thư mục cho tài khoản Google khác bạn muốn dùng với Gemini Tasks và cấp quyền **Chỉnh sửa**.
+2. Đăng nhập Gemini Tasks bằng tài khoản được chia sẻ. Nhờ Gemini tạo Saved Skill NWU theo mẫu A hoặc B mà tài khoản chủ thư mục đang dùng và chỉ rõ thư mục được chia sẻ.
+3. Tài khoản được chia sẻ dùng NEW và W1–W6 như bình thường trong thư mục chung. Có thể chạy nhiều truyện song song. **Tuyệt đối không chạy song song cùng một truyện.**
 
 **Mỗi chat mới trong Gemini Tasks, áp dụng cho cả A và B.** Chỉ cần gọi tên Skill và nói việc bạn muốn làm. Ví dụ:
 
-> NWU, W1 và W2 cho Pháp Sư Cuối Cùng, chương 11–50.
+> **NWU, W1 và W2 cho Pháp Sư Cuối Cùng, chương 11–50.**
 
-AI sẽ đọc dữ liệu truyện và tiến độ trên Drive để tiếp tục công việc. Bạn có thể chuyển đổi giữa máy tính và điện thoại mà không cần thiết lập lại truyện. Nếu dùng Drive đồng bộ với máy tính, hãy chờ đồng bộ xong trước khi chuyển thiết bị. Khi dùng Antigravity trên máy tính, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
+AI sẽ đọc dữ liệu truyện và tiến độ trên Drive để tiếp tục công việc. Bạn có thể chuyển đổi giữa máy tính và điện thoại mà không cần thiết lập lại truyện. Ví dụ, sau khi dịch trên điện thoại, hãy chờ Drive đồng bộ xong rồi mới mở lô tiếp theo trên máy tính. Khi dùng Antigravity trên máy tính, mở thư mục dự án rồi nói bước, tên truyện và khoảng chương như trên.
 
 ### Antigravity Remote Control
 
@@ -189,7 +187,7 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 - **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ ngữ cảnh trước khi sửa (tuyệt đối không thay mù hàng loạt), báo cáo ví dụ trước/sau để bạn góp ý ngay và chốt bản đọc (kể cả khi không có lỗi).
 
 > **Lấy bản đọc và đóng lô ngay sau W4.**
-> “Chốt W4, bỏ qua W5–W6. Gửi mình bản đọc chương 11–50 kèm TXT cho Hako / EPUB. Kiểm tra đủ tệp rồi đóng lô. Không đăng lên web.”
+> “Chốt W4, bỏ qua W5–W6. Gửi mình bản đọc chương 11–50 kèm TXT cho Hako / EPUB. Kiểm tra đủ tệp rồi đóng lô.”
 >
 > Nếu không cần tệp, chỉ cần nhắn “Chốt W4 và đóng lô. Bỏ qua W5–W6, không cần xuất tệp.”
 > AI có thể lưu ngay bài học nhỏ đã rõ. Đóng lô không tự chạy W6.
@@ -209,30 +207,30 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 Bạn chỉ cần chọn model AI và Effort (mức suy luận) cho Main Agent (AI điều phối). Nếu ứng dụng hỗ trợ, Main Agent tự giao việc và chọn model cho từng Subagent (AI phụ trách một phần việc).
 
 - **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho hầu hết công việc, thường chọn High.
-- **High-tier · Cao cấp** · Neon, Opus. Medium thường đủ. Chỉ dùng High khi thật sự cần.
+- **High-tier · Cao cấp** · Neon, Opus. Mặc định Medium. Chỉ dùng High cho NEW và W6 cần phân tích sâu.
 
 | Chặng | Model | Effort và việc cần làm |
 |---|---|---|
-| NEW · Truyện phức tạp | High-tier | High. Ưu tiên chốt vai vế, xưng hô và giọng truyện. |
+| NEW | High-tier | High. Ưu tiên chốt vai vế, xưng hô và giọng truyện. |
 | W1–W2 · Nguồn và thuật ngữ | Mid-tier | High. Làm sạch nguồn, thống nhất tên và thuật ngữ. |
 | W3 · Dịch | Mid-tier | High. Dịch theo thuật ngữ và giọng văn đã chốt. |
-| W4 · Soát bản dịch khó | High-tier | Medium. Đối chiếu bản gốc, sửa lỗi dịch và câu khó hiểu. |
+| W4 · Soát bản dịch | High-tier | Medium. Đối chiếu bản dịch với nguyên tác và sửa lỗi. |
 | W5 · Sửa và xuất tệp | Mid-tier | High. Sửa theo góp ý, xuất chương theo định dạng bạn chọn. |
-| W6 · Tổng kết sâu | High-tier | Medium. Rút kinh nghiệm từ lỗi lặp để lô sau dịch tốt hơn. |
+| W6 · Rút kinh nghiệm | High-tier | Medium. Dùng High để tìm nguyên nhân lỗi lặp qua nhiều lô. |
 
 **Ít khi cần XHigh. AI có thể suy luận lâu hơn, tốn thêm hạn mức mà bản dịch chưa chắc hay hơn.**
 
 **Khi nào nên đổi model?**  
-Cache giúp AI dùng lại nội dung đã đọc. Đổi model giữa phiên có thể khiến AI phải đọc lại cả lịch sử chat, tốn thêm hạn mức. Đợi AI trả lời xong rồi hãy đổi thiết lập.
+Hạn chế đổi model giữa chat vì AI có thể mất cache (bộ nhớ đệm) và tốn hạn mức để đọc lại lịch sử. Cache cũng có thể hết hạn sau khi nghỉ lâu. Chờ AI trả lời xong rồi hãy đổi model hoặc Effort.
 
 **Đang làm dở và chat sắp đầy · Dùng /compact**  
-Nếu ứng dụng hỗ trợ, gõ /compact khi đã dùng khoảng 65–75% ngữ cảnh. Đừng chờ tới 85–90%. Sau khi nén, yêu cầu AI đọc lại tiến độ đã lưu. Nhắc lại những gì bạn mới chốt trong chat.
+Nếu ứng dụng hỗ trợ, gõ /compact khi đã dùng 65–75% context (ngữ cảnh). Đừng chờ tới 85–90%. Sau khi nén, nhờ AI đọc lại tiến độ đã lưu. Nhắc lại những gì bạn chỉ chốt trong chat.
 
 > “Kiểm tra phần đã lưu rồi dịch tiếp.”
 
-**Đã xong một chặng · Mở chat mới**  
-Mỗi nhóm dùng một chat riêng.   W1–W2   →   W3   →   W4   →   W5–W6  
-Chờ AI lưu xong rồi chuyển chat. Nếu dùng Drive, đợi đồng bộ xong trước khi đổi thiết bị.
+**Khi nào nên mở chat mới?**  
+Mở chat mới ở W1, W3, W4 và W5. Làm W2 cùng chat với W1, W6 cùng chat với W5.  
+Chờ AI lưu xong rồi chuyển chat. Nếu đổi thiết bị, hãy đợi Drive đồng bộ xong trước khi làm tiếp.
 
 > “W1 Pháp Sư Cuối Cùng, chương 11–50.”
 
@@ -241,10 +239,11 @@ Chờ có lại hạn mức hoặc kết nối rồi nhắn tiếp trong cùng c
 
 > “Làm tiếp nhé.”
 
-**Ba cách tiết kiệm hạn mức**  
-1. Chọn model và Effort theo bảng trên. Khi chỉ hỏi nhanh, giảm Effort thay vì đổi model.  
-2. Gom các lỗi và góp ý vào một tin nhắn. Ghi rõ chương và đoạn cần sửa.  
-3. Sau khi nghỉ lâu, cache có thể đã hết hạn. Nếu vừa xong một chặng, hãy mở chat mới.
+**Bốn cách tiết kiệm hạn mức**  
+1. Chọn model và Effort phù hợp với từng chặng theo bảng trên.  
+2. Khi chỉ hỏi nhanh, giảm Effort và giữ nguyên model để tận dụng cache.  
+3. Gom câu hỏi, lỗi và góp ý vào một tin nhắn. Ghi rõ chương và đoạn cần sửa.  
+4. Mở chat mới như hướng dẫn ở trên. Để context quá đầy sẽ tốn hạn mức và khiến AI làm việc kém hiệu quả.  
 
 ---
 
@@ -346,5 +345,5 @@ python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 - **Giấy phép phần mềm:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — xem [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) và [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Output Ownership:** NWU claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with NWU. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of NWU program code remain governed by their respective terms.
 
-W5 · Dùng `publish export-bundle` trên Cloud để chuẩn bị thư mục đăng Hako.
-Chuyển cả thư mục về PC để kiểm tra. Xuất gói chưa đăng truyện.
+W5 · Trong Gemini Tasks, nhắn “Xuất chương 101–200 thành TXT cho Hako, lưu cả gói lên Drive và gửi mình đường dẫn thư mục.” Dùng `publish export-bundle` để giữ đủ tệp chương và thông tin kiểm tra.
+Trên máy tính, nhờ AI mở đúng thư mục đã đồng bộ, kiểm tra cả gói và đăng các chương lên Hako sau khi bạn duyệt bản xem trước.

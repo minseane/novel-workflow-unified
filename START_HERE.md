@@ -4,7 +4,7 @@
 
 ## Tôi nên gửi gì trước?
 
-Mở thư mục chứa `nwu.py` trong ứng dụng AI có thể đọc tệp và chạy Python. Nếu bạn dùng Gemini Tasks trên máy tính hoặc điện thoại, xem hướng dẫn và mẫu Skill A/B tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md).
+Trên máy tính, dùng [câu mẫu cài NWU](README.md#dịch-trên-máy-tính), rồi mở thư mục chứa `nwu.py` trong ứng dụng AI có thể đọc tệp và chạy Python. Với Gemini Tasks, gửi một trong [hai câu mẫu A/B](docs/GEMINI_TASK_USER_SKILL.md).
 
 Gửi một yêu cầu tự nhiên như sau:
 
@@ -36,7 +36,11 @@ Mở tệp đã xuất để kiểm tên chương, câu đầu/cuối, lời tá
 
 Khi mở lại ở phiên mới, nêu tên truyện, thư mục và việc muốn tiếp tục. AI kiểm phiên còn sống và tệp thật trên đĩa trước khi giao lại phần chưa xong. Nếu hai bản cùng tên khác nội dung, yêu cầu so chỗ khác nhau trước khi ghi.
 
-Khi dùng **Gemini Tasks + Google Drive**, xem đầy đủ mẫu A (Hybrid) và mẫu B (chỉ điện thoại) tại [docs/GEMINI_TASK_USER_SKILL.md](docs/GEMINI_TASK_USER_SKILL.md). Mặc định AI gom lưu Drive một lần cuối phiên (hoặc sớm hơn khi bạn yêu cầu/cần bảo toàn công việc); không hỏi lại quyền ghi đã rõ nhưng vẫn tôn trọng xác nhận bắt buộc của ứng dụng. Duyệt bản dịch chưa tự cấp quyền ghi đè Drive hay đăng web.
+**Mẫu A** dành cho người dùng Antigravity trên máy tính kết hợp Gemini Tasks, đồng bộ dự án qua Google Drive. **Mẫu B** dành cho người chỉ dùng điện thoại, làm việc trực tiếp với Gemini Tasks và Google Drive. Mặc định AI gom lưu Drive một lần cuối phiên (hoặc sớm hơn khi bạn yêu cầu/cần bảo toàn công việc); không hỏi lại quyền ghi đã rõ. Duyệt bản dịch chưa tự cấp quyền ghi đè Drive hay đăng web.
+
+Từ tài khoản Google sở hữu thư mục NWU, chia sẻ cả thư mục cho tài khoản Google khác bạn muốn dùng với Gemini Tasks và cấp quyền **Chỉnh sửa**. Đăng nhập Gemini Tasks bằng tài khoản được chia sẻ. Nhờ Gemini tạo Saved Skill NWU theo mẫu A hoặc B mà tài khoản chủ thư mục đang dùng và chỉ rõ thư mục được chia sẻ. Tài khoản được chia sẻ dùng NEW và W1–W6 như bình thường trong thư mục chung. Có thể chạy nhiều truyện song song. **Tuyệt đối không chạy song song cùng một truyện.** Ví dụ, sau khi dịch trên điện thoại, hãy chờ Drive đồng bộ xong rồi mới mở lô tiếp theo trên máy tính.
+
+Muốn đọc trên Google Docs, nhắn “Xuất bản đọc chương 11–50 thành Google Docs và gửi mình link.”
 
 **Dịch chữ trên ảnh.** Gửi bìa hoặc thư mục ảnh và nhắn “Chuyển chữ sang tiếng Việt, giữ nét tranh và bản gốc.” Tùy công cụ sẵn có, AI lưu bản mới vào nơi bạn chọn hoặc thư mục ảnh của truyện và gửi liên kết.
 
@@ -63,7 +67,7 @@ Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link tr�
 | Đăng và sửa | Tạo một chương hoặc một lô TXT từ 1 đến 20 chương, tối đa 5 MB. Sửa theo ID trên nền hiện hành của Hako, di chuyển, sắp thứ tự, thêm/sửa/dời neo hoặc gỡ chú thích. |
 | Quản lý tập và xóa | Tạo, đổi tên, sắp xếp tập; chỉ xóa tập rỗng. Xóa chương theo từng ID đã đối chiếu, phân biệt đã xóa với đang chờ điều hành viên xử lý, không tự xóa bình luận. |
 
-**Trên điện thoại**, bạn có thể chuẩn bị bản xuất để tự đăng bằng trình duyệt. Với **Hybrid**, chuyển gói đã xuất sang PC và kiểm SHA-256 trước khi chạy. **Trên PC**, thao tác cần đăng nhập dùng Playwright và hồ sơ trình duyệt riêng bên ngoài thư mục đồng bộ. Không gửi cookie hoặc mật khẩu qua chat. Trước khi gửi, trợ lý luôn xem trước (`publish manage` hoặc `publish sync --packet`) và chỉ chạy `--apply` khi có xác nhận rõ đúng đích và thao tác. Nếu kết quả mạng chưa rõ, trợ lý đối chiếu lại thay vì gửi lặp. Xuất tệp không tự đánh dấu chương đã đăng.
+**Trên điện thoại**, bạn có thể chuẩn bị bản xuất để tự đăng bằng trình duyệt. Với **Hybrid**, nhờ Gemini Tasks lưu gói TXT cho Hako lên Drive. Trên máy tính, nhờ AI mở đúng thư mục, kiểm SHA-256 của cả gói và đăng các chương đã duyệt. **Trên PC**, thao tác cần đăng nhập dùng Playwright và hồ sơ trình duyệt riêng bên ngoài thư mục đồng bộ. Không gửi cookie hoặc mật khẩu qua chat. Trước khi gửi, trợ lý luôn xem trước (`publish manage` hoặc `publish sync --packet`) và chỉ chạy `--apply` khi có xác nhận rõ đúng đích và thao tác. Nếu kết quả mạng chưa rõ, trợ lý đối chiếu lại thay vì gửi lặp. Xuất tệp không tự đánh dấu chương đã đăng.
 
 ---
 

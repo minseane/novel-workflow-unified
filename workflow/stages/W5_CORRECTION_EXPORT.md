@@ -58,6 +58,9 @@ Nếu người dùng yêu cầu soát toàn bộ theo quy ước, lấy những 
 python -B nwu.py export w5-export --chapters <dải hoặc danh sách chương>
 ```
 - **Chọn chương linh hoạt ở cấp truyện hoặc một batch:** `w5-export --chapters` nhận dải hoặc danh sách chương ở cấp truyện (đồng thời giữ đường xuất một batch cũ). Ví dụ yêu cầu **C590–610** sẽ lấy phần cuối đợt C361–600 ghép cùng phần đầu đợt C601–700 ngay trong một lần render.
+
+Khi người dùng yêu cầu xuất Google Docs, làm theo [Saved Skill](../../docs/GEMINI_TASK_USER_SKILL.md) với đúng bản Reader, chương và chú thích đã chọn. Gửi link đã kiểm. Bỏ qua liên kết và `.gdoc` khi gom tệp xuất.
+
 - **Kiểm tra trước khi xuất:** Đối chiếu đúng edition, chương thiếu, chương trùng, chương đang pending và bản khác nội dung. Không tự ý gửi cả bộ; chỉ sinh đúng đích người dùng yêu cầu (không tạo bản đăng khi chỉ lấy Reader, không ghi đè ZIP cũ).
 - **Định dạng & tính năng:** Hỗ trợ TXT, Markdown, EPUB, custom, chương cắt, ZIP và note theo khả năng từng định dạng. Với yêu cầu chỉ xuất (export-only), **không** ép chạy lại W4/W6 và **không** tự chỉnh văn.
 - **Lời tác giả, inline note và cảnh báo tục/nhạy cảm:**

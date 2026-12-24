@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 40,
+  "rules_version": 41,
   "updated_at": "2026-12-24",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
@@ -88,12 +88,12 @@
       "bytes": 613
     },
     "README.md": {
-      "sha256": "e4194242bd87723f742991d1b22c7dadd6fe46508efe57b42d3ac904e13001e6",
-      "bytes": 39554
+      "sha256": "3dc5d0ea14465d5b1ceb956c136286c42e3f9c1d7ad678f2e6901bc18c78a1d7",
+      "bytes": 38970
     },
     "START_HERE.md": {
-      "sha256": "0482f112c51c2f1c0b79cdd939118d29b06c92e70371aa356b528b449a5b1a7d",
-      "bytes": 11037
+      "sha256": "5c2266fd0b1c66d5cb89639a3847e6f2a18107d2ddb3ab198154f5dce471764e",
+      "bytes": 12002
     },
     "THIRD_PARTY_LICENSES.md": {
       "sha256": "d49f4103e1f4d75a810850eb91318caea2dc0ed93666b431df2786801eb86141",
@@ -104,8 +104,8 @@
       "bytes": 1220
     },
     "UPGRADE.md": {
-      "sha256": "7e262069f8621cba4f4b0acd2d889a5d013d53119db99a06a92a8bef9ac20339",
-      "bytes": 9407
+      "sha256": "c1f96bb548e7992c52b656c142af841c11e7b2c924f81480c7b258b5d63fa45a",
+      "bytes": 10851
     },
     "assets/nwu-workflow-hero.svg": {
       "sha256": "4a443dfae77dca69b0cadf155d3ff2d91e9debcb4bdcb95ed9b9a99fc0383bb1",
@@ -116,16 +116,16 @@
       "bytes": 1744
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "14c60ca878e7af6d6a5ba6980070645cbce13a553729bf89a93757448aa315df",
-      "bytes": 19695
+      "sha256": "65192d8103f8bc2585b1232bc6b479da55cf1e842b9a07b6cf7b25eafc514bec",
+      "bytes": 23628
     },
     "docs/QUICK_START_EN.pdf": {
-      "sha256": "f579fcb8a1740fabbc50531bfb6a83ddc8907dc8e06a4ee5a7543ba16b9114a4",
-      "bytes": 1833163
+      "sha256": "da87022ad1b91a8ac125643e512d3a0f6f7d79a8503bd504194e601d260b5c06",
+      "bytes": 1871743
     },
     "docs/QUICK_START_VI.pdf": {
-      "sha256": "a0e31e3895dcd830bc5b05ec9dada8d9545e5f0975fc6c27f8d28aaf175eecbc",
-      "bytes": 1853368
+      "sha256": "e2c18439fc5b8035aa2c77c73465ae01dbe2bebaa13c9ab9a2b77bcef9cf3486",
+      "bytes": 1887543
     },
     "novels/_template/CANON_STYLE.md": {
       "sha256": "46262d1169590bd6ac445c05b0bf669f9ca60316448743225b19834aac66fedf",
@@ -388,8 +388,8 @@
       "bytes": 24724
     },
     "workflow/stages/W5_CORRECTION_EXPORT.md": {
-      "sha256": "f92ed471ba75e0de51361effd3bfcfe08c753f446b1c68e4c7d7a1b19bfe09c4",
-      "bytes": 16532
+      "sha256": "743af33703f69b307bb75912e4b5a67320ed432157f78ad72fe88d25bca6db93",
+      "bytes": 16790
     },
     "workflow/stages/W6_LEARNING.md": {
       "sha256": "3148d1aa4a201d1cdaa2b41303eb6be26a16cd5445c1044127df8dce14f4070f",
