@@ -9,9 +9,10 @@ from typing import Any
 from workflow.adapters._base import (
     BaseAdapter,
     VALID_CAST_GENDERS,
-    active_projected_terms,
-    always_inject_cast_gender_block,
-    contextual_notes, verify_context, verify_projected_glossary_semantics,
+    app_guidance,
+    verify_app_gender,
+    verify_cast_block,
+    verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests import validate_schemas as vs
 
@@ -91,8 +92,7 @@ class TBLAdapter(BaseAdapter):
         dest_source = out_dir / "SOURCE_CLEAN.txt"
         dest_source.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         if notes:
             style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         projected_terms: list[dict[str, Any]] = []
@@ -121,7 +121,6 @@ class TBLAdapter(BaseAdapter):
             newline="\n",
         )
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         body_parts = [style_text.strip()]
         if cast_block:
             body_parts.append(cast_block.strip())
@@ -179,6 +178,9 @@ class TBLAdapter(BaseAdapter):
             tgt = str(item["target"])
             for alias in parts:
                 projected_pairs.append((alias, tgt))
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((a, item.get("gender")) for item in bg["terms"] for a in item["source"].split("|"))))
+        errors.extend(verify_cast_block(delivery_dir / "STYLE.yaml", master_glossary, src_text))
         errors.extend(verify_context(delivery_dir / "STYLE.yaml", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(

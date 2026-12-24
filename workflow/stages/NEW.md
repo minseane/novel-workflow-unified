@@ -11,7 +11,7 @@ Lượt hai, thử giả thuyết trái chiều trên cảnh khác. Soạn phư�
 
 `NEW` là bước nhận đúng bộ truyện, dựng cấu hình vừa đủ để làm việc và kiểm chứng thực tế bằng công cụ parser trước khi bước vào `W1`. Người đã có truyện cấu hình xong đi thẳng vào [W1_SOURCE.md](W1_SOURCE.md) mà không cần lặp lại phần khởi tạo này.
 
-- **Kỹ năng gắn liền:** [.agents/skills/nwu-source/SKILL.md](../../.agents/skills/nwu-source/SKILL.md) (chi tiết kỹ thuật nguồn tại [source-integrity.md](../../.agents/skills/nwu-source/references/source-integrity.md))
+- Đọc [W1](W1_SOURCE.md) khi cần đối chiếu nguồn.
 - Dùng `init-novel --check-only` để nhận diện dự án, `probe-source` để xem tệp và `scan-adoption-inputs` khi tiếp quản.
 
 ---
@@ -88,7 +88,7 @@ Không lặp lại mọi thao tác dò đã làm và không chỉ tìm dẫn ch�
    - **Không có cửa nhập một lần:** không đòi phiên bản 1 hay lịch sử rỗng mới cho nhập, không dùng cờ khóa hay reset project, và không suy ra quyền đổi mục đã khóa chỉ từ việc tiếp nhận bảng tên cũ.
 4. **Thiết lập và kiểm độc lập trước W1**
    - Khi được giao lưu bản chính, --pin-primary-source --primary-source-file FILE sao chép nguyên byte trong lúc tạo. Đối chiếu nguồn, SHA, edition và source_relpath trong NOVEL_PROFILE. Giữ ORIGINAL, dị bản ở WITNESSES và bản hiệu chỉnh riêng ở CORRECTED. Chỉ chia theo ranh chương khi host cần, kiểm ghép lại.
-   - Đối chiếu kiểu xuống dòng, mã hóa và cách ngắt đoạn với kết quả probe. Đọc guide đã chọn. Ghi ngôi, nhịp, xưng hô hai chiều và mẫu vào CANON_STYLE, bẫy cùng ca đối lập vào DOMAIN_ERRORS_AND_LORE. Với tên đã duyệt, dùng patch term theo ví dụ ở W2, giữ biến thể có căn cứ. Chốt tên chưa đủ để chốt giới tính hay quan hệ. Nếu chỉ có sắc thái lời thoại thì để gender là unknown, ghi cách nói theo cảnh. Các mục khác chờ W2. Không tái dùng tọa độ NEGATIVE_KEEP chưa kiểm. W1 lập CHAPTER_MAP mới, tiếp quản giữ chỉ số và căn cứ cũ. Không dựng Reader/RAW0 từ nháp.
+   - Đối chiếu kiểu xuống dòng, mã hóa và cách ngắt đoạn với kết quả probe. Đọc guide đã chọn. Ghi ngôi, nhịp và mẫu vào CANON_STYLE, giọng cá nhân vào Master v2, xưng hô từng chiều có căn cứ vào CAST_RELATIONS qua patch relation, bẫy cùng ca đối lập vào DOMAIN_ERRORS_AND_LORE. Với tên đã duyệt, dùng patch term theo ví dụ ở W2, giữ biến thể có căn cứ. Chốt tên chưa đủ để chốt giới tính hay quan hệ. Nếu chỉ có sắc thái lời thoại thì bỏ trường gender, ghi cách nói theo cảnh. Các mục khác chờ W2. Không tái dùng tọa độ NEGATIVE_KEEP chưa kiểm. W1 lập CHAPTER_MAP mới, tiếp quản giữ chỉ số và căn cứ cũ. Không dựng Reader/RAW0 từ nháp.
    - Mọi ca sau tạo đều cần ít nhất một **người soát độc lập khác người tạo**. Giao yêu cầu, phương án duyệt, tệp mới, nguồn, bản cũ, kết quả parser và quyền đọc thật. Đề nghị họ tự đối chiếu đường dẫn, byte, mạch nối, mẫu khó, tên/giọng/ngoại lệ và khả năng bắt đầu W1. Không mớm kết luận. Mở gói nếu đã có. Main sửa rồi nhờ kiểm lại phần bị ảnh hưởng. Thiếu người hoặc quyền thì nói rõ chưa kiểm độc lập. Không thêm Gate nếu quyết định không đổi.
 5. **Bàn giao sang W1**
    - Báo ngắn gọn những gì đã thiết lập, kết quả kiểm parser trên dải mục tiêu (kèm giới hạn nếu chỉ có trích đoạn) và đường dẫn vào `W1`.
@@ -99,3 +99,5 @@ Bạn muốn bắt đầu xử lý nguồn từ chương nào?
 Khi tiếp quản, đối chiếu hồ sơ, ấn bản, cặp ngôn ngữ và quyền dùng nguồn trước khi tạo mới.
 
 Chốt hai mức cùng hồ sơ. Tên riêng, hệ thống và IP theo cách gọi cộng đồng đích có căn cứ, đúng ấn bản và lựa chọn người dùng. Từ thường ưu tiên văn phong tự nhiên. Tách định dạng nguồn khỏi định dạng xuất.
+
+Sau init, kiểm đúng ID ở cả Master v2 và CAST_RELATIONS.json v1, với danh sách ban đầu rỗng. Một QA độc lập kiểm trên nguồn thật phần đầu, giữa, cuối và chỗ đổi định dạng. Giữ mẫu riêng và mọi truyện có sẵn.

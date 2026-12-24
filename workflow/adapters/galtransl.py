@@ -8,11 +8,13 @@ from typing import Any
 
 from workflow.adapters._base import (
     BaseAdapter,
-    active_projected_terms,
+    app_guidance,
+    app_terms,
+    verify_app_gender,
     post_targets,
     post_conflict,
-    always_inject_cast_gender_block,
-    contextual_notes, verify_context, verify_projected_glossary_semantics,
+    verify_cast_block,
+    verify_context, verify_projected_glossary_semantics,
 )
 
 _TSV_CTRL_RE = re.compile(r"\r\n|[\t\r\n\x0b\x0c\u0085\u2028\u2029]")
@@ -53,8 +55,7 @@ class GalTranslAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         if notes:
             style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         gpt_lines: list[str] = []
@@ -88,7 +89,6 @@ class GalTranslAdapter(BaseAdapter):
         dest_pre.write_text("\n".join(pre_lines) + ("\n" if pre_lines else ""), encoding="utf-8", newline="\n")
         dest_post.write_text("\n".join(post_lines) + ("\n" if post_lines else ""), encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         post_warn = (
             f"# POST-DICT GLOBAL REPLACE WARNING\n"
             f"- `postDict.txt` contains {len(post_lines)} `deprecated_targets` entry(ies) and applies **global unconditional substring replacement** across translated output. Review short/common strings before enabling auto post-replace."
@@ -122,6 +122,9 @@ class GalTranslAdapter(BaseAdapter):
                 errors.append(f"GalTransl delivery missing {req}")
         if errors:
             return errors
+        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
+        src_text = src_bytes.decode("utf-8", errors="strict")
+        gender_rows = []
         projected_pairs: list[tuple[str, str]] = []
         post_pairs: list[tuple[int, str, str]] = []
         for fname in ("GPT字典.txt", "preDict.txt", "postDict.txt"):
@@ -139,13 +142,16 @@ class GalTranslAdapter(BaseAdapter):
                         )
                     elif fname == "GPT字典.txt":
                         projected_pairs.append((parts[0], parts[1]))
+                        gender_rows.append((parts[0], parts[-1].partition(";gender=")[2]))
                     elif fname == "postDict.txt":
                         post_pairs.append((idx, parts[0], parts[1]))
         if errors:
             return errors
         allowed_post_pairs: set[tuple[str, str]] = set()
         locked_targets = post_targets(master_glossary, _clean_tsv_cell)
-        for t in master_glossary.get("terms") or []:
+        post_terms = (app_terms(master_glossary, src_text)[0] if master_glossary.get("schema_version") == 2
+                      else master_glossary.get("terms") or [])
+        for t in post_terms:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             for dep in t.get("deprecated_targets") or []:
@@ -164,8 +170,9 @@ class GalTranslAdapter(BaseAdapter):
                 errors.append(
                     f"GalTransl postDict.txt line {idx} contains unapproved replacement ({old_t!r} -> {new_t!r}); only master deprecated_targets are allowed"
                 )
-        src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
-        src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            gender_rows, normalize=_clean_tsv_cell))
+        errors.extend(verify_cast_block(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(

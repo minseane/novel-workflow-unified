@@ -96,7 +96,7 @@
         },
         "skill_path": {
           "type": "string",
-          "const": ".agents/skills/nwu-direct-translate/SKILL.md"
+          "enum": [".agents/skills/nwu-direct-translate/SKILL.md", "workflow/stages/W3_DIRECT.md"]
         },
         "worker_brief": {
           "type": "string",

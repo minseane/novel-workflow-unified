@@ -64,6 +64,35 @@ def _valid_release_manifest() -> dict:
 
 
 
+class TestV2Projection(unittest.TestCase):
+    def test_arc_legacy_and_chapter_edition(self):
+        from workflow.helpers.terms import project, term_issues
+        row = dict(canonical_id="F", source="Flora", target="Rose", category="entity.character",
+                   decision_status="approved", scope="arc")
+        self.assertEqual(project([row],"s",[3]), [row])  # v1 had no mandatory range
+        self.assertTrue(list(term_issues(dict(terms=[row]), {"s"})))
+        row.update(scope="chapter", uses=[dict(edition_id="s", from_chapter=3, through_chapter=3, target="Rosa")])
+        self.assertEqual(list(term_issues(dict(terms=[row]), {"s","alt"})), [])
+        self.assertEqual(project([row],"s",[4]), [])
+        self.assertEqual(project([row],"alt",[3]), [])
+        self.assertEqual(project([row],"s",[3])[0]["target"], "Rosa")
+        self.assertEqual(project([row],"s",[3,4])[0]["decision_status"], "branch_c_watchlist")
+        self.assertEqual(row["target"], "Rose")
+
+    def test_relation_cutover_and_pin(self):
+        import tempfile, json
+        from pathlib import Path
+        from workflow.helpers.terms import relations_for
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            rel = dict(id="R", from_ch=198, through_ch=198, pin=True,
+                       **{"from":{"triggers":["Ann"]}, "to":{"triggers":["Joe"]}})
+            doc = dict(schema_version=1, novel_id=d.name, relations=[rel, dict(rel,id="S",from_ch=199,through_ch=None)])
+            (d/"CAST_RELATIONS.json").write_text(json.dumps(doc) + " "*4100,encoding="utf-8")
+            for chapter, key in ((198,"R"),(199,"S")):
+                self.assertEqual([x["id"] for x in relations_for(d,[],"main",[chapter])], [key])
+
+
 class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
     def test_all_supported_schemas_present_and_parseable(self):
         expected = {
@@ -71,6 +100,8 @@ class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
             "NOVEL_PROFILE.schema.json",
             "BATCH_STATE.schema.json",
             "MASTER_GLOSSARY.schema.json",
+            "MASTER_GLOSSARY.v2.schema.json",
+            "CAST_RELATIONS.schema.json",
             "BATCH_GLOSSARY.schema.json",
             "NEGATIVE_KEEP.schema.json",
             "SYSTEM_VERSIONS.schema.json",
@@ -141,7 +172,7 @@ class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
         self.assertEqual(
             validate_json_schema(
                 _load_json(tpl / "MASTER_GLOSSARY.json"),
-                load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json"),
+                load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json", _load_json(tpl / "MASTER_GLOSSARY.json")),
             ),
             [],
         )
@@ -1003,7 +1034,7 @@ class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
         self.assertIn("direct_translation_lane", ws_doc)
         direct = ws_doc["direct_translation_lane"]
         self.assertEqual(direct["stage_id"], "W3_DIRECT")
-        self.assertEqual(direct["skill_path"], ".agents/skills/nwu-direct-translate/SKILL.md")
+        self.assertEqual(direct["skill_path"], "workflow/stages/W3_DIRECT.md")
         for key in ("skill_path", "worker_brief"):
             self.assertTrue((NWU_ROOT / direct[key]).is_file(), direct[key])
 

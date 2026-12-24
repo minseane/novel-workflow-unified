@@ -48,3 +48,5 @@ Trình bày gọn theo từng họ lỗi đã dò:
 Rà từ đầu phạm vi kể cả các sóng trước khi phát hiện họ mới.
 
 Mở read_parts của phạm vi được giao, kiểm cả biến thể và ca dễ bắt oan.
+
+Sau apply-reader, rà một họ lỗi đã có căn cứ, tối đa hai họ nhỏ. Xem các đoạn thoại vắng tên, đối chiếu giọng và CAST hai bên mốc. Kiểm cả ví dụ đúng cùng chữ, báo Main khi bằng chứng mâu thuẫn. Không mở rộng quyền sửa.

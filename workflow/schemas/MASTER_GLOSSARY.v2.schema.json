@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "nwu/workflow/schemas/MASTER_GLOSSARY.v2.schema.json",
+  "title": "NWU Master Glossary (Tier-2 Authority)",
+  "description": "Canonical per-novel terminology authority stored at novels/<novel_id>/MASTER_GLOSSARY.json. Semantic category is strictly separated from workflow status, scope, authority tier, and lock state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "novel_id",
+    "updated_at",
+    "terms"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 2
+    },
+    "novel_id": {
+      "type": "string",
+      "pattern": "^(__NOVEL_ID__|[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?)$"
+    },
+    "updated_at": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "terms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "canonical_id",
+          "source",
+          "target",
+          "category",
+          "decision_status"
+        ],
+        "properties": {
+          "canonical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_variants": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "target": {
+            "type": "string",
+            "minLength": 1
+          },
+          "senses": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sense_id",
+                "meaning",
+                "usage_type"
+              ],
+              "properties": {
+                "sense_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "meaning": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "usage_type": {
+                  "type": "string",
+                  "enum": [
+                    "proper",
+                    "ordinary",
+                    "slang",
+                    "technical"
+                  ]
+                }
+              }
+            }
+          },
+          "category": {
+            "type": "string",
+            "pattern": "^(entity|lore|mechanic|object|media|language|ui)\\.[a-z0-9_]+$"
+          },
+          "subcategory": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "not_applicable",
+              "male",
+              "female",
+              "neutral"
+            ]
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "global",
+              "arc",
+              "chapter",
+              "contextual"
+            ]
+          },
+          "first_use": {
+            "type": [
+              "integer",
+              "string",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "witness": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_context_short": {
+            "type": "string"
+          },
+          "negative_guards": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "deprecated_targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stale_target",
+                "replacement"
+              ],
+              "properties": {
+                "stale_target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "replacement": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "rationale": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "source_version": {
+            "type": "string"
+          },
+          "decision_status": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "branch_b_watchlist",
+              "branch_c_watchlist",
+              "deprecated"
+            ]
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "uses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "target"
+              ],
+              "properties": {
+                "edition_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "condition": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "sense_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "target": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "from_chapter": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "through_chapter": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "usage_note": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "voice": {
+            "type": "string",
+            "minLength": 1
+          },
+          "usage_note": {
+            "type": "string",
+            "minLength": 1
+          },
+          "locked": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      }
+    }
+  }
+}

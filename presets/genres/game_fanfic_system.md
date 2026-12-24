@@ -78,7 +78,7 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 ## 5. Danh Mục Lỗi AI Đặc Thù & Cặp Ví Dụ Đối Chiếu
 
 1. **Bẻ gãy cụm dài `Longest-Match`:** Ví dụ tên danh hiệu/kỹ năng ghép có chứa tên kỹ năng ngắn hơn -> luôn áp thuật ngữ dài nhất trước.
-2. **Dịch tên ID người chơi / tên kỹ năng trùng từ thường (`Branch C`):** Tên nick người chơi kiểu *“Toán Cao Cấp”*, *“Mì Bò”*, hoặc kỹ năng trùng chữ ngắn (`Ảnh`, `Chân`, `Hư Không`) phải đưa vào `W4_WATCHLIST` để tránh khóa toàn cục làm hỏng câu văn thường!
+2. **Dịch tên ID người chơi / tên kỹ năng trùng từ thường (`Branch C`):** Tên nick người chơi kiểu *“Toán Cao Cấp”*, *“Mì Bò”*, hoặc kỹ năng trùng chữ ngắn (`Ảnh`, `Chân`, `Hư Không`) phải đưa vào `Master usage_note` để tránh khóa toàn cục làm hỏng câu văn thường!
 3. **Cặp ví dụ đối chiếu:**
    - **Gốc `zh`:** `【叮！恭喜宿主完成隐藏任务，获得积分3.5W！当前声望：1亿。】楼下弹幕瞬间刷屏：“卧槽楼主这波吃独食，简直有毒！”`
    - **Sai (AI / Convert):** *"[Đinh! Chúc mừng túc chủ hoàn thành ẩn giấu nhiệm vụ, nhận được tích phân 3,5 nghìn! Trước mắt danh vọng: 1 tỷ.] Đạn mạc dưới lầu lập tức quét màn hình: 'Nằm máng chủ lầu đợt này ăn cơm một mình, quả thực có độc!'"*

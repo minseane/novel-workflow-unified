@@ -55,7 +55,7 @@ Nếu người dùng yêu cầu soát toàn bộ theo quy ước, lấy những 
 ## 3. Xuất đúng bản được chọn (`w5-export --chapters`)
 
 ```text
-python -B nwu.py export w5-export --chapters <dải hoặc danh sách chương>
+python -B nwu.py export w5-export --novel N --chapters 590-610 --reader-only --out-dir novels/N/exports/reader_590_610
 ```
 - **Chọn chương linh hoạt ở cấp truyện hoặc một batch:** `w5-export --chapters` nhận dải hoặc danh sách chương ở cấp truyện (đồng thời giữ đường xuất một batch cũ). Ví dụ yêu cầu **C590–610** sẽ lấy phần cuối đợt C361–600 ghép cùng phần đầu đợt C601–700 ngay trong một lần render.
 
@@ -108,3 +108,15 @@ Lấy đường dẫn đã kiểm từ kết quả xuất, đối chiếu link v
 Đối chiếu đúng chương và Reader với mục xuất hoặc đăng trong CLI_INTERFACE.md trước khi thao tác.
 
 Xuất tệp và sửa hẹp không cần QA. Đổi nghĩa diện rộng cần một QA. So cả mẫu phải đổi và mẫu phải giữ, đúng tệp và số đối tượng thực.
+
+W5 sửa nhẹ hoặc xuất lại TXT/Hako/EPUB từ v1 dùng đúng dữ liệu đã chốt, không hỏi chuyển truyện hay tạo CAST. Khi sửa một tên có nhiều nghĩa, tra [W2](W2_TERMINOLOGY.md) rồi trở lại câu đang sửa. Với thay đổi nghĩa diện rộng, giao một QA độc lập đúng phạm vi.
+
+### Tra nhanh theo yêu cầu W5
+
+| Yêu cầu của người dùng | Phạm vi đọc bắt buộc | Dò họ lỗi? | Hành động sửa & xuất |
+|---|---|---|---|
+| **Chỉ xuất bản** (`export-only`) | Kiểm bản Reader hiện hành, edition, pending và phạm vi chương. | Không | Chạy thẳng `w5-export --chapters` đúng định dạng yêu cầu; không sửa văn. |
+| **Đổi câu này** | Mở đủ chương được báo + nguồn + cảnh kề (từ bản mới nhất). | Chỉ khi thấy dấu hiệu lặp rõ | Sửa cục bộ bằng `apply-reader`, đọc lại đoạn sửa và biên rồi mới báo. |
+| **Sửa cả họ trong lô** | Mở chương báo + từng cảnh khớp từ `sweep-family` hai chiều. | Có (nguồn + đích + biến thể) | Phân xử từng cảnh (`SỬA`/`GIỮ`); chỗ ngoài phạm vi chỉ báo, không tự sửa. |
+| **Đổi cách dịch từ đây** | Rà quy ước hiện tại, tên ghép và chương trong phạm vi. | Có (kèm cụm ghép dài nhất) | Cập nhật tri thức project ngay trong quyền, áp sửa phần liên quan; tránh lệch giữa `MASTER` và `BATCH`. |
+| **Lỗi ở bản đã giao / đã đăng trước đó** | Mở đúng edition và bản đã giao/remote thật. | So sánh không sửa lịch sử | Sửa Reader trước trong phạm vi; chỉ chạm bản đăng khi được giao rõ remote, dựng sửa trên nền remote hiện thời. |

@@ -1,13 +1,12 @@
 # W6 · Học đủ cho truyện, sửa đúng nguyên nhân
 
-Ghi quyết định bền ngay tại nơi sử dụng. Sửa trực tiếp CANON_STYLE.md cho giọng và xưng hô, DOMAIN_ERRORS_AND_LORE.md cho lore và bẫy nghề. Không ép đọc cả hai. Tên theo nghĩa và mốc dùng patch term. NEGATIVE_KEEP.jsonl là lời dặn có lý do ở đúng vị trí. Nếu quyết định đổi, cập nhật lời dặn cũ. Với lỗi lặp, phân biệt tri thức sai, cấp thiếu và áp dụng sai. Thử ca đối lập trước khi dạy. Lỗi Core báo riêng.
-Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tách cách gọi của người kể khỏi lời nhân vật. Giữ mốc, chiều gọi và ngoại lệ còn đúng. Gộp dòng trùng, bỏ chỉ dẫn đã bị thay thế trong bản giao đang dùng và kiểm lại cảnh tái xuất cùng một cảnh đổi điểm nhìn hợp lệ.
+Ghi quyết định bền ngay tại nơi sử dụng. Sửa trực tiếp CANON_STYLE.md cho quy ước kể và ví dụ, DOMAIN_ERRORS_AND_LORE.md cho lore và bẫy nghề. Không ép đọc cả hai. Giọng cá nhân và tên theo nghĩa và mốc dùng patch term. NEGATIVE_KEEP.jsonl là lời dặn có lý do ở đúng vị trí. Nếu quyết định đổi, cập nhật lời dặn cũ. Với lỗi lặp, phân biệt tri thức sai, cấp thiếu và áp dụng sai. Thử ca đối lập trước khi dạy. Lỗi Core báo riêng.
+Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc nhóm cùng quy luật, tách cách gọi của người kể khỏi lời nhân vật. Giữ mốc, chiều gọi và ngoại lệ còn đúng. Gộp dòng trùng, bỏ chỉ dẫn đã bị thay thế trong bản giao đang dùng và kiểm lại cảnh tái xuất cùng một cảnh đổi điểm nhìn hợp lệ.
 
 `python -B nwu.py batch glossary-query --novel demo --chapters 1 --query 阿宁`
 
 
 > **Câu hỏi dẫn đường:** *Lần sau ai sẽ làm điều gì tốt hơn nhờ kinh nghiệm này?*
-> **Kỹ năng liên quan:** `.agents/skills/nwu-lesson-repair/SKILL.md` và `.agents/skills/nwu-lesson-repair/references/lesson-promotion.md`.
 
 ---
 
@@ -16,7 +15,7 @@ Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tác
 - **Đầu vào:** Gồm cả những việc đã làm tốt, phản hồi của người dùng, lỗi bị sửa oan, thói quen xuất bản và khó khăn khi tiếp quản phiên. Không ép mỗi lượt phải tìm đủ mọi nhóm dưới đây; ưu tiên vấn đề đang gây lỗi dây chuyền hoặc có thể tái diễn với hậu quả đáng kể.
 - Một lần xuất tệp hoặc một lỗi chính tả đơn lẻ đã sửa xong không phải lý do để thêm quy tắc.
 - **Không mở việc mới từ một con số cũ:** Bỏ thói quen tổng kết W6 tự động khi đóng lô hay kích hoạt việc mới chỉ vì bảng cũ còn số mục `> 0`.
-  - *Ví dụ thực tế:* Ở *Genshin C361–600* từng còn 42 mục tạm trong bảng W3 dù 26 việc chuyển W4 đã xong; **深淵司鐸** trong bảng cũ ghi *"Tư Tế Vực Sâu"* trong khi `MASTER_GLOSSARY.json` đã chốt *"Linh Mục Vực Sâu"*. Mở việc từ con số cũ sẽ làm sống lại quyết định lỗi thời.
+  - Bảng tạm W3 có thể còn ghi “Người Gác Đêm” dù Master đã chốt “Người Canh Đêm” và W4 đã xử lý. Đừng mở lại việc chỉ vì bộ đếm cũ.
   - Luôn xuất phát từ **câu hỏi, phản hồi, lựa chọn mới nhất và kết quả đã xử lý**. Việc còn mở phải đến tay người làm sau; không dựng hàng chờ mới và không chạy W6 chỉ để dọn hàng chờ.
 
 ### Bản đồ nguồn kinh nghiệm và nơi cập nhật trong project
@@ -25,7 +24,7 @@ Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tác
 |---|---|---|
 | **NEW, tiếp quản** | Edition đúng, bản người đọc đang dùng, mixin chọn nhầm, giọng bị hiểu sai → cập nhật `NOVEL_PROFILE.json` hoặc `CANON_STYLE.md`, ghi rõ áp dụng từ mốc nào. | Mở lại đúng truyện, AI kế thừa lựa chọn và nhận đúng mẫu thay vì khảo sát lại. Không sửa thư viện preset chung. |
 | **W1** | Nguồn lặp heading, vạch ngang giữa cảnh, phụ chương đánh số riêng, OCR dễ lẫn → cập nhật profile, `false_heading_guards`, `CHAPTER_MAP.csv` hoặc ghi chú nguồn nếu còn nghi. | Xem kết quả parser tại chỗ từng sai và tiêu đề/ngắt cảnh thật gần đó. Kiểm dải kế tiếp, không tự tách lại lịch sử hay sửa gốc. |
-| **W2** | Alias, nghĩa thường, biệt danh, điều kiện IP, chiều quan hệ và mốc đổi vai → cập nhật `MASTER_GLOSSARY.json` và `CANON_STYLE.md` đúng chức năng. | Tra theo cả dạng khác và cụm dài; kiểm tra gói dịch trực tiếp, gói app hoặc W4 liên quan đã nhận đúng điều kiện. |
+| **W2** | Alias, nghĩa thường, biệt danh, điều kiện IP, chiều quan hệ và mốc đổi vai → cập nhật `MASTER_GLOSSARY.json` và `CAST_RELATIONS.json` đúng chức năng. | Tra theo cả dạng khác và cụm dài; kiểm tra gói dịch trực tiếp, gói app hoặc W4 liên quan đã nhận đúng điều kiện. |
 | **W3** | Điểm nhìn, cách nói đùa, đổi giọng giữa game và đời thực, câu nối cảnh, hai tên cùng người có chủ ý → `CANON_STYLE.md` cho quy ước, `DOMAIN_ERRORS_AND_LORE.md` cho bẫy riêng cần nhận ra. | Xem câu dịch mới ở cảnh tương tự nhưng khác chữ có giữ giọng, nghĩa và lựa chọn nhất quán không (dịch lại câu cũ chỉ chứng minh AI chép được ví dụ). |
 | **W4** | Cách nhận ra nhóm nói, chỗ dễ gom sai, câu đúng hay bị sửa oan → lưu điều kiện vào `DOMAIN_ERRORS_AND_LORE.md` hoặc chỉ dẫn soát đang dùng; chỉ đưa vào `NEGATIVE_KEEP.jsonl` khi cần bảo vệ chính đoạn cụ thể đó. | Mở đúng cảnh QA, kiểm ngoại lệ được giữ nguyên trong khi lỗi thật ngay cạnh nó vẫn lộ rõ. |
 | **W5** | Gu riêng của một kênh, chính sách lời tác giả, cách render note, phạm vi đổi tên từ nay → dùng cấu hình xuất, chính sách lời tác giả, quy ước truyện hoặc cấu hình đích đã có. | Mở tệp render đúng kênh kiểm tra; Reader và các đích khác giữ nguyên. Không học quyền đăng, xóa hay thông tin đăng nhập từ lượt trước. |
@@ -43,8 +42,8 @@ Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tác
   3. **Đã nhận đủ và rõ mà vẫn sai:** Xem lại cách vận dụng ngữ cảnh (người nói, quy chiếu, cảnh kề) trước khi thêm ngoại lệ. Một lần đọc nhầm đã sửa xong có thể không cần lưu thêm quy tắc nào.
 
 ### 2.2 Ví dụ nghề Trung–Việt: dạy phân biệt thay vì cấm đoán
-- **Hướng quan hệ đối lập:** Ví dụ *Mì Bò* nói **“các ngươi”** với nhóm đối thủ ở **C1002** là hoàn toàn đúng, dù cách xưng đó không hợp khi nói với game thủ đồng minh. Cập nhật **hướng quan hệ và trường hợp đối lập**, không đưa vào danh sách cấm (blacklist).
-- **Phân biệt hai tên cùng một nhân vật:** Ở *Genshin C483 và C816*, tách hai cách gọi có ích nhưng *"Tán Binh"* và *"Balladeer"* chưa nhất quán. Đặt một cách gọi mặc định phù hợp truyện khi đủ căn cứ, cho phép dùng đại từ khi rõ vai, và hỏi người dùng nếu chạm lựa chọn đã chốt — không áp canon thử nghiệm sang truyện khác.
+- **Hướng quan hệ đối lập:** Ví dụ một đội trưởng nói **“các ngươi”** với nhóm đối thủ là hoàn toàn đúng, dù cách xưng đó không hợp khi nói với game thủ đồng minh. Cập nhật **hướng quan hệ và trường hợp đối lập**, không đưa vào danh sách cấm (blacklist).
+- **Phân biệt hai tên cùng một nhân vật:** Tách hai cách gọi có ích nhưng *"Người Dẫn Đường"* và *"Guide"* chưa nhất quán. Đặt một cách gọi mặc định phù hợp truyện khi đủ căn cứ, cho phép dùng đại từ khi rõ vai, và hỏi người dùng nếu chạm lựa chọn đã chốt — không áp canon thử nghiệm sang truyện khác.
 - **So lớp từ vựng & chiều phát ngôn:** So sánh từ gốc, cụm ghép dài nhất, danh xưng/vai giả và nghĩa thường; tiền bối nói với đệ tử khác hẳn đệ tử thuật lại lời tiền bối.
 - **Giữ tri thức gọn và sắc:** Cải tiến câu đang có trước khi viết thêm; gộp khi cùng nghĩa và điều kiện; giữ lại ngoại lệ hiếm, ví dụ phân biệt và tri thức tuyến cũ nếu còn hiệu lực. Không giới hạn số ví dụ, không chép một quy tắc thành ba bản ở ba tệp, và không đặt cơ chế cắt tự động.
 
@@ -52,7 +51,7 @@ Với S01, sửa tại dòng của quan hệ hoặc nhóm cùng quy luật, tác
 
 ## 3. Ngoại lệ hẹp và tác dụng thực (`NEGATIVE_KEEP.jsonl`)
 
-Ca thực tế ở *Người Chơi* (**NK-NC-001 / NK-NC-003**) cho thấy hai rủi ro ngược nhau: lưu câu tiếng Việt trong khi nhánh quét đối chiếu theo nguồn/đích thiếu dễ gây ngộ nhận rằng cảnh báo đã tắt; ngược lại khóa nguyên cả câu có thể chặn W5 sửa một vế khác đúng quyền. Vì vậy phải tách rạch ròi ba việc:
+Có hai rủi ro khi lưu ngoại lệ quá rộng. Lưu câu tiếng Việt trong khi nhánh quét đối chiếu theo nguồn/đích thiếu dễ gây ngộ nhận rằng cảnh báo đã tắt; ngược lại khóa nguyên cả câu có thể chặn W5 sửa một vế khác đúng quyền. Vì vậy phải tách rạch ròi ba việc:
 
 1. Ghi lời dặn giữ đoạn nhỏ nhất có nghĩa, đúng chương, edition, ngữ cảnh và lý do. Khi người dùng đổi ý, đối chiếu lại đúng cảnh. Chỉ học cho truyện này, không tự sửa Core.
 2. **Định vị chắc chắn:** Ghi chương riêng, tọa độ dòng dạng `L594` theo mode hiện có (tránh ghép kiểu `C1008:L594` khiến bộ đọc nới rộng cả chương hoặc lấy nhầm chữ số `1008`). Dữ liệu cũ dạng ghép chỉ được dùng sau khi đối chiếu chương và đoạn thật; nếu đã chèn/xóa dòng thì tìm lại bằng đoạn kề duy nhất; còn mơ hồ thì giữ nguyên đoạn rủi ro và báo xem riêng. Không miễn trừ toàn chương và không lấy chữ số đầu tiên.
@@ -85,3 +84,16 @@ So rule_id, cặp, dải và mốc trước khi gộp tại chỗ. Xem hai dòng
 Kiểm dấu vết bài học đã chốt và các lỗi cùng họ. Trường stage không chứng minh W6 đã xong.
 
 Trước khi ghi quy tắc dùng lại, Main gửi thẳng diff CANON_STYLE, DOMAIN_ERRORS_AND_LORE, thay đổi hồ sơ, ngoại lệ và preview patch term --check-only theo phần liên quan cho một Independent QA inherit. Không tạo tệp nháp. QA kiểm nguyên nhân gốc, độ phủ thật, phản ví dụ, nhất quán đích/nhánh/mốc và bài học bị sót. Neo Q1 C86 hoặc chương kèm câu ngắn. Chỉ ghi sau duyệt, đối chiếu kết quả, delta ≤1. Miễn khi chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi luật.
+
+### Tìm nguyên nhân trước khi dạy
+
+| Tình huống thực tế | Cần đối chiếu | Hành động nhỏ nhất hữu ích |
+|---|---|---|
+| **Dịch sai tên riêng / danh hiệu** | Nguồn, edition, lựa chọn đã chốt của người dùng và danh sách alias. | Sửa đúng nghĩa trong `MASTER_GLOSSARY.json` và rà các cụm ghép dài nhất liên quan. |
+| **Ngoại lệ đã có nhưng người dịch không thấy** | Gói W2 / cửa sổ W3 thực sự đã truyền lúc đó (không suy từ `MASTER` hôm nay). | Sửa khâu chọn lọc, alias hoặc cách cấp tri thức trong quyền; tránh chép cùng một câu thành ba bản ở ba tệp. |
+| **Đầu vào đã rõ nhưng câu dịch trượt xưng hô / chủ thể** | Lượt thoại, người nói, nhóm đại diện, người nghe và câu kề. | Sửa cục bộ câu dịch; chỉ bổ sung ví dụ đối lập ngắn vào `CANON_STYLE.md` hoặc `DOMAIN_ERRORS_AND_LORE.md` nếu lỗi có khả năng lặp. |
+| **Câu đúng bị cảnh báo hoặc bị sửa oan** | Vị trí dòng thật, đoạn đích nhỏ nhất và điều kiện cảnh báo của radar. | Bổ sung `NEGATIVE_KEEP.jsonl` hẹp đúng vị trí/đoạn nhỏ nhất (tách riêng chương và `L<n>`); không khóa cả câu hay miễn trừ cả chương. |
+| **Bộ quét bỏ sót lỗi dấu/placeholder hoặc lỗi parser chung** | Chuỗi gốc, tệp sau xử lý và hành vi helper. | Sửa văn bản trong phạm vi truyện; lập báo cáo lỗi công cụ chung tách riêng (không dính văn bản truyện), **không** tự sửa mã Core từ W6. |
+| **Nhầm edition / nguồn lặp heading / vạch ngang giữa cảnh** | Nguồn gốc, `CHAPTER_MAP.csv` và `NOVEL_PROFILE.json`. | Bảo toàn cả hai bản, chốt lại định danh và cập nhật `NOVEL_PROFILE.json` / `false_heading_guards` cho các dải kế tiếp (không tự tách lại lịch sử). |
+
+Với cặp đổi ở v2, gửi thêm kết quả `patch relation --check-only` trong diff trực tiếp. Không đổi cặp theo một câu chưa xét người nghe. Kiểm lần tái xuất sau ghi, kể cả một ca phải giữ.

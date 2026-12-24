@@ -4,14 +4,14 @@
 - **Giai đoạn:** `W1` (Kiểm nguồn, tiêu đề, biên chương và đối chiếu nguồn phụ).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; không đọc bản dịch tiếng Việt hay dữ liệu của truyện khác.
-- **Trật tự nạp ngữ cảnh:** Đọc hướng dẫn vai trò này và [W1_SOURCE.md](../stages/W1_SOURCE.md) trước, sau đó đọc `NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, phần `SOURCE_CLEAN.txt` / lát cắt nguồn kèm tiêu đề liền kề và đoạn nguồn phụ cần đối chiếu.
+- **Trật tự nạp ngữ cảnh:** Đọc hướng dẫn vai trò này trước, sau đó đọc `NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, phần `SOURCE_CLEAN.txt` / lát cắt nguồn kèm tiêu đề liền kề và đoạn nguồn phụ cần đối chiếu.
 
 ---
 
 ## 2. Quyền Đọc & Quyền Ghi
 
 ### Được phép đọc
-- [W1_SOURCE.md](../stages/W1_SOURCE.md), [.agents/skills/nwu-source/SKILL.md](../../.agents/skills/nwu-source/SKILL.md), [source-integrity.md](../../.agents/skills/nwu-source/references/source-integrity.md).
+- Tra [W1](../stages/W1_SOURCE.md) khi cần phân biệt đầu đề giả với chương chỉ có tiêu đề. So văn bản hai phía và nguồn phụ. Gửi Main vị trí chưa phân xử được.
 - `novels/<novel_id>/NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, mục bẫy parser trong `DOMAIN_ERRORS_AND_LORE.md`.
 - Lát cắt nguồn được giao (luôn kèm tiêu đề chương liền kề hai phía), kết quả `check-source --build-map` và đoạn nguồn phụ trong `SOURCE/WITNESSES/` khi có yêu cầu đối chiếu.
 

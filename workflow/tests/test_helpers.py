@@ -1383,7 +1383,7 @@ class TestV102SelectiveUpgrades(HelperTestBase):
         from workflow.helpers import export as nwu_export
 
         # 1. Chapter Range pronoun matrix preserved cleanly and filtered by chapter_bounds
-        canon_tpl = (self.ws / "novels" / "_template" / "CANON_STYLE.md").read_text(encoding="utf-8")
+        canon_tpl = '## Legacy pronouns\n| Speaker | Addressee | Chapter Range | Self-Reference | Address Form | Shift Trigger / Context |\n|---|---|---|---|---|---|\n| *(Narrator)* | *(Reader)* | `C1+` | — | — | Giọng kể nền & ngôi kể (tùy chỉnh theo truyện; ghi rõ mốc chương như `C1–C120` -> `C121+` khi quan hệ đổi) |'
         extracted = cm.extract_pronoun_matrix_from_canon(canon_tpl)
         self.assertIn("Chapter Range", extracted)
         self.assertIn("`C1+`", extracted)

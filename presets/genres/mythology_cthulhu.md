@@ -41,7 +41,7 @@
    - `祈愿` (*nguyện ước / ước nguyện*) ≠ `祈祷` (*cầu nguyện* — nghi thức tôn giáo).
    - `信仰` (*đức tin / tín ngưỡng*) ≠ `虔诚` (*lòng thành kính / sùng kính*).
    - `亵渎` (*báng bổ*), `堕落` (*sa đọa*), `异化` (*dị hóa / biến dị*), `污染` (*ô nhiễm* — tinh thần/linh tính, tránh dịch thành *ô nhiễm môi trường*!), `失控` (*mất kiểm soát*), `呓语` (*tiếng thì thầm điên loạn / lời mê sảng*), `不可名状` (*không thể gọi tên / bất khả danh trạng*), `晋升` (*thăng cấp / tấn thăng* — khóa 1 từ nhất quán!).
-   - **Đưa ngay vào `W4_WATCHLIST` (`Branch B/C`):** `深渊` (*Thâm Uyên* thực thể/cảnh giới vs *vực sâu* địa hình vật lý), `虚空` (*Hư Không* khái niệm vs *khoảng trống*), `神国` (*Thần Quốc* vs đất nước), `锚` (*mỏ neo* tinh thần vs neo tàu), `灵体` (*linh thể*) vs `尸骸` (*xác cốt / thi hài*).
+   - **Đưa ngay vào `Master usage_note` (`Branch B/C`):** `深渊` (*Thâm Uyên* thực thể/cảnh giới vs *vực sâu* địa hình vật lý), `虚空` (*Hư Không* khái niệm vs *khoảng trống*), `神国` (*Thần Quốc* vs đất nước), `锚` (*mỏ neo* tinh thần vs neo tàu), `灵体` (*linh thể*) vs `尸骸` (*xác cốt / thi hài*).
 
 ---
 

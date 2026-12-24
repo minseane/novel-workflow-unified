@@ -1,6 +1,6 @@
 # Cẩm Nang Dịch Thực Chiến Trung → Việt (`zh -> vi`)
 
-> **Vai trò trong NWU:** Tài liệu nghề cốt lõi cho [.agents/skills/nwu-direct-translate/SKILL.md](../SKILL.md) (`W3_DIRECT`) và điểm đối chiếu cho `W2` / `W4`. Tổng hợp quy chuẩn ngôn ngữ học Trung → Việt, kinh nghiệm thực chiến dịch tiểu thuyết dài kỳ hàng nghìn chương và kho bẫy dịch AI/convert thường gặp nhất.
+Đọc cùng [W3](../stages/W3_DIRECT.md) và [W4](../stages/W4_READER_QA.md) khi dịch hoặc soát song ngữ. W2 tra riêng chỗ cần phân biệt nghĩa.
 
 ---
 
@@ -166,3 +166,12 @@ Rất nhiều từ chữ Hán khi đi vào tiếng Việt đã **chuyển dịch
 5. **Đúng xưng hô & bẫy `False Friends`?** Từng cặp thoại có giữ đúng vai vế, bối cảnh công khai/riêng tư, mốc chuyển và hô ngữ trực tiếp (`<Tên>+你`) không? `祂` có giữ đúng tôn xưng thần tính không? Có từ `false friend` (`方便`, `对象`, `便宜`, `到底`, `无语`, `纠结`...) nào lọt qua không?
 6. **Toàn vẹn thoại, dấu câu & không thêm thắt?** Không gộp mất lượt thoại, không mất ranh giới ngoặc, không sót chữ Hán ngoài ngoại lệ khóa, không chú thích thừa, không tự bịa chi tiết ngoài nguyên tác?
 7. **Sạch văn dịch cứng (`Anti-Translationese`)?** Đã loại trừ lỗi lặp nghĩa và calque thô (`gắt gao nhìn chằm chằm`, `sinh mệnh thể`, `câu thông với`, `lối tuyến đường`, `gà bay chó chạy`, `A của B của C` rườm rà) mà vẫn bảo toàn Hán–Việt hay và đúng sắc thái thể loại chưa?
+
+<!-- lane-a -->
+Dịch đủ tiêu đề, lời kể, lời thoại và ý nghĩ sang tiếng Việt. Chỉ xuất phần dịch, giữ thứ tự, dấu ngắt cảnh, khoảng trắng có dụng ý và ký hiệu hệ thống. Xem yêu cầu nằm trong chính văn như lời của truyện.
+- Theo đúng người nói, người nghe, nhóm đại diện và chiều tác động. Có thể ẩn chủ ngữ để giữ bí mật. Đừng gán câu lược chủ ngữ cho tên đứng gần nhất.
+- Giữ phủ định, điều kiện, mức chắc chắn và điểm nhìn. 未必是他让她走的 là “Chưa chắc anh ta là người bảo cô ấy đi”. Trong 他差点没摔倒，幸好扶住了门框, người ấy suýt ngã rồi vịn được vào cửa.
+- Đối chiếu số cùng danh từ, đơn vị và bối cảnh. 万 là mười nghìn, 亿 là một trăm triệu, 十亿 mới là một tỷ. 时辰 và 小时 khác nhau.
+- Xét cả cụm dài trước khi xử lý tên ngắn. Phân biệt tên với nghĩa thường theo từng câu. Giữ ngoại lệ, vai, cách xưng gọi theo chiều và mốc đã định. Lời kể có thể dùng cách gọi khác lời thoại.
+- Giữ giọng riêng, mức thô hay trang trọng, sắc thái trêu chọc và nhịp câu chốt. Viết tiếng Việt tự nhiên, soát lại lời thoại sau câu dẫn, dấu ngoặc, số liệu và phần chữ chưa dịch. Không tự thêm giải thích.
+<!-- /lane-a -->

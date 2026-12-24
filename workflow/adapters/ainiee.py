@@ -8,12 +8,14 @@ from typing import Any
 
 from workflow.adapters._base import (
     BaseAdapter,
-    active_projected_terms,
+    app_guidance,
+    app_terms,
+    verify_app_gender,
     retention_tokens_for,
     post_targets,
     post_conflict,
-    always_inject_cast_gender_block,
-    contextual_notes, verify_context, verify_projected_glossary_semantics,
+    verify_cast_block,
+    verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests.validate_schemas import strict_json_loads
 
@@ -39,8 +41,7 @@ class AiNieeAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         if notes:
             style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         prompt_dict: list[dict[str, str]] = []
@@ -97,7 +98,6 @@ class AiNieeAdapter(BaseAdapter):
         ):
             files[key].write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         guard_block = ""
         if guard_notes:
             guard_block = (
@@ -168,6 +168,9 @@ class AiNieeAdapter(BaseAdapter):
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
         projected_pairs = [(row["src"], row["dst"]) for row in parsed_tables.get("prompt_dictionary.json", [])]
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((row["src"], row["info"].partition("gender=")[2].split(",", 1)[0]) for row in parsed_tables["prompt_dictionary.json"])))
+        errors.extend(verify_cast_block(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(
@@ -187,7 +190,9 @@ class AiNieeAdapter(BaseAdapter):
         approved_post: set[tuple[str, str]] = set()
         locked_targets = post_targets(master_glossary)
         locked_sources: set[str] = set()
-        for t in master_glossary.get("terms") or []:
+        post_terms = (app_terms(master_glossary, src_text)[0] if master_glossary.get("schema_version") == 2
+                      else master_glossary.get("terms") or [])
+        for t in post_terms:
             if not isinstance(t, dict) or t.get("decision_status") == "deprecated":
                 continue
             tgt = str(t.get("target", ""))

@@ -1,17 +1,17 @@
 # Quy Trình Giai Đoạn `W3` — Dịch Theo Nhánh App Ngoài (Lane A) & Dịch Trực Tiếp (Lane B `W3_DIRECT`)
 
 Mở bản giao thật sau khi sửa mẫu. Đọc lore theo cảnh. So đề xuất tên với cảnh nguồn và mốc, giao nghi vấn còn lại sang W4.
-Trước khi giao, so S01 theo mốc với brief thực nhận, cả người cũ vắng mặt ở mẫu. Nếu quy ước đổi, làm mới phần liên quan của bản giao theo luồng hiện có và mở lại đầu vào. Một dòng mới không tự xóa dòng cũ trong brief. Phân biệt lời kể, ý nghĩ và lời gọi trực tiếp ngay ở cảnh tái xuất.
+Trước khi giao, so CAST theo mốc với gói thực nhận, cả người cũ vắng mặt ở mẫu. Nếu quy ước đổi, làm mới phần liên quan của bản giao theo luồng hiện có và mở lại đầu vào. Một dòng mới không tự xóa dòng cũ trong brief. Phân biệt lời kể, ý nghĩ và lời gọi trực tiếp ngay ở cảnh tái xuất.
 
 
-App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùng một người dịch đủ 5 chương đầu hoặc hết dải ngắn, trừ yêu cầu bỏ mẫu. Chốt giọng rồi chuyển đoạn đã sửa và hướng dẫn thật cho phần sau. Giao trước nhóm khối liền, dùng đuôi đích vừa dịch làm cảnh và chỉ ghi phần mới. Người tiếp quản lạnh nhận đủ cảnh, từ tạm và phần dở. w3-record đã kiểm khối. Giữ phần tốt, mở mối nối đáng ngờ. Chỉ nhận RAW0 một lần.
+App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùng một người dịch đủ 5 chương đầu hoặc hết dải ngắn, trừ yêu cầu bỏ mẫu. Chốt giọng rồi chuyển đoạn đã sửa và hướng dẫn thật cho phần sau. Giao trước nhóm khối liền, dùng đuôi đích vừa dịch làm cảnh và chỉ ghi phần mới. Người tiếp quản lạnh nhận đủ cảnh, từ tạm và phần dở. w3-record đã kiểm khối. Giữ phần tốt, mở mối nối đáng ngờ. Trước khi giải thích cảnh báo, Main đối chiếu đúng đoạn nguồn và bản dịch. Nếu chỉ có số đếm, tìm chỗ lệch hoặc nói rõ phần chưa kiểm. Chỉ nhận RAW0 một lần.
 
 `python -B nwu.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
 
 
 `W3` đưa bản nguồn sạch và nền thuật ngữ/giọng đã chốt ở `W2` thành bản dịch thô đầu tiên (`RAW0.txt`) mà vẫn giữ trọn giọng kể, nghĩa, quan hệ và mạch nối xuyên suốt bộ truyện dài. Hai nhánh dịch dùng chung đầu vào `W1`/`W2` và cùng bàn giao `RAW0.txt` sang `W4`.
 
-- **Kỹ năng gắn liền:** [.agents/skills/nwu-direct-translate/SKILL.md](../../.agents/skills/nwu-direct-translate/SKILL.md) (cẩm nang nghề dịch tại [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md))
+- Người dịch đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md). Mở đúng phiên bản gói, đối chiếu `pack_sha` trên đầu phần đọc và thứ tự trước khi dịch.
 - **Vai trò hỗ trợ Lane B:** [w3-chunk-translator.md](../subagents/w3-chunk-translator.md)
 - **Tiện ích cốt lõi:** `batch w3-next --chapters --chunk-id`, `w3-record`, `integrity merge-w3-direct`, `integrity intake-raw0`, `switch-w3-lane`
 
@@ -43,7 +43,7 @@ App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùn
 Không tự thêm `—` hay cặp `— ... —` để chen ý. Chỉ giữ khi nguyên tác thật sự ngắt mạch và cách ngắt ấy tự nhiên trong ngôn ngữ đích. Tôn trọng quy ước thoại đã chọn. Tiếng Việt không dùng `——`, rất hạn chế `—` đơn. Ưu tiên viết liền mạch hoặc dùng `, : ; . ... (...)`.
 Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu cửa miệng và lặp có dụng ý, sửa chỗ lặp do quán tính.
 1. **Đọc đủ ngữ cảnh trước khi đặt bút:** Đọc đoạn dẫn và cảnh đủ để biết ai đang nhìn, ai đang nói, ai biết sự thật gì. Giữ nguyên hàm ý, phủ định, mức độ chắc chắn, sắc thái giễu nhại, nhịp hành động và ranh giới lời kể.
-2. **Đọc lại trong mạch tiếng Việt & tự sửa ngay:** Vừa dịch vừa đọc lại câu trong dòng chảy tiếng Việt; phát hiện lỗi thì tự sửa ngay. Được phép tra cứu thuật ngữ/preset (Cold-Shelf chỉ đọc `presets/genres/` và [zh-vi-shift-left.md](../../.agents/skills/nwu-direct-translate/references/zh-vi-shift-left.md)) và quay lại chỉnh câu trước — **không** thêm dây chuyền đánh bóng hay vai trò đánh bóng riêng.
+2. **Đọc lại trong mạch tiếng Việt & tự sửa ngay:** Vừa dịch vừa đọc lại câu trong dòng chảy tiếng Việt; phát hiện lỗi thì tự sửa ngay. Được phép tra cứu thuật ngữ/preset (Cold-Shelf chỉ đọc `presets/genres/` và [cẩm nang Trung–Việt](../craft/zh-vi-craft.md)) và quay lại chỉnh câu trước — **không** thêm dây chuyền đánh bóng hay vai trò đánh bóng riêng.
 3. **Không nhét giải thích vào truyện & không đẩy lỗi đã biết sang `W4`:**
    - Lời giải thích trò đùa hoặc chơi chữ để ngoài văn truyện nếu cần trao đổi.
    - Đoạn thực sự thiếu cứ liệu chuyển sang `W4` qua hàng đợi ghi chú kèm câu, chương và vấn đề cụ thể.
@@ -54,7 +54,7 @@ Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu c�
 - Sau khi người dùng chọn hoặc sửa giọng trên mẫu:
   1. Sửa lại chính các chương mẫu bị tác động.
   2. Đưa quyết định mới và **một đoạn mẫu đã sửa** vào hướng dẫn dùng tiếp, đồng thời cập nhật đúng các phần chiếu bị ảnh hưởng.
-  3. Tái dùng người dịch mẫu nếu còn nắm mạch; tuyệt đối không để người dịch đã nạp brief cũ dịch tiếp theo gu cũ.
+   3. Giữ người dịch mẫu trong đúng cụm đó. Nếu riêng mẫu vượt mốc mềm, dịch xong mẫu rồi dừng. Không nối sang cụm mới hoặc để ai dùng brief cũ.
 - Không coi số chương mẫu là kích thước khối dịch cố định. Khi mở luồng dịch mới, người dịch tự đối chiếu giọng ở phần mở đầu với mẫu thật. Main chỉ xem các điểm có ích — không mặc định đọc lại mỗi người 1 chương hay mở lại điểm chốt mẫu lần nữa.
 
 ### Đoạn nối thực chất
@@ -68,11 +68,11 @@ Chọn thán từ theo người nói và sắc thái của cảnh. Giữ câu c�
 
 1. **Giao khối dịch tiếp theo:**
    ```text
-   python -B nwu.py batch w3-next --chapters <dải_chương> --chunk-id <mã_khối>
+   python -B nwu.py batch w3-next --novel N --batch B --chapters 1-2 --chunk-id a
    ```
-   - Có thể xem trước cách chia khối, không ghi đè phần đã hoàn thành và linh hoạt điều chỉnh phần chưa giao theo mật độ ngôn ngữ, độ dài cảnh.
+   - Có thể xem trước cách chia khối, không ghi đè phần đã hoàn thành và linh hoạt điều chỉnh phần chưa giao theo mật độ ngôn ngữ, độ dài cảnh. `--check-only` xem cách chia, chưa chứng minh brief, read_parts hoặc CAST.
    - Với chương quá dài, tách tự nhiên theo dấu ngắt cảnh (`***`) hoặc ranh giới đoạn văn; chỉ phần đầu mang tiêu đề chương, các phần nối tiếp không lặp lại tiêu đề chương.
-   - Gói đọc của khối giữ sạch: hướng dẫn giọng/xưng hô/nhân vật ở trên; bảng thuật ngữ cửa sổ (bao gồm cả **Nhánh C** cùng điều kiện ngữ cảnh), ngoại lệ `NEGATIVE_KEEP`, đoạn nối và phần nguồn cần dịch ở dưới.
+   - Đọc brief dùng chung, rồi gói theo chương kèm giọng cá nhân, cặp, điều kiện B/C, NEGATIVE_KEEP, đoạn nối thật và phần nguồn. Các lát `--lines` liên tiếp của một chương giao cùng người. Dùng đuôi đích thật để nối lời, dùng đuôi nguồn để chọn CAST. Nếu chỉ thấy đại từ thì đối chiếu người nói và mốc, báo Main khi thiếu căn cứ.
 2. **Xử lý khi gián đoạn (hết hạn mức, nghẽn mạng, nén ngữ cảnh):**
    - Kiểm tra bản dịch đã nằm trên đĩa và phiên làm việc còn sống trước khi giao lại.
    - Giữ lại lần giao cũ nếu chưa có thay đổi; chỉ mở lượt dịch mới cho phần thực sự chưa hoàn thành.
@@ -97,7 +97,7 @@ Không bao giờ tự động đánh dấu hỏng hàng loạt chương phía sa
 
 1. **Ghép toàn bộ khối đã hoàn thành:**
    ```text
-   python -B nwu.py integrity merge-w3-direct
+   python -B nwu.py integrity merge-w3-direct --novel N --batch B
    ```
    Ghép đúng thứ tự chương, nối liền các phần của chương dài, kiểm biên chương và phần đầu/cuối lời thoại.
 2. **Dùng kiểm cơ học đúng chỗ, đọc ngữ cảnh để phân xử tín hiệu:**
@@ -124,7 +124,7 @@ Mở phiên mới để soát song ngữ từ bản dịch vừa nhận.
 
 Ghi kiểu ngoặc thoại, quy ước hoa tiêu đề và ví dụ trong sample_guidance.md sau chốt mẫu, nạp qua --sample-guidance. Trước intake, đọc hai dòng không trống mỗi bên từng mối nối, mở rộng khi đổi vai nói. Rà bản ghép, \n{3,}, ngoặc thẳng và —— theo văn phong. Sửa khối lỗi rồi ghi nhận và ghép lại. Đọc staging/w3_newterms_merged.json nếu có. Khi terms hoặc check có nội dung, giữ đúng đường trên Drive và chuyển W4. Không sửa RAW0 đã nhận.
 
-Các cụm độc lập chạy song song, dịch nối tiếp trong cụm. Người dịch mẫu tối đa 10 chương gồm cả 5 mẫu. Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương. Chỉ dùng --same-worker-prev ID khi giao trước khối liền kề cho cùng người, cùng phiên và brief. Đổi người, nén mất mạch hoặc bị ngắt thì --reissue không cờ và kiểm biên.
+Các cụm độc lập chạy song song, dịch nối tiếp trong cụm. Giới hạn một cụm cho mỗi người dịch. Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên. Main ghi từng khối xong theo thứ tự trước lượt phụ thuộc. Chỉ khối liền trước đã ghi nhận hợp lệ mới cấp đuôi đích. Nếu byte đã đổi, xem diff trước khi cấp lại. Chuyển mọi check_seam sang W4, kể cả giữa chương. Chỉ dùng --same-worker-prev ID khi giao trước khối liền kề cho cùng người, cùng phiên và brief. Đổi người, nén mất mạch hoặc bị ngắt thì --reissue không cờ và kiểm biên.
 
 Giữ nhịp gộp cử chỉ và thoại của chương ưng ý ngay từ mẫu đầu, tách đúng người nói. Giữ tên chung của chuỗi, neo ảnh và lời thoại nhắc nghỉ. Xử lý lời nhắn ngoài truyện theo phạm vi đã duyệt. Với chữ thuần, tránh dấu định dạng.
 Gói cấp sẵn không tự nhận thuật ngữ vừa đổi. Tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Main gộp tiến độ, chỉ mở lại phần cần đối chiếu.

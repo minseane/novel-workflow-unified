@@ -252,6 +252,7 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             prof_doc["editions"][0]["status"] = "PRIMARY"
             prof_p.write_text(json.dumps(prof_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            mg["schema_version"] = 1  # Legacy lock fields
             mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
             (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -298,6 +299,7 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             prof_doc["editions"][0]["status"] = "PRIMARY"
             prof_p.write_text(json.dumps(prof_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
+            mg["schema_version"] = 1  # Legacy lock fields
             mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
             (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -857,7 +859,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "1.6.13")
+        self.assertEqual(pyp["project"]["version"], "2.0.0")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())

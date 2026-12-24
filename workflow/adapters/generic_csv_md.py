@@ -9,9 +9,10 @@ from typing import Any
 
 from workflow.adapters._base import (
     BaseAdapter,
-    active_projected_terms,
-    always_inject_cast_gender_block,
-    contextual_notes, verify_context, verify_projected_glossary_semantics,
+    app_guidance,
+    verify_app_gender,
+    verify_cast_block,
+    verify_context, verify_projected_glossary_semantics,
 )
 
 
@@ -36,8 +37,7 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         if notes:
             style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         buf = io.StringIO()
@@ -53,7 +53,6 @@ class GenericCsvMdAdapter(BaseAdapter):
         dest_style = out_dir / "style_brief.md"
         dest_style.write_text("\n\n".join(p for p in style_parts if p) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         dest_cast = out_dir / "cast_gender.md"
         dest_cast.write_text(cast_block or "# CAST - CHARACTER GENDERS\n(none)\n", encoding="utf-8", newline="\n")
         return {"source_clean": dest_src, "glossary_csv": dest_csv, "style_brief": dest_style, "cast_gender": dest_cast}
@@ -91,6 +90,9 @@ class GenericCsvMdAdapter(BaseAdapter):
             return errors
         src_bytes = (delivery_dir / "SOURCE_CLEAN.txt").read_bytes()
         src_text = src_bytes.decode("utf-8", errors="strict")
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((a, row[3]) for row in rows[1:] for a in [row[0], *row[4].split("|")] if a)))
+        errors.extend(verify_cast_block(delivery_dir / "cast_gender.md", master_glossary, src_text))
         errors.extend(verify_context(delivery_dir / "style_brief.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(

@@ -12,21 +12,21 @@
 - **Evidence Required:** `batch.py probe-source` output naming affected chapters/editions + concrete byte/chapter diff across `SOURCE/WITNESSES/`.
 - **Method.** Compare the primary edition with a witness only at disputed passages. Keep each edition separate and continue from the last aligned event.
 - **Negative Example:** Silently concatenating two editions without `CHAPTER_MAP.csv` pinning, or patching a missing chapter from memory without witness evidence.
-- **Active Consumer:** [workflow/stages/W1_SOURCE.md](../workflow/stages/W1_SOURCE.md), [.agents/skills/nwu-source/SKILL.md](../.agents/skills/nwu-source/SKILL.md)
+- **Active Consumer:** [workflow/stages/W1_SOURCE.md](../workflow/stages/W1_SOURCE.md)
 
 ### `RC-02` — Hybrid-Genre Tone / Register Clash
 - **Trigger:** Active chapters blend incompatible narrative registers (e.g., Xuanhuan/Xianxia archaic dialogue abruptly switching to modern workplace slang, sci-fi tech specs, or fourth-wall system humor) in ways that single-genre defaults flatten.
 - **Evidence Required:** Direct Chinese passages from `SOURCE_CLEAN.txt` showing the tonal shift + active `primary_genre` / `secondary_mixins` in `NOVEL_PROFILE.json`.
-- Decide how the same speaker addresses each listener. Put approved switches and counterexamples in CANON_STYLE.md. Check the current Direct brief or external style file, and carry later corrections to affected scenes.
+- Decide how the same speaker addresses each listener. Keep approved directed switches in CAST_RELATIONS.json and narrative counterexamples in CANON_STYLE.md. Check the current Direct brief or external style file, and carry later corrections to affected scenes.
 - **Negative Example:** Auto-overwriting a novel's existing `CANON_STYLE.md` or forcing uniform modern slang over classical sect dialogue (`Zero Live-Link`).
 - **Active Consumer:** [presets/README.md](README.md), [workflow/stages/W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md), [workflow/stages/W3_DIRECT.md](../workflow/stages/W3_DIRECT.md)
 
 ### `RC-03` — Cross-Batch Polysemy Drift & Late Proper-Noun Collision
 - **Trigger:** An established term in `MASTER_GLOSSARY.json` or an approved prior `Reader` acquires a distinct contextual meaning, homograph collision, or faction-specific alias inside a newly onboarded batch.
 - **Evidence Required:** Matching context excerpts from prior canon (`Reader` / `MASTER_GLOSSARY.json`) alongside the colliding passage in `SOURCE_CLEAN.txt`.
-- **Handling Protocol:** Apply the **3-Branch Polysemy Routing** in `W2`: unambiguous global rename (`update`), strictly context-scoped entry (`W4_WATCHLIST` + disambiguation note), or unresolved semantic split escalated to `grilling` at W2 CEO Gate; protect compound longest-match precedence over short substrings.
+- **Handling Protocol:** Apply the **3-Branch Polysemy Routing** in `W2`: unambiguous global rename (`update`), strictly context-scoped entry (`Master usage_note` + disambiguation note), or unresolved semantic split escalated to `grilling` at W2 CEO Gate; protect compound longest-match precedence over short substrings.
 - **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of the ambiguous root word.
-- **Active Consumer:** [workflow/stages/W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md), [.agents/skills/nwu-terminology/SKILL.md](../.agents/skills/nwu-terminology/SKILL.md), [workflow/stages/W4_READER_QA.md](../workflow/stages/W4_READER_QA.md)
+- **Active Consumer:** [workflow/stages/W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md), [workflow/stages/W4_READER_QA.md](../workflow/stages/W4_READER_QA.md)
 
 ### RC-04 · Long chapter and continuity across scenes
 - **Trigger:** A chapter is split by line range or adjacent passages are translated independently.

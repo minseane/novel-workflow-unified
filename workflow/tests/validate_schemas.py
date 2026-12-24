@@ -744,7 +744,7 @@ def validate_chapter_map_csv(text: str) -> list[str]:
 
 def load_schema(schemas_dir: Path, name: str, document=None) -> dict[str, Any]:
     if isinstance(document, dict) and document.get("schema_version") == 2 and name in {
-        "NOVEL_PROFILE.schema.json", "WORKSPACE.schema.json"
+        "NOVEL_PROFILE.schema.json", "WORKSPACE.schema.json", "MASTER_GLOSSARY.schema.json"
     }:
         name = name.replace(".schema.json", ".v2.schema.json")
     return strict_json_loads((schemas_dir / name).read_text(encoding="utf-8"))

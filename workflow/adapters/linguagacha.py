@@ -8,10 +8,11 @@ from typing import Any
 
 from workflow.adapters._base import (
     BaseAdapter,
-    active_projected_terms,
+    app_guidance,
+    verify_app_gender,
     retention_tokens_for,
-    always_inject_cast_gender_block,
-    contextual_notes, verify_context, verify_projected_glossary_semantics,
+    verify_cast_block,
+    verify_context, verify_projected_glossary_semantics,
 )
 from workflow.tests.validate_schemas import strict_json_loads
 
@@ -42,8 +43,7 @@ class LinguaGachaAdapter(BaseAdapter):
         dest_src = out_dir / "SOURCE_CLEAN.txt"
         dest_src.write_bytes(src_bytes)
 
-        terms = active_projected_terms(master_glossary.get("terms", []), source_text=src_text)
-        notes = list(contextual_notes(active_projected_terms(master_glossary.get("terms", []),source_text=src_text,include_branch_c=True)))
+        terms, notes, cast_block = app_guidance(master_glossary, src_text)
         if notes:
             style_text = style_text.rstrip() + "\n\nUse the glossary in context, not as automatic replacements.\n" + "\n".join(notes)
         flat_glossary: list[dict[str, Any]] = []
@@ -65,7 +65,6 @@ class LinguaGachaAdapter(BaseAdapter):
         dest_g.write_text(json.dumps(flat_glossary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         dest_tp.write_text(json.dumps(text_preserve, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
-        cast_block = always_inject_cast_gender_block(master_glossary.get("terms", []), source_text=src_text)
         parts = [f"# LinguaGacha Brief ({novel_profile.get('novel_id', 'novel')} / {batch_id})", style_text.strip(), cast_block.strip()]
         dest_brief = out_dir / "TRANSLATOR_BRIEF.md"
         dest_brief.write_text("\n\n".join(p for p in parts if p) + "\n", encoding="utf-8", newline="\n")
@@ -117,6 +116,9 @@ class LinguaGachaAdapter(BaseAdapter):
         if {row["src"] for row in tp} != expected:
             errors.append("LinguaGacha text_preserve.json must match active literal retention tokens")
         projected_pairs = [(item["src"], item["dst"]) for item in gl]
+        errors.extend(verify_app_gender(master_glossary, src_text,
+            ((row["src"], row["info"].rpartition("(")[2].removesuffix(")")) for row in gl)))
+        errors.extend(verify_cast_block(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(verify_context(delivery_dir / "TRANSLATOR_BRIEF.md", master_glossary, src_text))
         errors.extend(
             verify_projected_glossary_semantics(

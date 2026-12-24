@@ -73,7 +73,9 @@ Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link tr�
 
 ## Khi muốn nâng cấp
 
-Nhắn “Nâng cấp NWU”. AI kiểm tra và cập nhật ngay khi an toàn, giữ nguyên truyện và thiết lập riêng. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
+> “Nâng cấp NWU lên 2.0.0, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+
+NWU 2.0.0 là bản đại cải tổ kiến trúc. Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra độc lập từng truyện bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
 
 ## Giấy phép và quyền với thành phẩm
 

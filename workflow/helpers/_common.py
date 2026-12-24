@@ -62,6 +62,7 @@ EXIT_IO = 6
 
 TIER2_FILES = (
     "MASTER_GLOSSARY.json",
+    "CAST_RELATIONS.json",
     "NEGATIVE_KEEP.jsonl",
     "CHAPTER_MAP.csv",
     "CANON_STYLE.md",
@@ -1848,7 +1849,7 @@ def parse_chapters_from_bytes(
 
     for idx, bline in enumerate(byte_lines):
         line_text = bline.decode("utf-8").rstrip("\r\n")
-        is_false = any(g.search(line_text) for g in false_guards)
+        is_false = any(g.search(line_text) or mode=="reader" and g.search(_strip_hako_prefix(line_text,hako_prefix)) for g in false_guards)
         matched = False
         if not is_false:
             if mode == "source":
@@ -2066,7 +2067,19 @@ def drive_issues(folder, state=None):
                 yield f"WAL_STAGE_RETAINED:{folder.name}/history/{item.name}"
     if state is None:
         expected = ["NOVEL_PROFILE.json", "MASTER_GLOSSARY.json", "CANON_STYLE.md"]
-        known = set(expected) | {"NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
+        if (folder/"MASTER_GLOSSARY.json").is_file():
+            try:
+                master = read_json_file(assert_no_junction_escape(folder/"MASTER_GLOSSARY.json",folder))
+                if master.get("schema_version")==2:
+                    expected.append("CAST_RELATIONS.json")
+                    if (folder/"CAST_RELATIONS.json").is_file():
+                        from workflow.helpers.terms import validate_master
+                        errors = validate_master(folder.parent.parent,folder,master)
+                        if errors:
+                            yield f"INVALID_TIER2:{folder.name}/{errors[0]}"
+            except (OSError,ValueError,AttributeError,NWUError):
+                yield f"CHECK_DRIVE_COPY:{folder.name}/Tier2"
+        known = set(expected) | {"CAST_RELATIONS.json", "NEGATIVE_KEEP.jsonl", "DOMAIN_ERRORS_AND_LORE.md", "ACTIVE_BATCHES.json"}
     else:
         stage = state.get("stage")
         expected = ["SOURCE_CLEAN.txt"] if stage in ("W2","W3","W4") else []
@@ -3067,8 +3080,15 @@ def scene_text(pack, *, numbered=False):
     """Resolve shared indices before presentation. Native scenes only carry target text."""
     def render(value):
         return value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,separators=(",",":"))
-    rows = [f"{key}: {render(val)}" for key,val in pack.items()
-            if key not in ("chapters","items","shared_terms")]
+    rows = []
+    for key,val in pack.items():
+        if key in ("chapters","items","shared_terms"):
+            continue
+        # Keep the ordered JSON array, but let reading parts break between findings.
+        if key == "radar" and isinstance(val,list) and val:
+            rows.append("radar: [\n" + ",\n".join(json.dumps(x,ensure_ascii=False,separators=(",",":")) for x in val) + "\n]")
+        else:
+            rows.append(f"{key}: {render(val)}")
     refs = {}
     for n,scene in pack["chapters"].items():
         for idx in scene.get("terms",[]):

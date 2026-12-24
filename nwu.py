@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "1.6.13"
+_FALLBACK_VERSION = "2.0.0"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -123,7 +123,7 @@ def _print_help() -> None:
         "Groups:\n"
         "  batch      Novel onboarding, clean-source, estimate, presets & batch lifecycle\n"
         "  integrity  W2 adapter projection/verification, W3_DIRECT validation/merge, RAW0 intake and upgrade recovery\n"
-        "  patch      term, apply-reader, bulk-replace\n"
+        "  patch      term, relation, apply-reader, bulk-replace\n"
         "  export     W5 multi-format & surgical --publish-only export\n"
         "  radar      Deterministic Layer-1 zh->vi radar, Layer-3 sweep-family\n"
         "  crawl      Clean-room novel crawler / pull adapter (hako|doctor; 3 mirrors, resume, offline --rebuild)\n"
@@ -186,6 +186,7 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
     sys_versions_ok = False
     upgrade_journal_pending = False
     novels_report: list[dict[str, object]] = []
+    legacy = []
     if ws_root is not None:
         sp = ws_root / "shared" / "system_patches"
         sys_versions_ok = (sp / "SYSTEM_VERSIONS.json").is_file()
@@ -228,6 +229,14 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
                 if wal_intents:
                     issues.append(f"PENDING_WAL_INTENTS:{nd.name}:{len(wal_intents)}")
                     next_steps.append(f"Check original write permission before running 'python -B nwu.py batch recover --novel {nd.name} --intent {wal_intents[0].name} --json' to recover WAL intents.")
+                try:
+                    from workflow.helpers import _common as store
+                    master = store.read_json_file(store.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd))
+                    if master.get("schema_version")==1 and master.get("novel_id")==nd.name:
+                        profile = store.read_json_file(store.assert_no_junction_escape(nd/"NOVEL_PROFILE.json",nd))
+                        legacy.append(profile.get("display_title") or nd.name)
+                except (OSError, ValueError, AttributeError, store.NWUError):
+                    issues.append(f"CHECK_NOVEL_AUTHORITY:{nd.name}")
                 novels_report.append({
                     "novel_id": nd.name,
                     "pending_wal_intents": len(wal_intents),
@@ -248,6 +257,7 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
         "upgrade_recovery_pending": upgrade_journal_pending,
         "helper_imports": helper_imports,
         "novels": novels_report,
+        "legacy_novels": legacy,
         "issues": issues,
         "recommended_next_steps": next_steps,
     }

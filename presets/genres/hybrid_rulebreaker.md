@@ -12,7 +12,7 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
 1. **`[HARD]` Bắt buộc Lấy Mẫu Phân Tầng Mở Rộng Tại `NEW` (`R2–R3`):**
    - Đọc tối thiểu 3–4 điểm cắt đại diện (`đầu ~5–10%`, `chuyển arc ~30%`, `giữa ~60%`, `muộn ~85–90%` của `Source Tổng`) để kiểm chứng xem bộ truyện đổi thể loại theo **cảnh xen kẽ trong cùng chương** hay đổi theo **từng đại thế giới / phó bản (`快穿 / 诸天流`)**.
 2. **`[HARD]` Kiến Trúc Tách Thanh Ghi Theo Ranh Giới Tuyến (`Register Partitioning`):**
-   - Trong `CANON_STYLE.md#S01_VOICE_AND_PRONOUNS`, KHÔNG viết một đoạn mô tả giọng văn chung chung. Phải kẻ bảng tách rõ từng tuyến/thế giới:
+   - Trong `CANON_STYLE.md`, KHÔNG viết một đoạn mô tả giọng văn chung chung. Phải kẻ bảng tách rõ từng tuyến/thế giới:
      - **Tuyến A (ví dụ: Thế giới cổ đại / Tu tiên):** Tỷ lệ Hán–Việt, khung xưng hô, dấu câu.
      - **Tuyến B (ví dụ: Diễn đàn / Hệ thống / Thế giới hiện đại):** Khẩu ngữ, slang, ký hiệu UI.
      - **Điểm giao thoa (`Seam / Bleed-Through`):** Quy định rõ điều gì được phép *tràn qua* để tạo hài hước/tương phản (ví dụ: MC dùng từ hiện đại trong đầu khi sống ở cổ đại) và điều gì **CẤM** tràn qua (ví dụ: NPC cổ đại không được tự nhiên nói giọng công sở hiện đại!).
@@ -50,14 +50,14 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
   - **Sai (AI đồng hóa 1 giọng):** *"Thanh Vi Chân Nhân phất tay áo hừ lạnh: 'Các ngươi tiểu nhân mà cũng dám nhòm ngó động phủ của tôi à?' Đạn mạc lập tức sôi trào: [Thật nực cười, tiền bối đã nổi giận] [Hàng đầu bán hạt dưa, ngồi đợi cao nhân đánh kẻ khoe khoang này]."* (Phá sạch cả 2 giọng!)
   - **Chuẩn Việt:** *"Thanh Vi Chân Nhân phất tay áo hừ lạnh: “Lũ tiểu nhân các ngươi mà cũng dám nhòm ngó động phủ của bản tọa?” Dòng bình luận lập tức bùng nổ: [Cười chết mất, lão già cay cú rồi kìa] [Hàng đầu bán hạt dưa đây, ngồi hóng cao thủ đập gã thích làm màu này thành ảnh chế!]"*
 - **Phản ví dụ (`[EXCEPTION]` — Không tự chữa lỗi văn có dụng ý):** Nếu tác giả cố ý viết một đoạn báo cáo giả cổ trộn từ hiện đại để tạo hiệu ứng hài hước (như *"Thánh chỉ ban rằng: tên này hôm nay lại cúp làm"*), **giữ nguyên độ lệch giọng đó** thay vì sửa cho chuẩn cổ trang!
-- **Tình huống nhập nhằng (Ambiguous — Giao thoa thuật ngữ liên tuyến):** Cùng một từ như `深渊` (*Thâm Uyên* thực thể thần thoại ở Tuyến A vs tên hầm ngục game ở Tuyến B vs vực sâu vật lý) hoặc đại từ `您` (kính trọng thật ở thế giới cổ đại vs mỉa mai trêu chọc trên diễn đàn) phải ghi rõ vùng áp dụng theo tuyến trong `W4_WATCHLIST` thay vì áp 1 nghĩa toàn cục.
+- **Tình huống nhập nhằng (Ambiguous — Giao thoa thuật ngữ liên tuyến):** Cùng một từ như `深渊` (*Thâm Uyên* thực thể thần thoại ở Tuyến A vs tên hầm ngục game ở Tuyến B vs vực sâu vật lý) hoặc đại từ `您` (kính trọng thật ở thế giới cổ đại vs mỉa mai trêu chọc trên diễn đàn) phải ghi rõ vùng áp dụng theo tuyến trong `Master usage_note` thay vì áp 1 nghĩa toàn cục.
 
 ---
 
 ## 5. Bảng Kiểm Chứng Nhanh (`W2` / `W4` Verification Checklist)
 
-- [ ] **Phân vùng thanh ghi rõ ràng:** Mỗi tuyến/thế giới/tầng thực tại có đúng giọng văn và xưng hô đã khóa trong `CANON_STYLE.md` không? Có bị "tràn giọng" trái phép không?
+- [ ] **Phân vùng thanh ghi rõ ràng:** Mỗi tuyến/thế giới/tầng thực tại có đúng giọng kể trong `CANON_STYLE.md` và cặp trong `CAST_RELATIONS.json` không? Có bị "tràn giọng" trái phép không?
 - [ ] **Bảo toàn độ lệch có chủ đích:** Các cú chuyển tông đột ngột, đoạn nhại sáo lộ và điểm tương phản xuyên không có còn sắc bén như nguyên tác không?
-- [ ] **Kiểm xung đột thuật ngữ liên tuyến:** Cùng một từ (`深渊`, `灵气`, `boss`, `đại nhân`) ở tuyến A và tuyến B có được phân định rõ trong `W4_WATCHLIST` không?
+- [ ] **Kiểm xung đột thuật ngữ liên tuyến:** Cùng một từ (`深渊`, `灵气`, `boss`, `đại nhân`) ở tuyến A và tuyến B có được phân định rõ trong `Master usage_note` không?
 - [ ] **Đúng ranh giới Arc (với truyện Khoái xuyên / Chư thiên):** Đổi thế giới mới đã cập nhật lại bảng xưng hô và glossary phạm vi arc mới chưa?
 - [ ] **Không làm phẳng `Unreliable Narrator`:** Các chi tiết mâu thuẫn cố ý trong lời kể vẫn còn nguyên vẹn, không bị AI "hợp lý hóa".

@@ -41,3 +41,7 @@ In conversation, answer the question in the reader’s own language. At handoff,
 Chỉ khi chuyển gói Hako Cloud → PC, ghi riêng một dòng kỹ thuật dưới phần bàn giao.
 
 `bundle_sha256 = <SHA-256>`
+
+## Khi nâng cấp
+
+Sau khi nâng Core và kiểm xong môi trường, nếu còn truyện v1, dùng tên hiển thị và hỏi chung một lần ngay trong phiên. Ví dụ “Mùa gió và Đường về vẫn dùng cách lưu cũ, bạn muốn AI sao lưu, sắp gọn và kiểm tra độc lập truyện nào ngay, hay để khi dịch tiếp mới làm?” Nếu chưa trả lời, giữ nguyên. Chỉ hỏi lại đúng truyện v1 khi mở W1–W4 mà chưa có lựa chọn. Không hỏi khi NOOP, chỉ xem, không còn v1, sửa nhẹ W5 hoặc xuất lại. Báo kết quả nâng cấp và từng truyện riêng.

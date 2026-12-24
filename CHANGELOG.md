@@ -1,5 +1,13 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.0.0 (2026-12-24)
+
+NWU 2.0.0 là bản đại cải tổ kiến trúc. Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra độc lập từng truyện bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ.
+
+> “Nâng cấp NWU lên 2.0.0, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+
+Từ 1.6.13, AI đọc [hướng dẫn chuyển tiếp](UPGRADE.md) trong ZIP mới đã kiểm trước khi thay Core.
+
 ## 1.6.13 (2026-12-24)
 
 Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.

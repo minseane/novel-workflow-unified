@@ -11,7 +11,7 @@ Kho `presets/` là **nền tảng tri thức nghiệp vụ dịch thuật Trung 
    - Khi cần thay đổi, đối chiếu với cảnh đang gây khó và một cảnh dễ dùng sai. Giữ lựa chọn có chủ ý, ghi phạm vi áp dụng, không thay các lô cũ chỉ vì thư viện đã đổi.
 2. **Sự thật trong `Source Tổng` luôn thắng Preset:** Thứ tự thẩm quyền bất biến là **`Văn bản Source thực tế > Lựa chọn của Operator tại NEW > presets/genres/`**. Nếu mẫu đọc phân tầng (`đầu – giữa – cuối`) trên `Source Tổng` cho thấy giọng văn/xưng hô thực tế khác preset, bắt buộc bám văn bản gốc.
 3. **Cơ chế Lai Thể Loại (`Hybrid Genre Mixins`: `1 Primary + <= 2 Secondary Mixins`):**
-   - **`primary_genre` (chọn 1):** Đặt giọng văn nền, tỷ lệ Hán–Việt theo lớp câu và ma trận xưng hô khởi điểm cho `CANON_STYLE.md`.
+   - **`primary_genre` (chọn 1):** Đặt giọng văn nền, tỷ lệ Hán–Việt theo lớp câu và quy ước kể cho `CANON_STYLE.md`, cặp đã xác nhận ghi ở `CAST_RELATIONS.json`.
    - **`secondary_mixins` (tối đa `2`, khác `primary_genre`, không trùng lặp):** Chỉ mượn **bẫy thuật ngữ chuyên ngành, tầng thực tại phụ và bảng kiểm QA** để đưa vào `DOMAIN_ERRORS_AND_LORE.md`.
    - **Rào chống phình `STYLE.yaml` (`Anti-Frankenstein Guard`):** Cấm dán gộp toàn bộ 2–3 preset vào `STYLE.yaml`. Ở `W2`, mọi quy tắc hay thuật ngữ mượn từ `secondary_mixins` **chỉ được nạp vào `BATCH_GLOSSARY.json` / `STYLE.yaml` khi thực sự xuất hiện trong `SOURCE_CLEAN.txt` của lô đang dịch**.
 4. **Giữ lựa chọn riêng của truyện.** Tra cứu bằng `batch.py preset-list`. Khi hai gợi ý xung đột, chọn theo người nói, người nghe và hoàn cảnh. Chẳng hạn thầy trò xưng hô trang trọng trước cả môn phái nhưng có thể đổi giọng khi chỉ còn hai người. Kiểm lời thoại thực tế trước khi áp dụng.

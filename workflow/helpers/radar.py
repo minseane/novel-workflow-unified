@@ -21,7 +21,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from workflow.helpers.terms import normalize_watch, review_terms, old_names
+from workflow.helpers.terms import normalize_watch, review_terms, old_names, validate_master, watch_rows
 from workflow.helpers import _common as cm  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -175,17 +175,10 @@ def _parse_chapters_for_radar(
 
     for idx, bline in enumerate(byte_lines):
         line_text = bline.decode("utf-8").rstrip("\r\n")
-        is_false = any(g.search(line_text) for g in false_guards)
-        matched = False
-        if not is_false:
-            if mode == "source":
-                matched = heading_rx.search(line_text) is not None
-            elif mode == "reader":
-                stripped = cm._strip_hako_prefix(line_text, hako_prefix)
-                matched = (cm.VI_CHAPTER_HEADING_RE.match(stripped) is not None) or (heading_rx.search(stripped) is not None)
-            else:
-                stripped = cm._strip_hako_prefix(line_text, hako_prefix)
-                matched = (cm.VI_CHAPTER_HEADING_RE.match(stripped) is not None) or (heading_rx.search(stripped) is not None)
+        stripped = line_text if mode == "source" else cm._strip_hako_prefix(line_text, hako_prefix)
+        is_false = any(g.search(line_text) or g.search(stripped) for g in false_guards)
+        matched = not is_false and (heading_rx.search(stripped) is not None or
+                                    mode != "source" and cm.VI_CHAPTER_HEADING_RE.match(stripped) is not None)
 
         if matched:
             ch_num = cm._extract_chapter_number(line_text, profile, mode)
@@ -567,9 +560,15 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
     # Optional BATCH_GLOSSARY.json
     glossary_terms: list[dict[str, Any]] = []
-    master_path = novel_dir / "MASTER_GLOSSARY.json"
-    master_rows = cm.read_json_file(master_path)["terms"] if master_path.is_file() else []
-    if not master_rows and not bs_doc.get("delivery_id") and batch_glossary_path.is_file():
+    master_path = cm.assert_no_junction_escape(novel_dir / "MASTER_GLOSSARY.json", novel_dir)
+    master = cm.read_json_file(master_path) if master_path.is_file() else {"terms":[]}
+    master_rows = master["terms"]
+    v2 = master.get("schema_version") == 2
+    if v2:
+        errors = validate_master(workspace, novel_dir, master)
+        if errors:
+            raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MASTER_GLOSSARY", str(errors[0]))
+    if not v2 and not master_rows and not bs_doc.get("delivery_id") and batch_glossary_path.is_file():
         bg_doc = cm.read_json_file(batch_glossary_path, exit_on_bad_json=cm.EXIT_USAGE)
         bg_schema = vs.load_schema(cm.schemas_dir(workspace), "BATCH_GLOSSARY.schema.json")
         bg_errs = vs.validate_json_schema(bg_doc, bg_schema) + vs.validate_batch_glossary_invariants(bg_doc)
@@ -837,7 +836,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     continue
                 guard_matched = False
                 for gid, grx, greason in compiled_guards:
-                    if grx.search(ltxt) and _looks_like_heading(ltxt):
+                    if (grx.search(ltxt) or (file_label != "SOURCE_CLEAN.txt" and
+                                             grx.search(cm._strip_hako_prefix(ltxt, hako_prefix)))) and _looks_like_heading(ltxt):
                         guard_matched = True
                         emit(
                             "false_heading_guard_hit",
@@ -974,12 +974,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     # -----------------------------------------------------------------------
     all_chapters = sorted(scope_chapters)
     from workflow.helpers.batch import _watch
-    watchlist = bs_doc["w4_watchlist"] if "w4_watchlist" in bs_doc else _watch(batch_dir)
-
-    watchlist = [dict(row,term_cn=name) for row in normalize_watch(watchlist)
-                 for name in dict.fromkeys([row["term_cn"],*row.get("source_variants",[])]) if name]
+    legacy_watch = [] if v2 else normalize_watch(bs_doc["w4_watchlist"] if "w4_watchlist" in bs_doc else _watch(batch_dir))
     for ch in all_chapters:
         current = list(review_terms(master_rows,bs_doc.get("edition_id"),ch))
+        watchlist = [dict(row,term_cn=name) for row in (watch_rows(current) if v2 else legacy_watch)
+                     for name in dict.fromkeys([row["term_cn"],*row.get("source_variants",[])]) if name]
         glossary_terms = [dict(t,source="|".join([t["source"],*t.get("source_variants",[])]))
                           for t in current if t.get("decision_status","approved") in ("approved","branch_b_watchlist")] if master_rows else legacy_glossary
         approved_master_ascii_entries = []
@@ -1085,6 +1084,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             ch_joined = "\n".join(e["text"] for e in rdr_lines)
             masked_ch_joined, ch_note_syntax_errs = _inotes.mask_inline_notes_for_radar(ch_joined, source_script_re=_CJK_SPAN_RE)
             marker_lines = _inotes.without_note_markup(ch_joined).split("\n")
+            aligned_source = ({r["abs_line"]: s["text"] for s, r in zip(src_paras, rdr_paras)}
+                              if len(src_paras) == len(rdr_paras) else {})
             masked_ch_lines = masked_ch_joined.split("\n") if rdr_lines else []
             for nerr in ch_note_syntax_errs:
                 err_rel_idx = max(0, min(len(rdr_lines) - 1, int(nerr.get("line") or 1) - 1)) if rdr_lines else 0
@@ -1148,10 +1149,13 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             found_markers.append(f"{mname}:{m.group(0)}")
                             break
                 unprot_line = _mask_protected_line(marker_line, line_prot)
-                if unprot_line.count("【") != unprot_line.count("】"):
-                    found_markers.append(
-                        f"unmatched_lenticular_bracket:open={unprot_line.count('【')},close={unprot_line.count('】')}"
-                    )
+                paired = aligned_source.get(entry["abs_line"])
+                for opening, closing, name in (("【", "】", "lenticular"), ("《", "》", "title")):
+                    count = unprot_line.count(opening)
+                    if count != unprot_line.count(closing):
+                        found_markers.append(f"unmatched_{name}_bracket:open={count},close={unprot_line.count(closing)}")
+                    elif paired is not None and count > min(paired.count(opening), paired.count(closing)):
+                        found_markers.append(f"extra_{name}_bracket:{opening}{closing}")
                 if found_markers:
                     emit(
                         "broken_placeholder",

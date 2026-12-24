@@ -32,10 +32,11 @@ from workflow.tests import validate_schemas as vs  # noqa: E402
 
 class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
     def test_roles(self):
-        for key in ["source","direct-translate","terminology","reader-qa","file-integrity","lesson-repair"]:
-            folder = REPO_ROOT/".agents/skills"/("nwu-"+key)
-            self.assertTrue((folder/"SKILL.md").is_file())
-            self.assertTrue(list((folder/"references").glob("*.md")))
+        self.assertEqual({f.parent.name for f in (REPO_ROOT/".agents/skills").glob("*/SKILL.md")},
+                         {"nwu-asset-localization","nwu-scene-illustrator"})
+        for stage in ["NEW","W1_SOURCE","W2_TERMINOLOGY","W3_DIRECT","W4_READER_QA","W5_CORRECTION_EXPORT","W6_LEARNING"]:
+            self.assertTrue((REPO_ROOT/"workflow/stages"/(stage+".md")).is_file())
+        self.assertTrue((REPO_ROOT/"workflow/craft/zh-vi-craft.md").is_file())
         for name in ["w1-source-auditor","w2-glossary-miner","w3-chunk-translator",
                      "w4-chunk-semantic-reviewer","w4-failure-family-hunter","independent-qa-reviewer"]:
             self.assertTrue((REPO_ROOT/"workflow/subagents"/(name+".md")).is_file())
@@ -72,7 +73,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             fp = REPO_ROOT / root_file
             if fp.is_file():
                 md_candidates.append(fp)
-        for root_dir in ("docs", ".agents", "capabilities", "presets", "workflow", "novels/_template"):
+        for root_dir in ("docs", ".agents", "presets", "workflow", "novels/_template"):
             dp = REPO_ROOT / root_dir
             if dp.is_dir():
                 md_candidates.extend(dp.rglob("*.md"))
@@ -135,7 +136,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
                 for tok in stale_sha_tokens:
                     self.assertNotIn(tok, ln, f"Stale SHA field {tok} in {rel_mf}:{ln_no}")
 
-            if rel_mf.startswith(".agents/skills/nwu-terminology/"):
+            if rel_mf == "workflow/stages/W2_TERMINOLOGY.md":
                 self.assertIsNone(legacy_scope_re.search(txt), f"Legacy scope token in {rel_mf}")
 
     def test_system_versions_matches_live_core_tracked_roots(self) -> None:

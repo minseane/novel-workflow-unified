@@ -260,7 +260,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
 | `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
 | `W6` | Đúc kết bài học từ lỗi hay lặp cho riêng truyện này khi cần |
-| `upgrade` | “Upgrade NWU lên bản phát hành mới nhất trên GitHub cho tôi.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Nâng cấp NWU lên 2.0.0, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 
@@ -300,7 +300,7 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 - **Khi nào chọn NWU và khi nào dùng UNTW?**  
   **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
 - **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
-  Không — xem hướng dẫn cập nhật an toàn tại [UPGRADE.md](UPGRADE.md). Khi muốn cập nhật, bạn chỉ cần nhắn `upgrade` để AI kiểm tra bản phát hành mới và giữ nguyên toàn bộ truyện, từ điển và cài đặt riêng của bạn.
+  Khi nâng, AI chỉ cập nhật hệ thống và mẫu cho truyện mới. Sau đó bạn có thể chọn truyện để AI sao lưu, sắp gọn và kiểm tra độc lập ngay hoặc để khi dịch tiếp. Bạn vẫn có thể sửa nhẹ và xuất lại ngay. Xem [cách nâng cấp](UPGRADE.md).
 
 ---
 
@@ -325,7 +325,7 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 - **Tài liệu vận hành & hướng dẫn:** [START_HERE.md](START_HERE.md) · [UPGRADE.md](UPGRADE.md) · [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md)
 - **Đặc tả quy trình chuẩn:** [NEW](workflow/stages/NEW.md) · [W1 Source](workflow/stages/W1_SOURCE.md) · [W2 Terminology](workflow/stages/W2_TERMINOLOGY.md) · [W3 Direct](workflow/stages/W3_DIRECT.md) · [W4 Reader QA](workflow/stages/W4_READER_QA.md) · [W5 Correction & Export](workflow/stages/W5_CORRECTION_EXPORT.md) · [W6 Learning](workflow/stages/W6_LEARNING.md)
-- **Tham chiếu kỹ thuật:** [COMMUNICATION_PROTOCOL.md](workflow/COMMUNICATION_PROTOCOL.md) · [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [SKILL_ROUTER.md](capabilities/SKILL_ROUTER.md) · [CHANGELOG.md](CHANGELOG.md)
+- **Tham chiếu kỹ thuật:** [COMMUNICATION_PROTOCOL.md](workflow/COMMUNICATION_PROTOCOL.md) · [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md) · [SCHEMA_CONSUMER_MATRIX.md](workflow/schemas/SCHEMA_CONSUMER_MATRIX.md) · [CHANGELOG.md](CHANGELOG.md)
 
 Chạy kiểm tra toàn bộ hệ thống (`Python 3.11–3.15`, thư viện chuẩn):
 

@@ -8,7 +8,7 @@ Every pull request must pass `.github/workflows/ci.yml` on **Ubuntu and Windows*
 
 1. **Zero Private Data & Zero Core Leakage:**
    - Never commit private novel folders (`novels/<novel_id>/` — only `novels/_template/` is tracked) or personal config (`user_config/`).
-   - Keep Shared Core (`AGENTS.md`, `.agents/`, `capabilities/`, `workflow/`, `presets/`, `novels/_template/`) 100% novel-agnostic and model/host-neutral.
+   - Keep Shared Core (`AGENTS.md`, `.agents/`, `workflow/`, `presets/`, `novels/_template/`) 100% novel-agnostic and model/host-neutral.
 2. **Zero Third-Party Runtime Dependencies (`Python 3.11–3.15` Stdlib Only):**
    - Keep `pyproject.toml#dependencies = []` and avoid APIs deprecated in Python `3.12+` (CI runs with `-W error::DeprecationWarning`).
 3. **Core Manifest & Schema Parity:**

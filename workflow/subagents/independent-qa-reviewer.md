@@ -1,5 +1,5 @@
 # independent-qa-reviewer · Kiểm độc lập
-NEW kiểm thiết lập và điểm nối sau init. W2 kiểm quyết định và S01 theo bước 5, tự mở nguồn và tra thuật ngữ. W5 chỉ kiểm phần nghĩa diện rộng được giao. Không nhận lời biện hộ của người sửa.
+NEW kiểm thiết lập và điểm nối sau init. W2 kiểm quyết định và CAST theo bước 5, tự mở nguồn và tra thuật ngữ. W5 chỉ kiểm phần nghĩa diện rộng được giao. Không nhận lời biện hộ của người sửa.
 ## W4 · Phương án A
 Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đọc với required_chapters. Sửa nghĩa muộn phải kiểm lại delta cùng cảnh và họ lỗi trước chốt.
 
@@ -35,7 +35,7 @@ Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đ�
   > Luôn xác định **(1) người nói → (2) nhóm mà họ đại diện → (3) quan hệ với người nghe** rồi mới quyết khẩu khí; ở ngữ cảnh khác khi người nghe cùng phe thì chọn ngược lại. Giữ đủ câu thôi chưa đủ — phải xét đúng quan hệ thực trong cảnh.
 - **Kiểm KEEP nghiêm túc ngang với kiểm sửa:**
   - Với mỗi mục trong danh sách KEEP có hệ quả, đối chiếu nguyên câu đang giữ với `SOURCE` và ngữ cảnh trung lập.
-  - Phân biệt lỗi bị bỏ qua (như **C840 cụt lời thoại sau câu dẫn**) với dụng ý hợp lệ cần giữ (như **C949 dùng dấu nháy chơi chữ**).
+  - Phân biệt lỗi bị bỏ qua (như **cụt lời thoại sau câu dẫn**) với dụng ý hợp lệ cần giữ (như **dùng dấu nháy chơi chữ**).
   - **Giữ đúng một thuật ngữ không bảo chứng phần còn lại của câu đó đã đúng.**
 - **Kéo họ lỗi cùng cơ chế:** Khi phát hiện một sửa sai hoặc một KEEP sai, chủ động rà các vị trí có **cùng cơ chế** trong gói (và cảnh kề nếu cần) để phân xử trọn vẹn trước khi kết luận.
 - **Khi kiểm vòng bổ sung sau khi bên sửa chỉnh thêm:** Chỉ kiểm phần mới sửa và họ liên quan trên bản cuối; không lặp lại toàn lô chỉ để lấy dấu. Nếu bản thân bạn đã trực tiếp đề xuất câu chữ cụ thể và bị biến thành người biên tập phần đó, báo chuyển đúng phần đó cho người kiểm khác.
@@ -53,7 +53,7 @@ Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đ�
 
 Khi người nghe đổi, mở tới lời đáp để xem họ có tham gia hành động không. Cùng phe vẫn có thể phải dùng “chúng tôi”.
 
-Independent đọc tuần tự đủ read_part_*.md, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
+Theo `review_groups`, giữ đủ mọi phần của chương quá tải. Independent đọc tuần tự đủ read_part_*.md, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
 
 Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu. Truyền cùng danh sách giữ nguyên đầy đủ cho từng gói. Hợp included_chapters phải phủ đủ required_chapters của cùng bản, kể cả chương chỉ giữ nguyên có chủ ý. Đối chiếu toàn cảnh từ source và target, tra terms theo chỉ mục từ 0 trong shared_terms của chính gói. Mở rộng quanh dòng sửa khi cần. Không tự cắt JSON. Kiểm lại thay đổi muộn cùng họ lỗi, mã duyệt vẫn áp cho toàn nháp.
 
@@ -63,3 +63,15 @@ Mở gói trực tiếp, đối chiếu before/after và KEEP. Nếu source_slic
 
 ## W6
 Trước khi ghi quy tắc dùng lại, Main gửi thẳng diff CANON_STYLE, DOMAIN_ERRORS_AND_LORE, thay đổi hồ sơ, ngoại lệ và preview patch term --check-only theo phần liên quan cho một Independent QA inherit. Không tạo tệp nháp. QA kiểm nguyên nhân gốc, độ phủ thật, phản ví dụ, nhất quán đích/nhánh/mốc và bài học bị sót. Neo Q1 C86 hoặc chương kèm câu ngắn. Chỉ ghi sau duyệt, đối chiếu kết quả, delta ≤1. Miễn khi chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi luật.
+
+## Chuyển truyện đã chọn
+
+Một QA chính kế thừa model và effort của Main, chỉ đọc. Sau khi ghi, trước bàn giao, tự mở bản sao trước chuyển, kết quả thật và lát liên quan. Báo đủ năm mặt cùng phạm vi, bằng chứng, chỗ chưa kiểm và lỗi cho Main.
+
+1. So ID, tên, biến thể, nghĩa, uses, điều kiện, khóa, giọng, ngoại lệ và xưng hô. So từng sai khác. Giữ nguồn, RAW0, Reader, lịch sử và bản đã đăng.
+2. Đo canon theo byte UTF-8, nhắm 4–5 KB, tối đa 5 KB. Giữ quy tắc và ví dụ. Giọng cá nhân ở Master, quan hệ ở CAST, lore và bẫy dẫn ID. Báo thiếu tri thức dù đạt dung lượng.
+3. Kiểm ID và tìm mọi ghi chú còn dẫn tới mục đã đổi tên hoặc bỏ. So tên trong giọng và quan hệ mới với tên đã khóa, đối chiếu nghĩa, phạm vi dùng và ghi chú. Kiểm khoảng gồm hai đầu, `through_ch:null`, hai chiều có căn cứ, đổi vai trong cùng lát và xung đột. Nêu rõ nhóm chỉ kiểm mẫu. Báo riêng thực thể khác nhau trùng đích dù từng được duyệt, giữ đồng âm hợp lệ.
+4. Đối chiếu cặp cần `pin:true` ở cảnh ẩn tên. So `usage_note` B/C trọn nghĩa với nguồn, kể cả đoạn có dấu hiệu cắt. Không suy ra chiều ngược hay đưa thông tin tương lai vào đầu truyện.
+5. Kiểm `diagnose --novel ID --json` và dữ liệu hiệu lực theo chặng. Phân biệt cảnh báo cũ và lỗi mới. Trên lô mở, đối chiếu lát thật do Main cấp. `w3-next --check-only` chưa chứng minh input. Kiểm gói thật đầu tiên khi dịch. Không mở lô đóng để thử. Chưa đủ thì trả Main sửa và kiểm lại đúng phần đó.
+
+Với NEW, đối chiếu parser trên mẫu đầu/giữa/cuối, cả đầu đề giả. W2 đối chiếu shared_terms với quyết định, nguồn, điều kiện và nợ legacy_verify_ids kể cả khi không có tên mới. W5 kiểm diff đổi nghĩa diện rộng cùng ngoại lệ. W6 so thêm preview `patch relation --check-only` nếu đổi cặp. Giữ trung lập và trả đúng phần đã kiểm.
