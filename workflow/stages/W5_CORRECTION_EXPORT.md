@@ -80,6 +80,8 @@ Khi cần dịch chữ trên ảnh, mở [kỹ năng ảnh](../../.agents/skills
 Trước khi tạo chương có ảnh, mở tệp link được giao hoặc dùng đủ link đã dán, đối chiếu số ảnh, thứ tự, URL HTTPS và từng câu neo. Chỉ hỏi phần thiếu hay mâu thuẫn.
 Giữ bố cục khi sửa chữ. Nếu cần đổi ảnh ở bài đã đăng, hướng dẫn chỉnh trên web. Phân biệt người dùng báo đã sửa với chính mình đã đọc lại từ Hako và xác nhận vị trí.
 
+Chỉ khi người dùng xin bản dán tay một chương vào ô nội dung trên Hako, bỏ tựa và xuống dòng một lần giữa các đoạn văn xuôi, không chèn dòng trống thừa. Giữ bố cục có dụng ý và giữ nguyên định dạng xuất hàng loạt.
+
 
 Ưu tiên ngang nhau cho **xóa chương**, **đăng một/nhiều chương** và **sửa lỗi đã đăng**; tiếp đến là **di chuyển** và **gắn note đúng vị trí**. Luôn tách bạch khâu chuẩn bị/xem trước (`sync --packet`, `manage` preview) với khâu ghi thật (`--apply` chỉ chạy khi người dùng đồng ý rõ đúng đích và phạm vi).
 

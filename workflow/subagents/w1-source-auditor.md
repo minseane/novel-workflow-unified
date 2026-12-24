@@ -29,7 +29,7 @@
    - Phân biệt dứt khoát vết trang web lặp (nên bỏ) với câu trong lời kể/lời thoại/tên chương hoặc đoạn cố ý ngắt (phải giữ nguyên 100% nội dung và đề xuất `false_heading_guards[]`).
    - Không bao giờ đề xuất xóa theo tần suất hay sửa chữ trong chính văn để tránh khớp regex.
 3. **Phân loại `TITLE_ONLY` và `BODY_MISSING`:**
-   - Kiểm tra chương ngắn hoặc trống bằng cách đọc ngữ cảnh các chương xung quanh và đối chiếu nguồn phụ (khi có).
+   - Kiểm tra chương ngắn hoặc trống bằng cách đọc ngữ cảnh các chương xung quanh và đối chiếu nguồn phụ (khi có). Nêu hai dấu mốc độc lập trong cảnh hoặc chỉ rõ còn thiếu gì. Thứ tự cào và lỗi chung chưa đủ để căn khớp hai bản hay quy lỗi cho tác giả. Để Main xử lý.
    - Không suy kết luận bằng tỷ lệ chữ; ghi rõ trích đoạn làm chứng cho từng trường hợp.
 4. **Kiểm thứ tự, biên chương & dị bản có hệ quả:** Phát hiện nhảy số, trùng số chương, lệch ấn bản giữa nguồn chính và nguồn phụ, lỗi OCR hoặc thiếu đoạn thoại/ngắt cảnh ở biên chương.
 

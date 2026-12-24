@@ -1,5 +1,9 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.0.1 (2026-12-25)
+
+Bổ sung hướng dẫn dịch số, tên nhại, câu lặp và nguồn thiếu. Gemini Tasks phân biệt Skill từng dự án và theo dõi từng tệp thay trên Drive. Hãy cập nhật Saved Skill NWU.
+
 ## 2.0.0 (2026-12-24)
 
 NWU 2.0.0 là bản đại cải tổ kiến trúc. Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra độc lập từng truyện bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ.

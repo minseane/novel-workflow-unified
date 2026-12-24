@@ -36,7 +36,7 @@ Nếu chia gói, dùng cùng SHA bản nháp, so hợp các chương thực đ�
 - **Kiểm KEEP nghiêm túc ngang với kiểm sửa:**
   - Với mỗi mục trong danh sách KEEP có hệ quả, đối chiếu nguyên câu đang giữ với `SOURCE` và ngữ cảnh trung lập.
   - Phân biệt lỗi bị bỏ qua (như **cụt lời thoại sau câu dẫn**) với dụng ý hợp lệ cần giữ (như **dùng dấu nháy chơi chữ**).
-  - **Giữ đúng một thuật ngữ không bảo chứng phần còn lại của câu đó đã đúng.**
+- **Cả FIX và KEEP** đều phải kiểm chủ thể, phủ định, tình thái và vế kề dù thuật ngữ đã đúng.
 - **Kéo họ lỗi cùng cơ chế:** Khi phát hiện một sửa sai hoặc một KEEP sai, chủ động rà các vị trí có **cùng cơ chế** trong gói (và cảnh kề nếu cần) để phân xử trọn vẹn trước khi kết luận.
 - **Khi kiểm vòng bổ sung sau khi bên sửa chỉnh thêm:** Chỉ kiểm phần mới sửa và họ liên quan trên bản cuối; không lặp lại toàn lô chỉ để lấy dấu. Nếu bản thân bạn đã trực tiếp đề xuất câu chữ cụ thể và bị biến thành người biên tập phần đó, báo chuyển đúng phần đó cho người kiểm khác.
 

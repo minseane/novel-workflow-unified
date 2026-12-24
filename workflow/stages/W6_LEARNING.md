@@ -45,7 +45,8 @@ Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc n
 - **Hướng quan hệ đối lập:** Ví dụ một đội trưởng nói **“các ngươi”** với nhóm đối thủ là hoàn toàn đúng, dù cách xưng đó không hợp khi nói với game thủ đồng minh. Cập nhật **hướng quan hệ và trường hợp đối lập**, không đưa vào danh sách cấm (blacklist).
 - **Phân biệt hai tên cùng một nhân vật:** Tách hai cách gọi có ích nhưng *"Người Dẫn Đường"* và *"Guide"* chưa nhất quán. Đặt một cách gọi mặc định phù hợp truyện khi đủ căn cứ, cho phép dùng đại từ khi rõ vai, và hỏi người dùng nếu chạm lựa chọn đã chốt — không áp canon thử nghiệm sang truyện khác.
 - **So lớp từ vựng & chiều phát ngôn:** So sánh từ gốc, cụm ghép dài nhất, danh xưng/vai giả và nghĩa thường; tiền bối nói với đệ tử khác hẳn đệ tử thuật lại lời tiền bối.
-- **Giữ tri thức gọn và sắc:** Cải tiến câu đang có trước khi viết thêm; gộp khi cùng nghĩa và điều kiện; giữ lại ngoại lệ hiếm, ví dụ phân biệt và tri thức tuyến cũ nếu còn hiệu lực. Không giới hạn số ví dụ, không chép một quy tắc thành ba bản ở ba tệp, và không đặt cơ chế cắt tự động.
+- **Giữ tri thức gọn và sắc:** Cải tiến câu đang có trước khi viết thêm; gộp khi cùng nghĩa và điều kiện; giữ lại ngoại lệ hiếm, ví dụ phân biệt và tri thức tuyến cũ nếu còn hiệu lực. Không giới hạn số ví dụ, không chép một quy tắc thành ba bản ở ba tệp, và không đặt cơ chế cắt tự động. Giữ mốc chương làm căn cứ. Loại nhật ký, mã lượt, thống kê vận hành, đường dẫn nội bộ và suy đoán chưa kiểm chứng.
+- Kiểm cả từ điển và hướng dẫn, lớp nào sai mới sửa. Giữ tên, nghĩa, điều kiện dùng (`usage_note`) và phạm vi hiệu lực ở `MASTER_GLOSSARY.json`. Chỉ thêm bài học riêng về bẫy nghĩa vào lore (dẫn ID) hoặc quy ước văn phong vào canon.
 
 ---
 

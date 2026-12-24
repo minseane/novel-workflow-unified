@@ -126,7 +126,7 @@ Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ căn cứ cũ còn đ�
 2. **Trước khi chốt phải ghi rõ đây là đề xuất:**
    - Hiển thị đủ mọi mục mới — **kể cả nghĩa mới có điều kiện không thành hàng trong app phẳng** — mỗi mục một chỗ, gom theo nhóm dễ tra. Bảng dài gửi thành tệp có liên kết, trong chat tập trung vào thay đổi đáng kể và lựa chọn còn mở.
    - Tách riêng các thay đổi đối với mục cũ có hệ quả lớn và các mục đa nghĩa/khó quyết.
-- Trong chat, nêu một câu thật theo cảnh cho mỗi lựa chọn còn mở, giải nghĩa ngắn và đề xuất cách dịch. Gọi tên sự khác biệt về nghĩa bằng lời thường, giữ nhãn nhánh và lệnh ở phần tự kiểm.
+- Trong chat, nêu một câu thật theo cảnh cho mỗi lựa chọn còn mở, giải nghĩa ngắn và đề xuất cách dịch. Gọi tên sự khác biệt về nghĩa bằng lời thường, giữ nhãn nhánh và lệnh ở phần tự kiểm. Với thuật ngữ thế giới truyện còn lưỡng lự về sắc thái, đặt cách gọi Hán–Việt cạnh cách thuần Việt nếu cả hai đều khả thi, rồi giải thích ngắn vì sao chọn. Bỏ qua tên người, phiên âm Latin và tên đã chốt.
    - Mở kiểm bản Markdown đã xuất ở đúng nơi giao để chắc chắn không chép thiếu mục nguồn/biến thể/đích so với file đề xuất (tránh lỗi hàng chục mục có trong đề xuất nhưng mất dấu khi dựng Markdown). **Không** tạo file manifest kèm theo chỉ để xác nhận đã render.
 3. **Chốt tự nhiên:** Khi người dùng chốt nguyên bảng đề xuất, dùng luôn bảng đó và xác nhận ngay trong trao đổi. Nếu người dùng sửa bất kỳ mục nào, cập nhật đầy đủ vào dữ liệu đã chốt và tính lại các phần phụ thuộc (cụm dài, alias, brief, điều kiện).
 

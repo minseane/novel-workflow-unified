@@ -83,7 +83,7 @@ Kiểm tra trực tiếp tiêu đề đầu, tiêu đề cuối, mọi khoảng 
 Trước khi chuyển sang `W2`, trình bày rõ trong chat để người dùng chốt tự nhiên:
 - Đã kiểm nguồn nào và ấn bản nào.
 - Đã sửa, loại bỏ hoặc giữ lại những gì (kèm ví dụ thực tế cụ thể trước/sau làm sạch).
-- Nói rõ chương nào chỉ có tiêu đề, chương nào thiếu nội dung và bản đối chiếu giúp được gì. Nêu hệ quả và đề xuất cách xử lý.
+- Nói rõ chương nào chỉ có tiêu đề, chương nào thiếu nội dung và bản đối chiếu giúp được gì. Nêu hệ quả và đề xuất cách xử lý. Khi nhờ tra hộ, nêu số hoặc tên chương, vị trí khoảng bao nhiêu % nếu ước được, trích chỗ nghi vấn cùng câu trước và sau nếu có, kèm nghĩa Việt ngắn. Chỉ xin đúng phần cần đối chiếu.
 - Cho biết số chương, độ dài điển hình, chương dài bất thường và dự kiến chia phần tiếp theo bằng lời thường.
 
 **Nguyên tắc chốt:**
@@ -96,7 +96,7 @@ Ví dụ lấy chương 1 và 3 — batch start --novel ID --range 1-3 → batch
 
 Nguồn đã chốt. Chuyển sang rà tên và xưng hô nhé?
 
-Rà watermark nghi vấn “[零一二三四五六七八九十百千万]{2,5}” và dấu hỏi ASCII xen giữa chữ Hán (?<=[一-鿿])\?(?=[一-鿿]). Đọc hai phía, giữ câu hỏi thật và nguyên bản.
+Rà watermark nghi vấn “[零一二三四五六七八九十百千万]{2,5}” và dấu hỏi ASCII xen giữa chữ Hán (?<=[一-鿿])\?(?=[一-鿿]). Dù giải mã sạch, đọc hai phía khi gặp số hoặc gạch xen từ (景553元, 游-戏), nghi rơi đơn vị hay ký hiệu (4 16秒, mất @), dấu ? trong biểu cảm, tên gãy dòng hoặc rác cuối chương. Giữ nguyên bản gốc, câu hỏi, mã, số phiên bản, meme (648, 233), biểu cảm, dấu che từ và chơi chữ có chủ ý.
 
 Đối chiếu dải chương đã giao với nguồn thật và mốc hai đầu, kể cả khi nối lô.
 
@@ -150,6 +150,8 @@ Tiêu đề giả xảy ra khi một dòng trong chính văn vô tình khớp v�
 
 Không dựa vào tỷ lệ chữ để tự đóng kết luận. Luôn kết hợp ngữ cảnh chương, nguồn đối chiếu và quyết định người dùng:
 
+Thân đủ nhưng tựa thiếu, dính tiền tố, sai hoặc trùng số thì tách số in khỏi khóa chương. Đối chiếu đúng truyện, tác giả, ấn bản và chương kề. Mục lục chỉ xác nhận tựa. Giữ bản gốc, chỉ xử lý khóa trùng trên bản làm việc khi đủ căn cứ rồi dựng lại bản đồ chương. Không sửa ép CSV hay đánh lại số cho đều.
+
 | Dấu hiệu quan sát | Phân loại | Hướng xử lý |
 |---|---|---|
 | Chương phân quyển, lời xin nghỉ của tác giả, hoặc tiêu đề ngắt phần cố ý (được xác nhận qua mạch truyện, nguồn phụ hoặc người dùng). | `TITLE_ONLY` | Ghi rõ phân loại và lý do trong `CHAPTER_MAP.csv`; báo tại điểm chốt `W1`. |
@@ -161,7 +163,7 @@ Không dựa vào tỷ lệ chữ để tự đóng kết luận. Luôn kết h�
 ### 5. Đối Chiếu Nguồn Phụ Có Chọn Lọc & Kiểm Chứng Sau `NEW`
 
 1. **Khi nào mở nguồn phụ (`SOURCE/WITNESSES/`):**
-   - Chỉ đối chiếu khi có chỗ thiếu thân, nghi lỗi OCR, số chương lệch hoặc dị bản có hệ quả đến cốt truyện/lời thoại.
+   - Chỉ đối chiếu khi có chỗ thiếu thân, nghi lỗi OCR, số chương lệch hoặc dị bản có hệ quả đến cốt truyện/lời thoại. Khớp ít nhất hai dấu mốc độc lập trong cảnh (nhân vật, hành động, lời thoại), đừng dựa vào số dòng hay thứ tự tệp cào. Hai bản cùng lỗi chưa chứng minh tác giả viết sai. Chỉ vá phần đã xác minh đúng ấn bản, tránh chép cả câu từ trang chèn nhiễu chống sao chép.
    - Không tự xóa nguồn phụ sau khi xem, và không dịch song song hai bản dự phòng.
 2. **Khi có nguồn mới tốt hơn đến muộn:**
    - Lưu nguyên bản vào `SOURCE/WITNESSES/`, đối chiếu biên đầu/giữa/cuối với ấn bản đang dùng.
