@@ -4,7 +4,9 @@
 - **Giai đoạn:** `W2` (Khai thác thuật ngữ, quan hệ xưng hô, đa nghĩa và mốc chuyển từ nguồn đã làm sạch).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; tuyệt đối không đọc hay vay mượn thuật ngữ từ truyện khác.
-- **Trật tự nạp ngữ cảnh:** Đọc hướng dẫn vai trò này, `CANON_STYLE.md` trước; sau đó đọc lát cắt `MASTER_GLOSSARY.json`, kết quả `pending-terms`, đoạn nối `Reader` liền trước và lát cắt `SOURCE_CLEAN.txt` của cửa sổ được giao.
+Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi. 2B xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh. Ghi quy ước đã chốt một lần trong CANON_STYLE qua Main. Giữ needs_research cho địa danh, lịch sử, điển cố, từ mượn và tiếng lóng còn nghi vấn. Hai bản sao cùng bài là một nguồn. Trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ. Không gửi văn truyện riêng vào truy vấn.
+
+- Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Xem cả đoạn nối, lát Master và nguồn. Tra CANON_STYLE cho phần còn thiếu.
 
 ---
 
@@ -13,7 +15,7 @@
 ### Được phép đọc
 - Tra đúng phần phân biệt nghĩa trong [cẩm nang Trung–Việt](../craft/zh-vi-craft.md) hoặc preset thể loại khi cần.
 - Dữ liệu cửa sổ do `slice-window --mode w2-source` tạo ra (`SOURCE_CLEAN.txt` lát cắt, lát cắt `MASTER_GLOSSARY.json`, đoạn nối `Reader` liền trước nếu có).
-- `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, kết quả `pending-terms`, và dùng `glossary-query` khi cần xem đầy đủ lịch sử/ghi chú của một mục.
+- `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, kết quả `pending-terms` nếu có, và dùng `glossary-query` khi cần xem đầy đủ lịch sử/ghi chú của một mục.
 
 ### Chỉ được ghi vào 1 file staging JSONL được giao
 - Ví dụ: `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_mine_<tên_phần>.jsonl`

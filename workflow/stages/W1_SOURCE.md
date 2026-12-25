@@ -1,12 +1,12 @@
 # Quy Trình Giai Đoạn `W1` — Làm Sạch, Kiểm Nguồn & Chốt Dải Chương
 
-Kiểm đúng tập chương, cả dải không liền, thân, thứ tự và biên hai phía. check-source chỉ xem trước. Dùng --build-map để ghi lô thật, sau đó trình Gate W1 kể cả nguồn sạch. Không sửa nguồn đã gắn RAW0. Main kiểm lại dấu lỗi nguồn đã ghi trong DOMAIN_ERRORS_AND_LORE.md theo cảnh và ngoại lệ trước khi chốt, kể cả khi tự soát, để tránh xóa nhầm số liệu thật.
+Ví dụ khi nhận cả quyển nhưng chỉ dịch chương 110–263, tách đúng dải bằng `split-source`, xem trước bằng `check-source` rồi dùng `--build-map` trên phần đó.
 
+Kiểm đúng tập chương, cả dải không liền, thân, thứ tự và biên hai phía. check-source chỉ xem trước. Dùng --build-map để ghi lô thật, sau đó trình Gate W1 kể cả nguồn sạch. Không sửa nguồn đã gắn RAW0. Main kiểm lại dấu lỗi nguồn đã ghi trong DOMAIN_ERRORS_AND_LORE.md theo cảnh và ngoại lệ trước khi chốt, kể cả khi tự soát, để tránh xóa nhầm số liệu thật.
 
 So hai phía đầu đề nghi ngờ, kiểm thân, VIP, ngắt cảnh, phần dẫn và lời tác giả. Chỉ dùng --title-only khi xác minh chương thật sự chỉ có tiêu đề. Báo cả nguồn sạch và đợi chốt W1 trước W2. --build-map ghi bản đồ cùng nguồn đã kiểm. Khi loại chương theo quyết định, so lại tập chương thực trong file, kể cả tiêu đề và đoạn cuối.
 
 `python -B nwu.py batch check-source --novel demo --batch C1_2 --source novels/demo/SOURCE/ORIGINAL/book.txt --build-map`
-
 
 `W1` nhận nguồn thô của bộ truyện đã khởi tạo, làm sạch trung thực thành `SOURCE_CLEAN.txt` đúng dải, cập nhật ánh xạ chương `CHAPTER_MAP.csv` và chốt dải trước khi sang `W2`. Nếu truyện chưa được khởi tạo hoặc chưa có `NOVEL_PROFILE.json` hợp lệ, chuyển sang [NEW.md](NEW.md) trước.
 

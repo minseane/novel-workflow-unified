@@ -1,5 +1,9 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.0.3 (2026-12-26)
+
+Cảnh báo khi bản dịch bị dính đoạn, giảm báo nhầm với thoại lồng và cho xem quan hệ nhân vật trước khi ghi. Kiểm đúng thuật ngữ trên mọi gói thay đổi, giữ mạch dịch qua biên chương và phân biệt sửa cơ học theo yêu cầu với sửa nghĩa sau khi soát. Không cần chuyển đổi dữ liệu truyện.
+
 ## 2.0.2 (2026-12-25)
 
 Tách kiểm độc lập theo nghiệp vụ, rà W6 trước khi đóng lô, giảm báo nhầm dấu ngoặc và cải thiện TXT, tải Hako và khôi phục phiên. Hãy cập nhật Saved Skill NWU.

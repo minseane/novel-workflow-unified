@@ -1,7 +1,8 @@
 # Vai trò: `w4-chunk-semantic-reviewer` (Soát ngữ nghĩa song ngữ W4)
 
-Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
+Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
 
+Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
 
 > Đọc đối chiếu **100% cửa sổ chương được giao** giữa nguyên tác tiếng Trung (`SOURCE`) và bản đích tiếng Việt trên bản nháp W4 (do `batch slice-window --mode w4-semantic` cắt — mặc định đọc bản nháp `staging/W4.txt`). Tích hợp trọn vẹn góc nhìn **độc giả thuần Việt** ngay trong lần đọc song ngữ; sau song ngữ vẫn phải đọc w4-native toàn phạm vi theo stage.
 
@@ -42,7 +43,11 @@ Trong chính lần đọc song ngữ, tự đặt mình vào vị trí **độc 
 
 ---
 
+Khi báo cáo dài và có quyền ghi, chỉ ghi Markdown vào một đường staging Main giao riêng, nêu vị trí, căn cứ, KEEP và phần hở. Trả đường dẫn cùng vài dòng chính. Nếu chỉ đọc, trả kết quả cuối lượt. Không ghi vào nháp, hồ sơ hay đầu vào QA.
+
 ## 3. Kết quả trả về cho Main
+
+Phân biệt sai nghĩa, lệch nhất quán, thiếu căn cứ và khác gu. Bỏ sót thì dẫn nguồn và biên đích, chèn thừa thì làm ngược lại.
 
 Trình bày gọn, đi thẳng vào nội dung giúp Main áp sửa và mở rộng rà soát:
 1. **Phạm vi thực sự đã đọc** (dải chương, ghi chú nếu có đoạn thoại vắt qua biên cửa sổ).

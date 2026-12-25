@@ -1,5 +1,7 @@
 # Trao đổi với người đọc
 
+Sau nén và trước bàn giao, đối `address_style` trong tùy chọn với lời người dùng mới nhất. Giữ cách xưng hô đã chọn, kể cả khi ví dụ dùng cách khác.
+
 In conversation, answer the question in the reader’s own language. At handoff, explain what the reader can now use, the scope, meaningful changes or deliberate choices with examples where helpful, and outstanding risks or decisions. Include all material findings even if only a few examples are shown. For a short preview, lead with the revised passage and explain the choices that affect meaning or voice. Keep diagnostics for technical review. Distinguish what you read from what you verified. A recorded digest or path alone cannot establish a file match.
 
 ## 1. Core Communication Principles

@@ -129,7 +129,7 @@ Xét vai và người gọi trước khi dịch 夫人. Lời người hầu, l�
 
 Với danh xưng vay mượn như Witcher, thử bỏ “người” nếu bản thân danh xưng đã chỉ người. Giữ khi cần phân nghĩa.
 
-1. **Tên người Trung Quốc:** Mặc định Hán–Việt chuẩn theo đúng chữ Hán (không đoán từ Pinyin), kiểm tra riêng các họ/chữ đa âm (`单 -> Thiện` khi làm họ, `解 -> Giải` khi làm họ, `查 -> Tra`, `区 -> Âu`, `曾 -> Tăng`, `乐 -> Nhạc`, `重 -> Trọng`, `行 -> Hành/Hàng`, `长 -> Trường/Trưởng`, `朝 -> Triều/Triêu`, `宁 -> Ninh`, `沈 -> Thẩm`).
+1. **Tên người Trung Quốc:** Mặc định Hán–Việt chuẩn theo đúng chữ Hán (không đoán từ Pinyin), kiểm tra riêng các họ/chữ đa âm (`单 -> Thiện` khi làm họ, `解 -> Giải` khi làm họ, `查 -> Tra`, `区 -> Âu`, `曾 -> Tăng`, `乐 -> Nhạc`, `重 -> Trọng`, `行 -> Hành/Hàng`, `长 -> Trường/Trưởng`, `朝 -> Triều/Triêu`, `宁 -> Ninh`, `沈 -> Thẩm`). Có thể đối âm Hán–Việt ở hvdic.thivien.net, tra nghĩa và âm theo cảnh ở zdic.net hoặc dict.revised.moe.edu.tw.
 2. **Tên ngoại quốc phiên âm bằng chữ Hán:** Không ép Hán–Việt cho tên phương Tây/Nhật/Hàn hay thương hiệu/IP đã có tên gốc (`艾尔海森`, `阿瑟`, `克苏鲁`, `肯德基`). Ưu tiên dạng chuẩn đã chốt trong `MASTER_GLOSSARY.json`.
 3. **Giữ lớp biệt danh, tên nhại & đối lập hai cách gọi cùng một người:**
    - **Tham chiếu tác phẩm (IP) và tên ngoại lai** · A. Dùng tên đã khóa trong từ điển hoặc do người dùng chốt cho đúng thực thể.

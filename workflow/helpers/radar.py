@@ -2003,6 +2003,10 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     return {
         "status": "OK",
         "operation": "radar.scan",
+        **(cm.paragraph_spacing(profile, (
+            (num, src_by_ch[num].raw_bytes.decode(), rdr_by_ch[num].raw_bytes.decode())
+            for num in sorted(scope_chapters) if num in src_by_ch and num in rdr_by_ch))
+           if use_draft else {}),
         "novel_id": novel_id,
         "batch_id": batch_id,
         "target_file": reader_label,

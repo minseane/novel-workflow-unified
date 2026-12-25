@@ -2,6 +2,7 @@
 
 Mỗi workflow đọc đầu phiên nếu có user_config/USER_PREFERENCES.json riêng. Chỉ lưu trực tiếp gu lâu dài đã xác nhận, giữ trường cũ. Đọc cả lang_proficiency và language_proficiency, ghi lựa chọn mới vào language_proficiency. Giữ kiểu và giá trị cũ nếu chưa được yêu cầu đổi. Không đồng bộ, không lưu quyền, bí mật hay dữ liệu truyện. Nếu xung đột thật thì hỏi. NEW cần QA độc lập sau tạo. Đầu phiên được ghi, trừ khi đang nâng cấp, chạy upgrade --check-reminder --json một lần, có available=true mới nhắc một dòng cuối câu trả lời đầu tiên. PowerShell 5.1 dùng UTF-8 cả $OutputEncoding và python -X utf8 -B - với here-string đơn. For requested upgrades follow UPGRADE.md and apply clean changes in one turn.
 
+Chỉ lưu `address_style` (chuỗi ngắn tùy chọn) khi người dùng xác nhận cách xưng hô lâu dài. Thiếu hoặc null thì giữ cách hiện hành. Ưu tiên yêu cầu mới nhất. Không dùng cho nhân vật.
 
 **Tiếp quản.** Đọc đúng hồ sơ, ấn bản và stage trong workflow/stages. Đối chiếu lời giao với file thật và việc dở bằng `batch resume`. Chọn theo sản phẩm người dùng muốn. Sửa một câu đã chốt đi W5. Góp ý trên nháp đi W4. Chỉ xuất thì xuất luôn. Dữ liệu thiếu chỉ mục hoặc tên sai không phải lý do tạo truyện mới.
 
@@ -17,7 +18,7 @@ Mỗi lát nặng mới ở W2 2A/2B, W4 Semantic, Native và QA độc lập d�
 | NEW | Gọn Main, tiếp quản khó 1–2 | QA chính sau init, chia theo tải |
 | W1 | Main, auditor cho biên mơ hồ hoặc nguồn bẩn | Người dùng chốt nguồn |
 | W2 | Main ≤30k. 2A đọc 30–45k/lát, không tra. Gom rồi 2B theo số gốc cần tra, ≤20 Main, 21–65 một người, >65 chia theo nhóm nghĩa. QA nhắm 120, tối đa 150 mục trung lập mỗi gói, giảm khi mục dài | Độc lập trừ lô không đổi và hết nghi vấn hoặc hỏi lẻ ngoài lô. Lượt đầu không mớm đáp án, giữ người kiểm cho delta nhỏ, delta ≤1 |
-| W3 Direct | Mẫu 5 chương, cùng một người kể cả khi mẫu dài hơn mốc mềm. 5–8k nguồn/khối, 30–38k/cụm. Tuần tự trong cụm, song song giữa cụm | 0, mở phiên W4 mới cho cả Direct và app |
+| W3 Direct | Mẫu 5 chương, cùng một người kể cả khi mẫu dài hơn mốc mềm. 5–8k nguồn/khối, 30–38k/cụm. Tuần tự trong cụm, song song giữa cụm | 0, mở phiên W4 mới cho cả Direct và app. Chỉ dịch văn thì không gọi QA. Trước khi ghi tri thức dùng lại vào Master, CAST, CANON hoặc DOMAIN, kể cả trước khi dịch, áp QA tri thức theo `subagents/qa/w5-w6.md`. |
 | W4 | Main ≤5 chương. 90–125k song ngữ, thuần đích 240–320k chồng một chương chỉ đọc. Hunter 0–1, tối đa 2 họ riêng | Kiểm diff và KEEP có hệ quả, khoảng 150–250 mục rồi kiểm lại phần đổi. Delta ≤1. Báo rõ nếu phạm vi rỗng |
 | W5 | Main, thêm một người nếu lan rộng | QA trước áp nếu đổi nghĩa, xưng hô có hệ quả hoặc sửa theo họ |
 | W6 | Main gửi diff dự kiến qua tin nhắn trước ghi | 1 QA chính inherit, delta ≤1. Miễn chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi quy tắc |
@@ -32,11 +33,12 @@ Tra cú pháp ở workflow/helpers/CLI_INTERFACE.md. novels/<id>/ → NOVEL_PROF
 | Lúc đọc | Phần cần đối chiếu |
 |---|---|
 | Mở đầu | Workspace, AGENTS, safety, tùy chọn nếu có và đúng stage. Chỉ chạy `batch resume` khi đã có truyện và lô. NEW trên thư mục trống đi thẳng tới bước tiếp nhận. |
-| Sau nén, phục hồi hoặc 429 | Đọc lại AGENTS, safety, tùy chọn, stage và [giao tiếp](workflow/COMMUNICATION_PROTOCOL.md). Kiểm phiên, transcript rồi đĩa, resume, đầu ra dở, SHA và quyết định mới, gồm open_questions/uncertain_items nếu có. Chỉ nối phần thiếu. |
-| Trước Gate hoặc bàn giao | So bản đã kiểm, khóa, ID, mẫu dương, nợ, số thực với phạm vi độc lập. Hai danh sách rỗng không chứng minh đạt. Rà họ lỗi trước chốt W4. Đọc lại giao tiếp và xưng hô. |
+| Sau nén, phục hồi hoặc 429 | Đọc lại AGENTS, safety, tùy chọn, stage và [giao tiếp](workflow/COMMUNICATION_PROTOCOL.md). Kiểm phiên, transcript rồi đĩa, resume, đầu ra dở, SHA và quyết định mới, gồm open_questions/uncertain_items nếu có. Chỉ nối phần thiếu. Đối lại `address_style`. |
+| Trước Gate hoặc bàn giao | So bản đã kiểm, khóa, ID, mẫu dương, nợ, số thực với phạm vi độc lập. Hai danh sách rỗng không chứng minh đạt. Rà họ lỗi trước chốt W4. Đọc lại giao tiếp và xưng hô. Đối lại `address_style`. |
 | Chuyển chặng | Đọc stage mới cùng đầu ra bàn giao thật. Bắt đầu W4 độc lập sau W3. |
-| Worker mới hoặc vừa nén | Thẻ vai, phần nghề cần thiết, brief hoặc hướng dẫn trong gói, lát và đích riêng. Đổi SHA hay mốc thì nạp lại phần đổi. |
+| Worker mới hoặc vừa nén | Thẻ vai, phần nghề cần thiết, brief hoặc hướng dẫn trong gói, lát và đích riêng. Đổi SHA hay mốc thì nạp lại phần đổi. Nếu host chưa nạp đủ, Main giao đường dẫn thẻ vai và mục nghề còn thiếu. |
 
+Báo đã giao khi công cụ nhận, đã xong khi kiểm kết quả. Gom tiến độ hữu ích. Chờ tác vụ ghi xong mới đọc hay so cùng tệp. Kiểm lại góp ý bằng nguồn trước khi áp. Worker kết thúc bằng câu trả lời cuối lượt.
 
 Standalone, local-first Chinese-to-Vietnamese (`zh -> vi`) novel translation, quality review, and release workflow built on Python 3.11–3.15 stdlib (`dependencies =`) and the host AI IDE.
 

@@ -4,13 +4,11 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/su
 
 Bắt đầu phiên mới cả app lẫn Direct. Mở mọi tệp `*HANDOFF*` trong `staging/` và đọc đủ 100% `staging/w3_newterms_merged.json` nếu có, dùng Python duyệt toàn bộ từng mục khi tệp dài, không bỏ phần giữa. Soát song ngữ toàn dải. Khi dùng lại KEEP sau sửa, định vị lại theo cảnh trong nháp cuối và gửi kèm text nguyên dòng đã đối chiếu. Không lấy chữ ở tọa độ cũ cho qua kiểm. Independent kiểm lại sửa nghĩa muộn cùng cảnh và họ lỗi trước Gate.
 
-
 Phiên mới, soát song ngữ toàn phạm vi. Đọc đích rồi nguồn ngay từng cảnh. Nếu mất ý hoặc đảo trật tự, dựng lại diễn tiến từ nguồn. Khi cuối chương đổi người nghe, mở tới lời đáp hoặc hành động. Người nghe có tham gia chính hành động này không? Cùng phe vẫn có thể phải dùng “chúng tôi”. So cả ca đối lập và các vị trí cùng họ. Bản đã chốt vẫn đọc và xuất được khi soát lại.
 
-Main chuyển đủ `candidate_sha`, `review_groups`, `read_parts`, `changes`, `keep`, `included_chapters`, `required_chapters` từ `build-review-pkg --json`, không mớm đáp án. Chỉ dùng `--keep` khi có KEEP hệ quả. Independent đọc tuần tự đủ read_part_*.md, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
+Main chuyển đủ `candidate_sha`, `review_groups`, `read_parts`, `changes`, `keep`, `included_chapters`, `required_chapters` từ `build-review-pkg --json`, không mớm đáp án. Chỉ dùng `--keep` khi có KEEP hệ quả. Independent mở cùng lượt các phần vừa tải nếu được, đọc đủ read_part_*.md theo thứ tự, mở independent.json nếu thiếu hoặc nghi lệch. Kiểm từ nền thật đến nháp đã ghép, mọi sửa và ý giữ có hệ quả kể cả bên trong dòng sửa. --keep nhận đường dẫn tệp UTF-8 chứa [{"chapter_id":1,"line":4}], dòng vật lý toàn nháp từ 1. Máy lấy câu. Không đưa lời biện hộ. Sau kiểm, mọi sửa đáng kể của Main hay theo góp ý phải được người độc lập đọc lại đúng phần đổi cùng nguồn, cảnh, KEEP và họ liên quan. Không tự nghiệm thu, không lặp toàn lô. Chỉ thay Reader sau Gate trên đúng nháp. Thiếu độc lập giữ nháp và báo.
 
 `python -B nwu.py batch build-review-pkg --json --novel demo --batch C1_2 --out-dir novels/demo/batches/C1_2/staging/review1`
-
 
 > **Phạm vi:** Soát và sửa bản dịch trong phạm vi được giao trên bản làm việc nháp, kiểm độc lập đúng thành phẩm chuẩn bị giao (phương án A), trình kết quả để người dùng chốt thật rồi mới ghi nhận bản chốt.
 > **Các vai** gồm `w4-chunk-semantic-reviewer`, `w4-failure-family-hunter` và `independent-qa-reviewer` trong `workflow/subagents/`. Người soát song ngữ đọc [cẩm nang](../craft/zh-vi-craft.md).
@@ -59,6 +57,8 @@ python -B nwu.py radar scan --draft --novel N --batch B --out novels/N/batches/B
 - Ví dụ `666` có thể là tên người trong cảnh gọi đội, cũng có thể là tiếng reo cổ vũ.
 - **Không** đóng từng hit một cách máy móc và **không** suy radar sạch là đã soát ngữ nghĩa.
 
+Trước khi chia lát, xem spacing_review (nếu có) trong kết quả scan. Kiểm lại tóm tắt của build-review-pkg trên nháp cuối, cả chương không diff. Main đối biên với nguồn.
+
 ### 3.2 Soát ngữ nghĩa song ngữ đủ 100% phạm vi (`batch slice-window --mode w4-semantic`)
 
 Không tự thêm `—` hay cặp `— ... —` để chen ý. Chỉ giữ khi nguyên tác thật sự ngắt mạch và cách ngắt ấy tự nhiên trong ngôn ngữ đích. Tôn trọng quy ước thoại đã chọn. Tiếng Việt không dùng `——`, rất hạn chế `—` đơn. Ưu tiên viết liền mạch hoặc dùng `, : ; . ... (...)`.
@@ -96,7 +96,9 @@ python -B nwu.py patch apply-reader --draft --novel N --batch B --patch-file nov
 
 ---
 
-Chỉ giao `out` vừa tạo thành công ở thư mục mới, đúng chế độ, dải và `draft_sha256` khớp nháp hiện hành. Cắt Native sau sửa của Hunter. Lỗi cắt thì dừng nhánh, không đọc lại đường cũ.
+Main kiểm `out` vừa tạo thành công ở thư mục mới, đúng chế độ, dải và `draft_sha256` khớp nháp hiện hành. Cắt Native sau sửa của Hunter. Lỗi cắt thì dừng nhánh, không đọc lại đường cũ. Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Nếu host chưa nạp đủ, Main giao đường dẫn thẻ vai và mục nghề còn thiếu.
+
+Mỗi lát nặng và mỗi Native dùng người mới. Chỉ nối 2–3 gói nhẹ liên quan khi còn đủ chỗ. Cấp từng Semantic, Hunter, Native một đường staging riêng cho báo cáo dài khi được ghi, thu đường dẫn và tóm tắt. Với host chỉ đọc, lấy lại kết quả từ transcript. Giữ nhận xét Semantic ngoài gói Independent. Sau lượt Native mù, giao người xác minh dòng có số và khoảng cảnh.
 
 Sau song ngữ, mỗi họ mới phải quét ngược từ đầu phạm vi qua mọi sóng. Trước Independent, dùng batch slice-window --mode w4-native đọc **toàn bộ bản đích** theo trần AGENTS. Giao riêng từng cửa sổ cho người mới, chỉ nhận văn đích, gối một chương chỉ đọc. Sau mỗi lát, trả ngay dải đã đọc cùng câu neo và tín hiệu hoặc báo không thấy rồi mới mở lát kế. Kiểm mối nối, giảm lát khi bị cắt. Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính và logic. Không đề xuất đổi tên, thuật ngữ hay meme. Main so SOURCE, CAST, CANON_STYLE và NEGATIVE_KEEP trước khi sửa. Chỉ mở mục Master liên quan khi gặp chỗ cấn, mâu thuẫn hoặc còn dấu cần kiểm. Giữ nghĩa đã chốt có căn cứ, không tra lặp. Phân biệt Reader lệch Master với cần đổi Master. Chỉ đề xuất đổi Master tại Gate khi có nguồn đối chiếu thật, lý do cho người đọc và canonical_id kèm số chỗ theo chương. Thiếu căn cứ thì giữ nguyên.
 
@@ -132,7 +134,11 @@ python -B nwu.py batch build-review-pkg --json --novel N --batch B --out-dir D [
 
 ## 5. Chốt thật với người dùng và ghi nhận bản chốt
 
-Delta chỉ gửi tọa độ trung lập, không gợi đáp án. Đọc kết luận độc lập ở lượt công cụ riêng trước khi trình, không ghép với `accept-w4`. Còn NEEDS_FIX, chưa đọc hoặc thiếu phạm vi thì giữ nháp, xử lý và kiểm lại đúng phần liên quan kể cả từ điển.
+Đọc kết luận độc lập ở lượt riêng trước khi trình, không ghép với accept-w4. So lại báo cáo trên bản cuối.
+
+**Delta ≤ 1.** Gom sửa đã biết. Dùng `patch apply-reader --draft --check-only` với `expected_before_sha` của bản QA trước trên đối tượng chứa edits. Lấy tọa độ từ preview, đối after_sha khi áp với candidate_sha mới. Nhiều patch thì so ròng với bản QA trước. Gửi đúng chủ kiểm còn độc lập chỉ candidate_sha, chương/dòng và gói trung lập, bỏ reason. Chỉ thay ở phần bị mớm hoặc quá tải. Đổi người không đặt lại số vòng.
+
+Hết vòng còn NEEDS_FIX, thiếu đọc hay sai bản thì giữ nháp, bảo toàn bản đạt còn hợp lệ và báo phần hở. Chỉ trình lựa chọn nghĩa, gu hoặc quyền thật.
 
 **Báo cáo chỉnh sửa.** So bản đầu W4 với bản giao bằng Python `difflib`. Đếm khối đổi cuối cùng riêng với số thao tác. Chỉ dùng bảng Chương | Trước | Sau | Lý do khi có ≤ 25 mục và mỗi câu ở cả hai phía < 120 ký tự.
 Với lô khác, chia bốn phần: (1) số liệu và nhóm lỗi, (2) quyết định lớn và nét gốc cố ý giữ, (3) mục lục có số sửa và liên kết đến đúng chương, (4) chi tiết theo `### Chương X`. Mỗi mục đánh số gồm ba dòng:
@@ -151,13 +157,14 @@ Sau khi đóng W4, nếu sửa hàng loạt > 20 dòng `Reader_CURRENT.txt`, the
 Đọc hai phía mọi check_seam kể cả giữa chương, rà cả lô theo họ lỗi vừa sửa (phẩy trước thoại/âm thanh, đổi người nói, thuật ngữ), kiểm đúng câu neo ảnh. Ưu tiên `--full-scenes` khi vừa sức, mở rộng cảnh gốc ở `sliced_chapters` trước khi phán.
 Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa chọn và trạng thái vào nháp hiện có hoặc một ghi chú staging nếu thiếu. Khi tiếp quản, đối chiếu từng mục đến khi giải quyết hoặc hỏi.
 
-
 1. **Trình bày trong chat rõ ràng, có trọng tâm:**
    - Nêu rõ: phạm vi đã đọc, phần chưa xong (nếu có), các họ lỗi chính, ví dụ trước/sau kèm lý do, những chỗ giữ nguyên có thể tranh luận, rủi ro còn lại và đề nghị cụ thể.
    - Cho xem câu trước và sau trong đúng cảnh, giải thích điều đã giữ và vì sao. Nếu có nhiều thay đổi, giao bản đối chiếu dễ đọc. Không gửi dữ liệu kiểm nội bộ.
 2. **Người dùng chốt thật theo phạm vi đã giao** (kể cả khi đã hết tranh chấp):
-   - Nếu người dùng có phản hồi, sửa ngay trên bản nháp theo §2, kiểm độc lập đúng phần chịu tác động theo §4 rồi trình bản thực mới.
+   - Trừ ngoại lệ dưới đây, nếu người dùng có phản hồi, sửa ngay trên bản nháp theo §2, kiểm độc lập đúng phần chịu tác động theo §4 rồi trình bản thực mới.
    - Nếu có thay đổi về nghĩa sau khi người dùng đã xem, cho thấy bản mới trước khi chốt/giao; không hỏi lại cùng nội dung đã chốt.
+
+Ngoại lệ duy nhất sau khi bản ngay trước đạt QA độc lập là yêu cầu cơ học hẹp, chính xác của người dùng, giữ nghĩa, ngoại lệ và ý định KEEP. Dựng bản kỳ vọng từ bản đạt và yêu cầu, không dùng diff vừa tạo làm đáp án. So toàn văn từng byte trước chốt, định vị lại KEEP, đọc lại Reader sau nhận. Lệch thì dừng. Không miễn cho đổi nghĩa, xưng hô có hệ quả, sửa theo họ hay tự sửa hồi quy. Báo “Bản trước đã được kiểm độc lập. Sau đó em chỉ đổi đúng phần cơ học anh yêu cầu và đã đối chiếu toàn bộ phần còn lại.” Không in SHA hoặc nhận bản sau đã qua QA độc lập toàn bộ.
 3. **Chỉ dùng nội bộ, không in mã băm hay yêu cầu người đọc xác nhận lệnh. Ghi nhận kỹ thuật bản đã chốt (`batch accept-w4`):**
    Khi người dùng xác nhận chốt bản cụ thể trong trao đổi (và Independent QA phương án A đã xong theo đúng phạm vi khi áp dụng), AI chạy guard kỹ thuật để khóa nhận bản đó:
    ```text
@@ -166,14 +173,6 @@ Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa
    - Đây là guard kỹ thuật do AI lo để áp đúng bản người dùng chọn từ nháp vào Reader; bản chất quyết định nằm ở việc **user chốt thật** và **Independent A thật** trong trao đổi.
 4. Mở lại Reader đã chốt và kiểm tra các chỗ sửa. Khi đã xử lý xong phản hồi, chỉ dọn trong quyền các tệp radar, đề xuất và gói soát tạm của lượt này đã hết công dụng. Giữ sản phẩm đã giao, phần dở, tri thức, ngoại lệ và dữ liệu cần để hoàn tác.
 5. **Tách bạch quyền:** Chốt kết quả W4 không phải duyệt từng lỗi riêng lẻ, không đồng nghĩa lệnh xuất hàng loạt, không cấp quyền ghi đè bản chính trên Drive và không phải quyền đăng web. Lưu nháp để bảo toàn việc dở trong quyền được giao không biến bản nháp thành bản chính.
-
-Lô lớn có thể chia bằng build-review-pkg --chapters ngay lượt đầu. Truyền cùng danh sách giữ nguyên đầy đủ cho từng gói. Hợp included_chapters phải phủ đủ required_chapters của cùng bản, kể cả chương chỉ giữ nguyên có chủ ý. Đối chiếu toàn cảnh từ source và target, tra terms theo chỉ mục từ 0 trong shared_terms của chính gói. Mở rộng quanh dòng sửa khi cần. Không tự cắt JSON. Kiểm lại thay đổi muộn cùng họ lỗi, mã duyệt vẫn áp cho toàn nháp. Tính cả byte UTF-8 của bản đọc, KEEP và phần chung. Cắt ở biên chương trước khi quá tải, có thể ít hơn 150 mục, không xẻ quyết định. Mở đủ cảnh khi thấy ESTIMATED hoặc thiếu mạch.
-
-Bạn muốn xuất bản đọc ngay hay sửa thêm vài chỗ trước khi xuất?
-
-Đọc read_parts, có thể nối 2–3 gói cùng mạch nếu còn nhẹ. Với delta chỉ gửi candidate_sha và chương/dòng kèm gói trung tính. So lại báo cáo theo bản cuối.
-
-Đọc nhãn [L<n>] theo từng tệp gốc. Nêu nghi vấn để Main gom tra một lần. Gặp họ lỗi lặp hoặc đảo nghĩa nghiêm trọng, rà từ đầu lô kể cả phần đã qua, giữ ngoại lệ. Khử trùng theo phiên bản, vị trí, nghĩa và sửa. Đưa bản đã sửa cho Native, không mớm lời giải. Báo cáo diff theo từ và dấu, khoảng trắng ngoài dấu đậm. QA kiểm hết CHANGE/KEEP và nguồn. Mở rộng cảnh nếu ước lượng, ngôi nói, phủ định hoặc liên chương. Gom kiểm cùng dữ liệu. Delta 1–3 dòng sau nghỉ dài và phiên nặng thì thay QA bằng phiên sạch với nguồn, trước/sau, KEEP, phạm vi cũ và SHA mới.
 
 ### Đối chiếu mức ảnh hưởng
 

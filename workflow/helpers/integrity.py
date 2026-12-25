@@ -1173,7 +1173,8 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                 raise NWUError(EXIT_CONFLICT,"LANE_MISMATCH",args.origin)
             if args.delivery_id and bs.get("delivery_id") != args.delivery_id:
                 raise NWUError(EXIT_CONFLICT,"WRONG_DELIVERY",args.delivery_id)
-            if bs.get("source_clean_sha") and sha256_file(batch_dir/"SOURCE_CLEAN.txt") != bs["source_clean_sha"]:
+            source = read_bytes_strict(batch_dir/"SOURCE_CLEAN.txt")
+            if bs.get("source_clean_sha") and sha256_bytes(source) != bs["source_clean_sha"]:
                 raise NWUError(EXIT_CONFLICT,"SOURCE_CHANGED",str(batch_dir))
             for filename, expected in bs.get("delivery_files",{}).items():
                 file = assert_no_junction_escape(batch_dir/"deliveries"/bs["delivery_id"]/filename,batch_dir/"deliveries")
@@ -1252,20 +1253,23 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                         {"chapter_id": sl.chapter_num, **body_lang, **vi_density},
                     )
 
+            from workflow.helpers import _common as cm
+            spans = {s.chapter_num: s for s in parse_chapters_from_bytes(source, profile, mode="source")}
+            spacing = cm.paragraph_spacing(profile, (
+                (s.chapter_num, spans[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
+                for s in slices if s.chapter_num in spans))
             raw = assert_no_junction_escape(batch_dir/"RAW0.txt", novel_dir)
             if raw.exists():
                 if read_bytes_strict(raw) != raw0_bytes:
                     raise NWUError(EXIT_CONFLICT,"RAW0_ALREADY_BOUND_CONFLICT","Preserve the existing RAW0")
-                from workflow.helpers import _common as cm
-                return {"status":"NOOP","raw0":str(raw),**cm.merged_hint(batch_dir,raw0_sha)}
+                return {**spacing,"status":"NOOP","raw0":str(raw),**cm.merged_hint(batch_dir,raw0_sha)}
             if bs.get("w3_adapter")=="agent_direct" and bs.get("w3_merged_sha") != raw0_sha:
                 raise NWUError(EXIT_CONFLICT,"W3_MERGED_RAW0_SHA_MISMATCH",str(raw0_src))
-            from workflow.helpers import _common as cm
             bs.update(stage="W4",updated_at=cm.utc_now_iso())
             meta = batch_dir/"BATCH_STATE.json"
             cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
                 targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
-            return {**cm.merged_hint(batch_dir,raw0_sha),"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
+            return {**spacing,**cm.merged_hint(batch_dir,raw0_sha),"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
                     "warnings":_quote_mix(raw0_bytes.decode("utf-8"))}
 
 
@@ -1449,6 +1453,21 @@ def _target_bracket_alerts(src, right):
     return sorted(alerts)
 
 
+def _open_dialogue(marks):
+    if marks in ("“", "「", "『", "‘"):
+        return True
+    if not marks or marks[0] not in "“「『":
+        return False
+    closing = {"“": "”", "‘": "’", "「": "」", "『": "』"}
+    stack = []
+    for mark in marks[1:]:
+        if mark in closing:
+            stack.append(closing[mark])
+        elif not stack or stack.pop() != mark:
+            return False
+    return not stack
+
+
 def validate_chunk(workspace,args,*,record=False):
     from workflow.helpers import batch, _common as cm
     nd = get_novel_dir(workspace,args.novel)
@@ -1511,6 +1530,12 @@ def validate_chunk(workspace,args,*,record=False):
                         or _assess_vietnamese_density(section.body_text)["lang_status"] == "NON_VI_FAIL"):
                     raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(section.chapter_num))
         warnings = _quote_mix(text)
+        pairs = ([(chunk["chapters"][0], src, text)] if chunk.get("lines") else
+                 ((s.chapter_num, parts[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
+                  for s in sections))
+        spacing = cm.paragraph_spacing(profile, pairs)
+        if spacing:
+            warnings.append(dict(check="paragraph spacing", **spacing))
         from workflow.helpers.inline_notes import without_note_markup
         def quotes(line):
             import unicodedata as ud
@@ -1532,7 +1557,7 @@ def validate_chunk(workspace,args,*,record=False):
                 warnings.append(dict(check="quote order",paragraphs=wrong))
         for side,lines,other in (("source",left,right),("target",right,left)):
             uneven=[i for i,q in enumerate(lines,1) if len(q)%2 and
-                    (len(lines)!=len(other) or q!=other[i-1] or q not in ("“","「","『","‘"))]
+                    (len(lines)!=len(other) or q!=other[i-1] or not _open_dialogue(q))]
             if uneven:
                 warnings.append(dict(check="unbalanced quotes",side=side,paragraphs=uneven))
         right = [x for x in text.splitlines() if x.strip()]

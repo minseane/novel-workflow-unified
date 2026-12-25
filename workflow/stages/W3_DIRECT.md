@@ -1,13 +1,13 @@
 # Quy Trình Giai Đoạn `W3` — Dịch Theo Nhánh App Ngoài (Lane A) & Dịch Trực Tiếp (Lane B `W3_DIRECT`)
 
+Chỉ dịch văn thì không gọi QA. Trước khi ghi tri thức dùng lại vào Master, CAST, CANON hoặc DOMAIN, kể cả trước khi dịch, áp QA tri thức theo `subagents/qa/w5-w6.md`. Nếu host chưa nạp đủ, Main giao đường dẫn thẻ vai và mục nghề còn thiếu. Xem cảnh báo spacing_review tại w3-record và intake-raw0, đối lại biên thật trước khi sửa.
+
 Mở bản giao thật sau khi sửa mẫu. Đọc lore theo cảnh. So đề xuất tên với cảnh nguồn và mốc, giao nghi vấn còn lại sang W4.
 Trước khi giao, so CAST theo mốc với gói thực nhận, cả người cũ vắng mặt ở mẫu. Nếu quy ước đổi, làm mới phần liên quan của bản giao theo luồng hiện có và mở lại đầu vào. Một dòng mới không tự xóa dòng cũ trong brief. Phân biệt lời kể, ý nghĩ và lời gọi trực tiếp ngay ở cảnh tái xuất.
-
 
 App ngoài nhận đúng gói, kiểm file trả về và phạm vi. Direct dùng một người dịch đủ 5 chương đầu hoặc hết dải ngắn, trừ yêu cầu bỏ mẫu. Chốt giọng rồi chuyển đoạn đã sửa và hướng dẫn thật cho phần sau. Giao trước nhóm khối liền, dùng đuôi đích vừa dịch làm cảnh và chỉ ghi phần mới. Người tiếp quản lạnh nhận đủ cảnh, từ tạm và phần dở. w3-record đã kiểm khối. Giữ phần tốt, mở mối nối đáng ngờ. Trước khi giải thích cảnh báo, Main đối chiếu đúng đoạn nguồn và bản dịch. Nếu chỉ có số đếm, tìm chỗ lệch hoặc nói rõ phần chưa kiểm. Chỉ nhận RAW0 một lần.
 
 `python -B nwu.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
-
 
 `W3` đưa bản nguồn sạch và nền thuật ngữ/giọng đã chốt ở `W2` thành bản dịch thô đầu tiên (`RAW0.txt`) mà vẫn giữ trọn giọng kể, nghĩa, quan hệ và mạch nối xuyên suốt bộ truyện dài. Hai nhánh dịch dùng chung đầu vào `W1`/`W2` và cùng bàn giao `RAW0.txt` sang `W4`.
 
@@ -130,6 +130,8 @@ Giữ nhịp gộp cử chỉ và thoại của chương ưng ý ngay từ mẫu
 Gói cấp sẵn không tự nhận thuật ngữ vừa đổi. Tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Main gộp tiến độ, chỉ mở lại phần cần đối chiếu.
 Sau khi nhập bản thô, chỉ dọn bản sao tạm hết tham chiếu trong quyền đã có. Giữ gói, bản dịch, brief còn dùng và bàn giao W4.
 Khi giao nháp, nêu phần thực kiểm và nhắc mở phiên W4 mới để soát nghĩa, gọt văn.
+
+Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
 
 Giao brief và read_parts theo thứ tự nếu có, nếu không dùng pack. Kiểm temp_merged_files trước khi bàn giao, chỉ dọn khi có quyền.
 

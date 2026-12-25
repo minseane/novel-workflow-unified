@@ -4,8 +4,9 @@ batch probe-source --source FILE --novel ID --chapters 1,3 kiểm profile trư�
 
 PowerShell 5.1 ưu tiên tệp UTF-8 và `--patch-file` nếu có, hoặc dùng here-string với `python -X utf8 -B -`. Nếu shell con chưa dùng UTF-8, đặt `$OutputEncoding = [Text.UTF8Encoding]::new($false)` trước khi truyền chữ và kiểm `$LASTEXITCODE` ngay sau mỗi lệnh ngoài.
 
-Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
+Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
 
+Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
 
 Chạy qua launcher gốc `python -B nwu.py <group> [args...]` (hoặc gọi trực tiếp `python -B workflow/helpers/<helper>.py --help`). Nhóm lệnh hỗ trợ: `batch`, `integrity`, `patch`, `export`, `radar`, `crawl`, `publish`, `upgrade` (gọi `integrity upgrade-zip`), `diagnose` (chỉ đọc, 0 ghi), `--version`.
 
@@ -38,7 +39,7 @@ Chạy qua launcher gốc `python -B nwu.py <group> [args...]` (hoặc gọi tr�
 | `pending-terms` | `--novel <id> --batch <id> --source-clean <file> --out <staging_json>` | Tìm ứng viên cụm CJK lặp chưa có trong `MASTER_GLOSSARY.json` (che longest-match + lọc stopword) với số lần, số chương và tối đa năm chương ví dụ. |
 | `glossary-query` | `--novel <id> [--batch B] [--chapters EXPR] [--edition E] [--draft] [--history] [--offset N] [--query <str>] [--category <str>] [--text-file <path>] [--expected-authority-sha <hex>] [--scope <all\|global\|contextual>] [--limit 50] [--cursor <token:offset>]` | Tra cứu chỉ đọc `MASTER_GLOSSARY.json` + `NEGATIVE_KEEP.jsonl` có phân trang cursor ghim theo SHA tri thức. |
 | `term-locus-delta` | `--novel <id> --batch <id> --old-pattern <p> [...] --candidate-pattern <p> [...] [--max-evidence 50]` | So tập vị trí `(chapter, line, start_col, end_col)` trên `SOURCE_CLEAN.txt` khi gộp alias hoặc đổi gốc thuật ngữ (`safe_exact_equivalence`). |
-| `slice-window` | `--novel <id> --batch <id> --chapters <expr> --mode <w2-source\|w4-semantic\|w4-native> --out-dir <new_dir_in_staging> [--radar <jsonl>]` | Tạo `window.json` trong thư mục mới thuộc `staging/`: nguồn, từ điển cửa sổ (gồm nhánh C và điều kiện), đoạn nối, tài liệu tham chiếu. Chế độ `w4-semantic` lấy mục tiêu W4 (`staging/W4.txt` sau khi mở bằng `begin-w4`) kèm `protected` và lát `--radar` lọc theo chương. `w4-native` chỉ đọc đích. |
+| `slice-window` | `--novel <id> --batch <id> --chapters <expr> --mode <w2-source\|w4-semantic\|w4-native> --out-dir <new_dir_in_staging> [--radar <jsonl>]` | Giao read_parts, giữ `out` trỏ tới `window.json` trong thư mục mới thuộc `staging/`: nguồn, từ điển cửa sổ (gồm nhánh C và điều kiện), đoạn nối, tài liệu tham chiếu. Chế độ `w4-semantic` lấy mục tiêu W4 (`staging/W4.txt` sau khi mở bằng `begin-w4`) kèm `protected` và lát `--radar` lọc theo chương. `w4-native` chỉ đọc đích. |
 | `reduce-staging` | `--novel <id> --batch <id> --stage <w2\|w4\|w4-qa> --inputs <file ...> [--out <staging_jsonl>] [--check-only] [--emit-2b-packs]` | Gom đầu ra JSONL từ các cửa sổ staging không làm rơi mục; ở `w2` đánh dấu mâu thuẫn đề xuất vào `resolve_first`. JSON Lines (.jsonl). W2 `research_groups` (1-based). |
 | `migrate-novel` | `--novel ID (--dry-run \| --apply) [--patch-file FILE]` | Only an authorized v1 novel. Preview first. Apply with a verified backup. REVIEW means independent comparison remains due. |
 | `switch-w3-lane` | `--novel <id> --batch <id> --lane <external_tbl\|external_adapter\|agent_direct> [--adapter <id>]` | Đổi nhánh dịch trước khi gắn `RAW0.txt` (bị khóa cứng exit `5` sau khi đã có `RAW0.txt`). |
@@ -90,6 +91,8 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 | `scan` | `--novel <id> --batch <id> --out <staging_jsonl> [--draft] [--chapters <expr>]` | Quét cơ học lớp 1 trên `Reader_CURRENT.txt` (hoặc `staging/W4.txt` khi có `--draft`): biên chương, sót CJK, lệch số đoạn, placeholder, số/đơn vị (`亿/億 -> tỷ`), dấu câu/ngoặc, đoạn trùng, lỗi OCR, `longest-match` glossary, `NEGATIVE_KEEP`, điều kiện Master, cảnh báo tục theo `profanity_policy`. Radar sạch **không** thay cho soát ngữ nghĩa. JSON Lines (.jsonl). |
 | `sweep-family` | `--novel <id> --batch <id> (--pattern TEXT hoặc --pattern-file JSON) [--out NEW] [--draft] [--chapters <expr>]` | Dò họ lỗi hai chiều (nguồn hoặc đích) theo mẫu regex/chuỗi trong `--pattern-file`, trả kèm câu ngữ cảnh và đối chiếu phía còn lại. Các vị trí ngoài `--chapters` chỉ tóm tắt số lượng + mẫu để báo người dùng, không tự sửa. Tạo tệp đầu ra mới, không ghi đè tệp cũ. |
 
+Trang stdout dùng text/parallel, JSONL dùng matched_text và source_context_sentences hoặc reader_context_sentences theo chiều. Lọc trường trước khi in. Quét đầu W4 dùng `radar scan --draft`.
+
 ---
 
 ## 5. `export` (`workflow/helpers/export.py`) — Xuất đúng phạm vi & nhiều định dạng
@@ -119,7 +122,6 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
   - `publish plan-delete --novel <id> --chapters <expr> [--volume-total-chapters <n>] [--volume-url <url>] [--reason <str>]` — chỉ lập kế hoạch xóa để rà soát, không gửi yêu cầu.
 
 ---
-
 
 ## Lệnh theo tình huống
 
@@ -191,6 +193,8 @@ Run `upgrade --check-reminder --json` once at writable session start unless upgr
    - Đọc lại đoạn vừa sửa cùng câu trước và câu sau rồi mới báo kết quả.
 
 ### Master v2 and directed address
+
+Relation --check-only trả preview theo ID (before null khi thêm), bỏ toàn preview nếu JSON UTF-8 vượt 32 KiB, nêu preview_count. Nếu `preview_omitted` thì đối đủ hàng trong CAST và payload theo IDs. Đối before_sha và after_sha giữa xem trước và ghi thật, hai lệnh không chung khóa.
 
 `relation` · `python -B nwu.py patch relation --novel ID --patch-file FILE --check-only`. For an authorized write repeat without `--check-only`. Supply a JSON object or array of complete records. Each unique `id` adds or replaces one directed record. Specify `from` and `to` with novel-local `ids` and/or `triggers`, inclusive `from_ch` and `through_ch` (null for ongoing). Optional `self`, `call`, `note`, `condition`, `pin` and `edition_id` carry supported details. A pin works only during the interval. Example
 

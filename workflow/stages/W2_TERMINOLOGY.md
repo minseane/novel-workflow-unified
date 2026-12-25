@@ -11,9 +11,9 @@ Master v2 giữ quyết định đang dùng. Dùng `approved` cho A, `branch_b_w
 ```
 Chỉ khi đọc lại v1, `w4_watchlist` vắng khác `[]` đã xóa. Giữ snapshot và mọi gói đã ghim. Với v2 bỏ qua watch của lô và staging/w2_decisions.json. Khi đổi trước RAW0, kiểm lại phần giao chịu tác động. `--style-file` thay toàn bộ nên giữ các quy ước còn hiệu lực.
 
+Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Nếu host chưa nạp đủ, Main giao đường dẫn thẻ vai và mục nghề còn thiếu.
 
 Trong window.json, số trong terms là chỉ mục từ 0 vào shared_terms của cùng gói. Đọc cả mục dùng chung theo thứ tự của chương.
-
 
 Đọc toàn dải kể cả tiêu đề. Miner tự xử lý ca rõ, gom câu khó theo người, nghĩa, ấn bản và câu hỏi. Một đầu tra sâu, Main mở cảnh còn tranh chấp. Chỉ kiểm chéo khi hai cách hiểu có bằng chứng và hệ quả khác nhau. Trình đủ thay đổi bằng bảng dễ tra, một mục thì nói thẳng. Đợi chốt. A ánh xạ rõ. B nêu tên chính và dặn nghĩa thường. C giữ điều kiện trong brief, tránh ép tên ngắn. Kiểm file app thật. Chỉ sửa một câu không đổi quyết định cả truyện.
 
@@ -24,7 +24,6 @@ Một mục, nhiều cách gọi. A Ninh Nhi → A Ninh
 python -B nwu.py patch term --novel demo --update --source 阿宁 --target "A Ninh" --from-chapter 101
 
 Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --condition. “Từ nay” chỉ áp dụng lần dịch tiếp theo. Khi hai tên cùng hợp lệ trong gói phẳng, giữ trong brief và đối chiếu theo cảnh.
-
 
 `W2` khai thác thuật ngữ, quan hệ xưng hô, giọng văn và ngoại lệ trực tiếp từ ngữ cảnh nguồn đã chốt ở `W1`, trình bày minh bạch để người dùng quyết định, rồi đưa đúng tri thức hiệu lực tới dự án, người dịch (`Lane A` app ngoài hoặc `Lane B` Direct) và người soát `W4`.
 
@@ -48,10 +47,12 @@ Giới hạn thêm bằng --through-chapter, --edition-id, --sense-id, --conditi
 
 ## 2. Nghiên Cứu Trước, Chuẩn Hóa Sau
 
+2A đọc độc lập. Khi gộp, giữ nghĩa bất đồng và chọn câu neo phân biệt chúng. Với gói 2B hay QA lớn, mở theo khoảng dòng liên tiếp trọn hàng đến hết. Chỉ bổ sung CANON_STYLE khi gói thiếu quy ước cần dùng. Khi tiếp quản có xung đột, so vài cảnh cùng điều kiện, không lấy số đông quyết định.
+
 ### Bước 1 — Đọc đủ dải đã chốt, kể cả tiêu đề
 - Mở đoạn nối của Reader đúng ấn bản, kể cả vai người nói vừa đổi. Kiểm cả tên chương và từ đã có cách dùng ở bản đích.
-- Với truyện mới hoàn toàn (lô đầu, `MASTER_GLOSSARY.json` đang rỗng), đi thẳng từ `SOURCE_CLEAN.txt` và `pending-terms`.
-- Dùng `slice-window --mode w2-source`, `glossary-query` và `pending-terms` để tìm ứng viên ngay trong cảnh. Mô hình **phải thấy nguyên câu và người nói** kể cả khi câu không có từ khớp sẵn trong glossary.
+- Với truyện mới hoàn toàn (lô đầu, `MASTER_GLOSSARY.json` đang rỗng), đi thẳng từ `SOURCE_CLEAN.txt`.
+- Dùng `slice-window --mode w2-source`, `glossary-query` và chỉ tạo `pending-terms` khi có người cần rà ứng viên để tìm ứng viên ngay trong cảnh. Mô hình **phải thấy nguyên câu và người nói** kể cả khi câu không có từ khớp sẵn trong glossary.
 - Tiêu đề, regex và kết quả gom chỉ gợi ý ứng viên. Chưa đọc hết thì báo đúng phần còn thiếu và nối từ đó.
 - Main dùng cửa sổ gốc và kết quả Miner để phân xử xung đột và kiểm mục rơi, không đọc lại cả lát. Khi tự đào, ở 2B Main cũng tự tra web mọi ca cần nguồn ngoài được phép. Báo người dùng phần chưa xác minh nếu cả nhóm thiếu công cụ hoặc quyền.
 - Khi gặp tuyến mới, chỉ tra phần phân biệt nghĩa trong [cẩm nang Trung–Việt](../craft/zh-vi-craft.md) và preset thể loại liên quan. Kiểm điều kiện trên nguồn thật.
@@ -124,6 +125,10 @@ Mỗi nghĩa đã duyệt dùng một cách dịch. Giữ căn cứ cũ còn đ�
    ```text
    python -B nwu.py patch term --novel demo --add --source 阿宁 --target "A Ninh Nhi" --category entity.character
    ```
+   Khi áp góp ý, tra **qa_id và nguồn nguyên văn** trong đúng gói. Nếu lệch, giữ riêng và đối lại thực thể theo nguồn và cảnh. Với sửa/nhập, xem cả bản Master đích. So hai trường trước khi ghép usage_note, viết đủ ý, bỏ nhật ký và không cắt theo độ dài. Thử thay từng biến thể trong câu thật.
+
+   Delta ≤ 1. Gửi QA độc lập đúng các hàng đổi đã chuyển sang payload sắp ghi của **mọi gói**, kèm hàng bỏ/nhập và căn cứ trung lập. Chia theo tải trong cùng vòng, kể cả gói phụ.
+
    Sau khi chốt nhiều mục, lọc trên dữ liệu đã gom. Chỉ đưa quyết định đã duyệt vào `patch term --novel demo --patch-file <tệp.jsonl>`. Mỗi dòng dùng `op` là `add` hoặc `update`, đổi `term_cn` thành `source`, `proposed_target` thành `target`. Ví dụ `{"op":"update","source":"阿宁","target":"A Ninh","from_chapter":101}`. Nếu ghi `source_variants`, giữ đủ cả biến thể cũ còn đúng. Không lấy chương tìm thấy làm mốc đổi tên. Giữ câu hỏi chưa rõ trong nháp.
 2. **Trước khi chốt phải ghi rõ đây là đề xuất:**
    - Hiển thị đủ mọi mục mới — **kể cả nghĩa mới có điều kiện không thành hàng trong app phẳng** — mỗi mục một chỗ, gom theo nhóm dễ tra. Bảng dài gửi thành tệp có liên kết, trong chat tập trung vào thay đổi đáng kể và lựa chọn còn mở.

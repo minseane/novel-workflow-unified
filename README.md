@@ -260,7 +260,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
 | `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
 | `W6` | Rà trước khi đóng lô và lưu bài học mới cho riêng truyện này |
-| `upgrade` | “Nâng cấp NWU lên 2.0.2, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Nâng cấp NWU lên 2.0.3, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 

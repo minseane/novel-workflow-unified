@@ -2,13 +2,12 @@
 
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/w5-w6.md`. Trước mọi batch close, kể cả preparation/draft, rà quyết định, lỗi tái diễn và việc dở theo phần đã làm. Nếu không có bài học mới thì báo gọn rồi đóng, không tạo ghi chú, không gọi QA. Nếu có thì QA trước ghi, chưa duyệt không đóng. Xuất lại lô đã đóng không cần rà lại.
 
-Canon giữ ngôi kể, nhịp và quy ước. Domain lưu họ lỗi, bẫy và lore theo mốc, dẫn ID. Gộp trùng ở mọi cỡ. Trên 6 KiB UTF-8 rà phần tăng của Canon, trên 10 KiB giữ đề xuất để QA xét và trình ngoại lệ nếu độc nhất. Không tự cắt hay áp ngưỡng cho Domain. Khi sửa CAST, gửi cả hàng trước và sau cùng preview patch relation --check-only, hash chưa đủ.
+Canon giữ ngôi kể, nhịp và quy ước. Domain lưu họ lỗi, bẫy và lore theo mốc, dẫn ID. Gộp trùng ở mọi cỡ. Trên 6 KiB UTF-8 rà phần tăng của Canon, trên 10 KiB giữ đề xuất để QA xét và trình ngoại lệ nếu độc nhất. Không tự cắt hay áp ngưỡng cho Domain. Khi sửa CAST, gửi cả hàng trước và sau cùng preview patch relation --check-only, hash chưa đủ. Nếu `preview_omitted` thì đối đủ hàng trong CAST và payload theo IDs. Đối before_sha và after_sha giữa xem trước và ghi thật, hai lệnh không chung khóa.
 
 Ghi quyết định bền ngay tại nơi sử dụng. Sửa trực tiếp CANON_STYLE.md cho quy ước kể và ví dụ, DOMAIN_ERRORS_AND_LORE.md cho lore và bẫy nghề. Không ép đọc cả hai. Giọng cá nhân và tên theo nghĩa và mốc dùng patch term. NEGATIVE_KEEP.jsonl là lời dặn có lý do ở đúng vị trí. Nếu quyết định đổi, cập nhật lời dặn cũ. Với lỗi lặp, phân biệt tri thức sai, cấp thiếu và áp dụng sai. Thử ca đối lập trước khi dạy. Lỗi Core báo riêng.
 Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc nhóm cùng quy luật, tách cách gọi của người kể khỏi lời nhân vật. Giữ mốc, chiều gọi và ngoại lệ còn đúng. Gộp dòng trùng, bỏ chỉ dẫn đã bị thay thế trong bản giao đang dùng và kiểm lại cảnh tái xuất cùng một cảnh đổi điểm nhìn hợp lệ.
 
 `python -B nwu.py batch glossary-query --novel demo --chapters 1 --query 阿宁`
-
 
 > **Câu hỏi dẫn đường:** *Lần sau ai sẽ làm điều gì tốt hơn nhờ kinh nghiệm này?*
 
@@ -39,6 +38,8 @@ Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc n
 ## 2. Dạy cách phân biệt, tránh tích lũy lời nhắc
 
 ### 2.1 Truy về dữ liệu AI đã nhận tại thời điểm đó
+Khi soạn diff, mở câu nguồn và đích thật, tách rõ suy từ tóm tắt. Rà mục đối ứng qua Master, CAST, CANON và DOMAIN, thử một ca ngược. Đừng cấm từ toàn cục khi cụm nguồn khác. Với zh→vi đối 她/祂 theo cảnh. Che chữ trong Reader khác với chỉ che khi xuất.
+
 - Lần theo ví dụ thật bằng nguồn, `RAW0`, Reader, delta, phản hồi và đầu vào W2/W3 còn có. Không yêu cầu lưu gói hay dựng lại chứng cứ chỉ để phục vụ W6. **`MASTER_GLOSSARY.json` hôm nay không chứng minh hôm qua AI đã được truyền gì.** Thiếu dữ kiện thì nói rõ phần chưa biết.
 - Đặt câu hỏi: *Nếu làm đúng những gì AI nhận được lúc đó, kết quả có đúng không?*
   1. **Không (quyết định sai):** Sửa đúng tại nguồn quyết định (thiếu/sai nghĩa, sai thứ tự ưu tiên, sai edition, ví dụ tự mâu thuẫn).

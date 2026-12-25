@@ -498,6 +498,109 @@ class TestReader(HelperTestBase):
         parts={1:SimpleNamespace(raw_bytes=data.encode())}
         self.assertEqual(_chunk_source(parts,dict(chapters=[1],lines=[2,3])),data.split("\r\n",1)[1])
 
+    def test_spacing_and_dialogue_through_draft(self):
+        from pathlib import Path
+        from workflow.helpers import _common as common
+        source = "第1章 A\n\n“甲说‘好’。\n\n乙。\n\n第2章 B\n\n“丙。”\n\n“丁‘好’。”\n"
+        self.nd = self.create_novel("Space", blank_line_policy="single_blank_between_paragraphs")
+        self.bd = self.nd/"batches"/"C1_2"
+        self.cli("batch","start","--range","1-2","--w3-lane","agent_direct")
+        path = self.nd/"source.txt"
+        path.write_bytes(source.encode())
+        self.cli("batch","check-source","--source",path,"--build-map")
+        stage = self.bd/"staging"
+        def run(group, action, *args):
+            return self.cli(group,action,*args)
+        target = 'Chương 1: A\n\n“Anh nói ‘được’.\nTôi muốn về nhà.\n\nChương 2: B\n\n“Cô ấy đi về nhà.\n\n“Con nói ’được‘.”\n'
+        key = ("--chunk-id", "scene")
+        part = run("batch","w3-next",*key,"--chapters","1-2")
+        dest = Path(part["output"])
+        dest.write_bytes(target.encode())
+        record = run("batch","w3-record",*key,"--output",dest)
+        odd = [x for x in record["warnings"] if x["check"]=="unbalanced quotes"]
+        self.assertEqual([(r["side"], r["paragraphs"]) for r in odd], [("target",[5])])
+        self.assertIn("quote order",str(record["warnings"]))
+        self.assertIn("spacing_review",str(record))
+        merged = run("integrity","merge-w3-direct")
+        self.assertIn("check",json.loads((stage/"w3_newterms_merged.json").read_bytes()))
+        intake = run("integrity","intake-raw0","--raw0",next(stage.glob("merged*.txt")))
+        run("batch","begin-w4")
+        scan = run("radar","scan","--draft","--out",stage/"spots.jsonl")
+        window = run("batch","slice-window","--mode","w4-semantic","--chapters","1-2","--out-dir",stage/"slice")
+        self.assertEqual(next(iter(window)), "read_parts")
+        self.assertIn("out",window)
+        pkg = run("batch","build-review-pkg","--out-dir",stage/"review")
+        self.assertEqual(pkg["changes"],0)
+        for result in [intake,scan,pkg]:
+            self.assertEqual(result["spacing_review"]["missing"],1)
+        pairs = [(1,"A\nB","X\nY")]
+        policy = dict(blank_line_policy="single_blank_between_paragraphs")
+        self.assertFalse(common.paragraph_spacing(policy,pairs))
+        self.assertEqual(common.paragraph_spacing(policy,[(1,"A\nB","X")])["spacing_review"]["unaligned"],1)
+        for mode in ("compact","preserve","zero_blank_lines"):
+            self.assertFalse(common.paragraph_spacing(dict(blank_line_policy=mode),[(1,"A\n\nB","X\nY")]))
+
+    def test_relation_preview_and_literal_late_edit(self):
+        from pathlib import Path
+        import hashlib
+        reader, stage = self.reader, self.draft.parent
+        (self.bd/"SOURCE_CLEAN.txt").write_bytes("第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n".encode())
+        def batch(action, *args):
+            return self.cli("batch", action, *args)
+        text = "Chương 1: Book\nSnow.\nEarlier.\nChương 2: End\nSnow.\n"
+        reader.write_bytes(text.encode())
+        (self.bd/"RAW0.txt").write_bytes(text.replace("Earlier","RAW_DIFFERENT").encode())
+        master = dict(schema_version=2, updated_at="2026-01-01T00:00:00Z", novel_id=self.nd.name, terms=[
+            dict(canonical_id="A", source="雪", target="Snow", category="entity.character",
+                 decision_status="branch_b_watchlist", voice="formal speech", usage_note="Name only", locked=True),
+            dict(canonical_id="B", source="師", target="Teacher", category="entity.character",
+                 decision_status="approved", voice="terse reply")])
+        (self.nd/"MASTER_GLOSSARY.json").write_bytes(json.dumps(master).encode())
+        edge = {"from":{"ids":["A"]},"to":{"ids":["B"]},"id":"e1","from_ch":1,"through_ch":1,"call":"Sir"}
+        cast = self.nd/"CAST_RELATIONS.json"
+        cast.write_bytes(json.dumps(dict(schema_version=1,novel_id=self.nd.name,relations=[edge])).encode())
+        old = cast.read_bytes()
+        change = dict(edge,call="Teacher")
+        new = dict(edge,id="e2",from_ch=2,through_ch=2)
+        def relation(rows, bad=False, commit=False, raw=False):
+            args = [sys.executable,"-B","nwu.py","patch","relation","--novel",self.nd.name,"--stdin","--json"]
+            if not commit:
+                args.append("--check-only")
+            proc = subprocess.run(args,cwd=self.ws,input=json.dumps(rows).encode(),capture_output=True)
+            self.assertEqual(proc.returncode!=0,bad,proc.stderr+proc.stdout[:400])
+            if not bad:
+                return proc.stdout if raw else json.loads(proc.stdout)
+        result = relation([change,new])
+        self.assertEqual(result["preview"],[dict(id="e1",before=edge,after=change),dict(id="e2",before=None,after=new)])
+        sample = relation([dict(new,note="界")],raw=True)
+        at_limit = "界" + "x" * (32768 - len(sample))
+        exact = relation([dict(new,note=at_limit)],raw=True)
+        self.assertEqual(len(exact),32768)
+        self.assertIn("preview",json.loads(exact))
+        long = relation([dict(new,note=at_limit+"x")])
+        self.assertTrue(long["preview_omitted"])
+        self.assertNotIn("preview",long)
+        self.assertEqual(long["preview_count"],1)
+        relation([new,new],bad=True)
+        self.assertEqual(cast.read_bytes(),old)
+        self.assertEqual(relation([change,new],commit=True)["after_sha"],result["after_sha"])
+        batch("begin-w4")
+        previous = (stage/"W4.txt").read_bytes()
+        approved = hashlib.sha256(previous).hexdigest()
+        expected = previous.replace(b"Snow.",b"Snow!",1)
+        payload = dict(expected_before_sha=approved,edits=[dict(chapter_id=1,line=2,before="Snow.",after="Snow!")])
+        path = stage/"late.json"
+        path.write_bytes(json.dumps(payload).encode())
+        def apply(*flags):
+            return self.cli("patch","apply-reader","--draft","--patch-file",path,*flags)
+        preview = apply("--check-only")
+        self.assertEqual(preview["after_sha"],hashlib.sha256(expected).hexdigest())
+        apply()
+        batch("accept-w4","--accept",preview["after_sha"])
+        actual = reader.read_bytes()
+        self.assertEqual(actual,expected)
+        self.assertNotEqual(actual.replace(b"Earlier.",b"Earlier!",1),expected)
+
     def test_v2_reader_basis_keep_cast_and_real_reading(self):
         reader, stage = self.reader, self.draft.parent
         (self.bd/"SOURCE_CLEAN.txt").write_bytes("第1章 Book\n雪。\n昔。\n第2章 End\n雪。\n".encode())
@@ -668,6 +771,7 @@ class TestReader(HelperTestBase):
         batch("begin-w4")
         semantic = batch("slice-window","--chapters","1-2","--mode","w4-semantic","--out-dir",stage/"semantic")
         native = batch("slice-window","--chapters","1-2","--mode","w4-native","--out-dir",stage/"native")
+        self.assertEqual(next(iter(native)), "read_parts")
         self.assertEqual(semantic["draft_sha256"], cm.sha256_file(merged))
         self.assertEqual(native["draft_sha256"], semantic["draft_sha256"])
         self.check_sizes(native,stage/"native/window.json")

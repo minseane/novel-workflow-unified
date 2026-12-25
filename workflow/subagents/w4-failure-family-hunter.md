@@ -8,6 +8,8 @@ Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossar
 
 ## 1. Giới hạn đọc và ghi
 
+Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
+
 - **Được đọc:** Kết quả `radar.py sweep-family`, tra cứu `glossary-query`, nguyên tác và bản đích trong phạm vi đang xét (cùng `RAW0` khi cần), và tri thức truyện (`MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `CHAPTER_MAP.csv`).
 - **Không được làm:**
   - Không sửa trực tiếp `Reader_CURRENT.txt`, `staging/W4.txt` hay bất kỳ tệp tri thức nào của truyện (Main áp sửa có kiểm soát).
@@ -35,7 +37,11 @@ Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossar
 
 ---
 
+Khi báo cáo dài và có quyền ghi, chỉ ghi Markdown vào một đường staging Main giao riêng, nêu vị trí, căn cứ, KEEP và phần hở. Trả đường dẫn cùng vài dòng chính. Nếu chỉ đọc, trả kết quả cuối lượt. Không ghi vào nháp, hồ sơ hay đầu vào QA.
+
 ## 3. Kết quả trả về cho Main
+
+Tìm cùng cơ chế từ đầu lô kể cả khi khác chữ, thử một ca đối lập trước khi đề nghị sửa.
 
 Trình bày gọn theo từng họ lỗi đã dò:
 1. **Họ lỗi & phạm vi đã dò** (mẫu nguồn/đích và biến thể đã dùng, số vị trí khớp).
