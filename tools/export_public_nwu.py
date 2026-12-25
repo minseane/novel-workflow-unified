@@ -242,6 +242,12 @@ def _collect_allowlisted_files(source: Path, *, source_only: bool = False) -> di
     else:
         collected["releases/.gitkeep"] = b""
 
+    prev_keep = src / "_drive_superseded" / "previews" / ".gitkeep"
+    if prev_keep.is_file() and not _is_reparse_or_symlink(prev_keep):
+        collected["_drive_superseded/previews/.gitkeep"] = prev_keep.read_bytes()
+    else:
+        collected["_drive_superseded/previews/.gitkeep"] = b""
+
     if source_only:
         return dict(sorted(collected.items()))
     active_rel_dir = src / "releases" / active_ver
