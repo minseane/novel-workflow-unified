@@ -106,6 +106,8 @@ Rất nhiều từ chữ Hán khi đi vào tiếng Việt đã **chuyển dịch
 
 ## 5. Hệ Thống Xưng Hô Có Hướng (`A -> B` ≠ `B -> A`) & Phân Biệt `祂 / 他 / 她`
 
+Xét vai và người gọi trước khi dịch 夫人. Lời người hầu, lời chồng và lời khách có thể cần ba cách gọi khác nhau.
+
 1. **Xưng hô gắn với cặp người nói – người nghe + những ai đang có mặt, không gắn cứng vào chữ `我 / 你 / 您`:**
    - Trong cùng một cảnh, A gọi B là `anh / sư huynh / đại nhân`, nhưng B gọi lại A là `em / sư đệ / ngươi`.
    - Cùng cặp A–B nhưng **nơi công khai** (`đại nhân – thuộc hạ`, `sư tôn – đệ tử`, `trưởng ga`) khác **chỗ riêng tư** (`huynh – đệ`, `chàng – thiếp`, cách gọi trong nhà sau khi khách hoặc đồng nghiệp rời đi). Trong lúc đó, lời người kể vẫn giữ giọng ổn định.
@@ -125,6 +127,8 @@ Rất nhiều từ chữ Hán khi đi vào tiếng Việt đã **chuyển dịch
 
 ## 6. Tên Riêng, Thuật Ngữ Đa Nghĩa (`3 Nhánh`) & Kỷ Luật Không Bịa Danh Tính
 
+Với danh xưng vay mượn như Witcher, thử bỏ “người” nếu bản thân danh xưng đã chỉ người. Giữ khi cần phân nghĩa.
+
 1. **Tên người Trung Quốc:** Mặc định Hán–Việt chuẩn theo đúng chữ Hán (không đoán từ Pinyin), kiểm tra riêng các họ/chữ đa âm (`单 -> Thiện` khi làm họ, `解 -> Giải` khi làm họ, `查 -> Tra`, `区 -> Âu`, `曾 -> Tăng`, `乐 -> Nhạc`, `重 -> Trọng`, `行 -> Hành/Hàng`, `长 -> Trường/Trưởng`, `朝 -> Triều/Triêu`, `宁 -> Ninh`, `沈 -> Thẩm`).
 2. **Tên ngoại quốc phiên âm bằng chữ Hán:** Không ép Hán–Việt cho tên phương Tây/Nhật/Hàn hay thương hiệu/IP đã có tên gốc (`艾尔海森`, `阿瑟`, `克苏鲁`, `肯德基`). Ưu tiên dạng chuẩn đã chốt trong `MASTER_GLOSSARY.json`.
 3. **Giữ lớp biệt danh, tên nhại & đối lập hai cách gọi cùng một người:**
@@ -143,6 +147,8 @@ Rất nhiều từ chữ Hán khi đi vào tiếng Việt đã **chuyển dịch
 ---
 
 ## 7. Tiếng Lóng, Thành Ngữ, Chửi Thề & Cấm Chú Thích Trong Chính Văn
+
+Giữ lực cảm thán và thế giới của nhân vật khi gặp 瘟疫在上 hay 梅林的鬍子, tránh dịch như lời kể hoặc áp một câu thay thế cố định.
 
 - **Thành ngữ 4 chữ (`成语`):** Dịch theo chức năng và hình ảnh tự nhiên trong tiếng Việt. Chỉ giữ nguyên hình ảnh gốc khi nó gắn với manh mối, chơi chữ hoặc mô-típ xuyên suốt; tránh dịch từng chữ gây khó hiểu hoặc sượng kiểu convert (`画蛇添足` -> *vẽ rắn thêm chân / thừa thãi vô ích*; `雪中送炭` -> *đưa than giữa trời tuyết / giúp đúng lúc ngặt nghèo*; `鸡飞狗跳` -> *náo loạn / hỗn loạn / loạn cả lên*, tránh calque thô *"gà bay chó chạy"* trong văn xuôi nghiêm túc).
 

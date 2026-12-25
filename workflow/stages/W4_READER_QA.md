@@ -1,5 +1,7 @@
 # W4 · Biên tập song ngữ và kiểm độc lập đúng bản
 
+Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/w4.md`. Sau Semantic và Native, trước Gate. Đối mọi remark bị lược với nguồn, cung cấp dữ kiện trung lập riêng khi trộn điều kiện và lời phán. Một người rà xuyên gói từng họ lỗi, kể cả chương không diff. Trước khi ghi tri thức dùng lại, giao diff cho QA theo W6. Khi đã chốt W4, giao Reader và tệp yêu cầu. Lấy bản đọc không tự đóng lô. Nếu không còn góp ý hoặc xuất thêm, có thể bỏ W5. Luôn rà W6 trước đóng.
+
 Bắt đầu phiên mới cả app lẫn Direct. Mở mọi tệp `*HANDOFF*` trong `staging/` và đọc đủ 100% `staging/w3_newterms_merged.json` nếu có, dùng Python duyệt toàn bộ từng mục khi tệp dài, không bỏ phần giữa. Soát song ngữ toàn dải. Khi dùng lại KEEP sau sửa, định vị lại theo cảnh trong nháp cuối và gửi kèm text nguyên dòng đã đối chiếu. Không lấy chữ ở tọa độ cũ cho qua kiểm. Independent kiểm lại sửa nghĩa muộn cùng cảnh và họ lỗi trước Gate.
 
 
@@ -198,3 +200,5 @@ Tránh lặp lại ca thực tế lưu ngoại lệ quá rộng (lưu nguyên c�
 *Lưu ý:* Giữ nguyên một thuật ngữ không bảo chứng phần còn lại của câu đó đã đúng; luôn để nguyên câu thật để người kiểm tự đối chiếu nguồn và cảnh.
 
 Main giao từng nhóm `review_groups` theo `chapters` và `read_parts`, cùng `candidate_sha`. `items` và `reading_bytes` đo trên bản đọc có KEEP. Khi thêm chương sẽ vượt 250 mục hoặc 320.000 byte UTF-8, công cụ tách nhóm ở biên chương. Nếu `oversized_chapter` là true, giữ trọn chương, giao riêng, đọc đủ từng phần. Đối chiếu mọi nhóm với phạm vi cần kiểm.
+
+Cả hai Lane, trước giao đối dấu mở và đóng theo từng chương với quy ước thực. Dùng radar sweep-family không phân biệt hoa thường cho tiếng đệm, phân biệt cho tên/mã khi có nghĩa. Gom theo chương, dạng và nghĩa kèm đủ neo. Không miễn một phần tên dài. QA vẫn tự mở chứng cứ trung lập.

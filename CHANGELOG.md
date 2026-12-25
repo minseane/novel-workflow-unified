@@ -1,5 +1,9 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.0.2 (2026-12-25)
+
+Tách kiểm độc lập theo nghiệp vụ, rà W6 trước khi đóng lô, giảm báo nhầm dấu ngoặc và cải thiện TXT, tải Hako và khôi phục phiên. Hãy cập nhật Saved Skill NWU.
+
 ## 2.0.1 (2026-12-25)
 
 Bổ sung hướng dẫn dịch số, tên nhại, câu lặp và nguồn thiếu. Gemini Tasks phân biệt Skill từng dự án và theo dõi từng tệp thay trên Drive. Hãy cập nhật Saved Skill NWU.
@@ -17,11 +21,9 @@ Từ 1.6.13, AI đọc [hướng dẫn chuyển tiếp](UPGRADE.md) trong ZIP m�
 Source-linked QA, pooled terminology research, dialogue checks, W6 review, verified one-step upgrade and weekly reminders.
 
 
-## Versioning Policy (`Epoch-Locked Pragmatic SemVer`)
-NWU follows **Epoch-Locked Pragmatic SemVer (`vX.Y.Z`)** to avoid artificial version inflation:
-- **Default (`PATCH`, `Z`: `v1.0.1 -> v1.0.2 -> v1.0.3`):** All backward-compatible upgrades — bugfixes, reliability/security hardening, UX/documentation polish, Python version support, genre presets/mixins, and additive non-breaking CLI helpers.
-- **Rare (`MINOR`, `Y`: `v1.1.0`):** Reserved strictly for intentional architectural era/generation shifts.
-- **Strict (`MAJOR`, `X`: `v2.0.0`):** Reserved strictly for breaking schema or workspace migrations.
+## Quy ước phiên bản dự án
+
+Mỗi bản cập nhật tương thích tăng Z trong X.Y.Z đến 10. Sau 2.0.9 là 2.0.10, rồi 2.1.0. Có thể tăng Y sớm khi chuyển thế hệ kiến trúc vẫn tương thích. Mỗi lần tăng Y, đặt Z về 0. Chỉ tăng X khi đại cải tổ phá tương thích hoặc bắt buộc chuyển dữ liệu, rồi đặt Y và Z về 0.
 
 ---
 

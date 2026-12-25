@@ -697,7 +697,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
 
             def fake_fetcher(url: str, timeout: float) -> tuple[int, str]:
                 calls.append(url)
-                if "ln.hako.vn" in url:
+                if "docln.sbs" in url:
                     return 503, "Service Unavailable"
                 if url.endswith("/truyen/999-test-series"):
                     return 200, SAMPLE_TOC_HTML
@@ -716,6 +716,7 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
                     all_flag=True,
                     fetcher=fake_fetcher,
                 )
+            self.assertEqual([url.split("/")[2] for url in calls[:2]], ["docln.sbs","docln.net"])
             fail_ch2_once["flag"] = False
             # Chapter 1 was already persisted atomically to crawl_state.json
             st1 = json.loads((out_dir / "crawl_state.json").read_text(encoding="utf-8"))
@@ -1005,6 +1006,18 @@ class TestInlineNotesAndHakoNWU(unittest.TestCase):
                 hako_pub._load_chapters_from_reader(ws, "demo", "C1_1", "1,99")
             self.assertEqual(mctx.exception.code, "READER_MISSING")
             self.assertIn("99", mctx.exception.message)
+
+
+class TestMirrorStop(unittest.TestCase):
+    def test_stop_without_retry(self):
+        for status,body in [(200,"<title>Just a moment...</title> /cdn-cgi/challenge-platform/"),
+                            (503,"<title>Just a moment...</title> /cdn-cgi/challenge-platform/"),
+                            (200,'<form action="/login">'),(403,""),(429,"")]:
+            calls = []
+            with self.assertRaises(hako_crawl.HakoCrawlError):
+                hako_crawl.fetch_html_with_mirror_failover("https://docln.sbs/truyen/9-test",
+                    fetcher=lambda url,t: calls.append(url) or (status,body))
+            self.assertEqual(len(calls),1)
 
 
 if __name__ == "__main__":

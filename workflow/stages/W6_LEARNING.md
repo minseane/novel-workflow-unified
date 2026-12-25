@@ -1,5 +1,9 @@
 # W6 · Học đủ cho truyện, sửa đúng nguyên nhân
 
+Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/w5-w6.md`. Trước mọi batch close, kể cả preparation/draft, rà quyết định, lỗi tái diễn và việc dở theo phần đã làm. Nếu không có bài học mới thì báo gọn rồi đóng, không tạo ghi chú, không gọi QA. Nếu có thì QA trước ghi, chưa duyệt không đóng. Xuất lại lô đã đóng không cần rà lại.
+
+Canon giữ ngôi kể, nhịp và quy ước. Domain lưu họ lỗi, bẫy và lore theo mốc, dẫn ID. Gộp trùng ở mọi cỡ. Trên 6 KiB UTF-8 rà phần tăng của Canon, trên 10 KiB giữ đề xuất để QA xét và trình ngoại lệ nếu độc nhất. Không tự cắt hay áp ngưỡng cho Domain. Khi sửa CAST, gửi cả hàng trước và sau cùng preview patch relation --check-only, hash chưa đủ.
+
 Ghi quyết định bền ngay tại nơi sử dụng. Sửa trực tiếp CANON_STYLE.md cho quy ước kể và ví dụ, DOMAIN_ERRORS_AND_LORE.md cho lore và bẫy nghề. Không ép đọc cả hai. Giọng cá nhân và tên theo nghĩa và mốc dùng patch term. NEGATIVE_KEEP.jsonl là lời dặn có lý do ở đúng vị trí. Nếu quyết định đổi, cập nhật lời dặn cũ. Với lỗi lặp, phân biệt tri thức sai, cấp thiếu và áp dụng sai. Thử ca đối lập trước khi dạy. Lỗi Core báo riêng.
 Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc nhóm cùng quy luật, tách cách gọi của người kể khỏi lời nhân vật. Giữ mốc, chiều gọi và ngoại lệ còn đúng. Gộp dòng trùng, bỏ chỉ dẫn đã bị thay thế trong bản giao đang dùng và kiểm lại cảnh tái xuất cùng một cảnh đổi điểm nhìn hợp lệ.
 
@@ -14,7 +18,7 @@ Với CAST_RELATIONS.json, dùng patch relation theo ID của quan hệ hoặc n
 
 - **Đầu vào:** Gồm cả những việc đã làm tốt, phản hồi của người dùng, lỗi bị sửa oan, thói quen xuất bản và khó khăn khi tiếp quản phiên. Không ép mỗi lượt phải tìm đủ mọi nhóm dưới đây; ưu tiên vấn đề đang gây lỗi dây chuyền hoặc có thể tái diễn với hậu quả đáng kể.
 - Một lần xuất tệp hoặc một lỗi chính tả đơn lẻ đã sửa xong không phải lý do để thêm quy tắc.
-- **Không mở việc mới từ một con số cũ:** Bỏ thói quen tổng kết W6 tự động khi đóng lô hay kích hoạt việc mới chỉ vì bảng cũ còn số mục `> 0`.
+- **Không mở việc mới từ một con số cũ.** Rà việc thực, không kích hoạt chỉ vì bộ đếm cũ khác 0.
   - Bảng tạm W3 có thể còn ghi “Người Gác Đêm” dù Master đã chốt “Người Canh Đêm” và W4 đã xử lý. Đừng mở lại việc chỉ vì bộ đếm cũ.
   - Luôn xuất phát từ **câu hỏi, phản hồi, lựa chọn mới nhất và kết quả đã xử lý**. Việc còn mở phải đến tay người làm sau; không dựng hàng chờ mới và không chạy W6 chỉ để dọn hàng chờ.
 

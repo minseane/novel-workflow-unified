@@ -1,5 +1,7 @@
 # Quy Trình Giai Đoạn `W2` — Từ Câu Nguồn Đến Quyết Định & Đầu Nhận Thực Tế
 
+Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/w1-w2.md`. Trước chốt. Chỉ lưu remark nghiệp vụ trung lập. QA chính so cả tên trùng giữa các gói.
+
 ### Từ đề xuất tới bản giao
 Từ cùng tập đã chốt, so ID, biến thể, đích và điều kiện với patch trước ghi rồi với `terms` đọc kiểm sau WAL. Xử lý `needs_research` trước khi duyệt. Nếu nhãn ghép bằng `/` vắng nhưng từng vế có trong nguồn, tách cách gọi khác nghĩa hoặc dùng biến thể khi cùng nghĩa. Trả nghi vấn nguồn về ghi chú W1 kèm vị trí trước khi dịch.
 
@@ -176,7 +178,7 @@ Trước khi nén ngữ cảnh, ghi câu hỏi mở theo chương, cảnh, lựa
 Khi chuyển giữ mốc, trích dẫn và nợ có bằng chứng. Kiểm warning_count và liên đới. Đối chiếu từng legacy_verify_ids trước khi chốt.
 
 2A đọc trọn lát cả tiêu đề và legacy_verify_ids, không tra web. Ghi nghĩa, vị trí, biến thể và needs_research cho cả tên hiếm có rủi ro. Main gom bằng reduce-staging theo ID, nghĩa và ấn bản, số hàng trong rows_file tính từ 1, research_packs chỉ tham chiếu hàng theo gốc. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B. Dùng `reduce-staging --emit-2b-packs` với đường dẫn đích trong staging, mỗi gói tối đa 65 gốc. Dò từng tham chiếu về cảnh gốc. QA nhắm 120, tối đa 150 mục trung lập mỗi gói, giảm khi dài. Giữ nguồn và điều kiện, bỏ lời bênh vực. Trong variants chỉ giữ biến thể có thật ở nguồn. Trang chủ hoặc liên kết chuyển hướng chưa mở chưa đủ xác minh tên. Đối chiếu đúng mục hoặc giữ nghi vấn.
-Một QA chung, kiểm cả nợ cũ, đích trái ghi chú và mọi B/C có hiệu lực trước bàn giao. Lô lớn thu stdout patch term theo byte một lần, xem hết warnings và related theo cặp ID, so terms đọc lại theo nhóm. Không chạy lại lệnh ghi khi hiển thị bị cắt.
+QA chính chia theo tải, kiểm cả nợ cũ, đích trái ghi chú và mọi B/C có hiệu lực trước bàn giao. Lô lớn thu stdout patch term theo byte một lần, xem hết warnings và related theo cặp ID, so terms đọc lại theo nhóm. Không chạy lại lệnh ghi khi hiển thị bị cắt.
 
 ### Ví dụ phân biệt trong cảnh
 

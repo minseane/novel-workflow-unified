@@ -2,7 +2,7 @@
 
 Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. Nếu chỉ muốn xem, nhắn “Kiểm tra bản mới, chưa nâng cấp”. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Xem [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md).
 
-> “Nâng cấp NWU lên 2.0.1, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên 2.0.2, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
 ## From 1.6.13 to 2.0.0
 
@@ -113,13 +113,17 @@ After Core, cache and Skill checks for this environment, use `legacy_novels` fro
 
 Sau khi nâng Core và kiểm xong môi trường, nếu còn truyện v1, dùng tên hiển thị và hỏi chung một lần ngay trong phiên. Ví dụ “Mùa gió và Đường về vẫn dùng cách lưu cũ, bạn muốn AI sao lưu, sắp gọn và kiểm tra độc lập truyện nào ngay, hay để khi dịch tiếp mới làm?” Nếu chưa trả lời, giữ nguyên. Chỉ hỏi lại đúng truyện v1 khi mở W1–W4 mà chưa có lựa chọn. Không hỏi khi NOOP, chỉ xem, không còn v1, sửa nhẹ W5 hoặc xuất lại. Báo kết quả nâng cấp và từng truyện riêng.
 
+### Review by write scope
+
+Core-only upgrades, checks and no-ops with zero changes to `novels/` and `user_config/` require technical checks only. Stop on unexpected private writes. For any authorized novel **or** configuration change, back up first, then require read-only `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/upgrade.md` on actual changes before handoff. Keep the backup until QA and user confirmation. Configuration alone also requires all five checks with inapplicable items identified. Novel migration never grants configuration access.
+
 ### One selected novel at a time
 
 The same assistant performs the approved work. Check edition, raw schema version, source hashes and unfinished packets. Finish or reconcile pending work first. Preserve historical W2 evidence including empty versus missing lists. Reconcile effective decisions with their contemporary choices, later authorized revisions, locks, actual occurrences and exceptions. Keep homonyms separate and check existing senses before merging. Never append obsolete instructions or promote an old single-chapter choice to a global rule.
 
 1. Run `python -B nwu.py batch migrate-novel --novel ID --dry-run`. Prepare only supported adjustments in the optional JSON file described in [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md). Separate individual voice, directed relationships, scoped B/C usage, narrative rules and lore. Compare any unresolved item with source evidence before applying.
 2. Preview with the same `--patch-file FILE` if needed. Use `python -B nwu.py batch migrate-novel --novel ID --apply` with that same option when applicable. Keep the single verified pre-write backup, including previous history. The guarded write returns `REVIEW`. Check the actual diff and report the pending independent review. Do not touch other novels, sources, RAW0, prior Readers, posted files or closed batches.
-3. Before handoff request one [independent lead](workflow/subagents/independent-qa-reviewer.md) with `inherit` model and effort for the five migration checks. Supply the original backup, actual results and relevant slices. Inspect `diagnose --novel ID --json`. For open work only, use a valid `w3-next --check-only` preview or appropriate `slice-window` in fresh staging (W4 requires an actual draft). Check actual projection and first issued Direct input separately. Never issue mock work or reopen a closed batch for proof. Resolve defects and return only corrected scope to the same reviewer. If any check remains open, preserve the backup and report that book as incomplete.
+3. Before handoff request one [independent lead](workflow/subagents/independent-qa-reviewer.md) with `inherit` model and effort for the five checks above, with additional reviewers by load. Supply the original backup, actual results and relevant slices. Inspect `diagnose --novel ID --json`. For open work only, use a valid `w3-next --check-only` preview or appropriate `slice-window` in fresh staging (W4 requires an actual draft). Check actual projection and first issued Direct input separately. Never issue mock work or reopen a closed batch for proof. Resolve defects and return only corrected scope to the same reviewer. If any check remains open, preserve the backup and report that book as incomplete.
 
 Use `integrity upgrade-recover` only for a pending Core swap and `batch recover` for a verified pending novel intent under existing authority. To undo a completed update before migration, restore a matched Core, marker, cache and Skill. After a novel moved to v2, first reconcile subsequent edits against the verified backup and test coordinated restoration on a copy. Never open v2 data with v1 or overwrite later work.
 

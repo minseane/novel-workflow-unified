@@ -134,3 +134,5 @@ Khi giao nháp, nêu phần thực kiểm và nhắc mở phiên W4 mới để 
 Giao brief và read_parts theo thứ tự nếu có, nếu không dùng pack. Kiểm temp_merged_files trước khi bàn giao, chỉ dọn khi có quyền.
 
 Khi nối, so tuyến dịch và mẫu đã chốt với unrecorded_on_disk trước khi giao phần thiếu.
+
+Giao guidance, relations, exceptions và delta mẫu theo lát. Khi ghép, so cả dấu mở/đóng theo chương với quy ước, kể cả khung khớp nguồn. Chuyển đủ neo còn nghi sang W4, không tự thay theo số đếm.

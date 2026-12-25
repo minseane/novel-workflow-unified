@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "2.0.1"
+_FALLBACK_VERSION = "2.0.2"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",

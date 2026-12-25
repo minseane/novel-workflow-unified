@@ -490,6 +490,26 @@ def _strip_real_author_notes(
     return kept_lines, stripped_any, ambiguous
 
 
+_TXT_INLINE = re.compile(
+    r"(?<![\w*_`\\])(?P<mark>\*\*|__|`)(?P<body>[^\W\d_]+(?:[ \t]+[^\W\d_]+)*)"
+    r"(?P=mark)(?![\w*_`])"
+)
+
+
+def _plain_txt_chapter(text: str) -> str:
+    """Unwrap plain prose only, preserving heading, code, escapes and note bytes."""
+    head, sep, body = text.partition("\n")
+    if not sep or "```" in body or "~~~" in body:
+        return text
+    pieces = [head, sep]
+    start = 0
+    for note in inline_notes.parse_inline_notes(body):
+        pieces.extend((_TXT_INLINE.sub(r"\g<body>", body[start:note.start]), note.raw_marker))
+        start = note.end
+    pieces.append(_TXT_INLINE.sub(r"\g<body>", body[start:]))
+    return "".join(pieces)
+
+
 def _format_publish_chapter_detailed(
     sl: cm.ChapterSlice,
     profile: dict[str, Any],
@@ -1666,6 +1686,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             reader_rendered_chunks: list[tuple[int, bytes, str, int]] = []
             for sl in slices:
                 ch_txt = sl.raw_bytes.decode("utf-8", errors="strict")
+                if reader_format == "txt":
+                    ch_txt = _plain_txt_chapter(ch_txt)
                 ch_lines = ch_txt.splitlines()
                 ch_heading = ch_lines[0].strip() if ch_lines else f"Chương {sl.chapter_num}"
                 ch_note_cnt = raw_note_counts_by_ch[sl.chapter_num]
@@ -1677,7 +1699,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     reader_rendered_chunks.append((sl.chapter_num, sl.raw_bytes, _xml_safe(clean_h.strip() or f"Chapter {sl.chapter_num}"), ch_note_cnt))
                 elif note_mode == "keep":
                     h_for_check = ch_heading.lstrip("#").strip() if reader_format == "markdown" else ch_heading
-                    reader_rendered_chunks.append((sl.chapter_num, sl.raw_bytes, h_for_check, ch_note_cnt))
+                    reader_rendered_chunks.append((sl.chapter_num, ch_txt.encode("utf-8"), h_for_check, ch_note_cnt))
                 else:
                     try:
                         r_txt, _ = inline_notes.render_notes_for_text(ch_txt, mode=note_mode)
@@ -1766,6 +1788,8 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 ambiguous_author_note_separators.extend(amb)
 
                 raw_txt = chunk.decode("utf-8", errors="strict")
+                if publish_format in ("hako_txt", "plain_txt"):
+                    raw_txt = _plain_txt_chapter(raw_txt)
                 try:
                     kept_spans = inline_notes.validate_inline_notes(raw_txt, max_note_chars=None, chapter_id=ch)
                     if publish_format == "epub":

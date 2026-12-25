@@ -26,9 +26,9 @@ Nếu máy chưa chạy được, nhờ AI kiểm tra Python từ 3.11 đến 3.
 | **Dịch · `W3`** | **App ngoài (TBL, AiNiee, LinguaGacha, GalTransl…):** nhận gói chuẩn, chờ bạn trả bản dịch thật rồi kiểm kỹ thuật và giữ `RAW0` bất biến.<br>**Dịch trực tiếp (Direct):** một người dịch **mẫu 5 chương đầu** trong phạm vi (lô ngắn dùng hết lô), **chờ bạn góp ý/chốt mẫu** (trừ khi bạn bảo dịch thẳng), sửa mẫu và truyền thay đổi rồi dịch liền phần còn lại. | “Dịch trực tiếp chương 701–720, làm mẫu 5 chương đầu trước để mình duyệt giọng.” |
 | **Biên tập & kiểm độc lập · `W4`** | Mở **phiên mới sau W3**, AI soát song ngữ toàn phạm vi (tích hợp góc nhìn độc giả thuần Việt) trên bản nháp, rồi cho người kiểm độc lập rà toàn bộ thay đổi thật cùng những chỗ giữ nguyên có hệ quả. **Luôn báo và chờ bạn chốt W4** kể cả khi không còn tranh chấp. Phản hồi trong lúc soát được sửa ngay trong W4. | “Soát song ngữ chương 701–720, xem rõ ai trả đèn cho ai, giữ câu đã đúng và cho mình xem chỗ cần chốt.” |
 | **Sửa & xuất · `W5`** | Sửa đúng yêu cầu trên bản hiện hành (có thể kéo dài nhiều lượt trong phiên riêng) và/hoặc xuất đúng chương, định dạng hay thao tác Hako khi được giao. | “Mình vừa sửa đoạn cuối chương 701. Kiểm chỗ liên quan rồi chỉ xuất TXT chương 701 và 703, để 702 lại. Chưa đăng.” |
-| **Ghi nhớ · `W6`** | Dùng cùng chat W5. Chỉ tách khi cần phân tích sâu hoặc sắp đầy ngữ cảnh. Không bắt buộc sau mỗi lần xuất. Chỉ cập nhật tri thức trong phạm vi truyện. | “Lưu cách gọi lúc trực bến cho riêng truyện này, giữ ngoại lệ trong hồi tưởng.” |
+| **Ghi nhớ · `W6`** | Rà trước khi đóng lô, trong chat W5 hoặc ngay trong chat hiện tại nếu bỏ W5. Chỉ cập nhật tri thức trong phạm vi truyện. | “Lưu cách gọi lúc trực bến cho riêng truyện này, giữ ngoại lệ trong hồi tưởng.” |
 
-Mở tệp đã xuất để kiểm tên chương, câu đầu/cuối, lời tác giả và chú thích. Nếu đợt làm kết thúc ở W4, sau khi bạn chốt, AI xuất Reader đúng dải bạn giao và đóng đợt gọn — không tự đăng web và không ép mở W5/W6.
+Mở tệp đã xuất để kiểm tên chương, câu đầu/cuối, lời tác giả và chú thích. Sau khi bạn chốt W4, AI giao bản đọc đúng phạm vi. Nếu muốn đóng lô và không cần sửa hay xuất thêm, AI bỏ qua W5, rà W6 rồi đóng lô.
 
 ## Dừng, chuyển máy hoặc bị ngắt
 
@@ -73,7 +73,7 @@ Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link tr�
 
 ## Khi muốn nâng cấp
 
-> “Nâng cấp NWU lên 2.0.1, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên 2.0.2, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
 NWU 2.0.0 là bản đại cải tổ kiến trúc. Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra độc lập từng truyện bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
 

@@ -14,12 +14,12 @@ Mỗi lát nặng mới ở W2 2A/2B, W4 Semantic, Native và QA độc lập d�
 
 | Bước | Thực hiện | Independent |
 |---|---|---|
-| NEW | Gọn Main, tiếp quản khó 1–2 | Đúng 1 QA độc lập sau init |
+| NEW | Gọn Main, tiếp quản khó 1–2 | QA chính sau init, chia theo tải |
 | W1 | Main, auditor cho biên mơ hồ hoặc nguồn bẩn | Người dùng chốt nguồn |
 | W2 | Main ≤30k. 2A đọc 30–45k/lát, không tra. Gom rồi 2B theo số gốc cần tra, ≤20 Main, 21–65 một người, >65 chia theo nhóm nghĩa. QA nhắm 120, tối đa 150 mục trung lập mỗi gói, giảm khi mục dài | Độc lập trừ lô không đổi và hết nghi vấn hoặc hỏi lẻ ngoài lô. Lượt đầu không mớm đáp án, giữ người kiểm cho delta nhỏ, delta ≤1 |
 | W3 Direct | Mẫu 5 chương, cùng một người kể cả khi mẫu dài hơn mốc mềm. 5–8k nguồn/khối, 30–38k/cụm. Tuần tự trong cụm, song song giữa cụm | 0, mở phiên W4 mới cho cả Direct và app |
 | W4 | Main ≤5 chương. 90–125k song ngữ, thuần đích 240–320k chồng một chương chỉ đọc. Hunter 0–1, tối đa 2 họ riêng | Kiểm diff và KEEP có hệ quả, khoảng 150–250 mục rồi kiểm lại phần đổi. Delta ≤1. Báo rõ nếu phạm vi rỗng |
-| W5 | Main, thêm một người nếu lan rộng | 0, một QA nếu đổi nghĩa diện rộng |
+| W5 | Main, thêm một người nếu lan rộng | QA trước áp nếu đổi nghĩa, xưng hô có hệ quả hoặc sửa theo họ |
 | W6 | Main gửi diff dự kiến qua tin nhắn trước ghi | 1 QA chính inherit, delta ≤1. Miễn chỉ đọc hoặc ghi chú hẹp W4/W5 không đổi quy tắc |
 
 Tra cú pháp ở workflow/helpers/CLI_INTERFACE.md. novels/<id>/ → NOVEL_PROFILE.json, MASTER_GLOSSARY.json, CAST_RELATIONS.json (Master v2), CANON_STYLE.md, DOMAIN_ERRORS_AND_LORE.md, NEGATIVE_KEEP.jsonl, CHAPTER_MAP.csv. novels/<id>/batches/<batch_id>/ → BATCH_STATE.json, SOURCE_CLEAN.txt, deliveries/, staging/, RAW0.txt, Reader_CURRENT.txt. Chỉ mở phần liên quan đã có ở bước này. Lấy batch_id thật từ danh sách thư mục rồi chạy batch resume với --novel và --batch. Nếu không thấy thư mục, dùng đường dẫn đã biết hoặc hỏi vị trí bản đọc thay vì đoán nhiều tên.
@@ -64,10 +64,10 @@ Use only the stage that serves the user's request. A direct request (clean a sou
 | **W3 Direct (Lane B)** | One translator translates a **sample of the first 5 chapters** in scope (or the full batch if short), then fresh translators handle subsequent clusters via `batch w3-next`, `w3-record`, `integrity merge-w3-direct`, and `intake-raw0`. | **Wait for sample feedback/confirmation** each batch unless the user proactively asks to translate straight through. Apply sample edits, propagate the updated guidance and sample passage, then translate remaining chapters continuously. |
 | **W4** | **Fresh session after W3.** Open and keep draft `staging/W4.txt` (`batch begin-w4`), run full bilingual semantic review (with pure-Vietnamese reader perspective integrated directly), sweep defect families (`radar sweep-family`), read all target chapters in w4-native, patch on draft (`patch apply-reader --draft`), and run **Independent QA Option A** (`batch build-review-pkg`) over the real pre-W4 vs candidate diff plus consequential `--keep` items. | **Always report and wait for user W4 confirmation** even when no disputes remain, then lock acceptance with `batch accept-w4`. Handle user feedback raised during review directly inside `W4`. |
 | **W5** | Apply targeted fixes on the current version and/or export (`export w5-export --chapters`) or run authorized Hako actions. Full `W5` work uses its own session and may span multiple turns. | Deliver exactly the requested chapters, format, and scope, even long after the original batch ended. Never expand scope or remote rights on your own. |
-| **W6** | Continue in the W5 chat. Split only for deep review or context limits. Trace root causes to the inputs AI actually received at the time. | Not required after every export. Update only approved project knowledge within authority (never modify Core); report real value and evidence limits. |
+| **W6** | Rà các quyết định và việc còn treo ngay trong chat W5 hoặc chat hiện tại nếu bỏ W5. | Bắt buộc trước mọi `batch close`. QA trước ghi tri thức bền trong phạm vi truyện, không sửa Core. Không có gì mới thì báo gọn, không lập hồ sơ hay gọi QA. |
 
 - **Route by intent, not ceremony:** Reader feedback during active `W4` review is resolved inside `W4` without opening a new stage; the same defect reported later for targeted fix and re-export is handled in `W5`.
-- **Clean closeout:** If a run finishes at `W4`, export the requested Reader scope after confirmation, resolve or report remaining items within authority, and close the run. Do not auto-publish, force `W5`/`W6` for ceremony, or permanently lock the novel. "Continue" inherits valid settled decisions for the matching edition and scope.
+- **Đóng lô.** Sau chốt W4, kiểm Reader và giao tệp yêu cầu. Không tự đóng khi chỉ lấy bản đọc. Dù được yêu cầu bỏ W5–W6, chỉ bỏ W5 nếu không cần sửa hay xuất thêm. Rà W6 rồi mới đóng, kể cả preparation/draft. Không tự đăng, không khóa truyện. Xuất lại lô đã đóng không cần W6 mới. Khi tiếp tục, giữ quyết định đúng phạm vi và ấn bản.
 
 ## 3. Stage & Utility Mapping
 - **NEW** (`/new`): [workflow/stages/NEW.md](workflow/stages/NEW.md)

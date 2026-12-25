@@ -1,5 +1,7 @@
 # W5 · Sửa qua nhiều lượt, xuất đúng bản và thao tác Hako
 
+Independent QA · `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/w5-w6.md`. Trước khi ghi tri thức dùng lại, giao diff cho QA theo W6. Khi đã chốt W4, giao Reader và tệp yêu cầu. Lấy bản đọc không tự đóng lô. Nếu không còn góp ý hoặc xuất thêm, có thể bỏ W5. Luôn rà W6 trước đóng.
+
 Sau sửa Reader, xuất lại phần bị ảnh hưởng từ bản hiện hành và kiểm dải, nội dung trước khi giao hoặc đăng. Giữ bản cũ riêng, không tự chuyển, xóa hay đồng bộ Hako.
 
 Dò toàn dải Reader hiện làm, mở rộng khi có căn cứ cùng lỗi, chỉ sửa trong quyền. Đọc lại bản mới nhất sau ghi. Chỉ thêm --use-publish-index vào w5-export khi đã xác nhận số hiển thị theo edition, từng chương tương ứng, không gộp/tách. Reader gốc vẫn dùng số nguồn.
@@ -109,9 +111,9 @@ Lấy đường dẫn đã kiểm từ kết quả xuất, đối chiếu link v
 
 Đối chiếu đúng chương và Reader với mục xuất hoặc đăng trong CLI_INTERFACE.md trước khi thao tác.
 
-Xuất tệp và sửa hẹp không cần QA. Đổi nghĩa diện rộng cần một QA. So cả mẫu phải đổi và mẫu phải giữ, đúng tệp và số đối tượng thực.
+Chỉ xuất và sửa cơ học hẹp đúng chữ miễn QA văn bản. Đổi nghĩa, xưng hô có hệ quả hoặc sửa theo họ cần QA preview trước áp, so mẫu sửa và mẫu giữ, kiểm diff thực.
 
-W5 sửa nhẹ hoặc xuất lại TXT/Hako/EPUB từ v1 dùng đúng dữ liệu đã chốt, không hỏi chuyển truyện hay tạo CAST. Khi sửa một tên có nhiều nghĩa, tra [W2](W2_TERMINOLOGY.md) rồi trở lại câu đang sửa. Với thay đổi nghĩa diện rộng, giao một QA độc lập đúng phạm vi.
+W5 sửa nhẹ hoặc xuất lại TXT/Hako/EPUB từ v1 dùng đúng dữ liệu đã chốt, không hỏi chuyển truyện hay tạo CAST. Khi sửa một tên có nhiều nghĩa, tra [W2](W2_TERMINOLOGY.md) rồi trở lại câu đang sửa. Với thay đổi nghĩa diện rộng, giao QA độc lập đúng phạm vi.
 
 ### Tra nhanh theo yêu cầu W5
 
@@ -122,3 +124,5 @@ W5 sửa nhẹ hoặc xuất lại TXT/Hako/EPUB từ v1 dùng đúng dữ liệ
 | **Sửa cả họ trong lô** | Mở chương báo + từng cảnh khớp từ `sweep-family` hai chiều. | Có (nguồn + đích + biến thể) | Phân xử từng cảnh (`SỬA`/`GIỮ`); chỗ ngoài phạm vi chỉ báo, không tự sửa. |
 | **Đổi cách dịch từ đây** | Rà quy ước hiện tại, tên ghép và chương trong phạm vi. | Có (kèm cụm ghép dài nhất) | Cập nhật tri thức project ngay trong quyền, áp sửa phần liên quan; tránh lệch giữa `MASTER` và `BATCH`. |
 | **Lỗi ở bản đã giao / đã đăng trước đó** | Mở đúng edition và bản đã giao/remote thật. | So sánh không sửa lịch sử | Sửa Reader trước trong phạm vi; chỉ chạm bản đăng khi được giao rõ remote, dựng sửa trên nền remote hiện thời. |
+
+Khi giao TXT để dán, so những dòng còn dấu sao, dấu trích dẫn hoặc mã với Reader. Giữ ký hiệu có nghĩa. Nếu cần nguyên văn từng ký tự, lấy bản đọc gốc đã kiểm đúng phạm vi.

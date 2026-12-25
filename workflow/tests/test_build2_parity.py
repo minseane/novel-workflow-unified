@@ -859,7 +859,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.0.1")
+        self.assertEqual(pyp["project"]["version"], "2.0.2")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -969,13 +969,28 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
         self.assertFalse((NWU_ROOT / "workflow" / "subagents" / "w4-blind-reader.md").exists())
         ind_txt = (NWU_ROOT / "workflow" / "subagents" / "independent-qa-reviewer.md").read_text(encoding="utf-8")
+        w4_review = (NWU_ROOT / "workflow/subagents/qa/w4.md").read_text(encoding="utf-8")
         for token in ("build-review-pkg", "independent.json"):
-            self.assertIn(token, ind_txt)
+            self.assertIn(token, w4_review)
         self.assertIn("trung lập", ind_txt)
 
         upgrade_txt = (NWU_ROOT / "UPGRADE.md").read_text(encoding="utf-8")
         self.assertIn("novels/", upgrade_txt)
         self.assertIn("user_config/", upgrade_txt)
+
+
+class TestReviewRoutes(unittest.TestCase):
+    def test_each_stage_has_real_module(self):
+        workflow = Path(__file__).resolve().parents[1]
+        root = workflow.parents[0]
+        role = (workflow / "subagents/independent-qa-reviewer.md").read_text(encoding="utf-8")
+        self.assertNotIn("independent.json", role)
+        for stage, part in (("NEW","new"), ("W2","w1-w2"), ("W4","w4"),
+                            ("W5","w5-w6"), ("W6","w5-w6"), ("upgrade","upgrade")):
+            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow/"stages").glob(stage+"*.md"))
+            module = workflow / "subagents/qa" / (part+".md")
+            self.assertTrue(module.is_file())
+            self.assertIn(module.relative_to(root).as_posix(), caller.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

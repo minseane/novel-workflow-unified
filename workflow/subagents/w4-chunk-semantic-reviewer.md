@@ -56,3 +56,5 @@ Trình bày gọn, đi thẳng vào nội dung giúp Main áp sửa và mở r�
 Đọc nhãn [L<n>] theo từng tệp gốc. Nêu nghi vấn để Main gom tra một lần. Gặp họ lỗi lặp hoặc đảo nghĩa nghiêm trọng, rà từ đầu lô kể cả phần đã qua, giữ ngoại lệ.
 
 Đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md) trước lượt song ngữ. Tách biệt với lượt Native chỉ đọc bản đích. Mở đủ các phần đúng pack_sha theo thứ tự. Nếu gặp hai cách gọi qua một mốc, đối chiếu từng chiều với cảnh. Báo Main khi chưa rõ ai nghe câu nói.
+
+Đối guidance, relations, exceptions và delta mẫu trước. Trên Tasks trả tọa độ nghi vấn để Main tra gộp. Không miễn từ chỉ vì viết hoa. Chỉ miễn toàn đích đúng biên, nghĩa và mốc tại chính vị trí.

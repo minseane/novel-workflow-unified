@@ -162,7 +162,7 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 
 > **Mở đầu một lần (`NEW`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, cách dịch, định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
 
-Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** — bạn có thể đi trọn từ đầu đến cuối hoặc lấy bản đọc ngay sau W4 và chỉ dùng W5/W6 khi cần:
+Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành cho góp ý hoặc xuất thêm. Trước khi đóng lô, AI luôn rà W6.
 
 > **Mỗi truyện chỉ chạy một lô tại một thời điểm.** Ví dụ, đợi lô chương 101–200 xong rồi mới chạy lô 201–300. Các truyện khác nhau có thể chạy song song.
 
@@ -186,11 +186,11 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 - **Mục đích:** Mở phiên chat mới sau W3 để AI đối chiếu toàn bộ phạm vi bản dịch với nguyên tác (gồm cả độ tự nhiên dưới góc nhìn độc giả), tự sửa các lỗi rõ cùng nguyên nhân, rồi chạy một lượt kiểm định độc lập trên toàn bộ chỗ đã sửa và những đoạn quan trọng cần giữ nguyên.
 - **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ ngữ cảnh trước khi sửa (tuyệt đối không thay mù hàng loạt), báo cáo ví dụ trước/sau để bạn góp ý ngay và chốt bản đọc (kể cả khi không có lỗi).
 
-> **Lấy bản đọc và đóng lô ngay sau W4.**
-> “Chốt W4, bỏ qua W5–W6. Gửi mình bản đọc chương 11–50 kèm TXT cho Hako / EPUB. Kiểm tra đủ tệp rồi đóng lô.”
+> **Lấy bản đọc sau W4, chạy W6 rồi đóng lô**
+> “Chốt W4. Gửi mình bản đọc chương 11–50 kèm TXT cho Hako / EPUB. Kiểm tra đủ tệp. Nếu không cần sửa hay xuất thêm, bỏ qua W5. Chạy W6 rồi đóng lô.”
 >
-> Nếu không cần tệp, chỉ cần nhắn “Chốt W4 và đóng lô. Bỏ qua W5–W6, không cần xuất tệp.”
-> AI có thể lưu ngay bài học nhỏ đã rõ. Đóng lô không tự chạy W6.
+> Nếu không cần tệp, chỉ cần nhắn “Chốt W4, không cần xuất tệp. Bỏ qua W5, chạy W6 rồi đóng lô.”
+> Nếu không có bài học mới, AI báo gọn rồi đóng lô.
 
 ### 5. Sửa theo góp ý và xuất chương (`W5`)
 - **Mục đích:** Mở chat mới khi cần góp ý bản dịch. Bạn có thể gửi thêm ý kiến của độc giả qua nhiều lượt. Nếu chỉ cần đăng hoặc cập nhật trên Hako, cứ yêu cầu trong chat hiện tại.
@@ -198,7 +198,7 @@ Sau khi mở truyện, mỗi lô chương đi qua **6 quy trình tách bạch** 
 
 ### 6. Đúc kết bài học cho lô sau (`W6`)
 - **Mục đích:** Tổng hợp nguyên nhân gốc từ những lỗi thực tế đã gặp ở các bước trước để nâng cấp bộ quy tắc **cho riêng truyện này** (không tự sửa bộ mẫu chung hay hệ thống lõi).
-- **Giá trị thực tế:** Chỉ giữ lại bài học cho những lỗi thật sự hay lặp, bỏ qua lỗi vặt cá biệt để hồ sơ luôn gọn nhẹ, giúp các lô chương tiếp theo dịch mượt và chính xác ngay từ nháp đầu tiên. Nếu có bài học cần lưu, chạy W6 ngay trong chat W5.
+- **Giá trị thực tế:** Chỉ giữ lại bài học cho những lỗi thật sự hay lặp, bỏ qua lỗi vặt cá biệt để hồ sơ luôn gọn nhẹ, giúp các lô chương tiếp theo dịch mượt và chính xác ngay từ nháp đầu tiên. AI rà W6 ngay trong chat W5 hoặc chat hiện tại nếu bỏ qua W5.
 
 ---
 
@@ -259,8 +259,8 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `W3` | Dịch trực tiếp (mẫu 5 chương rồi dịch tiếp) hoặc tiếp nhận bản dịch thô từ app ngoài |
 | `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
 | `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
-| `W6` | Đúc kết bài học từ lỗi hay lặp cho riêng truyện này khi cần |
-| `upgrade` | “Nâng cấp NWU lên 2.0.1, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
+| `W6` | Rà trước khi đóng lô và lưu bài học mới cho riêng truyện này |
+| `upgrade` | “Nâng cấp NWU lên 2.0.2, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 

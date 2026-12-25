@@ -76,3 +76,5 @@ Gửi báo cáo ngắn gọn về Main gồm:
 Giữ TSV trong staging.
 
 Đọc brief và lần lượt read_parts nếu có, nếu không đọc input.md. Tự soát nghĩa, để w3-record kiểm cơ học, không tự viết shell đếm lại.
+
+So với nguồn cả dấu mở và đóng theo đoạn, giữ hoặc chuyển theo quy ước truyện. Nêu vị trí còn nghi và phần lệch mẫu, không chép lại toàn bộ hướng dẫn.
