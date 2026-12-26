@@ -14,7 +14,6 @@
     "orchestration",
     "stages",
     "jobs",
-    "external_translation_lane",
     "direct_translation_lane",
     "core_skills",
     "core_helpers",

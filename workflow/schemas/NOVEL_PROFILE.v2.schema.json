@@ -500,6 +500,13 @@
     },
     "notes": {
       "type": "string"
+    },
+    "lifecycle_status": {
+      "enum": [
+        "active",
+        "completed",
+        "archived"
+      ]
     }
   }
 }

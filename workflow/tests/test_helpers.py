@@ -43,7 +43,6 @@ _REPO_SHARED_DEP_BYTES: dict[str, bytes] = {
     for rel in sorted(
         [
             *(p.relative_to(REPO_ROOT) for p in (REPO_ROOT / "workflow" / "helpers").glob("*.py")),
-            *(p.relative_to(REPO_ROOT) for p in (REPO_ROOT / "workflow" / "adapters").glob("*.py")),
             Path("workflow/tests/validate_schemas.py"),
         ]
     )
@@ -130,33 +129,6 @@ class HelperTestBase(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-
-
-    def _legacy_history(self, bdir, chapter=1):
-        """Import the fields an older installation left on a posted chapter."""
-        ndir = bdir.parents[1]
-        raw = (bdir / "Reader_CURRENT.txt").read_bytes()
-        prof = cm.load_novel_profile(self.ws, ndir)
-        digest = next(s.sha256 for s in cm.parse_chapters_from_bytes(raw, prof, mode="reader") if s.chapter_num == chapter)
-        previous = bdir / "history" / f"delivery_{chapter}.txt"
-        _write_bytes(previous, raw)
-        rows = cm.read_chapter_map(ndir)
-        for row in rows:
-            if "posted" not in row:
-                row.update(posted="false", posted_reader_relpath="", chapter_byte_sha256="")
-        if not any(int(row["canonical_chapter"]) == chapter for row in rows):
-            state = cm.load_batch_state(self.ws, bdir)
-            for part in cm.parse_chapters_from_bytes(raw, prof, mode="reader"):
-                idx = str(part.chapter_num)
-                if part.chapter_num != chapter:
-                    continue
-                rows.append(dict(canonical_chapter=idx, physical_index=idx, logical_index=idx, publish_index=idx,
-                                 edition_id=state["edition_id"], title=part.heading_line, status="NORMAL", notes="",
-                                 posted="false", posted_reader_relpath="", chapter_byte_sha256=""))
-        item = next(row for row in rows if int(row["canonical_chapter"]) == chapter)
-        item.update(posted="true", posted_reader_relpath=previous.relative_to(ndir).as_posix(), chapter_byte_sha256=digest)
-        _write_bytes(ndir / "CHAPTER_MAP.csv", cm.serialize_chapter_map(rows))
-        return digest
     def _seed_workspace(self, ws: Path, include_mini_test_helpers: bool = False) -> None:
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
         for fname in (
@@ -182,8 +154,6 @@ class HelperTestBase(unittest.TestCase):
                 shutil.copytree(REPO_ROOT / dname, ws / dname, ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "schemas", ws / "workflow" / "schemas", ignore=ignore)
         shutil.copytree(REPO_ROOT / "workflow" / "helpers", ws / "workflow" / "helpers", ignore=ignore)
-        if (REPO_ROOT / "workflow" / "adapters").is_dir():
-            shutil.copytree(REPO_ROOT / "workflow" / "adapters", ws / "workflow" / "adapters", ignore=ignore)
         shutil.copy2(REPO_ROOT / "workflow" / "__init__.py", ws / "workflow" / "__init__.py")
         (ws / "workflow" / "tests").mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / "workflow" / "tests" / "__init__.py", ws / "workflow" / "tests" / "__init__.py")
@@ -364,7 +334,7 @@ class HelperTestBase(unittest.TestCase):
         *,
         session: str = "SES_001",
     ) -> tuple[Path, Path, str, str]:
-        """Helper to bootstrap novel + batch + verified W2 ZIP + bound RAW0."""
+        """Helper to bootstrap novel + batch + verified Direct/W2 + bound manual RAW0."""
         terms = [
             _make_master_term(
                 "T_SECT",
@@ -393,7 +363,17 @@ class HelperTestBase(unittest.TestCase):
             ),
         ]
         ndir = self.create_novel(novel_id, master_terms=terms)
-        rc, out, err = self.run_cli("batch.py", ["start", "--novel", novel_id, "--range", batch_range, "--w3-lane", "external_tbl"])
+        from workflow.helpers import terms as th
+        mg_v2 = th.live_glossary(cm.read_json_file(ndir / "MASTER_GLOSSARY.json"))
+        mg_v2["schema_version"] = 2
+        for old_t, new_t in zip(terms, mg_v2["terms"]):
+            if old_t.get("target_lock") == "ceo_lock" or old_t.get("authority_tier") == "ceo_locked":
+                new_t["locked"] = True
+            if new_t.get("decision_status", "").startswith("branch_") and not new_t.get("usage_note"):
+                new_t["usage_note"] = "Watch conditional sense"
+        _write_json(ndir / "MASTER_GLOSSARY.json", mg_v2)
+        _write_json(ndir / "CAST_RELATIONS.json", {"schema_version": 1, "novel_id": novel_id, "relations": []})
+        rc, out, err = self.run_cli("batch.py", ["start", "--novel", novel_id, "--range", batch_range])
         self.assertEqual(rc, 0, (out, err))
         batch_id = out["batch_id"]
         bdir = ndir / "batches" / batch_id
@@ -413,11 +393,8 @@ class HelperTestBase(unittest.TestCase):
         )
         self.assertEqual(rc_cs, 0, (out_cs, err_cs))
 
-        folder = bdir/"deliveries"/"DEL_001"
-        common = ["--novel",novel_id,"--batch",batch_id,"--out-dir",str(folder)]
-        for action in ("project-w2-delivery","verify-w2-delivery"):
-            rc,out,err = self.run_cli("integrity.py",[action,*common])
-            self.assertEqual(rc,0,(out,err))
+        rc, out, err = self.run_cli("integrity.py", ["verify-w2-delivery", "--novel", novel_id, "--batch", batch_id])
+        self.assertEqual(rc, 0, (out, err))
 
         raw0_ext = bdir / "staging" / "translated (Vietnamese).txt"
         raw0_text = (
@@ -432,7 +409,7 @@ class HelperTestBase(unittest.TestCase):
         _write_bytes(raw0_ext, raw0_text.encode("utf-8"))
         rc, out, err = self.run_cli(
             "integrity.py",
-            ["intake-raw0", "--novel", novel_id, "--batch", batch_id, "--raw0", str(raw0_ext), "--delivery-id", "DEL_001"],
+            ["intake-raw0", "--novel", novel_id, "--batch", batch_id, "--raw0", str(raw0_ext), "--origin", "manual"],
         )
         self.assertEqual(rc, 0, (out, err))
         return ndir, bdir, batch_id, out["raw0_sha"]
@@ -553,9 +530,153 @@ class TestPathContainmentAndTier1Batch(HelperTestBase):
         # With direct --exclude-chapters --reason for Ch2 -> PASS (exit 0) and active_chapters becomes [1, 3]
         rc, out2, _ = self.run_cli(
             "batch.py",
-            ["check-source", "--novel", "SYNTH_GB", "--batch", "C1_3", "--source", str(gb_src), "--exclude-chapters", "2", "--reason", "Owner confirmed Ch2 missing in raw"],
+            ["check-source", "--novel", "SYNTH_GB", "--batch", "C1_3", "--source", str(gb_src), "--build-map", "--exclude-chapters", "2", "--reason", "Owner confirmed Ch2 missing in raw"],
         )
         self.assertEqual(rc, 0, out2)
+        self.assertEqual(out2["active_chapters"], [1, 3])
+        self.assertTrue((bdir / "SOURCE_CLEAN.txt").is_file())
+
+        # slice-window default contract emits read_parts without window.json (out -> read_parts[0])
+        win_default = bdir / "staging" / "win_w2_default"
+        rc_w1, out_w1, err_w1 = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_GB", "--batch", "C1_3", "--chapters", "1,3", "--mode", "w2-source", "--out-dir", str(win_default)],
+        )
+        self.assertEqual(rc_w1, 0, (out_w1, err_w1))
+        self.assertTrue(out_w1["read_parts"])
+        self.assertEqual(out_w1["out"], out_w1["read_parts"][0])
+        self.assertEqual(out_w1["json_bytes"], 0)
+        self.assertGreater(out_w1["reading_bytes"], 0)
+        self.assertFalse((win_default / "window.json").exists())
+        self.assertIn("第1章 开始", Path(out_w1["read_parts"][0]).read_text(encoding="utf-8"))
+
+        # slice-window --debug-json also writes window.json and points out to it
+        win_debug = bdir / "staging" / "win_w2_debug"
+        rc_w2, out_w2, err_w2 = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_GB", "--batch", "C1_3", "--chapters", "1,3", "--mode", "w2-source", "--out-dir", str(win_debug), "--debug-json"],
+        )
+        self.assertEqual(rc_w2, 0, (out_w2, err_w2))
+        self.assertTrue(out_w2["read_parts"])
+        self.assertEqual(Path(out_w2["out"]).name, "window.json")
+        self.assertGreater(out_w2["json_bytes"], 0)
+        self.assertTrue((win_debug / "window.json").is_file())
+        self.assertEqual(sorted(json.loads((win_debug / "window.json").read_text(encoding="utf-8"))["chapters"].keys()), ["1", "3"])
+
+    def test_direct_manual_intake_and_read_parts_windows(self) -> None:
+        ndir, bdir, bid, raw0_sha = self.setup_w2_and_raw0("SYNTH_DM")
+        bs = cm.load_batch_state(self.ws, bdir)
+        self.assertEqual(bs["stage"], "W4")
+        self.assertEqual(bs["raw0_origin"], "manual")
+        self.assertIn("w2_verified", bs)
+        self.assertNotIn("w3_lane", bs)
+        self.assertNotIn("w3_adapter", bs)
+
+        raw0_ext = bdir / "staging" / "translated (Vietnamese).txt"
+        # Same bytes + same origin -> NOOP with reader_unchanged
+        rc_noop, out_noop, err_noop = self.run_cli(
+            "integrity.py",
+            ["intake-raw0", "--novel", "SYNTH_DM", "--batch", bid, "--raw0", str(raw0_ext), "--origin", "manual"],
+        )
+        self.assertEqual(rc_noop, 0, (out_noop, err_noop))
+        self.assertEqual(out_noop["status"], "NOOP")
+        self.assertEqual(out_noop["raw0_sha"], raw0_sha)
+        self.assertEqual(out_noop["raw0_origin"], "manual")
+        self.assertTrue(out_noop["reader_unchanged"])
+
+        # Same bytes + different origin -> RAW0_ORIGIN_MISMATCH (no silent relabel)
+        rc_rel, out_rel, _ = self.run_cli(
+            "integrity.py",
+            ["intake-raw0", "--novel", "SYNTH_DM", "--batch", bid, "--raw0", str(raw0_ext), "--origin", "w3_direct"],
+        )
+        self.assertEqual(rc_rel, cm.EXIT_CONFLICT, out_rel)
+        self.assertEqual(out_rel["code"], "RAW0_ORIGIN_MISMATCH")
+
+        # Different bytes -> RAW0_ALREADY_BOUND_CONFLICT
+        raw0_mod = bdir / "staging" / "modified.txt"
+        _write_bytes(raw0_mod, raw0_ext.read_bytes() + b"\n")
+        rc_mod, out_mod, _ = self.run_cli(
+            "integrity.py",
+            ["intake-raw0", "--novel", "SYNTH_DM", "--batch", bid, "--raw0", str(raw0_mod), "--origin", "manual"],
+        )
+        self.assertEqual(rc_mod, cm.EXIT_CONFLICT, out_mod)
+        self.assertEqual(out_mod["code"], "RAW0_ALREADY_BOUND_CONFLICT")
+
+        # W4 slice-window read_parts contract for w4-semantic, w4-native, and w4-verify
+        rc_bw4, out_bw4, err_bw4 = self.run_cli("batch.py", ["begin-w4", "--novel", "SYNTH_DM", "--batch", bid])
+        self.assertEqual(rc_bw4, 0, (out_bw4, err_bw4))
+
+        sem_dir = bdir / "staging" / "win_sem"
+        rc_sem, out_sem, err_sem = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_DM", "--batch", bid, "--chapters", "1-2", "--mode", "w4-semantic", "--out-dir", str(sem_dir)],
+        )
+        self.assertEqual(rc_sem, 0, (out_sem, err_sem))
+        self.assertTrue(out_sem["read_parts"])
+        self.assertEqual(out_sem["out"], out_sem["read_parts"][0])
+        self.assertEqual(out_sem["json_bytes"], 0)
+        self.assertFalse((sem_dir / "window.json").exists())
+        self.assertTrue(out_sem["draft_sha256"])
+
+        nat_dir = bdir / "staging" / "win_nat"
+        rc_nat, out_nat, err_nat = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_DM", "--batch", bid, "--chapters", "1-2", "--mode", "w4-native", "--out-dir", str(nat_dir)],
+        )
+        self.assertEqual(rc_nat, 0, (out_nat, err_nat))
+        self.assertEqual(out_nat["out"], out_nat["read_parts"][0])
+        nat_text = Path(out_nat["read_parts"][0]).read_text(encoding="utf-8")
+        self.assertIn("Thanh Vân Kiếm Tông", nat_text)
+        self.assertNotIn("青云剑宗", nat_text)
+
+        ver_bad = bdir / "staging" / "win_ver_bad"
+        rc_vb, _, _ = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_DM", "--batch", bid, "--chapters", "1", "--mode", "w4-verify", "--lines", "1", "--draft-sha", "0" * 64, "--out-dir", str(ver_bad)],
+        )
+        self.assertNotEqual(rc_vb, 0)
+
+        ver_ok = bdir / "staging" / "win_ver_ok"
+        rc_vo, out_vo, err_vo = self.run_cli(
+            "batch.py",
+            ["slice-window", "--novel", "SYNTH_DM", "--batch", bid, "--chapters", "1", "--mode", "w4-verify", "--lines", "1", "--draft-sha", out_nat["draft_sha256"], "--out-dir", str(ver_ok)],
+        )
+        self.assertEqual(rc_vo, 0, (out_vo, err_vo))
+        self.assertEqual(out_vo["out"], out_vo["read_parts"][0])
+        self.assertFalse((ver_ok / "window.json").exists())
+
+        # Separate batch: Direct default rejects unmerged SHA, and manual rejects when Direct chunks exist
+        rc_s2, out_s2, err_s2 = self.run_cli("batch.py", ["start", "--novel", "SYNTH_DM", "--range", "4-5"])
+        self.assertEqual(rc_s2, 0, (out_s2, err_s2))
+        bid2 = out_s2["batch_id"]
+        bdir2 = ndir / "batches" / bid2
+        _write_bytes(bdir2 / "SOURCE_CLEAN.txt", "第4章 四\n\n内容四。\n\n第5章 五\n\n内容五。\n".encode("utf-8"))
+        rc_cs2, out_cs2, err_cs2 = self.run_cli(
+            "batch.py",
+            ["check-source", "--build-map", "--novel", "SYNTH_DM", "--batch", bid2, "--source", str(bdir2 / "SOURCE_CLEAN.txt")],
+        )
+        self.assertEqual(rc_cs2, 0, (out_cs2, err_cs2))
+        rc_v2, out_v2, err_v2 = self.run_cli("integrity.py", ["verify-w2-delivery", "--novel", "SYNTH_DM", "--batch", bid2])
+        self.assertEqual(rc_v2, 0, (out_v2, err_v2))
+
+        raw2 = bdir2 / "staging" / "manual45.txt"
+        _write_bytes(raw2, "Chương 4: Bốn\n\nNội dung chương bốn tiếng Việt.\n\nChương 5: Năm\n\nNội dung chương năm tiếng Việt.\n".encode("utf-8"))
+        rc_dir_fail, out_dir_fail, _ = self.run_cli(
+            "integrity.py",
+            ["intake-raw0", "--novel", "SYNTH_DM", "--batch", bid2, "--raw0", str(raw2)],
+        )
+        self.assertEqual(rc_dir_fail, cm.EXIT_CONFLICT, out_dir_fail)
+        self.assertEqual(out_dir_fail["code"], "W3_MERGED_RAW0_SHA_MISMATCH")
+
+        bs2 = cm.load_batch_state(self.ws, bdir2)
+        bs2["w3_chunks"] = [{"chunk_id": "c1", "chapters": [4], "status": "assigned"}]
+        _write_json(bdir2 / "BATCH_STATE.json", bs2)
+        rc_man_blk, out_man_blk, _ = self.run_cli(
+            "integrity.py",
+            ["intake-raw0", "--novel", "SYNTH_DM", "--batch", bid2, "--raw0", str(raw2), "--origin", "manual"],
+        )
+        self.assertEqual(rc_man_blk, cm.EXIT_CONFLICT, out_man_blk)
+        self.assertEqual(out_man_blk["code"], "DIRECT_IN_PROGRESS")
 
 class TestTier2GuardedPatchRollbackAndCrashRecovery(HelperTestBase):
     def test_msvcrt_non_blocking_lock_busy_and_release(self) -> None:
@@ -801,25 +922,23 @@ class TestV101PatchHardeningAndWaveB1(HelperTestBase):
             jpath = ws / "shared" / "system_patches" / "pending" / ".tier3_swap_journal.json"
             jpath.parent.mkdir(parents=True, exist_ok=True)
             _write_bytes(ag_path, b"# CORRUPTED\n")
-            _write_json(
-                jpath,
-                {
-                    "schema_version": 1,
-                    "kind":"upgrade_zip","sv_existed_before":True,"sv_base_sha256":sv_sha,"sv_backup_relpath":"sv","patch_id":"P_SHORT",
-                    "pre_patch_manifest_sha256": pre_manifest_sha,
-                    "post_patch_manifest_sha256": "0" * 64,
-                    "backups_relpath": "shared/system_patches/backups/P_SHORT",
-                    "changes": [
-                        {
-                            "target_relpath": "AGENTS.md",
-                            "existed_before": True,
-                            "base_sha256": _sha256(orig_ag),
-                            "result_sha256": _sha256(b"# CORRUPTED\n"),
-                            "backup_relpath": "AGENTS.md",
-                        }
-                    ],
-                },
-            )
+            journal = {
+                "schema_version": 1,
+                "kind":"upgrade_zip","sv_existed_before":True,"sv_base_sha256":sv_sha,"sv_backup_relpath":"sv","patch_id":"P_SHORT",
+                "pre_patch_manifest_sha256": pre_manifest_sha,
+                "post_patch_manifest_sha256": "0" * 64,
+                "backups_relpath": "shared/system_patches/backups/P_SHORT",
+                "changes": [
+                    {
+                        "target_relpath": "AGENTS.md",
+                        "existed_before": True,
+                        "base_sha256": _sha256(orig_ag),
+                        "result_sha256": _sha256(b"# CORRUPTED\n"),
+                        "backup_relpath": "AGENTS.md",
+                    }
+                ],
+            }
+            _write_json(jpath, journal)
 
             # Force short 3-byte chunks from os.write and verify exact byte restoration + manifest match
             real_write = os.write
@@ -838,25 +957,7 @@ class TestV101PatchHardeningAndWaveB1(HelperTestBase):
             # Full manifest mismatch (an unlisted tracked Core file drifted) blocks unlinking journal
             _write_bytes(ag_path, b"# CORRUPTED\n")
             _write_bytes(ws / "capabilities" / "SKILL_ROUTER.md", b"# UNLISTED DRIFT\n")
-            _write_json(
-                jpath,
-                {
-                    "schema_version": 1,
-                    "kind":"upgrade_zip","sv_existed_before":True,"sv_base_sha256":sv_sha,"sv_backup_relpath":"sv","patch_id":"P_SHORT",
-                    "pre_patch_manifest_sha256": pre_manifest_sha,
-                    "post_patch_manifest_sha256": "0" * 64,
-                    "backups_relpath": "shared/system_patches/backups/P_SHORT",
-                    "changes": [
-                        {
-                            "target_relpath": "AGENTS.md",
-                            "existed_before": True,
-                            "base_sha256": _sha256(orig_ag),
-                            "result_sha256": _sha256(b"# CORRUPTED\n"),
-                            "backup_relpath": "AGENTS.md",
-                        }
-                    ],
-                },
-            )
+            _write_json(jpath, journal)
             with self.assertRaises(h_int._EmergencyRecoverError) as ctx_mm:
                 h_int._emergency_stdlib_system_recover(["--workspace", str(ws), "upgrade-recover", "--patch-id", "P_SHORT"])
             self.assertEqual(ctx_mm.exception.code, "UPGRADE_RECOVERY_MANIFEST_MISMATCH")
@@ -869,25 +970,7 @@ class TestV101PatchHardeningAndWaveB1(HelperTestBase):
             _write_bytes(bkp_dir / "AGENTS.md", orig_ag)
             sv_sha = _write_bytes(bkp_dir / "sv", (bkp_dir.parents[1] / "SYSTEM_VERSIONS.json").read_bytes())
             _write_bytes(ag_path, b"# CORRUPTED\n")
-            _write_json(
-                jpath,
-                {
-                    "schema_version": 1,
-                    "kind":"upgrade_zip","sv_existed_before":True,"sv_base_sha256":sv_sha,"sv_backup_relpath":"sv","patch_id":"P_SHORT",
-                    "pre_patch_manifest_sha256": pre_manifest_sha,
-                    "post_patch_manifest_sha256": "0" * 64,
-                    "backups_relpath": "shared/system_patches/backups/P_SHORT",
-                    "changes": [
-                        {
-                            "target_relpath": "AGENTS.md",
-                            "existed_before": True,
-                            "base_sha256": _sha256(orig_ag),
-                            "result_sha256": _sha256(b"# CORRUPTED\n"),
-                            "backup_relpath": "AGENTS.md",
-                        }
-                    ],
-                },
-            )
+            _write_json(jpath, journal)
             with mock.patch.object(h_int.hashlib, "sha256", wraps=hashlib.sha256) as m_sha:
                 # Corrupt write via monkeypatched os.write writing wrong bytes of same length
                 def _bad_write(fd: int, data: Any) -> int:
@@ -1233,7 +1316,7 @@ class TestV102SelectiveUpgrades(HelperTestBase):
 
 
     def test_prerelease_cross_os_and_core_hardening_regressions(self) -> None:
-        """Regression proofs for pre-release cross-OS, zero-write probe, DOCX dedup, W2 ZIP & scope guards."""
+        """Regression proofs for pre-release cross-OS, zero-write probe, DOCX dedup & scope guards."""
         import ast
 
         # 1. _common.py guards `from ctypes import wintypes` inside `if os.name == "nt":` (no Linux/macOS import crash)
@@ -1545,8 +1628,7 @@ class TestDecisionContext(unittest.TestCase):
             args = SimpleNamespace(novel="demo", batch=bd.name, json=True, verbose=False)
             chunks = [dict(chunk_id=f"c{i}", chapters=[i], status="validated") for i in (1, 2)]
             state = dict(schema_version=1, novel_id="demo", batch_id=bd.name, edition_id="main",
-                         w3_lane="agent_direct", w3_adapter="agent_direct", active_chapters=[1, 2],
-                         chapter_range=dict(start=1, end=2), w3_chunks=chunks)
+                         active_chapters=[1, 2], chapter_range=dict(start=1, end=2), w3_chunks=chunks)
             path = bd / "BATCH_STATE.json"
             path.write_bytes(json.dumps(state).encode())
             self.assertEqual(batch.cmd_resume(root, args)["chunks"], chunks)

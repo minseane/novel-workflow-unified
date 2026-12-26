@@ -454,6 +454,19 @@ class TestRadarSceneContracts(unittest.TestCase):
         self.assertNotIn("cặc", l7_prof)
         self.assertIn("lồn", l7_prof)
 
+    def test_yi_million_pair_counts(self):
+        _, bd = self._setup_batch(source_text="第1章 金币\n\n他有1亿金币。\n",
+                                  reader_text="Chương 1: Vàng\n\nCó 100 triệu.\n",chapters=[1],watchlist=[])
+        out = bd/"staging/amounts.jsonl"
+        for amount, mismatch in (("100 triệu",False),("100",True),("100 triệu và 100 triệu",True),("1 tỷ",False)):
+            (bd/"Reader_CURRENT.txt").write_bytes(f"Chương 1: Vàng\n\nCó {amount}.\n".encode())
+            with self._ensure_common_hooks():
+                rc,_,err = self._run_radar(["scan","--novel","SYNTH_RADAR","--batch","B_001","--out",str(out)])
+            self.assertEqual(rc,0,err)
+            kinds = {json.loads(l)["kind"] for l in out.read_bytes().splitlines()}
+            self.assertEqual("number_mismatch" in kinds,mismatch,amount)
+            self.assertEqual("cjk_magnitude_yi_ty" in kinds,amount=="1 tỷ",amount)
+
     def test_666_scene_distinction_character_name_vs_cheer_and_1666_boundary(self) -> None:
         source = (
             "第1章 双重语境\n\n"
@@ -482,15 +495,19 @@ class TestRadarSceneContracts(unittest.TestCase):
             watchlist=wl,
         )
 
-        # 1. Without protection: BOTH Scene 1 (L3) and Scene 2 (L5) emit distinct watchlist_hit records; L7 (1666) emits 0!
+        # 1. Without protection: Scene 1 (L3) and Scene 2 (L5) are grouped per chapter/entity/status keeping all anchors; L7 (1666) emits 0!
         out_1 = bdir / "staging" / "r666_all.jsonl"
         with self._ensure_common_hooks():
             rc1, _, err1 = self._run_radar(["scan", "--novel", "SYNTH_RADAR", "--batch", "B_001", "--out", str(out_1)])
         self.assertEqual(rc1, 0, err1)
         wl_hits_1 = [r for r in (json.loads(ln) for ln in out_1.read_text(encoding="utf-8").splitlines() if ln.strip()) if r["type"] == "watchlist_hit"]
-        self.assertEqual([r["anchor"] for r in wl_hits_1], ["L3", "L5"])
+        self.assertEqual(len(wl_hits_1), 1)
+        self.assertEqual(wl_hits_1[0]["anchor"], "L3")
+        self.assertTrue(0 < len(wl_hits_1[0]["context_sentences"][0]) <= 120)
+        self.assertFalse({"reader_context_sentences","source_context_sentences"} & wl_hits_1[0]["detail"].keys())
         self.assertEqual(wl_hits_1[0]["detail"]["source_line"], 3)
-        self.assertEqual(wl_hits_1[1]["detail"]["source_line"], 5)
+        extra = wl_hits_1[0]["detail"].get("additional_anchors", [])
+        self.assertEqual([(e["anchor"], e["source_line"]) for e in extra], [("L5", 5)])
 
         # 2. Protect Scene 1 (character name at L3) via scoped NEGATIVE_KEEP -> Scene 2 (cheer at L5) STILL fires!
         _write_jsonl(ndir / "NEGATIVE_KEEP.jsonl", [_make_nk_record("NK_666_NAME", 1, "L3", "666 đẩy cửa")])

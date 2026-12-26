@@ -2,7 +2,7 @@
 
 Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. Nếu chỉ muốn xem, nhắn “Kiểm tra bản mới, chưa nâng cấp”. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Xem [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md).
 
-> “Nâng cấp NWU lên 2.0.3, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên 2.1.0, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
 ## From 1.6.13 to 2.0.0
 
@@ -13,9 +13,15 @@ Before replacing Core, read this transition in the verified new release. Start w
 3. With authority, use `python -B nwu.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
 4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B nwu.py --version` and `python -B nwu.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
 
-## Updates initiated from v2
+## Updates initiated from v2 (including v2.1.0)
 
-For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files. Use `--check-only` for previews.
+For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
+
+**Upgrading from v2.0.3 (legacy markers & retired config keys):** The v2.1.0 updater reads legacy markers containing retired `external_translation_lane` fields and emits a clean marker on valid upgrade (never rewriting the marker during `diagnose`). `_post_check` runs uniformly after lock release for `--latest`, `--zip`, and real `NOOP` (never for previews or check-reminder). If an older v2.0.3 updater lacks `post_check`, run `python -B nwu.py diagnose --json` once from the new launcher.
+
+- **`lifecycle_status` (optional):** On `NOVEL_PROFILE.json`, set `active`, `completed`, or `archived` only when requested by the user. Missing keeps existing behavior. `completed`/`archived` suppresses periodic upgrade reminders while keeping read/export open.
+- **Cleaning retired config keys (`--clean-config`):** Run `python -B nwu.py batch migrate-novel --novel ID --clean-config --dry-run` (then `--apply` when authorized). Runs independently of Master v2 status, backs up first, diffs, and removes only retired keys (`default_w3_lane`, `default_w3_adapter`, `w3_lane`, `w3_adapter`, `no_ask_lane`) at the authorized profile/prefs scope — never touching history or global prefs when authorized for one book only.
+- **Breaking change for helpers reading `slice-window` / `build-review-pkg` `out`:** By default these commands now emit `read_parts` (no full parallel JSON); `out` points to the first reading part. Pass `--debug-json` when a diagnostic script expects the full JSON path.
 
 
 **PC · Installed v2 launcher**
@@ -35,7 +41,7 @@ Use the returned `post_check` for both apply and NOOP. Only when absent, verify 
 ## 1. Official Release Source & Ownership Boundary
 
 - **Configured official release source for NWU:** [NWU Public Releases](https://github.com/minseane/novel-workflow-unified/releases/latest) *(configured deployment target — never hardcode a specific version as "latest" and never pull an arbitrary Git `HEAD`)*.
-- **No private or per-machine release feeds:** Both local installations and public distributions share the same official release source. Owning a local installation — or having an `external_translation_lane.operator` label in `WORKSPACE.json` — does not grant upstream repository authority.
+- **No private or per-machine release feeds:** Both local installations and public distributions share the same official release source. Owning a local installation does not grant upstream repository authority.
 - **Offline / restricted network fallback:** When you ask for `upgrade`, the AI identifies the active product (NWU) and fetches the matching official release ZIP if network access is available. If it cannot download the ZIP, it reports the exact obstacle and accepts a verified release ZIP you provide.
 
 ---
@@ -115,7 +121,7 @@ Sau khi nâng Core và kiểm xong môi trường, nếu còn truyện v1, dùng
 
 ### Review by write scope
 
-Core-only upgrades, checks and no-ops with zero changes to `novels/` and `user_config/` require technical checks only. Stop on unexpected private writes. For any authorized novel **or** configuration change, back up first, then require read-only `workflow/subagents/independent-qa-reviewer.md` + `workflow/subagents/qa/upgrade.md` on actual changes before handoff. Keep the backup until QA and user confirmation. Configuration alone also requires all five checks with inapplicable items identified. Novel migration never grants configuration access.
+Core-only upgrades, mechanical `--clean-config` cleanup (with backup and exact diff), checks and no-ops with zero interpretive changes require technical checks only. Stop on unexpected private writes. For any authorized novel knowledge-structure migration with interpretive changes, back up first, then require read-only `workflow/subagents/independent-qa-reviewer.md` (mid-tier High, Upgrade section) on actual changes before handoff. Keep the backup until QA and user confirmation. Novel migration never grants configuration access.
 
 ### One selected novel at a time
 
@@ -123,7 +129,7 @@ The same assistant performs the approved work. Check edition, raw schema version
 
 1. Run `python -B nwu.py batch migrate-novel --novel ID --dry-run`. Prepare only supported adjustments in the optional JSON file described in [CLI_INTERFACE.md](workflow/helpers/CLI_INTERFACE.md). Separate individual voice, directed relationships, scoped B/C usage, narrative rules and lore. Compare any unresolved item with source evidence before applying.
 2. Preview with the same `--patch-file FILE` if needed. Use `python -B nwu.py batch migrate-novel --novel ID --apply` with that same option when applicable. Keep the single verified pre-write backup, including previous history. The guarded write returns `REVIEW`. Check the actual diff and report the pending independent review. Do not touch other novels, sources, RAW0, prior Readers, posted files or closed batches.
-3. Before handoff request one [independent lead](workflow/subagents/independent-qa-reviewer.md) with `inherit` model and effort for the five checks above, with additional reviewers by load. Supply the original backup, actual results and relevant slices. Inspect `diagnose --novel ID --json`. For open work only, use a valid `w3-next --check-only` preview or appropriate `slice-window` in fresh staging (W4 requires an actual draft). Check actual projection and first issued Direct input separately. Never issue mock work or reopen a closed batch for proof. Resolve defects and return only corrected scope to the same reviewer. If any check remains open, preserve the backup and report that book as incomplete.
+3. Before handoff request one [independent reviewer](workflow/subagents/independent-qa-reviewer.md) (mid-tier High, Upgrade section) for the backup, exception, and real-packet comparison, with additional equal peers by load. Supply the original backup, actual results and relevant slices. Inspect `diagnose --novel ID --json`. For open work only, use a valid `w3-next --check-only` preview or appropriate `slice-window` in fresh staging (W4 requires an actual draft). Check actual projection and first issued Direct input separately. Never issue mock work or reopen a closed batch for proof. Resolve defects and report any open check clearly while preserving the backup.
 
 Use `integrity upgrade-recover` only for a pending Core swap and `batch recover` for a verified pending novel intent under existing authority. To undo a completed update before migration, restore a matched Core, marker, cache and Skill. After a novel moved to v2, first reconcile subsequent edits against the verified backup and test coordinated restoration on a copy. Never open v2 data with v1 or overwrite later work.
 

@@ -1,5 +1,14 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.0 (2026-12-26)
+
+NWU 2.1.0 là bản đại tinh giản quy trình, nâng cấp mạnh tốc độ xuất bản Hako và cắt giảm đáng kể chi phí ngữ cảnh trong suốt W1–W6.
+
+- **Quy trình dịch gọn một làn:** Bỏ hẳn làn dịch ứng dụng ngoài và các bộ chuyển đổi thừa; mặc định dịch trực tiếp kèm mẫu 5 chương khi cần, vẫn nhận bản dịch sẵn bạn gửi vào qua luồng tiêu chuẩn.
+- **Đăng và sửa Hako tốc độ cao:** Tối ưu ghép gọi máy chủ, quản lý tập/chương qua bản đồ thống nhất, hỗ trợ tải ảnh minh họa tự động qua ImgBB miễn phí (khi chưa có khóa sẽ hướng dẫn lấy nhanh trong 2 bước) và sửa trực tiếp chương đã đăng nhanh trong vài giây.
+- **Đọc nhẹ hơn, hậu kiểm gọn hơn:** Các bước chia chương và đóng gói soát lỗi chỉ tạo tệp đọc thực tế (giảm sâu dung lượng đọc lại); hạ mặc định lớp kiểm độc lập xuống cân bằng và gộp kiểm lại sau sửa gọn nhẹ; tự dọn tệp tạm thừa khi đóng lô.
+- **Nâng cấp và quản lý truyện an toàn:** Thêm trạng thái vòng đời truyện (`active` / `completed` / `archived`) để không làm phiền nhắc nâng cấp với truyện đã hoàn thành, và dọn cấu hình cũ an toàn có sao lưu từng bộ. Cần cập nhật lại Saved Skill NWU nếu bạn dùng Gemini Tasks.
+
 ## 2.0.3 (2026-12-26)
 
 Cảnh báo khi bản dịch bị dính đoạn, giảm báo nhầm với thoại lồng và cho xem quan hệ nhân vật trước khi ghi. Kiểm đúng thuật ngữ trên mọi gói thay đổi, giữ mạch dịch qua biên chương và phân biệt sửa cơ học theo yêu cầu với sửa nghĩa sau khi soát. Không cần chuyển đổi dữ liệu truyện.

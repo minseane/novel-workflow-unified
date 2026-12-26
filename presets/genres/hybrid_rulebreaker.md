@@ -36,7 +36,7 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
 
 ---
 
-## 3. Rào Chống Phình `STYLE.yaml` (`Anti-Frankenstein Guard`) & Khai Thác Tri Thức Đường Dài
+## 3. Rào Chống Phình `CANON_STYLE.md` (`Anti-Frankenstein Guard`) & Khai Thác Tri Thức Đường Dài
 
 - **`[HARD]` Không nhồi 3 preset vào 1 file:** Khi khởi tạo `NEW`, chỉ trích lọc đúng các quy tắc đã được chứng minh xuất hiện trong giai đoạn hiện tại vào `CANON_STYLE.md`.
 - **`[DEFAULT]` Truy xuất tri thức theo chặng (`Cold-Shelf Reference` tại `W2`):** Nếu truyện dài 1.500 chương đến chương 500 mới mở một tuyến thể loại hoàn toàn mới (ví dụ đang Đô thị bỗng mở arc Cung đấu hoặc Pháp y), ở bước `W2` của lô mới, Agent chủ động tra cứu chỉ-đọc preset thể loại tương ứng trong `presets/genres/` để rút đúng bộ thuật ngữ/xưng hô cần thiết cho lô mới mà **không** phải nhồi toàn bộ từ chương 1!

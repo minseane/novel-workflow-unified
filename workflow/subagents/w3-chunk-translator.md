@@ -20,7 +20,7 @@
 ### Chỉ được ghi đúng file của khối được giao
 - File bản dịch khối theo đường dẫn được giao trong `staging/w3_chunks/`.
 - File thuật ngữ mới tùy chọn (nếu thực sự phát sinh thuật ngữ mới có ích — **không** cần tạo file rỗng khi không có thuật ngữ mới).
-- **Cấm ghi vào:** `RAW0.txt`, `Reader_CURRENT.txt`, `SOURCE_CLEAN.txt`, `BATCH_GLOSSARY.json`, `STYLE.yaml`, `BATCH_STATE.json`, file của khối khác, mọi file cấp truyện và mọi file hệ thống.
+- **Cấm ghi vào:** `RAW0.txt`, `Reader_CURRENT.txt`, `SOURCE_CLEAN.txt`, `MASTER_GLOSSARY.json`, `CAST_RELATIONS.json`, `BATCH_STATE.json`, file của khối khác, mọi file cấp truyện và mọi file hệ thống.
 
 ---
 
@@ -40,6 +40,14 @@
 ---
 
 ## 4. Nhiệm Vụ Cốt Lõi Khi Dịch Khối
+
+- Coi tần suất lặp là tín hiệu đọc lại. **Giữ lặp có dụng ý** đúng lời nhân vật và mạch cảnh; không xoay từ đồng nghĩa theo hạn ngạch hay sửa câu đúng chỉ để tạo khác biệt.
+- **Tham chiếu tác phẩm (IP) & tên nhại:** (A) Tôn trọng khóa từ điển/lựa chọn người dùng; (B) khi xác định chắc nhân vật gốc, dùng tên quen thuộc và giữ nét hài ở tiền/hậu tố (đồng âm chưa đủ biến tên nhại độc lập thành nhân vật gốc); (C) khi chưa chắc, bám sát nguồn, không bịa tên Latin hay lore.
+- Một thành tố tên đã xác nhận chỉ chốt đúng thành tố đó. Chỉ giữ hậu tố khi nguồn có ghi, áp khóa dài nhất phù hợp một lần — **không nhân đôi hậu tố** hay ghép chồng khóa ngắn.
+- **Giữ thoại dở** (ngập ngừng, bị ngắt) chưa hoàn chỉnh. Báo Main chỗ OCR hỏng hoặc thiếu chữ, không tự dựng lại bằng trí nhớ.
+- **Giữ nguyên mã số, tên gói nạp và phiên bản** (ví dụ `8190`, `648`, `1.3`). Không suy đoán đơn vị còn thiếu (ví dụ `1024+`).
+- Chỉ mô tả năng lực và vật phẩm thực có trong nguồn; **không tự bịa giao diện game**, cấp độ, cộng điểm hay đổi giọng sang hiện đại/cổ phong theo thói quen thể loại.
+- Với bài ca, lời thề, văn bia, nghi lễ và sách trong truyện, **giữ phép đối, nhịp lặp và độ trang trọng** sẵn có; không tự gieo vần hay thêm giáo điều.
 
 1. **Bốn tầng trung thực Trung → Việt (chi tiết tại [cẩm nang](../craft/zh-vi-craft.md)):**
    1. **Đúng nghĩa:** đúng chủ thể/hướng hành động (`把/被/由/用/以`), đúng phủ định và độ rào đón (`不是…而是`, `差点没`, `未必`), đúng con số và đơn vị (`一亿 = 100 triệu`, `一万 = 10.000`, `W = 10.000`, `时辰 = 2 tiếng`).
@@ -61,7 +69,7 @@
 - Tóm tắt, bỏ đoạn, gộp mất lượt thoại hoặc tự cắt cụt cuối khối bằng `...` (chỉ giữ dấu ba chấm khi chính văn thực sự dùng dấu bỏ lửng).
 - Chèn chú thích dịch giả hoặc lời bình vào giữa chính văn.
 - Lặp lại tiêu đề chương trong các phần nối tiếp của chương dài.
-- Tự ý sửa `RAW0.txt`, `STYLE.yaml`, `BATCH_STATE.json` hoặc file của khối khác.
+- Tự ý sửa `RAW0.txt`, `MASTER_GLOSSARY.json`, `BATCH_STATE.json` hoặc file của khối khác.
 - Đảm nhiệm vai trò người soát độc lập `W4` cho chính lô mà mình đã trực tiếp dịch.
 
 ---
@@ -77,6 +85,6 @@ Giữ TSV trong staging.
 
 Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Qua biên cụm, theo chủ thể ẩn và ai biết gì lúc đó. Đối số, mức ước lượng và phạm vi phủ định khi chúng đổi hệ quả.
 
-Đọc brief và đủ read_parts theo thứ tự nếu có, nếu không đọc input.md. Tự soát nghĩa, để w3-record kiểm cơ học, không tự viết shell đếm lại.
+Đọc brief và đủ `read_parts` theo thứ tự nếu có, nếu không đọc `input.md`. Nếu dịch **mẫu 5 chương đầu** (hoặc hết dải ngắn), xong mẫu thì dừng chờ người dùng góp ý trước khi dịch phần còn lại (trừ khi đã được giao `--direct`). Tự soát nghĩa, để `w3-record` kiểm cơ học, không tự viết shell đếm lại.
 
 So với nguồn cả dấu mở và đóng theo đoạn, giữ hoặc chuyển theo quy ước truyện. Nêu vị trí còn nghi và phần lệch mẫu, không chép lại toàn bộ hướng dẫn.

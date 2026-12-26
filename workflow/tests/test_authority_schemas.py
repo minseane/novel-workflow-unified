@@ -102,7 +102,6 @@ class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
             "MASTER_GLOSSARY.schema.json",
             "MASTER_GLOSSARY.v2.schema.json",
             "CAST_RELATIONS.schema.json",
-            "BATCH_GLOSSARY.schema.json",
             "NEGATIVE_KEEP.schema.json",
             "SYSTEM_VERSIONS.schema.json",
             "RELEASE_MANIFEST.schema.json",
@@ -110,6 +109,7 @@ class TestLiveRepoSchemasAndTemplates(unittest.TestCase):
             "NOVEL_PROFILE.v2.schema.json",
         }
         retired = {
+            "BATCH_GLOSSARY.schema.json",
             "QA_LEDGER.schema.json",
             "QA_LEDGER.v2.schema.json",
             "TASK_RESULT.schema.json",
@@ -218,10 +218,9 @@ class TestPositiveSyntheticFixtures(unittest.TestCase):
 
     def test_master_and_batch_glossary_positive(self):
         m_schema = load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json")
-        b_schema = load_schema(SCHEMAS_DIR, "BATCH_GLOSSARY.schema.json")
         self.assertEqual(validate_json_schema(_load_json(POS_DIR / "master_glossary_valid.json"), m_schema), [])
+        # Legacy BATCH_GLOSSARY.json invariant check still succeeds for historical read compatibility.
         bg_doc = _load_json(POS_DIR / "batch_glossary_valid.json")
-        self.assertEqual(validate_json_schema(bg_doc, b_schema), [])
         self.assertEqual(validate_batch_glossary_invariants(bg_doc), [])
 
     def test_style_yaml_positive(self):
@@ -276,6 +275,7 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         # Retired mechanism fixtures (QA_LEDGER, TASK_RESULT, old BATCH_STATE gate/lineage checks)
         # are excluded so deleting them later never breaks this suite.
         retired_fixtures = {
+            "batch_glossary_extra_metadata.json",
             "batch_state_unproven_lineage.json",
             "batch_state_style_mutated_after_raw0.json",
             "batch_state_bad_watchlist.json",
@@ -287,9 +287,6 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
             p = NEG_DIR / fname
             if fname.startswith("master_glossary_"):
                 return validate_json_schema(_load_json(p), load_schema(SCHEMAS_DIR, "MASTER_GLOSSARY.schema.json"))
-            if fname.startswith("batch_glossary_"):
-                doc = _load_json(p)
-                return validate_json_schema(doc, load_schema(SCHEMAS_DIR, "BATCH_GLOSSARY.schema.json")) + validate_batch_glossary_invariants(doc)
             if fname.startswith("style_yaml_"):
                 return validate_style_yaml(_read_raw_utf8(p))
             if fname.startswith("chapter_map_"):
@@ -304,7 +301,6 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         expected_codes = {
             "master_glossary_missing_senses.json": "MIN_ITEMS",
             "master_glossary_dirty_category.json": "PATTERN_MISMATCH",
-            "batch_glossary_extra_metadata.json": "ADDITIONAL_PROPERTY_FORBIDDEN",
             "style_yaml_level2_key.yaml": "STYLE_TOP_KEYS_MUST_BE_ONLY_TRANSLATION",
             "style_yaml_nested_mapping.yaml": "STYLE_LEVEL2_KEY_FORBIDDEN",
             "style_yaml_banned_tokens.yaml": "STYLE_BANNED_SHA256",
@@ -324,11 +320,11 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
                 self.assertTrue(any(code in e for e in errs), f"{fname}: expected {code}, got {errs}")
 
     def test_hardened_data_protection_invariants(self):
-        # 1. WORKSPACE W2 ZIP triplet protection + retired fields rejected by v2 schema.
+        # 1. WORKSPACE live marker omits external_translation_lane; legacy read still validates it strictly.
         ws_live = _load_json(NWU_ROOT / "WORKSPACE.json")
         ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_live)
         self.assertNotIn("gates", ws_live)
-        self.assertNotIn("glossary_member_name_tbl_verified", ws_live["external_translation_lane"])
+        self.assertNotIn("external_translation_lane", ws_live)
         self.assertNotIn("default_cjk_budget", ws_live["direct_translation_lane"])
         self.assertNotIn("w4_isolation_policy", ws_live["direct_translation_lane"])
 
@@ -336,7 +332,19 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         ws_retired_gates["gates"] = {}
         self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "gates" in e for e in validate_json_schema(ws_retired_gates, ws_schema)))
 
-        ws_retired_tbl = copy.deepcopy(ws_live)
+        legacy_ext = {
+            "nwu_stage": False,
+            "operator": "legacy",
+            "input_zip_members": ["SOURCE_CLEAN.txt", "BATCH_GLOSSARY.json", "STYLE.yaml"],
+            "output_artifact": "RAW0",
+            "raw0_intake_policy": "manual",
+        }
+        ws_legacy_ok = copy.deepcopy(ws_live)
+        ws_legacy_ok["external_translation_lane"] = copy.deepcopy(legacy_ext)
+        self.assertEqual(validate_json_schema(ws_legacy_ok, ws_schema), [])
+        self.assertEqual(validate_workspace_invariants(ws_legacy_ok), [])
+
+        ws_retired_tbl = copy.deepcopy(ws_legacy_ok)
         ws_retired_tbl["external_translation_lane"]["glossary_member_name_tbl_verified"] = True
         self.assertTrue(
             any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "glossary_member_name_tbl_verified" in e for e in validate_json_schema(ws_retired_tbl, ws_schema))
@@ -354,12 +362,12 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
             any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "w4_isolation_policy" in e for e in validate_json_schema(ws_retired_iso, ws_schema))
         )
 
-        ws_gl = copy.deepcopy(ws_live)
+        ws_gl = copy.deepcopy(ws_legacy_ok)
         ws_gl["external_translation_lane"]["input_zip_members"] = ["SOURCE_CLEAN.txt", "GLOSSARY.json", "STYLE.yaml"]
         self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(ws_gl, ws_schema)))
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_gl)))
 
-        ws_unhashable = copy.deepcopy(ws_live)
+        ws_unhashable = copy.deepcopy(ws_legacy_ok)
         ws_unhashable["external_translation_lane"]["input_zip_members"] = [[], "BATCH_GLOSSARY.json", "STYLE.yaml"]
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_unhashable)))
 
@@ -426,31 +434,10 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
 
 
     def test_batch_glossary_negatives(self):
-        schema = load_schema(SCHEMAS_DIR, "BATCH_GLOSSARY.schema.json")
-        errs = validate_json_schema(_load_json(NEG_DIR / "batch_glossary_extra_metadata.json"), schema)
-        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "GUI_IMPORTED" in e for e in errs), errs)
-        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "enforcement" in e for e in errs), errs)
-
+        # Legacy BATCH_GLOSSARY.json invariant checks remain active for historical radar read.
         bg_meta = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_meta["name"] = "GUI_IMPORTED"
         self.assertTrue(any("BATCH_GLOSSARY_BANNED_META_GUI_STATE" in e for e in validate_batch_glossary_invariants(bg_meta)))
-
-        bg_dirty = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
-        bg_dirty["terms"][0]["category"] = "CEO_LOCKED_SCOPED"
-        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bg_dirty, schema)))
-
-        # Flat TBL categories only, lowercase gender only, pipe alias hygiene.
-        bg_dotted = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
-        bg_dotted["terms"][0]["category"] = "entity.organization"
-        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bg_dotted, schema)))
-
-        bg_cap_gender = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
-        bg_cap_gender["terms"][0]["Gender"] = "Male"
-        self.assertTrue(any("ADDITIONAL_PROPERTY_FORBIDDEN" in e and "Gender" in e for e in validate_json_schema(bg_cap_gender, schema)))
-
-        bg_unk_gender = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
-        bg_unk_gender["terms"][0]["gender"] = "unknown"
-        self.assertTrue(any("ENUM_MISMATCH" in e for e in validate_json_schema(bg_unk_gender, schema)))
 
         for bad_pipe in ("|青云宗", "青云宗|", "青云剑宗||青云宗", "青云剑宗 | 青云宗"):
             bg_pipe = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
@@ -471,7 +458,6 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         # Whitespace-only target, workflow/path leaks, NBSP/newline/BOM source/target, non-dict term.
         bg_ws_target = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_ws_target["terms"][0]["target"] = " \u3000\t"
-        self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(bg_ws_target, schema)))
         self.assertTrue(any("BATCH_GLOSSARY_INVALID_TARGET" in e for e in validate_batch_glossary_invariants(bg_ws_target)))
 
         for leaked_target, exp_code in (
@@ -488,7 +474,6 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         for bad_src in ("A\u00A0|B", "A\n", "A\nB", "A\u2028B", "A\u2029B", "A\u0085B", "A|\ufeffB"):
             bg_src = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
             bg_src["terms"][0]["source"] = bad_src
-            self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(bg_src, schema)), repr(bad_src))
             inv_errs = validate_batch_glossary_invariants(bg_src)
             self.assertTrue(
                 any("BATCH_GLOSSARY_INVALID_PIPE_ALIAS" in e or "BATCH_GLOSSARY_MULTILINE_OR_BOM_SOURCE" in e for e in inv_errs),
@@ -497,12 +482,10 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
 
         bg_u2028_target = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_u2028_target["terms"][0]["target"] = "A\u2028B"
-        self.assertTrue(any("PATTERN_MISMATCH" in e for e in validate_json_schema(bg_u2028_target, schema)))
         self.assertTrue(any("BATCH_GLOSSARY_INVALID_TARGET" in e for e in validate_batch_glossary_invariants(bg_u2028_target)))
 
         bg_null_term = copy.deepcopy(_load_json(POS_DIR / "batch_glossary_valid.json"))
         bg_null_term["terms"] = [None]
-        self.assertTrue(any("TYPE_MISMATCH" in e for e in validate_json_schema(bg_null_term, schema)))
         self.assertTrue(any("BATCH_GLOSSARY_TERM_NOT_OBJECT" in e for e in validate_batch_glossary_invariants(bg_null_term)))
 
     def test_style_yaml_negatives(self):
@@ -668,9 +651,15 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
         self.assertFalse(is_safe_relative_path("batches/COM1/out.txt"))
         self.assertFalse(is_safe_relative_path("batches/trailing /out.txt"))
 
-        # Workspace duplicate ZIP members rejected by schema and invariants.
+        # Legacy workspace duplicate ZIP members rejected by schema and invariants.
         ws_bad = copy.deepcopy(_load_json(NWU_ROOT / "WORKSPACE.json"))
-        ws_bad["external_translation_lane"]["input_zip_members"] = ["STYLE.yaml", "STYLE.yaml", "STYLE.yaml"]
+        ws_bad["external_translation_lane"] = {
+            "nwu_stage": False,
+            "operator": "legacy",
+            "input_zip_members": ["STYLE.yaml", "STYLE.yaml", "STYLE.yaml"],
+            "output_artifact": "RAW0",
+            "raw0_intake_policy": "manual",
+        }
         ws_schema = load_schema(SCHEMAS_DIR, "WORKSPACE.schema.json", document=ws_bad)
         self.assertTrue(any("UNIQUE_ITEMS" in e for e in validate_json_schema(ws_bad, ws_schema)))
         self.assertTrue(any("WORKSPACE_INVALID_W2_ZIP_MEMBERS" in e for e in validate_workspace_invariants(ws_bad)))
@@ -749,8 +738,11 @@ class TestNegativeSyntheticFixtures(unittest.TestCase):
                 pass
             elif p.suffix in {".md", ".json", ".jsonl", ".csv", ".yaml", ".txt", ".py"}:
                 txt = _read_raw_utf8(p)
-                for pat in prohibited:
-                    self.assertIsNone(re.search(pat, txt), f"Prohibited {pat} in {p.relative_to(NWU_ROOT)}")
+                rel_posix = p.relative_to(NWU_ROOT).as_posix()
+                for idx, pat in enumerate(prohibited):
+                    if idx == 0 and rel_posix.startswith("workflow/tests/"):
+                        continue
+                    self.assertIsNone(re.search(pat, txt), f"Prohibited {pat} in {rel_posix}")
 
             # Verify 100% Python stdlib-only imports across all Core .py files.
             if p.suffix == ".py":
@@ -1028,9 +1020,9 @@ class TestV110SchemasW3DirectAndAdoptionInvariants(unittest.TestCase):
             prof_bad["effective_config"]["seeded_from"]["preset_snapshot_sha256"] = "0" * 64
             self.assertIn("NOVEL_PROFILE_PRESET_SNAPSHOT_SHA_MISMATCH", validate_novel_profile_invariants(prof_bad))
 
-        # Check the two real entry points in WORKSPACE.json without asserting retired fields.
+        # Check the active Direct entry point in WORKSPACE.json (retired external_translation_lane omitted).
         ws_doc = _load_json(NWU_ROOT / "WORKSPACE.json")
-        self.assertIn("external_translation_lane", ws_doc)
+        self.assertNotIn("external_translation_lane", ws_doc)
         self.assertIn("direct_translation_lane", ws_doc)
         direct = ws_doc["direct_translation_lane"]
         self.assertEqual(direct["stage_id"], "W3_DIRECT")

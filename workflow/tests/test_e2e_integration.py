@@ -27,7 +27,9 @@ from workflow.helpers import export as h_export  # noqa: E402
 from workflow.helpers import guarded_patch as h_patch  # noqa: E402
 from workflow.helpers import integrity as h_integrity  # noqa: E402
 from workflow.helpers import radar as h_radar  # noqa: E402
+from workflow.publishers import hako as h_publish  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
+from workflow.tests.test_build2_parity import _has_live_retired_entries  # noqa: E402
 
 
 class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
@@ -40,9 +42,11 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
         for name in ["w1-source-auditor","w2-glossary-miner","w3-chunk-translator",
                      "w4-chunk-semantic-reviewer","w4-failure-family-hunter","independent-qa-reviewer"]:
             self.assertTrue((REPO_ROOT/"workflow/subagents"/(name+".md")).is_file())
+        self.assertFalse(_has_live_retired_entries(REPO_ROOT / "workflow/subagents/qa"))
+        self.assertFalse(_has_live_retired_entries(REPO_ROOT / "workflow/adapters"))
 
     def test_zero_dead_links_cli_parity_and_doc_schema_alignment(self) -> None:
-        # Build real parser CLI contract by introspecting all 5 helpers' build_parser()
+        # Build real parser CLI contract by introspecting all 6 helper/publisher build_parser() entry points
         cli_contract: dict[str, dict[str, set[str]]] = {}
         for h_name, mod in (
             ("batch", h_batch),
@@ -50,6 +54,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             ("guarded_patch", h_patch),
             ("export", h_export),
             ("radar", h_radar),
+            ("publish", h_publish),
         ):
             parser = mod.build_parser()
             global_opts: set[str] = set()
@@ -60,6 +65,10 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
                         opts = set(global_opts)
                         for sa in sp._actions:
                             opts.update(sa.option_strings)
+                            if isinstance(sa, argparse._SubParsersAction):
+                                for nested_sp in sa.choices.values():
+                                    for nsa in nested_sp._actions:
+                                        opts.update(nsa.option_strings)
                         sub_map[sub_name] = opts
                 else:
                     global_opts.update(act.option_strings)
@@ -90,7 +99,7 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
             self.assertFalse(rel_mf.startswith("novels/") and not rel_mf.startswith("novels/_template/"), f"Unexpected private novel scan: {rel_mf}")
         link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
         code_span_re = re.compile(r"`[^`]+`")
-        cli_re = re.compile(r"\b(?:nwu\.py\s+(batch|integrity|patch|export|radar)|(?:workflow/helpers/)?(batch|integrity|guarded_patch|export|radar)\.py)\s+([a-z][a-z0-9-]*)([^\n`\"]*)")
+        cli_re = re.compile(r"\b(?:nwu\.py\s+(batch|integrity|patch|export|radar|publish)|(?:workflow/helpers/)?(batch|integrity|guarded_patch|export|radar)\.py)\s+([a-z][a-z0-9-]*)([^\n`\"]*)")
 
         stale_sha_tokens = (
             "source_clean_sha256",
@@ -131,10 +140,13 @@ class TestProductRootIDEDiscoveryAndParity(unittest.TestCase):
                     for flag in re.findall(r"--[a-z0-9-]+", tail):
                         self.assertIn(flag, known_flags, f"Unknown flag {flag} on {h_name}.py {sub_cmd} in {rel_mf}")
 
-            # 3. Zero stale schema field suffixes in docs (log path + line number only)
+            # 3. Zero stale schema field suffixes or retired QA card paths in docs (log path + line number only)
             for ln_no, ln in enumerate(txt.splitlines(), 1):
                 for tok in stale_sha_tokens:
                     self.assertNotIn(tok, ln, f"Stale SHA field {tok} in {rel_mf}:{ln_no}")
+            if rel_mf != "CHANGELOG.md":
+                self.assertNotIn("subagents/qa/", txt, f"Retired QA card path in {rel_mf}")
+                self.assertNotIn("w4-blind-reader.md", txt, f"Retired blind-reader path in {rel_mf}")
 
             if rel_mf == "workflow/stages/W2_TERMINOLOGY.md":
                 self.assertIsNone(legacy_scope_re.search(txt), f"Legacy scope token in {rel_mf}")

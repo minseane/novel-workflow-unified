@@ -21,9 +21,9 @@ Nếu máy chưa chạy được, nhờ AI kiểm tra Python từ 3.11 đến 3.
 | Chặng | Việc AI làm và điểm bạn chốt | Ví dụ có thể gửi ngay |
 | --- | --- | --- |
 | **Khởi tạo · `NEW`** | Hai lượt nghiên cứu trên dữ liệu thật, **chốt thiết lập một lần trước khi khởi tạo**, rồi kiểm parser thật. | “NEW Bến Đèn, đô thị, Trung sang Việt. Đây là file nguồn, mình muốn giọng tự nhiên.” |
-| **Kiểm nguồn · `W1`** | Xác định edition, làm sạch nguồn, kiểm biên chương và chỗ thiếu thật. **Luôn báo và chờ bạn chốt W1**, kể cả khi nguồn sạch. Nếu bạn giao chung W1+W2 thì chạy tiếp W2 ngay trong cùng phiên sau chốt. | “So chương 701 với cuối chương 700. Giữ lời tác giả và cho mình xem phần nghi là quảng cáo.” |
-| **Thuật ngữ & giọng · `W2`** | Đọc hết dải, gom tên riêng/xưng hô/đa nghĩa và tự kiểm. AI tự xử lý mục đủ căn cứ, trình lựa chọn kèm đề xuất và **chờ bạn chốt W2** rồi xuất đúng đầu vào cho W3. | “Đối chiếu tên và vai vế với bản cũ. Khi trực bến gọi đội trưởng, về nhà gọi chị. Hỏi mình nếu hai nguồn khác nhau.” |
-| **Dịch · `W3`** | **App ngoài (TBL, AiNiee, LinguaGacha, GalTransl…):** nhận gói chuẩn, chờ bạn trả bản dịch thật rồi kiểm kỹ thuật và giữ `RAW0` bất biến.<br>**Dịch trực tiếp (Direct):** một người dịch **mẫu 5 chương đầu** trong phạm vi (lô ngắn dùng hết lô), **chờ bạn góp ý/chốt mẫu** (trừ khi bạn bảo dịch thẳng), sửa mẫu và truyền thay đổi rồi dịch liền phần còn lại. | “Dịch trực tiếp chương 701–720, làm mẫu 5 chương đầu trước để mình duyệt giọng.” |
+| **Kiểm nguồn · `W1`** | Xác định edition, làm sạch nguồn, kiểm biên chương và chỗ thiếu thật. **Nguồn sạch, khớp dải, không xóa và đã giao W1+W2 thì báo rồi đi tiếp.** Nếu chỉ giao W1 hoặc có chỗ bẩn/mơ hồ/loại trừ thì chờ bạn chốt. | “So chương 701 với cuối chương 700. Giữ lời tác giả và cho mình xem phần nghi là quảng cáo.” |
+| **Thuật ngữ & giọng · `W2`** | Đọc hết dải, gom tên riêng/xưng hô/đa nghĩa và tự kiểm. AI tự xử lý mục đủ căn cứ, trình lựa chọn kèm đề xuất và **chờ bạn chốt W2** rồi kiểm sẵn sàng trước W3. | “Đối chiếu tên và vai vế với bản cũ. Khi trực bến gọi đội trưởng, về nhà gọi chị. Hỏi mình nếu hai nguồn khác nhau.” |
+| **Dịch · `W3`** | **Dịch trực tiếp:** một người dịch **mẫu 5 chương đầu** trong phạm vi (lô ngắn dùng hết lô), **chờ bạn góp ý/chốt mẫu** (trừ khi bạn bảo dịch thẳng), sửa mẫu và truyền thay đổi rồi dịch liền phần còn lại.<br>**Bản dịch sẵn:** nếu bạn tự dịch bên ngoài rồi gửi tệp, AI kiểm kỹ thuật và gắn nguyên bản để soát ở W4. | “Dịch trực tiếp chương 701–720, làm mẫu 5 chương đầu trước để mình duyệt giọng.” |
 | **Biên tập & kiểm độc lập · `W4`** | Mở **phiên mới sau W3**, AI soát song ngữ toàn phạm vi (tích hợp góc nhìn độc giả thuần Việt) trên bản nháp, rồi cho người kiểm độc lập rà toàn bộ thay đổi thật cùng những chỗ giữ nguyên có hệ quả. **Luôn báo và chờ bạn chốt W4** kể cả khi không còn tranh chấp. Phản hồi trong lúc soát được sửa ngay trong W4. | “Soát song ngữ chương 701–720, xem rõ ai trả đèn cho ai, giữ câu đã đúng và cho mình xem chỗ cần chốt.” |
 | **Sửa & xuất · `W5`** | Sửa đúng yêu cầu trên bản hiện hành (có thể kéo dài nhiều lượt trong phiên riêng) và/hoặc xuất đúng chương, định dạng hay thao tác Hako khi được giao. | “Mình vừa sửa đoạn cuối chương 701. Kiểm chỗ liên quan rồi chỉ xuất TXT chương 701 và 703, để 702 lại. Chưa đăng.” |
 | **Ghi nhớ · `W6`** | Rà trước khi đóng lô, trong chat W5 hoặc ngay trong chat hiện tại nếu bỏ W5. Chỉ cập nhật tri thức trong phạm vi truyện. | “Lưu cách gọi lúc trực bến cho riêng truyện này, giữ ngoại lệ trong hồi tưởng.” |
@@ -54,28 +54,30 @@ Nếu phiên chat không có công cụ vẽ, hãy nhờ AI soạn câu lệnh k
 
 ## Đưa bản đã duyệt lên trang truyện (Hako)
 
-> “Xem trước việc đăng chương 21–24 vào tập 2. Chương 22 có chú thích, giữ đúng vị trí. Chưa gửi gì lên Hako.”
+> “Đăng chương 150–169 vào tập 2 trên trang truyện Hako này. Chương 155 có hai ảnh đã lưu sẵn, đặt đúng chỗ rồi đối chiếu lại.”
 
-Bạn chỉ cần nói rõ truyện và việc cần làm. Trợ lý chuẩn bị tệp, đối chiếu đúng tập và ID chương rồi trình phần sẽ thay đổi trước khi gửi. Nếu một chương cần giữ định dạng hoặc chú thích, tách chương đó khỏi lô TXT tạo mới.
+Bạn chỉ cần **gửi link trang truyện trên Hako** (hệ thống nhận cả link trang truyện như `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` lẫn link quản trị `/action/series/{id}/manage`, tự suy phân mục từ link chương cùng ID trên chính trang đó mà không thêm GET) cùng dải chương và việc cần làm. Khi đích và dải đã rõ, trợ lý thực hiện thẳng qua Fast Hako (chỉ còn 4 lệnh: `publish map`, `publish push`, `publish edit`, `publish admin` và một sổ `publish/hako_ledger.json`). Nếu bạn chỉ xin xem trước hoặc có chỗ mơ hồ, trợ lý sẽ dừng ở phần đó.
 
-Tải ảnh lên [ImgBB](https://imgbb.com) hoặc trang lưu ảnh có link trực tiếp. Gom mã HTML hoặc link ảnh vào một tệp, ghi rõ đoạn cần chèn rồi gửi AI. “Chèn ảnh vào đúng đoạn trong chương, đăng lên Hako và kiểm lại vị trí.”
+**Ảnh minh họa & ImgBB.** Khi bạn giao đăng chương kèm ảnh, trợ lý ưu tiên dùng link HTTPS trực tiếp bạn gửi (kể cả tệp `LINK_ANH_IMGBB*.txt` cũ) hoặc URL đã lưu trong sổ Hako. Chỉ khi cần tải tệp ảnh cục bộ chưa có link, trợ lý mới cần khóa ImgBB (`IMGBB_API_KEY` hoặc `user_config/hako_config.json["imgbb_api_key"]`). Truyện toàn chữ, link trực tiếp, xem trước hay chỉ sửa chữ đều không hỏi khóa. Nếu thiếu khóa, trợ lý sẽ hướng dẫn ngắn hai bước:
+> “1. Đăng nhập [ImgBB](https://imgbb.com). 2. Vào [trang API](https://api.imgbb.com), bấm **Get API key**. Bạn có thể dán khóa vào cuộc trò chuyện riêng này để mình lưu giúp và đăng tiếp. Hoặc tự tải ảnh lên ImgBB rồi gửi link trực tiếp.”
+Thành công chỉ báo “Đã lưu khóa ImgBB”, không in ngược khóa. Khi sửa chữ trên chương đã đăng, ảnh cũ được giữ nguyên; chỉ khi bạn yêu cầu rõ thêm/đổi ảnh thì trợ lý mới thay đúng vị trí (`--allow-image-change`). Bạn vẫn có thể tự tải ảnh lên ImgBB hoặc đổi ảnh trên web làm phương án dự phòng.
 
 | Bạn cần | Trợ lý thực hiện |
 | --- | --- |
 | Lấy bản được phép sử dụng | Xem mục lục trước, chọn tập, khoảng hoặc từng chương; tiếp tục từ thư mục đã lưu hoặc dựng lại TXT, Markdown và EPUB 3 ngoại tuyến. |
 | Giữ chú thích | Ghi `[[note: lời giải thích]]` ngay sau cụm từ. Khi xuất, giữ trong dòng, chuyển xuống cuối chương hoặc bỏ khỏi bản xuất theo yêu cầu (EPUB 3 hỗ trợ liên kết chú thích). |
-| Đăng và sửa | Tạo một chương hoặc một lô TXT từ 1 đến 20 chương, tối đa 5 MB. Sửa theo ID trên nền hiện hành của Hako, di chuyển, sắp thứ tự, thêm/sửa/dời neo hoặc gỡ chú thích. |
-| Quản lý tập và xóa | Tạo, đổi tên, sắp xếp tập; chỉ xóa tập rỗng. Xóa chương theo từng ID đã đối chiếu, phân biệt đã xóa với đang chờ điều hành viên xử lý, không tự xóa bình luận. |
+| Ghép sổ và đăng (`map` / `push`) | Đối chiếu chương đang có với sổ Hako; đăng lô 1–20 chương chữ thuần (tối đa 5 MB) hoặc tạo lẻ chương có HTML, ảnh, chú thích hay dòng bắt đầu bằng `***`. |
+| Sửa, quản trị và xóa (`edit` / `admin`) | Sửa đúng mảnh trên nền hiện hành của Hako (giữ nguyên ảnh và chú thích trừ khi được yêu cầu đổi), di chuyển, sắp thứ tự, tạo/đổi tên/xóa tập rỗng, gắn chú thích (≤500 ký tự) và xóa chương theo ID (phân biệt đang chờ điều hành viên với đã xóa). |
 
-**Trên điện thoại**, bạn có thể chuẩn bị bản xuất để tự đăng bằng trình duyệt. Với **Hybrid**, nhờ Gemini Tasks lưu gói TXT cho Hako lên Drive. Trên máy tính, nhờ AI mở đúng thư mục, kiểm SHA-256 của cả gói và đăng các chương đã duyệt. **Trên PC**, thao tác cần đăng nhập dùng Playwright và hồ sơ trình duyệt riêng bên ngoài thư mục đồng bộ. Không gửi cookie hoặc mật khẩu qua chat. Trước khi gửi, trợ lý luôn xem trước (`publish manage` hoặc `publish sync --packet`) và chỉ chạy `--apply` khi có xác nhận rõ đúng đích và thao tác. Nếu kết quả mạng chưa rõ, trợ lý đối chiếu lại thay vì gửi lặp. Xuất tệp không tự đánh dấu chương đã đăng.
+**Trên điện thoại**, bạn có thể xuất bộ tệp TXT chia 20 chương (`w5-export`) để tự đăng bằng trình duyệt. **Trên PC**, thao tác cần đăng nhập dùng Playwright và hồ sơ trình duyệt riêng bên ngoài thư mục đồng bộ (chẩn đoán nhanh bằng `publish admin doctor`, có `"imgbb_configured"`). Không gửi cookie hoặc mật khẩu qua chat. Nếu kết quả mạng chưa rõ, trợ lý đối chiếu lại bằng `publish map` thay vì gửi lặp. Xuất tệp không tự đánh dấu chương đã đăng.
 
 ---
 
 ## Khi muốn nâng cấp
 
-> “Nâng cấp NWU lên 2.0.3, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên bản mới nhất, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
-NWU 2.0.0 là bản đại cải tổ kiến trúc. Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra độc lập từng truyện bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
+Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng cấp, bạn có thể chọn truyện cần sắp gọn hoặc dọn cấu hình cũ ngay hoặc để khi dịch tiếp mới làm. AI sao lưu và kiểm tra theo đúng phạm vi bạn chọn, giữ nguyên tên nhân vật, cách xưng hô và bản dịch cũ. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
 
 ## Giấy phép và quyền với thành phẩm
 

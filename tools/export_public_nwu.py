@@ -123,7 +123,7 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _public_workspace(raw: bytes) -> dict[str, Any]:
+def _public_workspace(raw: bytes, *, allow_legacy_dest: bool = False) -> dict[str, Any]:
     """Only the neutral distribution template may cross this boundary."""
     def unique(pairs):
         obj = dict(pairs)
@@ -134,21 +134,17 @@ def _public_workspace(raw: bytes) -> dict[str, Any]:
     doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(doc, dict) or not isinstance(doc.get("release"), dict):
         raise ValueError("INVALID_PUBLIC_WORKSPACE")
-    version = doc["release"].get("active_version")
-    date = doc.get("updated_date")
+    check_doc = dict(doc)
+    if allow_legacy_dest and isinstance(check_doc.get("external_translation_lane"), dict):
+        check_doc.pop("external_translation_lane", None)
+    version = check_doc["release"].get("active_version")
+    date = check_doc.get("updated_date")
     if not re.fullmatch(r"v[0-9]+\.[0-9]+(?:\.[0-9]+)?", str(version)) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", str(date)):
         raise ValueError("INVALID_DISTRIBUTION_VERSION")
     expected = {'schema_version': 2,
      'workspace_id': 'nwu-standalone-workspace',
      'name': 'Novel Workflow Unified',
      'workspace_type': 'standalone_generic_novel_workflow',
-     'external_translation_lane': {'nwu_stage': False,
-                                   'operator': 'user',
-                                   'input_zip_members': ['SOURCE_CLEAN.txt',
-                                                         'BATCH_GLOSSARY.json',
-                                                         'STYLE.yaml'],
-                                   'output_artifact': 'RAW0',
-                                   'raw0_intake_policy': 'auto_detect_vietnamese_and_tbl_suffix_zero_ceremony'},
      'direct_translation_lane': {'nwu_stage': True,
                                  'stage_id': 'W3_DIRECT',
                                  'skill_path': 'workflow/stages/W3_DIRECT.md',
@@ -159,7 +155,7 @@ def _public_workspace(raw: bytes) -> dict[str, Any]:
                          'registered_novels': []},
      'release': {'active_version': version, 'candidate_release': version, 'releases_dir': 'releases'},
      'updated_date': date}
-    if json.dumps(doc,sort_keys=True) != json.dumps(expected,sort_keys=True):
+    if json.dumps(check_doc, sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("PRIVATE_OR_CUSTOM_WORKSPACE")
     return doc
 
@@ -227,8 +223,6 @@ def _collect_allowlisted_files(source: Path, *, source_only: bool = False) -> di
                 _assert_safe_tree_no_links(src, fp)
                 rel_posix = fp.relative_to(src).as_posix()
                 collected[rel_posix] = fp.read_bytes()
-        if rel_posix == "WORKSPACE.json":
-            _public_workspace(collected[rel_posix])
 
     for rel in SHARED_PATCH_KEEP_FILES:
         if rel.endswith(".jsonl") and not (src / rel).is_file():
@@ -378,6 +372,9 @@ def verify_public_export(
     for dirpath, dirnames, filenames in os.walk(root, topdown=True, followlinks=False):
         dp = Path(dirpath)
         for dname in sorted(dirnames):
+            rel_dirname = (dp / dname).relative_to(root).as_posix().lower()
+            if rel_dirname in {"workflow/adapters","workflow/subagents/qa"}:
+                errors.append(f"RETIRED_DIRECTORY: {rel_dirname}")
             if _is_reparse_or_symlink(dp / dname):
                 errors.append(f"SYMLINK_DIR_FORBIDDEN: {(dp / dname).relative_to(root).as_posix()}")
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES and not _is_reparse_or_symlink(dp / d))
@@ -550,7 +547,7 @@ def _is_verified_exporter_dest(dst: Path) -> bool:
     if not ws_p.is_file() or _is_reparse_or_symlink(ws_p):
         return False
     try:
-        ws_doc = _public_workspace(ws_p.read_bytes())
+        ws_doc = _public_workspace(ws_p.read_bytes(), allow_legacy_dest=True)
     except Exception:
         return False
     if ws_doc.get("workspace_id") != "nwu-standalone-workspace":

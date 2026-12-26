@@ -426,11 +426,13 @@ def validate_style_yaml(text: str) -> list[str]:
 
 
 def validate_workspace_invariants(doc: dict[str, Any], workspace_root: Path | None = None) -> list[str]:
-    """Validate WORKSPACE.json W2 ZIP triplet."""
+    """Accept historical WORKSPACE markers without emitting their retired metadata."""
     errors: list[str] = []
     if not isinstance(doc, dict):
         return ["WORKSPACE_NOT_OBJECT"]
-    lane = doc.get("external_translation_lane", {})
+    if "external_translation_lane" not in doc:
+        return []
+    lane = doc["external_translation_lane"]
     if not isinstance(lane, dict):
         return ["WORKSPACE_INVALID_LANE"]
     members = lane.get("input_zip_members", [])

@@ -10,19 +10,28 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from workflow.adapters import ADAPTER_IDS, EXTERNAL_ADAPTER_IDS, load_adapter
-from workflow.adapters._base import always_inject_cast_gender_block
-from workflow.adapters.ainiee import AiNieeAdapter
-from workflow.adapters.agent_direct import AgentDirectAdapter
-from workflow.adapters.custom import CustomDeclarativeAdapter, validate_custom_adapter_config
-from workflow.adapters.galtransl import GalTranslAdapter
-from workflow.adapters.generic_csv_md import GenericCsvMdAdapter
-from workflow.adapters.linguagacha import LinguaGachaAdapter
-from workflow.adapters.tbl import TBLAdapter
 from workflow.helpers import _common as cm
 from workflow.helpers import batch, integrity
+from workflow.helpers.terms import always_inject_cast_gender_block
 
 NWU_ROOT = Path(__file__).resolve().parents[2]
+
+def _has_live_retired_entries(path: Path) -> bool:
+    if not os.path.lexists(path):
+        return False
+    def linked(p):
+        return p.is_symlink() or getattr(p.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if linked(path) or not path.is_dir():
+        return True
+    for p in path.iterdir():
+        if linked(p):
+            return True
+        if p.is_dir() and p.name == "__pycache__":
+            if any(linked(f) or not f.is_file() or (f.suffix.lower() not in (".pyc", ".pyo") and f.name.lower() not in {"desktop.ini", "thumbs.db", ".ds_store"}) for f in p.iterdir()):
+                return True
+        elif not p.is_file() or p.name.lower() not in {"desktop.ini","thumbs.db",".ds_store"}:
+            return True
+    return False
 
 
 def _make_term(
@@ -87,62 +96,7 @@ def _copy_isolated_workspace(tmp_root: Path) -> Path:
 
 
 class TestBuild2WP3Adapters(unittest.TestCase):
-    def test_live_retention_and_post_conflicts(self):
-        import hashlib
-        from workflow.adapters.galtransl import _format_warnings
-        from workflow.adapters.linguagacha import _literal
-
-        self.assertEqual(_literal("A.B C++-字/🍎[1]\\"), "A\\.B C\\+\\+-字/🍎\\[1\\]\\\\")
-        warnings = list(_format_warnings(["A#B\tZ", "A->B#C\tZ", "^^x\tZ"], [],
-                                         ["mono\tX", "A    B\tZ", "1^X\tY", r"a\n" + "\tb"]))
-        self.assertEqual(len(warnings), 6)
-        terms = [dict(source="玉", target="Đá quý", deprecated_targets=[
-            dict(source_exact="玉", stale_target=old, replacement="Đá quý", rationale="obsolete")
-            for old in ("Ngọc", "Đá cũ")]),
-            dict(source="白玉", target="Bạch Ngọc"), dict(source="A.B", target="A.B")]
-        for i, term in enumerate(terms):
-            term.update(canonical_id=f"T{i}", category="object.weapon", decision_status="approved")
-        data = dict(master_glossary={"terms": terms}, novel_profile=dict(
-            novel_id="demo", source_language="zh", target_language="vi", effective_config={}))
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp).resolve()
-            src = root / "source.txt"
-            src.write_bytes("第1章 石\n玉 A.B".encode())
-            for adapter, name in [(AiNieeAdapter(), "ainiee"), (GalTranslAdapter(), "galtransl"),
-                                  (LinguaGachaAdapter(), "linguagacha")]:
-                folder = root / name
-                adapter.serialize_delivery(out_dir=folder, source_clean_path=src, style_text="Crisp.",
-                                           batch_id="demo", **data)
-                def verify():
-                    return adapter.verify_delivery(delivery_dir=folder, expected_source_sha=hashlib.sha256(
-                        src.read_bytes()).hexdigest(), w2_decisions={}, **data)
-                self.assertEqual(verify(), [])
-                if name != "linguagacha":
-                    post = folder / ("postDict.txt" if name == "galtransl" else "post_translation.json")
-                    self.assertIn("Đá cũ", post.read_text(encoding="utf8"))
-                    self.assertNotIn("Ngọc", post.read_text(encoding="utf8"))
-                    self.assertIn("Bạch Ngọc", (folder / "TRANSLATOR_BRIEF.md").read_text(encoding="utf8"))
-                    original = post.read_bytes()
-                    post.write_bytes(("Ngọc\tĐá quý\n" if name == "galtransl" else
-                                      json.dumps([dict(src="Ngọc", dst="Đá quý")])).encode())
-                    self.assertIn("would mutate", str(verify()))
-                    post.write_bytes(original)
-                if name != "galtransl":
-                    path = folder / ("exclusion_list.json" if name == "ainiee" else "text_preserve.json")
-                    key, value = ("markers", "A.B") if name == "ainiee" else ("src", r"A\.B")
-                    self.assertEqual(json.loads(path.read_bytes())[0][key], value)
-                    for bad in [[], [{"src":"A.B","info":""}], [{key:".*","info":""}]]:
-                        path.write_bytes(json.dumps(bad).encode())
-                        self.assertTrue(verify())
-
-    def test_all_adapters_shared_validator_ainiee_galtransl_and_cast_priority(self) -> None:
-        self.assertEqual(len(EXTERNAL_ADAPTER_IDS), 6)
-        self.assertEqual(len(ADAPTER_IDS), 7)
-        for aid in ADAPTER_IDS:
-            self.assertEqual(load_adapter(aid).adapter_id, aid)
-        with self.assertRaises(ValueError):
-            load_adapter("nonexistent_tool")
-
+    def test_cast_priority_window_glossary_and_retired_lane_a_cli(self) -> None:
         # R02-11 & W2 CAST: exact batch-present cast, Latin substring guard, branch_c & unknown gender included
         big_cast = [
             _make_term(f"C{i:03d}", f"角色{i:03d}", f"Nhân Vật {i}", gender="male" if i % 2 == 0 else "female")
@@ -164,227 +118,28 @@ class TestBuild2WP3Adapters(unittest.TestCase):
         self.assertNotIn("Nhân Vật 1 (角色001)", cast_md)
         self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 4)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            tdir = Path(tmp).resolve()
-            src = tdir / "src.txt"
-            src.write_text("第1章 开端\n老魔走入AI高塔，提起短称。\n", encoding="utf-8")
-            src_sha = cm.sha256_bytes(src.read_bytes())
-            profile = {"novel_id": "SYNTH_AD"}
-            t_lock = _make_term(
-                "T1",
-                "魔尊",
-                "Ma Tôn",
-                variants=["老魔"],
-                lock="ceo_lock",
-                negative_guards=["普通魔物"],
-                deprecated_targets=[{"stale_target": "Cũ\r\nSai\tTừ", "replacement": "Ma\nTôn\tChuẩn"}],
-            )
-            t_keep = _make_term("T2", "AI", "AI", category="lore.term", gender="not_applicable")
-            t_bc = _make_term("T3", "短称", "Gọi Tắt", category="lore.term", gender="not_applicable", status="branch_c_watchlist")
-            mg = {"schema_version": 1, "novel_id": "SYNTH_AD", "updated_at": cm.utc_now_iso(), "terms": [t_lock, t_keep, t_bc]}
-            w2d = {"w4_watchlist": [{"term_cn": "短称", "branch": "C", "expected_target": "Gọi Tắt", "ordinary_senses_note": "short"}]}
+        t_bc = _make_term("T3", "短称", "Gọi Tắt", category="lore.term", gender="not_applicable", status="branch_c_watchlist")
+        from workflow.helpers.batch import _window_glossary
+        self.assertIn("Gọi Tắt", str(_window_glossary([t_bc], [], "第1章 开端\n提起短称。\n")[0]))
 
-            # TBL exact 3-file compatibility (no 4th file!)
-            tbl_dir = tdir / "tbl"
-            TBLAdapter().serialize_delivery(out_dir=tbl_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
-            self.assertEqual(sorted(p.name for p in tbl_dir.iterdir()), ["BATCH_GLOSSARY.json", "SOURCE_CLEAN.txt", "STYLE.yaml"])
-            self.assertEqual(TBLAdapter().verify_delivery(delivery_dir=tbl_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
-
-            # AiNiee NEW-01: only source==target in exclusion_list.json; negative_guards in info & brief
-            ai_dir = tdir / "ainiee"
-            AiNieeAdapter().serialize_delivery(out_dir=ai_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
-            ex = json.loads((ai_dir / "exclusion_list.json").read_text(encoding="utf-8"))
-            self.assertEqual([r["markers"] for r in ex], ["AI"])
-            self.assertIn("普通魔物", (ai_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8"))
-            self.assertEqual(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
-            # Tamper exclusion_list with negative guard -> fail
-            (ai_dir / "exclusion_list.json").write_text(json.dumps([{"markers": "普通魔物", "info": "bad"}]), encoding="utf-8")
-            self.assertTrue(AiNieeAdapter().verify_delivery(delivery_dir=ai_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d))
-
-            # GalTransl NEW-02: CR/LF/TAB sanitized on GPT字典.txt & postDict.txt + warning
-            gt_dir = tdir / "galtransl"
-            GalTranslAdapter().serialize_delivery(out_dir=gt_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
-            post_raw = (gt_dir / "postDict.txt").read_bytes().decode("utf-8")
-            self.assertNotIn("\r", post_raw)
-            self.assertIn("Cũ Sai Từ\tMa Tôn Chuẩn", post_raw)
-            self.assertIn("global unconditional substring replacement", (gt_dir / "TRANSLATOR_BRIEF.md").read_text(encoding="utf-8").lower())
-            self.assertEqual(GalTranslAdapter().verify_delivery(delivery_dir=gt_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
-
-            # LinguaGacha & GenericCsvMd (external adapters copying SOURCE_CLEAN.txt)
-            for ad in (LinguaGachaAdapter(), GenericCsvMdAdapter()):
-                od = tdir / ad.adapter_id
-                ad.serialize_delivery(out_dir=od, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
-                self.assertEqual(ad.verify_delivery(delivery_dir=od, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [], ad.adapter_id)
-                self.assertTrue(ad.verify_delivery(delivery_dir=od, master_glossary=mg, novel_profile=profile, expected_source_sha="0" * 64), ad.adapter_id)
-
-            # AgentDirect: single brief file (no duplicated SOURCE_CLEAN.txt), retains Branch C conditional notes & cast
-            ad_dir = tdir / "agent_direct"
-            ad_direct = AgentDirectAdapter()
-            ad_direct.serialize_delivery(out_dir=ad_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1")
-            self.assertEqual([p.name for p in ad_dir.iterdir()], ["W3_DIRECT_BRIEF.md"])
-            brief_txt = (ad_dir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
-            self.assertNotIn("短称 → Gọi Tắt", brief_txt)
-            from workflow.helpers.batch import _window_glossary
-            self.assertIn("Gọi Tắt",str(_window_glossary(mg["terms"],[],src.read_text(encoding="utf-8"))[0]))
-            self.assertIn("Ma Tôn (老魔): male", brief_txt)
-            self.assertEqual(ad_direct.verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
-            (ad_dir / "W3_DIRECT_BRIEF.md").write_text("", encoding="utf-8")
-            self.assertEqual(ad_direct.verify_delivery(delivery_dir=ad_dir, master_glossary=mg, novel_profile=profile), ["W3_DIRECT_BRIEF_MISSING"])
-
-            # Custom declarative JSON (0 RCE + alias expansion without variants col)
-            cust_cfg = {"format": "json_array", "filename": "my_terms.json", "columns": [{"header": "S", "field": "source"}, {"header": "T", "field": "target"}]}
-            cu_dir = tdir / "custom"
-            CustomDeclarativeAdapter().serialize_delivery(out_dir=cu_dir, source_clean_path=src, master_glossary=mg, novel_profile=profile, style_text="Dịch tự nhiên.", batch_id="C1_1", adapter_config=cust_cfg)
-            self.assertEqual(CustomDeclarativeAdapter().verify_delivery(delivery_dir=cu_dir, master_glossary=mg, novel_profile=profile, w2_decisions=w2d, expected_source_sha=src_sha), [])
-            # RCE rejected
-            self.assertTrue(any("SECURITY" in e for e in validate_custom_adapter_config({**cust_cfg, "python": "import os"})))
-            self.assertTrue(validate_custom_adapter_config({**cust_cfg, "filename": "hook.py"}))
-
-    def test_custom_default_delivery(self) -> None:
+        # Retired Lane A commands and flags fail closed with CLI_USAGE_ERROR
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_isolated_workspace(Path(tmp).resolve())
-            res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_EXT", "--default-w3-adapter", "custom"])
-            self.assertEqual(res_init["status"], "OK")
-            nd = ws / "novels" / "SYNTH_EXT"
-            prof_p = nd / "NOVEL_PROFILE.json"
-            prof_doc = json.loads(prof_p.read_text(encoding="utf-8"))
-            prof_doc["source_authority_state"] = "PINNED_PRIMARY"
-            prof_doc["editions"][0]["status"] = "PRIMARY"
-            prof_p.write_text(json.dumps(prof_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
-            mg["schema_version"] = 1  # Legacy lock fields
-            mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
-            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_EXT", "--range", "1-1"])
-            bid = res_st["batch_id"]
-            bd = nd / "batches" / bid
-            src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
-            src.write_text("第1章 开端\n\n林风拔出长剑，走向远方山谷。\n", encoding="utf-8", newline="\n")
-            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "SYNTH_EXT", "--batch", bid, "--source", str(src), "--build-map"])
-
-            args = ["--novel", nd.name, "--batch", bid]
-            cfg = nd / "custom_adapter.json"
-            def run(cmd, name, *flags):
-                return integrity._dispatch(["--workspace", str(ws), cmd, *args, "--out-dir",
-                                            str(bd/"deliveries"/name), *flags])
-            with self.assertRaises(cm.NWUError) as err:
-                run("project-w2-delivery", "custom1")
-            self.assertEqual(err.exception.code, "MISSING_CUSTOM_ADAPTER_CONFIG")
-            cfg.write_bytes(b"{}")
-            with self.assertRaises(cm.NWUError) as err:
-                run("project-w2-delivery", "custom1")
-            self.assertEqual(err.exception.code, "INVALID_CUSTOM_ADAPTER_CONFIG")
-            override = nd/"override.json"
-            override.write_bytes(json.dumps(dict(format="csv", filename="words.csv",
-                columns=[dict(header="s",field="source"),dict(header="d",field="target")])).encode())
-            run("project-w2-delivery", "custom1", "--adapter-config", str(override))
-            cfg.write_bytes(override.read_bytes())
-            run("project-w2-delivery", "custom2")
-            run("verify-w2-delivery", "custom2")
-            (bd/"deliveries/custom2/extra.txt").write_bytes(b"other")
-            with self.assertRaises(cm.NWUError) as err:
-                run("verify-w2-delivery", "custom2")
-            self.assertEqual(err.exception.code, "WRONG_DELIVERY_MEMBERS")
-
-    def test_cli_project_verify_switch_adapter_invalidation_and_intake(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            ws = _copy_isolated_workspace(Path(tmp).resolve())
-            res_init, _ = batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "SYNTH_EXT", "--default-w3-adapter", "ainiee"])
-            self.assertEqual(res_init["status"], "OK")
-            nd = ws / "novels" / "SYNTH_EXT"
-            prof_p = nd / "NOVEL_PROFILE.json"
-            prof_doc = json.loads(prof_p.read_text(encoding="utf-8"))
-            prof_doc["source_authority_state"] = "PINNED_PRIMARY"
-            prof_doc["editions"][0]["status"] = "PRIMARY"
-            prof_p.write_text(json.dumps(prof_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            mg = json.loads((nd / "MASTER_GLOSSARY.json").read_text(encoding="utf-8"))
-            mg["schema_version"] = 1  # Legacy lock fields
-            mg["terms"] = [_make_term("T1", "林风", "Lâm Phong", lock="ceo_lock")]
-            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(mg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-            res_st, _ = batch._dispatch(["--workspace", str(ws), "start", "--novel", "SYNTH_EXT", "--range", "1-1"])
-            bid = res_st["batch_id"]
-            bd = nd / "batches" / bid
-            src = nd / "SOURCE" / "ORIGINAL" / "c1.txt"
-            src.write_text("第1章 开端\n\n林风拔出长剑，走向远方山谷。\n", encoding="utf-8", newline="\n")
-            batch._dispatch(["--workspace", str(ws), "check-source", "--novel", "SYNTH_EXT", "--batch", bid, "--source", str(src), "--build-map"])
-
-            d1 = bd / "deliveries" / "del_ainiee"
-            proj, _ = integrity._dispatch(["--workspace", str(ws), "project-w2-delivery", "--novel", "SYNTH_EXT", "--batch", bid, "--out-dir", str(d1)])
-            self.assertEqual(proj["adapter_id"], "ainiee")
-            self.assertIn("unverified", proj["external_gui_status"].lower())
-
-            w2d = bd / "staging" / "w2d.json"
-            w2d.write_text(json.dumps({"decisions": []}), encoding="utf-8")
-            ver1, _ = integrity._dispatch([
-                "--workspace", str(ws), "verify-w2-delivery",
-                "--novel", "SYNTH_EXT", "--batch", bid,
-                "--out-dir", str(d1), "--w2-decisions", str(w2d),
-            ])
-            self.assertEqual(ver1["delivery_id"], "del_ainiee")
-            self.assertEqual(ver1["adapter"], "ainiee")
-            self.assertEqual(ver1["app_import"], "unverified")
-
-            # Switch adapter ainiee -> galtransl invalidates old delivery binding in BATCH_STATE
-            sw, _ = batch._dispatch([
-                "--workspace", str(ws), "switch-w3-lane",
-                "--novel", "SYNTH_EXT", "--batch", bid,
-                "--lane", "external_adapter", "--adapter", "galtransl",
-            ])
-            self.assertEqual(sw["adapter"], "galtransl")
-            bs_sw = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            self.assertNotIn("delivery_id", bs_sw)
-            self.assertNotIn("delivery_files", bs_sw)
-            self.assertEqual(bs_sw["w3_adapter"], "galtransl")
-
-            raw0_cand = bd / "staging" / "raw0_in.txt"
-            raw0_cand.write_text("Chương 1: Khởi đầu\n\nLâm Phong rút thanh trường kiếm, bước về phía thung lũng xa xăm.\n", encoding="utf-8", newline="\n")
-            with self.assertRaises(cm.NWUError) as ctx:
-                integrity._dispatch([
-                    "--workspace", str(ws), "intake-raw0",
-                    "--novel", "SYNTH_EXT", "--batch", bid,
-                    "--raw0", str(raw0_cand), "--delivery-id", "del_ainiee",
-                ])
-            self.assertEqual(ctx.exception.code, "MISSING_DELIVERY")
-
-            # Project & verify galtransl -> mismatched delivery_id still rejected, matching intake-raw0 succeeds without touching Reader
-            d2 = bd / "deliveries" / "del_gal"
-            integrity._dispatch(["--workspace", str(ws), "project-w2-delivery", "--novel", "SYNTH_EXT", "--batch", bid, "--out-dir", str(d2)])
-            integrity._dispatch([
-                "--workspace", str(ws), "verify-w2-delivery",
-                "--novel", "SYNTH_EXT", "--batch", bid,
-                "--out-dir", str(d2), "--w2-decisions", str(w2d),
-            ])
-            with self.assertRaises(cm.NWUError) as wrong_del:
-                integrity._dispatch([
-                    "--workspace", str(ws), "intake-raw0",
-                    "--novel", "SYNTH_EXT", "--batch", bid,
-                    "--raw0", str(raw0_cand), "--delivery-id", "del_ainiee",
-                ])
-            self.assertEqual(wrong_del.exception.code, "WRONG_DELIVERY")
-
-            intake, _ = integrity._dispatch([
-                "--workspace", str(ws), "intake-raw0",
-                "--novel", "SYNTH_EXT", "--batch", bid,
-                "--raw0", str(raw0_cand), "--delivery-id", "del_gal",
-            ])
-            self.assertTrue(intake["reader_unchanged"])
-            self.assertEqual(intake["chapters"], [1])
-            self.assertEqual((bd / "RAW0.txt").read_bytes(), raw0_cand.read_bytes())
-            self.assertFalse((bd / "Reader_CURRENT.txt").exists())
-            bs_after = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            self.assertEqual(bs_after["delivery_id"], "del_gal")
-            self.assertEqual(bs_after["w3_adapter"], "galtransl")
-
-            # Lane switching is locked once RAW0.txt is bound
-            with self.assertRaises(cm.NWUError) as locked_sw:
-                batch._dispatch([
-                    "--workspace", str(ws), "switch-w3-lane",
-                    "--novel", "SYNTH_EXT", "--batch", bid,
-                    "--lane", "external_adapter", "--adapter", "ainiee",
-                ])
-            self.assertEqual(locked_sw.exception.code, "RAW0_ALREADY_BOUND")
+            for bad_int in (
+                ["--workspace", str(ws), "project-w2-delivery", "--novel", "X", "--batch", "C1_1", "--out-dir", str(ws / "d")],
+                ["--workspace", str(ws), "verify-w2-delivery", "--novel", "X", "--batch", "C1_1", "--adapter", "tbl"],
+            ):
+                with self.assertRaises(cm.NWUError) as exc:
+                    integrity._dispatch(bad_int)
+                self.assertEqual(exc.exception.code, "CLI_USAGE_ERROR")
+            for bad_bat in (
+                ["--workspace", str(ws), "switch-w3-lane", "--novel", "X", "--batch", "C1_1", "--lane", "agent_direct"],
+                ["--workspace", str(ws), "start", "--novel", "X", "--range", "1-1", "--w3-lane", "external_adapter"],
+                ["--workspace", str(ws), "init-novel", "--novel", "X", "--default-w3-adapter", "ainiee"],
+            ):
+                with self.assertRaises(cm.NWUError) as exc:
+                    batch._dispatch(bad_bat)
+                self.assertEqual(exc.exception.code, "CLI_USAGE_ERROR")
 
 
 
@@ -859,7 +614,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.0.3")
+        self.assertEqual(pyp["project"]["version"], "2.1.0")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -867,8 +622,6 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertNotIn("QUICK_START", flat_vals)
 
     def test_tier1_blind_qa_and_e04_regressions(self) -> None:
-        from workflow.adapters.ainiee import AiNieeAdapter
-        from workflow.adapters.galtransl import GalTranslAdapter
         from workflow.helpers import export as ex
         from workflow.helpers import guarded_patch as gp
 
@@ -889,30 +642,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         with self.assertRaises(cm.NWUError):
             ex._safe_format_export_template("Ch {chapter:99999999d}", {"chapter": 1}, frozenset({"chapter"}), label="test")
 
-        # 3. AiNiee rejects non-retention exclusion_list & GalTransl rejects unapproved / ceo_lock postDict
-        with tempfile.TemporaryDirectory() as tmp:
-            dd = Path(tmp).resolve() / "ainiee"
-            dd.mkdir()
-            (dd / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰\n", encoding="utf-8")
-            (dd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8")
-            (dd / "prompt_dictionary.json").write_text(json.dumps([{"src": "星舰", "dst": "Tinh Hạm", "info": "lore"}]), encoding="utf-8")
-            (dd / "pre_translation.json").write_text("[]", encoding="utf-8")
-            (dd / "post_translation.json").write_text("[]", encoding="utf-8")
-            (dd / "exclusion_list.json").write_text(json.dumps([{"markers": "BAD_TOKEN", "dst": "", "info": ""}]), encoding="utf-8")
-            a_errs = AiNieeAdapter().verify_delivery(delivery_dir=dd, master_glossary=mg_e04, novel_profile={})
-            self.assertTrue(any("non-retention" in e for e in a_errs), a_errs)
-
-            gd = Path(tmp).resolve() / "gal"
-            gd.mkdir()
-            (gd / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰\n", encoding="utf-8")
-            (gd / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8")
-            (gd / "GPT字典.txt").write_text("星舰\tTinh Hạm\tlore\n", encoding="utf-8", newline="\n")
-            (gd / "preDict.txt").write_text("", encoding="utf-8", newline="\n")
-            (gd / "postDict.txt").write_text("Kỳ Hạm Vũ Trụ\tWrong\n", encoding="utf-8", newline="\n")
-            g_errs = GalTranslAdapter().verify_delivery(delivery_dir=gd, master_glossary=mg_e04, novel_profile={})
-            self.assertTrue(any("current target" in e for e in g_errs), g_errs)
-
-        # 4. Adoption negated markers classified as draft, conflicting markers as CONFLICT_REVIEW
+        # 3. Adoption negated markers classified as draft, conflicting markers as CONFLICT_REVIEW
         with tempfile.TemporaryDirectory() as tmp:
             p_not = Path(tmp).resolve() / "reader_not_posted.txt"
             p_not.write_text("Chương 1: Mở đầu\n\nMột đoạn tiếng Việt rất dài có dấu đầy đủ để kiểm tra.\n\nChương 2: Tiếp\n\nĐoạn thứ hai có dấu tiếng Việt đầy đủ.\n", encoding="utf-8")
@@ -924,73 +654,102 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
             c_mix = batch._classify_adoption_file(p_mix, p_mix.read_bytes())
             self.assertEqual(c_mix["recommended_bucket"], "CONFLICT_REVIEW")
 
-        # 5. Tier-2 Astra regressions: AiNiee post_translation/substring ceo_lock & missing approved term
-        with tempfile.TemporaryDirectory() as tmp:
-            ad = Path(tmp).resolve() / "ainiee_t2"
-            ad.mkdir()
-            (ad / "SOURCE_CLEAN.txt").write_text("第一章\n\n星舰与旗舰星舰\n", encoding="utf-8", newline="\n")
-            (ad / "TRANSLATOR_BRIEF.md").write_text("# Brief\n", encoding="utf-8", newline="\n")
-            # Omit approved term 星舰 entirely + post_translation substring corrupting ceo_lock Kỳ Hạm Vũ Trụ
-            (ad / "prompt_dictionary.json").write_text(
-                json.dumps([{"src": "旗舰星舰", "dst": "Kỳ Hạm Vũ Trụ", "info": "lore"}]), encoding="utf-8"
-            )
-            (ad / "exclusion_list.json").write_text("[]", encoding="utf-8")
-            (ad / "pre_translation.json").write_text("[]", encoding="utf-8")
-            (ad / "post_translation.json").write_text(json.dumps([{"src": "Vũ Trụ", "dst": "X"}]), encoding="utf-8")
-            a2_errs = AiNieeAdapter().verify_delivery(delivery_dir=ad, master_glossary=mg_e04, novel_profile={})
-            self.assertTrue(any("W2_APPROVED_TERM_OMITTED" in e for e in a2_errs), a2_errs)
-            self.assertTrue(any("current target" in e for e in a2_errs), a2_errs)
-
     def test_w5_track_a_behavioral_contracts_and_size_caps(self) -> None:
         """Check live stage routes and independent review boundaries."""
         agents_p = NWU_ROOT / "AGENTS.md"
         agents_txt = agents_p.read_text(encoding="utf-8")
         for stage in (NWU_ROOT / "workflow" / "stages").glob("W[1-6]*.md"):
             self.assertIn(stage.relative_to(NWU_ROOT).as_posix(), agents_txt)
-        for retired in ("context-budget", "tool_obligations", "light_mode", "mark-posted", "QA_LEDGER", "check-a51"):
+        for retired in (
+            "context-budget",
+            "tool_obligations",
+            "light_mode",
+            "mark-posted",
+            "QA_LEDGER",
+            "check-a51",
+            "inherit",
+            "subagents/qa/",
+            "export-bundle",
+            "project-w2-delivery",
+            "switch-w3-lane",
+        ):
             self.assertNotIn(retired, agents_txt)
-        for live_tok in ("w3-record", "begin-w4", "build-review-pkg", "accept-w4"):
+        for live_tok in (
+            "w3-record",
+            "begin-w4",
+            "build-review-pkg",
+            "accept-w4",
+            "mid-tier",
+            "Zero-Shell",
+            "independent-qa-reviewer.md",
+            "--delta-from",
+        ):
             self.assertIn(live_tok, agents_txt)
 
         w2_txt = (NWU_ROOT / "workflow" / "stages" / "W2_TERMINOLOGY.md").read_text(encoding="utf-8")
-        self.assertIn("Chỉ nối nhiều dạng bằng `|` khi thực sự cùng một thực thể", w2_txt)
-        for tok in ("reduce-staging", "patch term", "w4_watchlist"):
+        self.assertIn("Chỉ gom vào `variants` những dạng thực sự thuộc cùng một thực thể", w2_txt)
+        for tok in ("reduce-staging", "patch term", "w4_watchlist", "verify-w2-delivery", "w2_verified", "risky_old_hits"):
             self.assertIn(tok, w2_txt)
 
         w4_txt = (NWU_ROOT / "workflow" / "stages" / "W4_READER_QA.md").read_text(encoding="utf-8")
-        for token in ("begin-w4", "radar scan --draft", "slice-window --mode w4-semantic", "build-review-pkg", "independent.json", "accept-w4"):
+        for token in (
+            "begin-w4",
+            "radar scan --draft",
+            "slice-window --mode w4-semantic",
+            "slice-window --mode w4-verify",
+            "build-review-pkg",
+            "read_parts",
+            "--delta-from",
+            "--debug-json",
+            "w4_diff_report.md",
+            "accept-w4",
+        ):
             self.assertIn(token, w4_txt)
-        self.assertNotIn("w4-blind-reader.md", w4_txt)
-        self.assertNotIn("QA_LEDGER", w4_txt)
+        for retired_w4 in ("w4-blind-reader.md", "QA_LEDGER", "subagents/qa/"):
+            self.assertNotIn(retired_w4, w4_txt)
 
         hunter_txt = (NWU_ROOT / "workflow" / "subagents" / "w4-failure-family-hunter.md").read_text(encoding="utf-8")
-        for token in ("sweep-family", "NEGATIVE_KEEP.jsonl", "glossary-query"):
+        for token in ("sweep-family", "NEGATIVE_KEEP.jsonl", "glossary-query", "read_parts"):
             self.assertIn(token, hunter_txt)
 
         self.assertFalse((NWU_ROOT / "workflow" / "subagents" / "w4-blind-reader.md").exists())
+        self.assertFalse(_has_live_retired_entries(NWU_ROOT / "workflow" / "subagents" / "qa"))
         ind_txt = (NWU_ROOT / "workflow" / "subagents" / "independent-qa-reviewer.md").read_text(encoding="utf-8")
-        w4_review = (NWU_ROOT / "workflow/subagents/qa/w4.md").read_text(encoding="utf-8")
-        for token in ("build-review-pkg", "independent.json"):
-            self.assertIn(token, w4_review)
-        self.assertIn("trung lập", ind_txt)
+        for token in ("trung lập", "mid-tier High", "Zero-Shell", "build-review-pkg", "read_parts", "--delta-from", "--debug-json"):
+            self.assertIn(token, ind_txt)
 
         upgrade_txt = (NWU_ROOT / "UPGRADE.md").read_text(encoding="utf-8")
-        self.assertIn("novels/", upgrade_txt)
-        self.assertIn("user_config/", upgrade_txt)
+        for token in ("novels/", "user_config/", "--clean-config", "lifecycle_status", "read_parts"):
+            self.assertIn(token, upgrade_txt)
 
 
 class TestReviewRoutes(unittest.TestCase):
     def test_each_stage_has_real_module(self):
         workflow = Path(__file__).resolve().parents[1]
         root = workflow.parents[0]
-        role = (workflow / "subagents/independent-qa-reviewer.md").read_text(encoding="utf-8")
-        self.assertNotIn("independent.json", role)
-        for stage, part in (("NEW","new"), ("W2","w1-w2"), ("W4","w4"),
-                            ("W5","w5-w6"), ("W6","w5-w6"), ("upgrade","upgrade")):
-            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow/"stages").glob(stage+"*.md"))
-            module = workflow / "subagents/qa" / (part+".md")
-            self.assertTrue(module.is_file())
-            self.assertIn(module.relative_to(root).as_posix(), caller.read_text(encoding="utf-8"))
+        self.assertFalse(_has_live_retired_entries(workflow / "subagents" / "qa"))
+        role_path = workflow / "subagents" / "independent-qa-reviewer.md"
+        self.assertTrue(role_path.is_file())
+        role = role_path.read_text(encoding="utf-8")
+        for section in ("NEW / W1", "W2", "W3", "W4", "W5", "W6 & tri thức", "Upgrade", "read_parts", "--debug-json"):
+            self.assertIn(section, role)
+        role_rel = role_path.relative_to(root).as_posix()
+        for stage in ("NEW", "W2", "W4", "W5", "W6", "upgrade"):
+            caller = root / "UPGRADE.md" if stage == "upgrade" else next((workflow / "stages").glob(stage + "*.md"))
+            caller_txt = caller.read_text(encoding="utf-8")
+            self.assertIn(role_rel, caller_txt, f"{caller.name} missing unified QA card reference")
+            self.assertNotIn("subagents/qa/", caller_txt, f"{caller.name} still references retired subagents/qa/")
+
+    def test_retired_dir_noise(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder/"desktop.ini").touch()
+            cache = folder/"__pycache__"
+            cache.mkdir()
+            (cache/"old.pyc").touch()
+            self.assertFalse(_has_live_retired_entries(folder))
+            (cache/"real.py").touch()
+            self.assertTrue(_has_live_retired_entries(folder))
 
 
 if __name__ == "__main__":

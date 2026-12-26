@@ -779,7 +779,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
             ws = _copy_min_workspace(tmp_real)
             nd = ws / "novels" / "FLOW_N"
             batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", "FLOW_N", "--primary-genre", "xianxia_cultivation"])
-            batch._dispatch(["--workspace", str(ws), "start", "--novel", "FLOW_N", "--range", "1-2", "--w3-lane", "external_tbl"])
+            batch._dispatch(["--workspace", str(ws), "start", "--novel", "FLOW_N", "--range", "1-2"])
             bd = nd / "batches" / "C1_2"
             stg = bd / "staging"
             stg.mkdir(parents=True, exist_ok=True)
@@ -839,30 +839,19 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 ])
             self.assertEqual(e_overwrite.exception.code, "ATOMIC_WRITE_ERROR")
 
-            # Current project-w2-delivery + verify-w2-delivery (no delivery receipt) + honest app_import status
-            ddir = bd / "deliveries" / "DEL_TBL_01"
-            proj_res, _ = integrity._dispatch([
-                "--workspace", str(ws), "project-w2-delivery",
-                "--novel", "FLOW_N", "--batch", "C1_2",
-                "--out-dir", str(ddir),
-            ])
-            self.assertEqual(proj_res["adapter_id"], "tbl")
-            self.assertEqual(proj_res["external_gui_status"], "App import unverified")
-
+            # Current verify-w2-delivery verifies W2 inputs directly without delivery artifacts
             ver_res, _ = integrity._dispatch([
                 "--workspace", str(ws), "verify-w2-delivery",
                 "--novel", "FLOW_N", "--batch", "C1_2",
-                "--out-dir", str(ddir),
-                "--out-zip", str(bd / "deliveries" / "DEL_TBL_01.zip"),
             ])
-            self.assertEqual(ver_res["delivery_id"], "DEL_TBL_01")
-            self.assertEqual(ver_res["app_import"], "unverified")
-            self.assertEqual(sorted(ver_res["files"]), ["BATCH_GLOSSARY.json", "SOURCE_CLEAN.txt", "STYLE.yaml"])
+            self.assertEqual(ver_res["stage"], "W3")
+            self.assertIn("w2_verified", ver_res)
             bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
-            self.assertEqual(bs.get("delivery_id"), "DEL_TBL_01")
+            self.assertNotIn("w3_lane", bs)
+            self.assertNotIn("w3_adapter", bs)
             self.assertEqual(bs.get("stage"), "W3")
 
-            # Tampered delivery file blocks intake-raw0 fail-closed
+            # Direct intake requires matching w3_merged_sha; manual origin accepts pre-translated input
             cand_raw0 = stg / "raw0_in.txt"
             cand_raw0.write_text(
                 "Chương 1: Khởi đầu\n\nTinh Hạch xuất hiện tại đây một cách rõ ràng và đầy đủ chi tiết.\n\n"
@@ -870,28 +859,22 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 encoding="utf-8",
                 newline="\n",
             )
-            style_p = ddir / "STYLE.yaml"
-            orig_style = style_p.read_bytes()
-            style_p.write_bytes(orig_style + b"  - tampered\n")
-            try:
-                with self.assertRaises(cm.NWUError) as e_del:
-                    integrity._dispatch([
-                        "--workspace", str(ws), "intake-raw0",
-                        "--novel", "FLOW_N", "--batch", "C1_2",
-                        "--delivery-id", "DEL_TBL_01",
-                        "--raw0", str(cand_raw0),
-                    ])
-                self.assertEqual(e_del.exception.code, "DELIVERY_CHANGED")
-            finally:
-                style_p.write_bytes(orig_style)
+            with self.assertRaises(cm.NWUError) as e_del:
+                integrity._dispatch([
+                    "--workspace", str(ws), "intake-raw0",
+                    "--novel", "FLOW_N", "--batch", "C1_2",
+                    "--raw0", str(cand_raw0),
+                ])
+            self.assertEqual(e_del.exception.code, "W3_MERGED_RAW0_SHA_MISMATCH")
 
-            # Clean intake-raw0 binds RAW0.txt without mutating/creating Reader_CURRENT.txt
+            # Clean manual intake-raw0 binds RAW0.txt without mutating/creating Reader_CURRENT.txt
             raw_res, _ = integrity._dispatch([
                 "--workspace", str(ws), "intake-raw0",
                 "--novel", "FLOW_N", "--batch", "C1_2",
-                "--delivery-id", "DEL_TBL_01",
+                "--origin", "manual",
                 "--raw0", str(cand_raw0),
             ])
+            self.assertEqual(raw_res["raw0_origin"], "manual")
             self.assertTrue(raw_res["reader_unchanged"])
             self.assertTrue((bd / "RAW0.txt").is_file())
             self.assertFalse((bd / "Reader_CURRENT.txt").exists())
@@ -914,7 +897,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "--workspace", str(ws), "slice-window",
                 "--novel", "FLOW_N", "--batch", "C1_2",
                 "--mode", "w4-semantic", "--chapters", "1-2",
-                "--out-dir", str(stg / "w4_sl_ok"),
+                "--debug-json", "--out-dir", str(stg / "w4_sl_ok"),
             ])
             w4_pack = json.loads(Path(sl_w4["out"]).read_text(encoding="utf-8"))
             self.assertEqual(sorted(w4_pack["chapters"].keys()), ["1", "2"])
@@ -925,7 +908,7 @@ class TestAdaptiveHarnessBlock1(unittest.TestCase):
                 "--workspace", str(ws), "slice-window",
                 "--novel", "FLOW_N", "--batch", "C1_2",
                 "--mode", "w2-source", "--chapters", "1-2",
-                "--out-dir", str(stg / "w2_sl_ok"),
+                "--debug-json", "--out-dir", str(stg / "w2_sl_ok"),
             ])
             w2_pack = json.loads(Path(sl_w2["out"]).read_text(encoding="utf-8"))
             self.assertNotIn("target", w2_pack["chapters"]["1"])

@@ -2,13 +2,13 @@
 
 Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossary-query` theo cảnh, phiên bản và ngoại lệ.
 
-> Khi phát hiện một lỗi có khả năng lặp lại trong W4 hoặc W5, vai trò này truy tìm **toàn bộ các vị trí cùng họ** trên cả hai ngôn ngữ, mở từng cảnh để phân xử nên sửa hay giữ, và chỉ ra các đầu nhận tri thức chịu ảnh hưởng.
+> Khi phát hiện một lỗi có khả năng lặp lại trong W4 hoặc W5, vai trò này **chỉ nhận các họ lỗi cần điều tra** (không đọc trùng toàn bộ lô), truy tìm **toàn bộ các vị trí cùng họ** một lượt từ chương đầu trong phạm vi được đọc (kể cả chương không diff, không chờ đủ hai lần đổi mới quét), mở từng cảnh để phân xử nên sửa hay giữ, và chỉ ra các đầu nhận tri thức chịu ảnh hưởng.
 
 ---
 
 ## 1. Giới hạn đọc và ghi
 
-Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
+Ưu tiên `read_parts`. Chỉ tra `window.json` khi bật `--debug-json` hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
 
 - **Được đọc:** Kết quả `radar.py sweep-family`, tra cứu `glossary-query`, nguyên tác và bản đích trong phạm vi đang xét (cùng `RAW0` khi cần), và tri thức truyện (`MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `CHAPTER_MAP.csv`).
 - **Không được làm:**
@@ -37,7 +37,7 @@ Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossar
 
 ---
 
-Khi báo cáo dài và có quyền ghi, chỉ ghi Markdown vào một đường staging Main giao riêng, nêu vị trí, căn cứ, KEEP và phần hở. Trả đường dẫn cùng vài dòng chính. Nếu chỉ đọc, trả kết quả cuối lượt. Không ghi vào nháp, hồ sơ hay đầu vào QA.
+Khi báo cáo dài và có quyền ghi, ghi tối đa một file Markdown vào đường staging Main giao riêng (nêu vị trí, căn cứ, KEEP và phần hở), trả đường dẫn cùng tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc cuối lượt. Không ghi vào nháp, hồ sơ hay đầu vào QA.
 
 ## 3. Kết quả trả về cho Main
 
@@ -51,8 +51,8 @@ Trình bày gọn theo từng họ lỗi đã dò:
    - **`HỎI / VƯỢT PHẠM VI`:** Vị trí mơ hồ, chạm hoặc nằm ngoài phạm vi chương được giao (kèm ví dụ để trình người dùng).
 3. **Ảnh hưởng tri thức cần nối theo (nếu có):** Ghi ngắn nếu phát hiện thiếu alias, sai nghĩa trong `MASTER_GLOSSARY.json`, thiếu bẫy trong `DOMAIN_ERRORS_AND_LORE.md` hoặc cần bổ sung quy ước xưng hô trong `CANON_STYLE.md`.
 
-Rà từ đầu phạm vi kể cả các sóng trước khi phát hiện họ mới.
+Rà một lượt từ đầu phạm vi (kể cả chương không diff và các sóng trước) khi phát hiện họ mới — không chờ hai lần đổi mới quét vì một neo đơn vẫn có thể sót xa. Dùng `batch_remaining_hits` / `remaining_in_batch` làm đầu mối.
 
-Mở read_parts của phạm vi được giao, kiểm cả biến thể và ca dễ bắt oan.
+Mở `read_parts` của phạm vi được giao, kiểm cả biến thể và ca dễ bắt oan.
 
-Sau apply-reader, rà một họ lỗi đã có căn cứ, tối đa hai họ nhỏ. Xem các đoạn thoại vắng tên, đối chiếu giọng và CAST hai bên mốc. Kiểm cả ví dụ đúng cùng chữ, báo Main khi bằng chứng mâu thuẫn. Không mở rộng quyền sửa.
+Sau `apply-reader`, rà một họ lỗi đã có căn cứ (tối đa hai họ nhỏ). Xem các đoạn thoại vắng tên, đối chiếu giọng và CAST hai bên mốc, mở tới lời đáp khi cần. Kiểm cả ví dụ đúng cùng chữ, báo Main khi bằng chứng mâu thuẫn. Phạm vi đọc rộng không mở rộng quyền sửa.

@@ -3,17 +3,6 @@
   "workspace_id": "nwu-standalone-workspace",
   "name": "Novel Workflow Unified",
   "workspace_type": "standalone_generic_novel_workflow",
-  "external_translation_lane": {
-    "nwu_stage": false,
-    "operator": "user",
-    "input_zip_members": [
-      "SOURCE_CLEAN.txt",
-      "BATCH_GLOSSARY.json",
-      "STYLE.yaml"
-    ],
-    "output_artifact": "RAW0",
-    "raw0_intake_policy": "auto_detect_vietnamese_and_tbl_suffix_zero_ceremony"
-  },
   "direct_translation_lane": {
     "nwu_stage": true,
     "stage_id": "W3_DIRECT",
@@ -27,8 +16,8 @@
     "registered_novels": []
   },
   "release": {
-    "active_version": "v2.0.3",
-    "candidate_release": "v2.0.3",
+    "active_version": "v2.1.0",
+    "candidate_release": "v2.1.0",
     "releases_dir": "releases"
   },
   "updated_date": "2026-12-26"

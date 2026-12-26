@@ -28,7 +28,7 @@ class TermLocusTests(unittest.TestCase):
         shutil.copytree(REPO_ROOT / "shared" / "system_patches", ws / "shared" / "system_patches")
         novel = "W2N"
         nd = ws / "novels" / novel
-        batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel, "--default-w3-lane", "agent_direct"])
+        batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel])
         prof_p = nd / "NOVEL_PROFILE.json"
         prof = json.loads(prof_p.read_text(encoding="utf-8"))
         prof["source_authority_state"] = "PINNED_PRIMARY"

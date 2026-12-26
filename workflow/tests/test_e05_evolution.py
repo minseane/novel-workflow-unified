@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import nwu
-from workflow.adapters.agent_direct import AgentDirectAdapter, _has_real_cast_heading
 from workflow.helpers import _common as cm
 from workflow.helpers import batch, guarded_patch, integrity, radar
 from workflow.tests import validate_schemas as vs
@@ -59,10 +58,20 @@ class _NWUEvolutionBase(HelperTestBase):
                     ),
                 ],
             )
-            prof = cm.read_json_file(nd / "NOVEL_PROFILE.json")
-            prof["default_w3_lane"] = w3_lane
-            prof["default_w3_adapter"] = w3_adapter
-            _write_json(nd / "NOVEL_PROFILE.json", prof)
+            from workflow.helpers import terms as th
+            orig_doc = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+            mg_v2 = th.live_glossary(orig_doc)
+            mg_v2["schema_version"] = 2
+            for old_t, new_t in zip(orig_doc["terms"], mg_v2["terms"]):
+                if old_t.get("target_lock") == "ceo_lock" or old_t.get("authority_tier") == "ceo_locked":
+                    new_t["locked"] = True
+                if new_t.get("decision_status", "").startswith("branch_") and not new_t.get("usage_note"):
+                    note = new_t.get("remark") or (new_t.get("negative_guards") or [""])[0] or "Watch conditional sense"
+                    new_t["usage_note"] = note
+                if new_t.get("scope") in ("contextual", "arc", "chapter") and not new_t.get("uses") and new_t.get("scope") == "contextual":
+                    new_t["scope"] = "global"
+            _write_json(nd / "MASTER_GLOSSARY.json", mg_v2)
+            _write_json(nd / "CAST_RELATIONS.json", {"schema_version": 1, "novel_id": novel_id, "relations": []})
         else:
             nd = novel_dir
 
@@ -81,10 +90,6 @@ class _NWUEvolutionBase(HelperTestBase):
                 novel_id,
                 "--range",
                 f"{s_ch}-{e_ch}",
-                "--w3-lane",
-                w3_lane,
-                "--w3-adapter",
-                w3_adapter,
                 "--json",
             ]
         )
@@ -120,47 +125,23 @@ class _NWUEvolutionBase(HelperTestBase):
         delivery_name: str = "DEL_DIRECT",
         w2_decisions: dict[str, Any] | None = None,
     ) -> Path:
-        deliv_dir = bd / "deliveries" / delivery_name
         integrity._dispatch(
             [
                 "--workspace",
                 str(self.ws),
-                "project-w2-delivery",
+                "verify-w2-delivery",
                 "--novel",
                 novel_id,
                 "--batch",
                 bid,
-                "--adapter",
-                "agent_direct",
-                "--out-dir",
-                str(deliv_dir),
                 "--json",
             ]
         )
-        argv = [
-            "--workspace",
-            str(self.ws),
-            "verify-w2-delivery",
-            "--novel",
-            novel_id,
-            "--batch",
-            bid,
-            "--out-dir",
-            str(deliv_dir),
-            "--adapter",
-            "agent_direct",
-            "--json",
-        ]
-        if w2_decisions is not None:
-            dec_p = bd / "staging" / f"{delivery_name}_decisions.json"
-            _write_json(dec_p, w2_decisions)
-            argv.extend(["--w2-decisions", str(dec_p)])
-        integrity._dispatch(argv)
-        return deliv_dir
+        return bd / "deliveries" / delivery_name
 
 
 class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
-    """W3 Lane B direct brief, sample guidance, seam continuity, newterms & merge arbitration."""
+    """W3 Direct brief, sample guidance, seam continuity, newterms & merge arbitration."""
 
     def test_agent_direct_brief_crlf_cast_heading_and_delivery_guards(self) -> None:
         cond_term = _make_master_term(
@@ -184,95 +165,36 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
             ],
         )
         mg_doc = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
-        prof_doc = cm.read_json_file(nd / "NOVEL_PROFILE.json")
 
-        # 1. CRLF style_text is normalized to LF and Cast Gender is injected once
-        deliv_lf = bd / "deliveries" / "DEL_LF"
-        AgentDirectAdapter().serialize_delivery(
-            out_dir=deliv_lf,
-            source_clean_path=bd / "SOURCE_CLEAN.txt",
-            master_glossary=mg_doc,
-            novel_profile=prof_doc,
-            style_text="Giữ giọng kể tự nhiên.\r\nGiữ đúng tên riêng.\r\n",
-            batch_id=bid,
-        )
-        brief_bytes = (deliv_lf / "W3_DIRECT_BRIEF.md").read_bytes()
-        self.assertNotIn(b"\r", brief_bytes)
-        brief_text = brief_bytes.decode("utf-8")
-        self.assertEqual(brief_text.count("# CAST - CHARACTER GENDERS"), 1)
-        self.assertIn("Lâm Thanh", brief_text)
-        self.assertNotIn("Giữ nghĩa thường khi chỉ nước và lửa", brief_text)
-        self.assertIn("Giữ nghĩa thường khi chỉ nước và lửa", str(batch._window_glossary(mg_doc["terms"],[],"林青喝下火水")[0]))
+        # 1. Conditional term guidance stays in window glossary; verify-w2-delivery verifies Direct inputs without delivery files
+        self.assertIn("Giữ nghĩa thường khi chỉ nước và lửa", str(batch._window_glossary(mg_doc["terms"], [], "林青喝下火水")[0]))
+        self._project_and_verify_direct("SYNTH_DIRECT_BRIEF", bd, bid)
+        bs = json.loads((bd / "BATCH_STATE.json").read_text(encoding="utf-8"))
+        self.assertEqual(bs["stage"], "W3")
+        self.assertIn("w2_verified", bs)
+        self.assertNotIn("w3_lane", bs)
+        self.assertNotIn("w3_adapter", bs)
 
-        # 2. Fenced or 4-space indented '# CAST - CHARACTER GENDERS' MUST NOT suppress real Cast injection
-        fenced_style = "Ví dụ:\n```markdown\n# CAST - CHARACTER GENDERS\n- fake\n```\n"
-        indented_style = "Ví dụ:\n    # CAST - CHARACTER GENDERS\n    - fake\n"
-        real_cast_style = "Giọng kể chuẩn.\n\n# CAST - CHARACTER GENDERS\n- Lâm Thanh (林青): male\n"
-        self.assertFalse(_has_real_cast_heading(fenced_style))
-        self.assertFalse(_has_real_cast_heading(indented_style))
-        self.assertTrue(_has_real_cast_heading(real_cast_style))
-
-        for tag, style_src, expected_cast_count in (
-            ("DEL_FENCE", fenced_style, 2),  # 1 inside fence + 1 real injected heading
-            ("DEL_INDENT", indented_style, 2),  # 1 indented + 1 real injected heading
-            ("DEL_REAL", real_cast_style, 1),  # existing real heading not duplicated
-        ):
-            d_dir = bd / "deliveries" / tag
-            AgentDirectAdapter().serialize_delivery(
-                out_dir=d_dir,
-                source_clean_path=bd / "SOURCE_CLEAN.txt",
-                master_glossary=mg_doc,
-                novel_profile=prof_doc,
-                style_text=style_src,
-                batch_id=bid,
-            )
-            txt = (d_dir / "W3_DIRECT_BRIEF.md").read_text(encoding="utf-8")
-            self.assertEqual(txt.count("# CAST - CHARACTER GENDERS"), expected_cast_count, tag)
-            self.assertIn("Lâm Thanh", txt)
-
-        # 3. verify-w2-delivery enforces contextual conditional meanings & forbids --out-zip on agent_direct
-        deliv_ok = self._project_and_verify_direct("SYNTH_DIRECT_BRIEF", bd, bid, delivery_name="DEL_OK")
-        with self.assertRaises(cm.NWUError) as ctx_zip:
-            integrity._dispatch(
-                [
-                    "--workspace",
-                    str(self.ws),
-                    "verify-w2-delivery",
-                    "--novel",
-                    "SYNTH_DIRECT_BRIEF",
-                    "--batch",
-                    bid,
-                    "--out-dir",
-                    str(deliv_ok),
-                    "--adapter",
-                    "agent_direct",
-                    "--out-zip",
-                    str(bd / "deliveries" / "bad.zip"),
-                ]
-            )
-        self.assertEqual(ctx_zip.exception.code, "ZIP_MODE")
-
-        # Removing the direct delivery header must fail closed
-        brief_p = deliv_ok / "W3_DIRECT_BRIEF.md"
-        brief_orig = brief_p.read_text(encoding="utf-8")
-        brief_p.write_text(brief_orig.replace("# Lane B", "# wrong"), encoding="utf-8", newline="\n")
-        with self.assertRaises(cm.NWUError) as ctx_cond:
-            integrity._dispatch(
-                [
-                    "--workspace",
-                    str(self.ws),
-                    "verify-w2-delivery",
-                    "--novel",
-                    "SYNTH_DIRECT_BRIEF",
-                    "--batch",
-                    bid,
-                    "--out-dir",
-                    str(deliv_ok),
-                    "--adapter",
-                    "agent_direct",
-                ]
-            )
-        self.assertEqual(ctx_cond.exception.code, "W2_DELIVERY_INVALID")
+        # 2. Empty CANON_STYLE.md fails closed on verify-w2-delivery
+        canon_p = nd / "CANON_STYLE.md"
+        orig_canon = canon_p.read_text(encoding="utf-8")
+        canon_p.write_text("   \n", encoding="utf-8")
+        try:
+            with self.assertRaises(cm.NWUError) as ctx_empty:
+                integrity._dispatch(
+                    [
+                        "--workspace",
+                        str(self.ws),
+                        "verify-w2-delivery",
+                        "--novel",
+                        "SYNTH_DIRECT_BRIEF",
+                        "--batch",
+                        bid,
+                    ]
+                )
+            self.assertEqual(ctx_empty.exception.code, "EMPTY_CANON_STYLE")
+        finally:
+            canon_p.write_text(orig_canon, encoding="utf-8")
 
     def test_w3_sample_guidance_propagation_and_reissue_without_downstream_invalidation(self) -> None:
         nd, bd, bid = self._seed_batch(
@@ -776,8 +698,8 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
                 "SYNTH_W3_SEAM",
                 "--batch",
                 bid1,
-                "--delivery-id",
-                "DEL_DIRECT",
+                "--origin",
+                "w3_direct",
                 "--raw0",
                 str(merged1),
             ]
@@ -1344,7 +1266,7 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
             [
                 "--workspace",
                 str(self.ws),
-                "slice-window",
+                "slice-window","--debug-json",
                 "--novel",
                 "SYNTH_W4_SLICE",
                 "--batch",
@@ -1353,6 +1275,7 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
                 "1,3",
                 "--mode",
                 "w2-source",
+                "--debug-json",
                 "--out-dir",
                 str(w2_dir),
             ]
@@ -1435,7 +1358,7 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
             [
                 "--workspace",
                 str(self.ws),
-                "slice-window",
+                "slice-window","--debug-json",
                 "--novel",
                 "SYNTH_W4_SLICE",
                 "--batch",
@@ -1444,6 +1367,7 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
                 "1,3",
                 "--mode",
                 "w4-semantic",
+                "--debug-json",
                 "--radar",
                 str(rad_p),
                 "--out-dir",
@@ -1457,9 +1381,9 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
         # Automatically links w3_newterms_merged.json & DOMAIN_ERRORS_AND_LORE.md in references
         self.assertFalse(any(ref.endswith("w3_newterms_merged.json") for ref in w4_pack["references"]))
         self.assertTrue(any(ref.endswith("DOMAIN_ERRORS_AND_LORE.md") for ref in w4_pack["references"]))
-        # Non-contiguous --chapters 1,3 filters out Ch 2 radar hits while keeping Ch 1, Ch 3, and global (None)
+        # Non-contiguous --chapters 1,3 filters out Ch 2 and global (None -> main_only) radar hits
         rad_ids = [r["candidate_id"] for r in w4_pack["radar"]]
-        self.assertEqual(rad_ids, ["R1", "R3", "RG"])
+        self.assertEqual(rad_ids, ["R1", "R3"])
 
     def test_w4_review_package_scenes_neutrality_keep_validation_and_reopen(self) -> None:
         locked = _make_master_term("T_LK", "星澜殿", "Tinh Lan Điện", category="entity.location", target_lock="ceo_lock")
@@ -1484,7 +1408,7 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
             [
                 "--workspace",
                 str(self.ws),
-                "build-review-pkg",
+                "build-review-pkg","--debug-json",
                 "--novel",
                 "SYNTH_W4_PKG",
                 "--batch",
@@ -1506,13 +1430,14 @@ class TestW2W4StagingAndScenePackage(_NWUEvolutionBase):
             [
                 "--workspace",
                 str(self.ws),
-                "build-review-pkg",
+                "build-review-pkg","--debug-json",
                 "--novel",
                 "SYNTH_W4_PKG",
                 "--batch",
                 bid,
                 "--keep",
                 str(keep_ok),
+                "--debug-json",
                 "--out-dir",
                 str(bd / "staging" / "pkg_keep"),
             ]
@@ -1764,22 +1689,6 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
             w3_lane="external_tbl",
             w3_adapter="tbl",
         )
-        deliv_dir = bd / "deliveries" / "DEL_TBL"
-        integrity._dispatch(
-            [
-                "--workspace",
-                str(self.ws),
-                "project-w2-delivery",
-                "--novel",
-                "SYNTH_LANG",
-                "--batch",
-                bid,
-                "--adapter",
-                "tbl",
-                "--out-dir",
-                str(deliv_dir),
-            ]
-        )
         integrity._dispatch(
             [
                 "--workspace",
@@ -1789,10 +1698,6 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
                 "SYNTH_LANG",
                 "--batch",
                 bid,
-                "--adapter",
-                "tbl",
-                "--out-dir",
-                str(deliv_dir),
             ]
         )
 
@@ -1812,8 +1717,8 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
                     "SYNTH_LANG",
                     "--batch",
                     bid,
-                    "--delivery-id",
-                    "DEL_TBL",
+                    "--origin",
+                    "manual",
                     "--raw0",
                     str(p),
                 ]
@@ -2008,9 +1913,12 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
             _make_master_term("T2", "雅利洛-VI", "Jarilo-VI", category="lore.place", decision_status="approved"),
             _make_master_term("T3", "希望有羽毛", "Hope Is the Thing With Feathers", category="lore.place", decision_status="approved"),
             _make_master_term("T4", "酒吧", "bar", category="lore.place", decision_status="approved"),
-            _make_master_term("T5", "待定", "PendingTerm", category="lore.place", decision_status="pending"),
+            _make_master_term("T5", "待定", "PendingTerm", category="lore.place", decision_status="branch_c_watchlist"),
             _make_master_term("T6", "废弃", "DeprecatedTerm", category="lore.place", decision_status="deprecated"),
         ]
+        from workflow.helpers.terms import live_glossary
+        mg_doc["terms"][4]["usage_note"] = "Unconfirmed. Check locally."
+        mg_doc["terms"] = live_glossary({"terms": mg_doc["terms"]})["terms"]
         _write_json(nd / "MASTER_GLOSSARY.json", mg_doc)
 
         out_after = bd / "staging" / "rad_after.jsonl"
@@ -2051,17 +1959,16 @@ import unittest
 
 class TestRevision13(unittest.TestCase):
     def test_related_and_watch_coverage(self):
-        from workflow.helpers import guarded_patch as g, integrity as i
+        from workflow.helpers import guarded_patch as g, terms as th
         root = dict(source="Ax",target="New",canonical_id="R")
         rows = [dict(source=f"Ax{k}",target="Old",canonical_id=str(k)) for k in range(51)]
         terms = [root,*rows,rows[-1],dict(rows[0],canonical_id="other",decision_status="deprecated")]
         self.assertEqual(len(g._find_related_compound_review_candidates(dict(terms=terms), [dict(op="update",after=root)])),51)
-        item = dict(root,decision_status="branch_b_watchlist",source_variants=["Alias"])
+        item = dict(root,decision_status="branch_b_watchlist",source_variants=["Alias"],usage_note="check scene")
         w = dict(term_source="Alias",branch="B",expected_target="New")
-        self.assertEqual(i._watch_issues([item],[w],"Alias"),([],[]))
-        self.assertEqual(i._watch_issues([item],[dict(w,branch="C")],"Ax"),(["R"],[]))
-        self.assertEqual(i._watch_issues([item],[],"none"),([],[]))
-        self.assertEqual(i._watch_issues([dict(item,uses=[{}])],[],"Ax"),([],["R"]))
+        self.assertTrue(th.watch_matches_term(w, item))
+        self.assertFalse(th.watch_matches_term(dict(term_source="Other",branch="B",expected_target="New"), item))
+        self.assertEqual([r["canonical_id"] for r in th.watch_rows([item])], ["R"])
 
 
 if __name__ == "__main__":

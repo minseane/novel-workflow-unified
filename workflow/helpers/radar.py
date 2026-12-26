@@ -232,8 +232,9 @@ def _split_sentences(text: str) -> list[str]:
     return sentences
 
 
-def _extract_context_sentences(text: str, needle: str | None = None, target_line_idx: int | None = None, column: int | None = None) -> list[str]:
-    """Extract 2-3 context sentences centered on target line index first, falling back to needle."""
+@lru_cache(maxsize=2)
+def _sentence_index(text):
+    # Scan each source/reader chapter once, even for many glossary hits.
     raw_lines = re.split(r"\r\n?|\n", text)
     sentences: list[str] = []
     line_to_sent_indices: dict[int, list[int]] = {}
@@ -248,6 +249,12 @@ def _extract_context_sentences(text: str, needle: str | None = None, target_line
                 line_to_sent_indices.setdefault(l_idx, []).append(len(sentences))
                 sentences.append(s)
 
+    return raw_lines, sentences, line_to_sent_indices
+
+
+def _extract_context_sentences(text: str, needle: str | None = None, target_line_idx: int | None = None, column: int | None = None) -> list[str]:
+    """Extract 2-3 context sentences centered on target line index first, falling back to needle."""
+    raw_lines, sentences, line_to_sent_indices = _sentence_index(text)
     if not sentences:
         return []
     if len(sentences) <= 3:
@@ -570,8 +577,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             raise cm.NWUError(cm.EXIT_USAGE, "INVALID_MASTER_GLOSSARY", str(errors[0]))
     if not v2 and not master_rows and not bs_doc.get("delivery_id") and batch_glossary_path.is_file():
         bg_doc = cm.read_json_file(batch_glossary_path, exit_on_bad_json=cm.EXIT_USAGE)
-        bg_schema = vs.load_schema(cm.schemas_dir(workspace), "BATCH_GLOSSARY.schema.json")
-        bg_errs = vs.validate_json_schema(bg_doc, bg_schema) + vs.validate_batch_glossary_invariants(bg_doc)
+        bg_errs = vs.validate_batch_glossary_invariants(bg_doc)
         if bg_errs:
             raise cm.NWUError(
                 cm.EXIT_USAGE,
@@ -685,31 +691,36 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         message: str = "",
     ) -> None:
         canonical_type = "watchlist_hit" if kind == "w4_watchlist_hit" else kind
-        if canonical_type in {"glossary_longest_match","watchlist_hit"}:
-            def excerpt(value,needle):
-                if len(value)<=180:
-                    return value
-                pos = value.find(needle) if needle else -1
-                if pos < 0:
-                    return value[:80]+"…"+value[-80:]
-                return value[max(0,pos-80):pos+len(needle)+80]
-            source_term = detail.get("term_cn") or detail.get("source_variant")
-            target = detail.get("expected_target")
-            for key in ("source_context_sentences","reader_context_sentences"):
-                if detail.get(key):
-                    needle = source_term if key.startswith("source") else target
-                    detail[key] = [excerpt(t,needle) for t in detail[key]]
-            if detail.get("source_line_text"):
-                detail["source_line_text"] = excerpt(detail["source_line_text"],source_term)
-            context_sentences = [excerpt(t,source_term if source_term and source_term in t else target) for t in context_sentences]
+        if canonical_type in {"watchlist_hit","glossary_longest_match","inconsistent"}:
+            # Keep the actual hit rather than the neighbouring sentence at index zero.
+            needles = [detail.get(k) for k in ("earlier_form","expected_target","term_cn","source_variant")]
+            for key in ("reader_context_sentences","source_context_sentences"):
+                detail.pop(key,None)
+            source_line = detail.pop("source_line_text","")
+            target_line = detail.pop("line_text","")
+            if canonical_type=="watchlist_hit":
+                context_sentences = [target_line or source_line]
+            example = next((s for s in context_sentences if any(t and t in s for t in needles)),
+                           target_line or source_line or next(iter(context_sentences),""))
+            start = max(0,next((example.find(t) for t in needles if t and t in example),0)-40)
+            context_sentences = [example[start:start+120]] if example else []
         msg = message.strip() if isinstance(message, str) and message.strip() else canonical_type
-        if canonical_type=="watchlist_hit" and detail.get("branch")=="C" and len(detail["term_cn"])==1:
-            group = (chapter_id,msg,detail.get("target_present_in_reader"),detail.get("file"))
-            if group in watch_groups:
-                watch_groups[group].setdefault("additional_anchors",[]).append(
-                    dict(anchor=anchor, source_line=detail["source_line"], occurrences=detail["line_occurrences"]))
+        if canonical_type in {"watchlist_hit","strays"}:
+            key = (canonical_type,chapter_id,msg,detail.get("canonical_id"),detail.get("branch"),
+                   detail.get("term_cn"),detail.get("expected_target"),detail.get("target_present_in_reader"),
+                   detail.get("file"),tuple((v["token"],v["reason"]) for v in detail.get("stray_tokens",[])))
+            if key in watch_groups:
+                where = dict(anchor=anchor)
+                if "source_line" in detail:
+                    where.update(source_line=detail["source_line"], occurrences=detail["line_occurrences"])
+                watch_groups[key].setdefault("additional_anchors",[]).append(where)
                 return
-            watch_groups[group] = detail
+            watch_groups[key] = detail
+            context_sentences = [line[:180] for line in context_sentences[:1]]
+            if "line_text" in detail:
+                detail["line_text"] = detail["line_text"][:180]
+        if canonical_type=="watchlist_hit":
+            msg = f"Check {detail['term_cn']} in context"
         candidates.append(
             {
                 "candidate_id": f"RAD_{len(candidates) + 1:04d}",
@@ -981,11 +992,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                      for name in dict.fromkeys([row["term_cn"],*row.get("source_variants",[])]) if name]
         glossary_terms = [dict(t,source="|".join([t["source"],*t.get("source_variants",[])]))
                           for t in current if t.get("decision_status","approved") in ("approved","branch_b_watchlist")] if master_rows else legacy_glossary
+        src_context = src_by_ch[ch].raw_bytes.decode() if ch in src_by_ch else ""
         approved_master_ascii_entries = []
-        for mterm in current:
-            if not isinstance(mterm, dict) or mterm.get("decision_status") != "approved":
-                continue
-            mtgt = str(mterm.get("target") or "").strip()
+        for mterm, label in ((row,label) for row in current if row.get("decision_status","approved")=="approved"
+                             for label in [row.get("target"),*(u["target"] for u in row.get("uses",[]))]):
+            mtgt = str(label or "").strip()
             if not mtgt:
                 continue
             m_ascii_toks = [w for w in _WORD_TOKEN_RE.findall(mtgt) if w.isascii()]
@@ -1003,8 +1014,9 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             # Only proper-noun / acronym / capitalized approved targets qualify for verbatim exact-case line span matching;
             # bare all-lowercase common words never match out-of-context without chapter source grounding.
             exact_line_rx: re.Pattern[str] | None = None
-            if any(ch_c.isupper() for ch_c in mtgt):
-                exact_line_rx = _ascii_target(mtgt)
+            if any(ch_c.isupper() for ch_c in mtgt) or (
+                    src_context and any(v in src_context and _compile_term_rx(v).search(src_context) for v in m_variants)):
+                exact_line_rx = _compile_term_rx(mtgt)
             approved_master_ascii_entries.append((m_variants, mtgt, m_ascii_toks, exact_line_rx))
         glossary_variants: list[tuple[str, str, str, str, re.Pattern[str], re.Pattern[str]]] = []
         target_to_sources: dict[str, dict[str, Any]] = {}
@@ -1032,7 +1044,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     info["variant_rxs"].append(v_rx)
             # Project terms are checked against chapter source and exact names below.
             # Never whitelist an English common noun throughout a Direct batch.
-            if bs_doc.get("w3_adapter") == "agent_direct":
+            if not legacy_glossary:
                 continue
             # Single-token ASCII targets protect that exact token; multi-word targets protect ONLY the full phrase!
             if target.isascii() and _WORD_TOKEN_RE.fullmatch(target):
@@ -1305,6 +1317,16 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             unprot_rdr_nums[nm.group(1)] += 1
                 src_cn_num_vals = _extract_source_cn_numeric_values(src_body)
                 rdr_body_lower = rdr_body.casefold()
+
+                # Account for matched integer units only, once per actual conversion.
+                if "亿" in src_body and "triệu" in rdr_body_lower:
+                    millions = Counter(re.findall(r"(?<![\w.,])([1-9]\d*)\s+triệu\b",rdr_body_lower))
+                    for value in re.findall(r"(?<![A-Za-z0-9_.,])([1-9]\d*)\s*亿",src_body):
+                        scaled = value+"00"
+                        if millions[scaled] and src_nums[value]:
+                            millions[scaled] -= 1
+                            src_nums[value] -= 1
+                            src_nums[scaled] += 1
 
                 missing_nums: list[str] = []
                 for num_str, scnt in sorted(src_nums.items()):
@@ -1850,6 +1872,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     src_ctx = _extract_context_sentences(src_full, needle=term_cn, target_line_idx=src_entry["rel_idx"])
                     detail_w: dict[str, Any] = {
                         "branch": witem["branch"],
+                        "canonical_id": witem.get("canonical_id"),
                         "term_cn": term_cn,
                         "expected_target": exp_target,
                         "ordinary_senses_note": witem["ordinary_senses_note"],
@@ -1997,7 +2020,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         message=f"Watchlist ({witem['branch']}) {term_cn!r} -> {exp_target!r}: {witem['ordinary_senses_note']}",
                     )
 
-    out_sha = cm.atomic_write_bytes(out_path, cm.dump_jsonl_bytes(candidates), verify_readback=True)
+    data = "".join(json.dumps(row, ensure_ascii=False, separators=(",",":"))+"\n" for row in candidates)
+    out_sha = cm.atomic_write_bytes(out_path, data.encode(), verify_readback=True)
     counts_by_type = dict(sorted(Counter(c["type"] for c in candidates).items()))
 
     return {
@@ -2015,6 +2039,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         "out": str(out_path),
         "out_sha256": out_sha,
         "chapters_scanned": all_chapters,
+        "main_only": [r for r in candidates if r.get("chapter_id") is None],
         "total_candidates": len(candidates),
         "counts_by_kind": counts_by_type,
         "counts_by_type": counts_by_type,

@@ -1,6 +1,6 @@
 # NWU Rare Case Index (`G12` Trigger-Driven Cold-Shelf)
 
-> **Purpose:** Keep baseline NWU stage instructions and `STYLE.yaml` lean for standard batches while giving agents deterministic **on-demand lookup triggers** (`RC-01` through `RC-06`) when real novel artifacts exhibit rare, high-risk edge cases.
+> **Purpose:** Keep baseline NWU stage instructions and `CANON_STYLE.md` lean for standard batches while giving agents deterministic **on-demand lookup triggers** (`RC-01` through `RC-06`) when real novel artifacts exhibit rare, high-risk edge cases.
 > **Load Rule:** Do NOT pre-load Cold-Shelf modules unless an observed `Trigger` matches active source or QA evidence. Never invent rare problems that do not exist in the current batch.
 
 ---

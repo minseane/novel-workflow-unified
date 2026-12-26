@@ -9,7 +9,6 @@
     "workspace_id",
     "name",
     "workspace_type",
-    "external_translation_lane",
     "direct_translation_lane",
     "novel_isolation",
     "release",
@@ -96,7 +95,10 @@
         },
         "skill_path": {
           "type": "string",
-          "enum": [".agents/skills/nwu-direct-translate/SKILL.md", "workflow/stages/W3_DIRECT.md"]
+          "enum": [
+            ".agents/skills/nwu-direct-translate/SKILL.md",
+            "workflow/stages/W3_DIRECT.md"
+          ]
         },
         "worker_brief": {
           "type": "string",

@@ -1,0 +1,539 @@
+"""Focused v2.1.0 P0.1 §3 A1/A2 tests for NWU (terms, batch W1/W2/resume, guarded_patch term/relation, integrity W2 loader)."""
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from workflow.helpers import _common as cm
+from workflow.helpers import batch, guarded_patch as gp, integrity, terms as tm
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _make_workspace(tmp: Path) -> Path:
+    ws = tmp / "ws"
+    ws.mkdir(parents=True, exist_ok=True)
+    for rel in ("WORKSPACE.json", "workflow/schemas", "novels/_template", "presets"):
+        src = REPO_ROOT / rel
+        dst = ws / rel
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        elif src.is_file():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    (ws / "user_config").mkdir(parents=True, exist_ok=True)
+    return ws
+
+
+def _init_v2_novel(ws: Path, novel_id: str = "DemoKnow", *, eol: str = "LF", trailing_eol: bool = True, blank_policy: str = "single_blank_between_paragraphs") -> Path:
+    batch._dispatch(["--workspace", str(ws), "init-novel", "--novel", novel_id, "--json"])
+    nd = ws / "novels" / novel_id
+    prof_path = nd / "NOVEL_PROFILE.json"
+    prof = cm.read_json_file(prof_path)
+    prof["source_eol"] = eol
+    prof["trailing_eol"] = trailing_eol
+    prof["blank_line_policy"] = blank_policy
+    cm.atomic_write_json(prof_path, prof)
+    master = {
+        "schema_version": 2,
+        "updated_at": "2026-12-26T00:00:00Z",
+        "novel_id": novel_id,
+        "terms": [],
+    }
+    cm.atomic_write_json(nd / "MASTER_GLOSSARY.json", master)
+    cast = {
+        "schema_version": 1,
+        "novel_id": novel_id,
+        "relations": [],
+    }
+    cm.atomic_write_json(nd / "CAST_RELATIONS.json", cast)
+    (nd / "CANON_STYLE.md").write_text("# Canon\nKeep formal tone.\n", encoding="utf-8")
+    return nd
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    return path
+
+
+class TestKnowledge210NWU(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(prefix="nwu_know210_")
+        self.tmp = Path(self._tmp.name)
+        self.ws = _make_workspace(self.tmp)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    # --- A1: probe-source summary vs --full, W1 zero_blank_lines/CRLF/trailing_eol, POSTED_CLEAN_GUARD, resume user_prefs ---
+
+    def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):
+        nd = _init_v2_novel(self.ws, "ProbeBook", eol="CRLF", trailing_eol=True, blank_policy="zero_blank_lines")
+        src = nd / "SOURCE" / "ORIGINAL" / "big.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        chunks = []
+        for i in range(1, 106):
+            if i in (1, 21, 41, 61, 81, 101):
+                chunks.append(f"第{i // 20 + 1}卷 卷名{i}")
+            # Transition blank style at chapter 55
+            if i < 55:
+                chunks.extend([f"第{i}章 标题{i}", f"正文甲{i}。", f"正文乙{i}。"])
+            else:
+                chunks.extend([f"第{i}章 标题{i}", "", f"正文甲{i}。", "", f"正文乙{i}。"])
+        src.write_bytes(("\r\n".join(chunks) + "\r\n").encode("utf-8"))
+
+        summary, _ = batch._dispatch(["--workspace", str(self.ws), "probe-source", "--source", str(src), "--novel", "ProbeBook", "--json"])
+        self.assertEqual(summary["source_eol"], "CRLF")
+        self.assertTrue(summary["trailing_eol"])
+        self.assertIsInstance(summary["chapter_ids"], dict)
+        self.assertEqual(summary["chapter_ids"]["count"], 105)
+        self.assertEqual(summary["total_headings_count"], 105)
+        self.assertEqual(summary["unique_chapter_count"], 105)
+        self.assertLessEqual(len(summary["boundary_samples"]), 5)
+        self.assertTrue(summary["format_issues"])  # blank lines introduced after ch 55 violate zero_blank_lines
+        self.assertTrue(summary["format_transitions"])
+        self.assertEqual(summary["format_transitions"][0]["chapter"], 55)
+
+        full, _ = batch._dispatch(["--workspace", str(self.ws), "probe-source", "--source", str(src), "--novel", "ProbeBook", "--full", "--json"])
+        self.assertIsInstance(full["chapter_ids"], list)
+        self.assertEqual(len(full["chapter_ids"]), 105)
+        self.assertGreater(len(full["boundary_samples"]), 5)
+        # Boundary sample shows up to 5 preceding lines and following lines
+        self.assertEqual(len(full["boundary_samples"][1]["before"]), 5)
+        self.assertGreaterEqual(len(full["boundary_samples"][1]["after"]), 3)
+
+    def test_w1_zero_blank_crlf_trailing_eol_and_posted_clean_guard(self):
+        nd = _init_v2_novel(self.ws, "ZeroCrlf", eol="CRLF", trailing_eol=False, blank_policy="zero_blank_lines")
+        # A separator can also match noise, e.g. JA あとがき. Only the explicit note wins.
+        profile = nd / "NOVEL_PROFILE.json"
+        cfg = json.loads(profile.read_text(encoding="utf-8"))
+        cfg["author_note_policy"].update(preserve_in_full_reader=True, separator_patterns=["^上架感言$"])
+        profile.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        src = nd / "SOURCE" / "ORIGINAL" / "raw.txt"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        raw_text = "第1章 开篇\r\n第一段正文。\r\n求月票！\r\n第二段正文。\r\n上架感言\r\n第2章 启程\r\n第二章正文。"
+        src.write_bytes(raw_text.encode("utf-8"))
+
+        preview, _ = batch._dispatch([
+            "--workspace", str(self.ws), "clean-source", "--novel", "ZeroCrlf", "--source", str(src), "--json",
+        ])
+        self.assertEqual(preview["removed_lines"], 1)
+        cleaned_out = nd / "SOURCE" / "CORRECTED" / "clean.txt"
+        applied, _ = batch._dispatch([
+            "--workspace", str(self.ws), "clean-source", "--novel", "ZeroCrlf",
+            "--source", str(src), "--apply", "--plan-sha", preview["plan_sha256"], "--out", str(cleaned_out), "--json",
+        ])
+        cleaned_bytes = cleaned_out.read_bytes()
+        expected = "第1章 开篇\r\n第一段正文。\r\n第二段正文。\r\n上架感言\r\n第2章 启程\r\n第二章正文。".encode("utf-8")
+        self.assertEqual(cleaned_bytes, expected)
+        self.assertNotIn(b"\r\n\r\n", cleaned_bytes)
+        self.assertFalse(cleaned_bytes.endswith(b"\r\n"))
+
+        # check-source passes on exact zero_blank_lines + CRLF + trailing_eol=False
+        batch._dispatch(["--workspace", str(self.ws), "start", "--novel", "ZeroCrlf", "--range", "1-2", "--json"])
+        # Legacy v2 batch state may omit the optional per-chapter map.
+        state = nd / "batches" / "C1_2" / "BATCH_STATE.json"
+        legacy = json.loads(state.read_bytes())
+        legacy.pop("chapters", None)
+        state.write_text(json.dumps(legacy), encoding="utf-8")
+        chk, _ = batch._dispatch([
+            "--workspace", str(self.ws), "check-source", "--novel", "ZeroCrlf", "--batch", "C1_2",
+            "--source", str(cleaned_out), "--build-map", "--json",
+        ])
+        self.assertEqual(chk["active_chapters"], [1, 2])
+        self.assertEqual((nd / "batches" / "C1_2" / "SOURCE_CLEAN.txt").read_bytes(), expected)
+
+        # Mark chapter 1 POSTED in CHAPTER_MAP.csv -> POSTED_CLEAN_GUARD blocks apply, --allow-above-posted-only skips ch 1
+        cmap_path = nd / "CHAPTER_MAP.csv"
+        rows = cm.read_chapter_map(nd)
+        first = next(r for r in rows if r["canonical_chapter"] == "1")
+        first.update(status="ADOPTED_EXTERNAL_POSTED", notes="adopted_external: witness")
+        cmap_path.write_bytes(cm.updated_map(nd, [first])[1])
+        cleaned_out2 = nd / "SOURCE" / "CORRECTED" / "clean2.txt"
+        with self.assertRaises(cm.NWUError) as exc:
+            batch._dispatch([
+                "--workspace", str(self.ws), "clean-source", "--novel", "ZeroCrlf",
+                "--source", str(src), "--apply", "--plan-sha", preview["plan_sha256"], "--out", str(cleaned_out2), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "POSTED_CLEAN_GUARD")
+
+        prev_skip, _ = batch._dispatch([
+            "--workspace", str(self.ws), "clean-source", "--novel", "ZeroCrlf",
+            "--source", str(src), "--allow-above-posted-only", "--json",
+        ])
+        self.assertEqual(prev_skip["skipped_posted_chapters"], [1])
+        self.assertEqual(prev_skip["chapters"], 1)
+
+        # Repeated root path rejected
+        with self.assertRaises(cm.NWUError):
+            cm.assert_no_junction_escape(Path("novels/ZeroCrlf/SOURCE/ORIGINAL/raw.txt"), nd)
+
+    def test_resume_user_prefs_legacy_and_no_rewrite(self):
+        nd = _init_v2_novel(self.ws, "PrefsBook")
+        batch._dispatch(["--workspace", str(self.ws), "start", "--novel", "PrefsBook", "--range", "1-1", "--json"])
+        prefs_path = self.ws / "user_config" / "USER_PREFERENCES.json"
+        original_payload = {
+            "address_style": "mình/bạn",
+            "lang_proficiency": "intermediate",
+            "unrelated_secret": "do_not_leak",
+        }
+        raw_before = (json.dumps(original_payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        prefs_path.write_bytes(raw_before)
+
+        res, _ = batch._dispatch(["--workspace", str(self.ws), "resume", "--novel", "PrefsBook", "--batch", "C1_1", "--json"])
+        self.assertEqual(res["user_prefs"], {"address_style": "mình/bạn", "language_proficiency": "intermediate"})
+        self.assertNotIn("unrelated_secret", res["user_prefs"])
+        # File must NOT be rewritten
+        self.assertEqual(prefs_path.read_bytes(), raw_before)
+
+        # Explicit language_proficiency=None still falls back to lang_proficiency
+        original_payload["language_proficiency"] = None
+        prefs_path.write_bytes(json.dumps(original_payload).encode("utf-8"))
+        res2, _ = batch._dispatch(["--workspace", str(self.ws), "resume", "--novel", "PrefsBook", "--batch", "C1_1", "--json"])
+        self.assertEqual(res2["user_prefs"]["language_proficiency"], "intermediate")
+
+    # --- A2: --proposal main.jsonl --proposal extra.jsonl, discard/merge, Q058/Q011, manual ok, audit remark block ---
+
+    def test_patch_term_multi_proposal_verification_and_manual_ok(self):
+        nd = _init_v2_novel(self.ws, "PropBook")
+        # Seed one existing term via manual mode (NO --proposal, NO qa_id -> manual ok)
+        manual_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "patch" if False else "term", "--novel", "PropBook",
+            "--add", "--source", "旧城", "--target", "Cựu Thành", "--category", "entity.location", "--json",
+        ])
+        self.assertTrue(manual_res["written"])
+        existing_cid = manual_res["terms"][0]["canonical_id"]
+        # Clear non-character category auto-normalized gender -> not_applicable
+        self.assertEqual(manual_res["terms"][0]["gender"], "not_applicable")
+
+        # Generic entity.term should NOT force gender=not_applicable
+        generic_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--add", "--source", "迷雾", "--target", "Sương Mù", "--json",
+        ])
+        self.assertEqual(generic_res["terms"][0]["gender"], "unknown")
+
+        # Block writing audit logs into new remark
+        with self.assertRaises(cm.NWUError) as exc_audit:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--add", "--source", "暗影", "--target", "Ám Ảnh",
+                "--remark", "[QA] PASS 2026-12-26 C1_50", "--json",
+            ])
+        self.assertEqual(exc_audit.exception.code, "AUDIT_LOG_IN_REMARK")
+
+        staging = nd / "batches" / "C1_5" / "staging"
+        main_p = _write_jsonl(staging / "main.jsonl", [
+            {"qa_id": "Q001", "op": "new_term", "source": "林青", "proposed_target": "Lâm Thanh", "category": "entity.character"},
+            {"qa_id": "Q011", "op": "new_term", "source": "星辰剑", "proposed_target": "Tinh Thần Kiếm", "category": "object.item"},
+            {"qa_id": "Q058", "op": "new_term", "source": "苍穹阁", "proposed_target": "Thương Khung Các", "category": "entity.location"},
+            {"qa_id": "Q090", "op": "new_term", "source": "路人甲", "proposed_target": "Người Qua Đường A"},
+        ])
+        extra_p = _write_jsonl(staging / "extra.jsonl", [
+            {"qa_id": "Q001", "op": "adjust_master", "source_variants": ["古城"], "canonical_id": existing_cid, "source": "旧城", "old_target": "Cựu Thành", "proposed_target": "Thành Cổ"},
+            {"qa_id": "Q002", "op": "new_term", "source": "林青儿", "proposed_target": "Lâm Thanh"},
+        ])
+
+        # 1) Ambiguous qa_id without pack -> rejected
+        amb_patch = _write_jsonl(staging / "amb.jsonl", [
+            {"qa_id": "Q001", "op": "add", "source": "林青", "target": "Lâm Thanh", "category": "entity.character"},
+        ])
+        with self.assertRaises(cm.NWUError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(amb_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_AMBIGUOUS_QA_ID")
+
+        # 2) Q058 given Q011's target (or near-similar spelling) -> rejected naming both rows!
+        swap_patch = _write_jsonl(staging / "swap.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "target": "Lâm Thanh", "category": "entity.character"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Tinh Thần Kiếm", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Tinh Than Kiem", "category": "entity.location"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+            {"pack": "extra.jsonl", "qa_id": "Q001", "op": "update", "canonical_id": existing_cid, "target": "Thành Cổ"},
+            {"pack": "extra.jsonl", "qa_id": "Q002", "decision": "merge", "source": "林青儿", "merged_into": "Q001"},
+        ])
+        with self.assertRaises(cm.NWUError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(swap_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_TARGET_MISMATCH")
+        self.assertIn("Q058", str(exc.exception))
+        self.assertIn("Q011", str(exc.exception))
+
+        # 3) Extra pack dropped -> rejected
+        dropped_patch = _write_jsonl(staging / "dropped.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "target": "Lâm Thanh", "category": "entity.character"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Tinh Thần Kiếm", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Thương Khung Các", "category": "entity.location"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+        ])
+        with self.assertRaises(cm.NWUError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(dropped_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "DROPPED_PROPOSAL_ITEMS")
+        self.assertIn("extra.jsonl", str(exc.exception))
+
+        # 4) Valid ID format pointing to wrong entity ("ID đúng dạng sai người") -> rejected
+        wrong_id_p = _write_jsonl(staging / "wrong_id_prop.jsonl", [
+            {"qa_id": "Q700", "op": "adjust_master", "canonical_id": existing_cid, "source": "完全无关", "proposed_target": "Khác"},
+        ])
+        wrong_id_patch = _write_jsonl(staging / "wrong_id_patch.jsonl", [
+            {"pack": "wrong_id_prop.jsonl", "qa_id": "Q700", "op": "update", "canonical_id": existing_cid, "target": "Khác"},
+        ])
+        with self.assertRaises(cm.NWUError) as exc:
+            gp._dispatch([
+                "--workspace", str(self.ws), "term", "--novel", "PropBook",
+                "--proposal", str(wrong_id_p), "--patch-file", str(wrong_id_patch), "--json",
+            ])
+        self.assertEqual(exc.exception.code, "PROPOSAL_MISMATCH")
+
+        # 5) Complete valid multi-proposal patch with discard & merge retained -> succeeds, zero QA metadata in Master!
+        good_patch = _write_jsonl(staging / "good.jsonl", [
+            {"pack": "main.jsonl", "qa_id": "Q001", "op": "add", "source": "林青", "source_variants": ["林青", "阿青", "林青儿"], "target": "Lâm Thanh", "category": "entity.character"},
+            {"pack": "main.jsonl", "qa_id": "Q011", "op": "add", "source": "星辰剑", "target": "Tinh Thần Kiếm", "category": "object.item"},
+            {"pack": "main.jsonl", "qa_id": "Q058", "op": "add", "source": "苍穹阁", "target": "Thương Khung Các", "category": "entity.location"},
+            {"pack": "main.jsonl", "qa_id": "Q090", "decision": "discard", "source": "路人甲"},
+            {"pack": "extra.jsonl", "qa_id": "Q001", "op": "update", "source_variants": ["古城"], "canonical_id": existing_cid, "target": "Thành Cổ"},
+            {"pack": "extra.jsonl", "qa_id": "Q002", "decision": "merge", "source": "林青儿", "merged_into": "main.jsonl:Q001"},
+        ])
+        originals = [json.loads(x) for x in good_patch.read_text(encoding="utf-8").splitlines()]
+        master_path = nd / "MASTER_GLOSSARY.json"
+        before = master_path.read_bytes()
+        for bad_ref in ("Q999", "Q001", "extra.jsonl:Q001", "lost_merge", "lost_adjust"):
+            with self.subTest(ref=bad_ref):
+                broken = [dict(x) for x in originals]
+                if bad_ref == "lost_merge":
+                    broken[0]["source_variants"] = ["阿青"]
+                elif bad_ref == "lost_adjust":
+                    broken[-2].pop("source_variants")
+                else:
+                    broken[-1]["merged_into"] = bad_ref
+                bad = _write_jsonl(staging / ("bad_" + bad_ref.replace(":", "_") + ".jsonl"), broken)
+                with self.assertRaises(cm.NWUError) as lost:
+                    gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "PropBook",
+                                  "--proposal", str(main_p), "--proposal", str(extra_p),
+                                  "--patch-file", str(bad), "--check-only", "--json"])
+                self.assertIn(lost.exception.code, ("INVALID_MERGE_DECISION", "PROPOSAL_MISMATCH"))
+                self.assertEqual(master_path.read_bytes(), before)
+
+        ok_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--proposal", str(main_p), "--proposal", str(extra_p), "--patch-file", str(good_patch), "--json",
+        ])
+        self.assertTrue(ok_res["written"])
+        self.assertEqual(ok_res["proposal_audit"]["proposals_checked"], 6)
+        self.assertEqual(ok_res["proposal_audit"]["applied"], 4)
+        self.assertEqual(len(ok_res["proposal_audit"]["discarded"]), 1)
+        self.assertEqual(len(ok_res["proposal_audit"]["merged"]), 1)
+        # Verify zero QA metadata persisted in MASTER_GLOSSARY.json and self-variant stripped
+        saved = cm.read_json_file(nd / "MASTER_GLOSSARY.json")
+        raw_saved = json.dumps(saved, ensure_ascii=False)
+        for forbidden in ("qa_id", "proposal_pack", "merged_into", "discard"):
+            self.assertNotIn(forbidden, raw_saved)
+        lin = next(t for t in saved["terms"] if t["source"] == "林青")
+        self.assertEqual(lin.get("source_variants"), ["阿青", "林青儿"])
+
+        # 6) Near-duplicate target warning on overlapping active terms
+        near_res, _ = gp._dispatch([
+            "--workspace", str(self.ws), "term", "--novel", "PropBook",
+            "--add", "--source", "林城", "--target", "Lâm Thành", "--category", "entity.character", "--json",
+        ])
+        self.assertTrue(any("NEAR_DUPLICATE_TARGET_WARNING" in w for w in near_res["warnings"]))
+
+    def test_patch_relation_endpoints_soft_category_warning_id_view_and_resume_noop(self):
+        nd = _init_v2_novel(self.ws, "RelBook")
+        r1, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "RelBook", "--add", "--source", "主角", "--target", "Nhân Vật Chính", "--category", "entity.character", "--json"])
+        r2, _ = gp._dispatch(["--workspace", str(self.ws), "term", "--novel", "RelBook", "--add", "--source", "铁剑盟", "--target", "Thiết Kiếm Minh", "--category", "entity.organization", "--json"])
+        cid_char = r1["terms"][0]["canonical_id"]
+        cid_org = r2["terms"][0]["canonical_id"]
+
+        staging = nd / "batches" / "C1_5" / "staging"
+        rel1 = {"id": "rel_char_org", "from": {"ids": [cid_char]}, "to": {"ids": [cid_org]}, "from_ch": 1, "through_ch": 10, "call": "Quý minh", "note": "Formal"}
+        rel2 = {"id": "rel_big", "from": {"ids": [cid_char]}, "to": {"ids": [cid_org]}, "from_ch": 11, "through_ch": None, "call": "Các vị", "note": "x" * 34000}
+        pf = staging / "rels.json"
+        pf.parent.mkdir(parents=True, exist_ok=True)
+        pf.write_text(json.dumps([rel1, rel2], ensure_ascii=False), encoding="utf-8")
+
+        # Preview > 32 KB omits preview, but --id retrieves full entry & shows endpoints + soft non-character warning
+        omitted, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--check-only", "--json"])
+        self.assertTrue(omitted["preview_omitted"])
+        self.assertTrue(any("non-character" in w for w in omitted["warnings"]))
+        self.assertIn(f"{cid_char} · 主角 → Nhân Vật Chính (entity.character)", omitted["relation_views"][0]["from_display"])
+        self.assertIn(f"{cid_org} · 铁剑盟 → Thiết Kiếm Minh (entity.organization)", omitted["relation_views"][0]["to_display"])
+
+        by_id, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--check-only", "--id", "rel_char_org", "--json"])
+        self.assertFalse(by_id.get("preview_omitted", False))
+        self.assertEqual(len(by_id["preview"]), 1)
+        self.assertEqual(by_id["preview"][0]["id"], "rel_char_org")
+
+        # Commit rel1 only, then re-send [rel1, rel2] (partial interruption resume) -> rel1 unchanged, rel2 added; re-send again -> NOOP!
+        p1 = staging / "rel1.json"
+        p1.write_text(json.dumps([rel1], ensure_ascii=False), encoding="utf-8")
+        c1, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(p1), "--json"])
+        self.assertTrue(c1["written"])
+        self.assertEqual(c1["added_ids"], ["rel_char_org"])
+        self.assertNotEqual(c1["before_sha"], c1["after_sha"])
+
+        c2, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--json"])
+        self.assertTrue(c2["written"])
+        self.assertEqual(c2["unchanged_ids"], ["rel_char_org"])
+        self.assertEqual(c2["added_ids"], ["rel_big"])
+
+        c3, _ = gp._dispatch(["--workspace", str(self.ws), "relation", "--novel", "RelBook", "--patch-file", str(pf), "--json"])
+        self.assertFalse(c3["written"])
+        self.assertTrue(c3["noop"])
+        self.assertEqual(c3["before_sha"], c3["after_sha"])
+
+    # --- A2: scoped CAST 4096 parity, compact_term audit stripping, risky_old_hits, reduce-staging byte packs, single-load caching ---
+
+    def test_migration_annotation_preserves_domain_conditions(self):
+        log = "Migrated from historical milestones: C001_100_APPROVED"
+        original = dict(remark="at school only", usage_note=log+" | at school only")
+        row = tm.compact_term(original)
+        self.assertEqual(row["remark"],"at school only")
+        self.assertFalse(row.get("usage_note"))
+        self.assertIn(log,original["usage_note"])
+        self.assertEqual(tm.compact_term(dict(usage_note=log+" | title only"))["usage_note"],"title only")
+        prefix = "Migrated from historical milestones: C1-C100"
+        audit = prefix + " audited in batch v2.0.1 (ref R8, unchanged across 4 passes, zero collisions detected)"
+        self.assertEqual(tm.reading_note(audit + " | at school only"), "at school only")
+        self.assertIn("at school only", tm.reading_note(prefix + " at school only"))
+
+    def test_cast_4096_parity_pin_narrator_and_compact_term_audit_strip(self):
+        nd = _init_v2_novel(self.ws, "CastBook")
+        terms_list = [
+            {"canonical_id": "C1", "source": "阿雪", "target": "A Tuyết", "category": "entity.character", "decision_status": "approved", "locked": True,
+             "remark": "[QA] PASS 2026-12-20 C1_50 | Giữ xưng hô lạnh; Independent QA verified 2026-12-21"},
+            {"canonical_id": "C2", "source": "师父", "target": "Sư Phụ", "category": "entity.character", "decision_status": "approved"},
+            {"canonical_id": "C3", "source": "路人", "target": "Người Lạ", "category": "entity.character", "decision_status": "approved"},
+        ]
+        # compact_term strips pure audit fragments even with linked=True, while preserving craft condition & CEO_LOCK!
+        comp = tm.compact_term(terms_list[0], linked=True)
+        self.assertIn("Giữ xưng hô lạnh", comp["remark"])
+        self.assertIn("CEO_LOCK", comp["remark"])
+        self.assertNotIn("[QA] PASS", comp["remark"])
+        self.assertNotIn("Independent QA verified", comp["remark"])
+
+        edges = [
+            {"id": "active_scene", "from": {"ids": ["C1"]}, "to": {"ids": ["C2"]}, "from_ch": 1, "through_ch": 5, "call": "Sư phụ"},
+            {"id": "off_scene", "from": {"ids": ["C1"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 5, "call": "Ngươi"},
+            {"id": "narrator_role", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C1"]}, "from_ch": 1, "through_ch": 5, "note": "3rd person"},
+            {"id": "pinned_in_range", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 2, "pin": True, "note": "Keep title"},
+            {"id": "pinned_expired", "from": {"triggers": ["narrator"]}, "to": {"ids": ["C3"]}, "from_ch": 1, "through_ch": 1, "pin": True, "note": "Ch1 only"},
+        ]
+        small_cast = {"schema_version": 1, "novel_id": nd.name, "relations": edges}
+        small_bytes = json.dumps(small_cast, ensure_ascii=False).encode("utf-8")
+        self.assertLess(len(small_bytes), 4096)
+        (nd / "CAST_RELATIONS.json").write_bytes(small_bytes)
+        res_small = [r["id"] for r in tm.relations_for(nd, terms_list, "ed1", [2], text="师父开口了。", prev_tail="阿雪点头。")]
+
+        # Pad identical CAST over 4096 bytes -> must yield identical business result!
+        big_bytes = small_bytes + b"\n" + b" " * 5000
+        self.assertGreater(len(big_bytes), 4096)
+        (nd / "CAST_RELATIONS.json").write_bytes(big_bytes)
+        res_big = [r["id"] for r in tm.relations_for(nd, terms_list, "ed1", [2], text="师父开口了。", prev_tail="阿雪点头。")]
+
+        self.assertEqual(res_small, res_big)
+        self.assertEqual(set(res_small), {"active_scene", "narrator_role", "pinned_in_range"})
+        self.assertNotIn("off_scene", res_small)
+        self.assertNotIn("pinned_expired", res_small)
+
+    def test_w2_risky_old_hits_reduce_staging_byte_packs_and_single_load_cast(self):
+        nd = _init_v2_novel(self.ws, "W2Book")
+        master = {
+            "schema_version": 2,
+            "updated_at": "2026-12-26T00:00:00Z",
+            "novel_id": "W2Book",
+            "terms": [
+                {"canonical_id": "T_CLEAN", "source": "灵石", "target": "Linh Thạch", "category": "object.item", "decision_status": "approved", "locked": True},
+                {"canonical_id": "T_SUB", "source": "黑铁", "target": "Hắc Thiết", "category": "object.item", "decision_status": "approved"},
+                {"canonical_id": "T_LONG", "source": "黑铁城", "target": "Hắc Thiết Thành", "category": "entity.location", "decision_status": "approved"},
+                {"canonical_id": "T_VAR", "source": "陈玄", "source_variants": ["老陈"], "target": "Trần Huyền", "category": "entity.character", "decision_status": "approved"},
+                {"canonical_id": "T_BRANCH", "source": "青云", "target": "Thanh Vân", "category": "entity.organization", "decision_status": "branch_b_watchlist", "usage_note": "Sect name only"},
+                {"canonical_id": "T_CASE", "source": "Helios", "target": "Helios", "category": "entity.character", "decision_status": "approved"},
+            ],
+        }
+        cm.atomic_write_json(nd / "MASTER_GLOSSARY.json", master)
+        cast = {
+            "schema_version": 1,
+            "novel_id": "W2Book",
+            "relations": [
+                {"id": "r1", "from": {"ids": ["T_VAR"]}, "to": {"ids": ["T_CASE"]}, "from_ch": 1, "through_ch": None, "call": "Helios"},
+            ],
+        }
+        cm.atomic_write_json(nd / "CAST_RELATIONS.json", cast)
+
+        src_file = nd / "SOURCE" / "ORIGINAL" / "w2.txt"
+        src_file.parent.mkdir(parents=True, exist_ok=True)
+        src_text = (
+            "第1章 开端\n\n"
+            "老陈拿着灵石走进黑铁城，看着青云牌匾，喊了一声HELIOS。\n\n"
+            "第2章 继续\n\n"
+            "黑铁城里灵石很多。\n\n"
+            "第3章 尾声\n\n"
+            "老陈离开了。\n"
+        )
+        src_file.write_bytes(src_text.encode("utf-8"))
+        batch._dispatch(["--workspace", str(self.ws), "start", "--novel", "W2Book", "--range", "1-3", "--json"])
+        batch._dispatch(["--workspace", str(self.ws), "check-source", "--novel", "W2Book", "--batch", "C1_3", "--source", str(src_file), "--build-map", "--json"])
+
+        # Slice W2 window -> verify risky_old_hits + single load_cast call!
+        out_dir = nd / "batches" / "C1_3" / "staging" / "w2_slice"
+        with mock.patch("workflow.helpers.terms.load_cast", wraps=tm.load_cast) as spy_cast:
+            sl_res, _ = batch._dispatch([
+                "--workspace", str(self.ws), "slice-window", "--novel", "W2Book", "--batch", "C1_3",
+                "--mode", "w2-source", "--chapters", "1-3", "--out-dir", str(out_dir), "--json",
+            ])
+            self.assertEqual(spy_cast.call_count, 1)
+        risky = set(sl_res["risky_old_hits"])
+        self.assertIn("T_SUB", risky)     # subterm swallowed by longer hit 黑铁城
+        self.assertIn("T_VAR", risky)     # matched via alias 老陈
+        self.assertIn("T_BRANCH", risky)  # branch B watchlist
+        self.assertIn("T_CASE", risky)    # unmatched equivalent HELIOS vs Helios
+        self.assertNotIn("T_CLEAN", risky)
+
+        # verify-w2-delivery loads CAST once across all 3 chapters!
+        with mock.patch("workflow.helpers.terms.load_cast", wraps=tm.load_cast) as spy_w2:
+            v_res, _ = integrity._dispatch([
+                "--workspace", str(self.ws), "verify-w2-delivery", "--novel", "W2Book", "--batch", "C1_3", "--json",
+            ])
+            self.assertEqual(v_res["status"], "OK")
+            self.assertEqual(spy_w2.call_count, 1)
+
+        # reduce-staging --emit-2b-packs respects byte budget (~35 KB) and carries related_locked & qa_identity_conflict
+        st = nd / "batches" / "C1_3" / "staging"
+        big_rows = [
+            {"qa_id": f"Q{i:03d}", "op": "new_term", "source": f"灵石脉{i}", "needs_research": True, "context": "文" * 600}
+            for i in range(1, 26)
+        ]
+        # Add an identity conflict (same pack + qa_id, different source)
+        big_rows.append({"qa_id": "Q001", "op": "new_term", "source": "冲突词", "needs_research": True})
+        big_rows.extend({"qa_id": q, "source": "龙石", "op": "new_term", "needs_research": True,
+                         "context": "文" * 6000} for q in ("Q058", "Q111"))
+        in_p = _write_jsonl(st / "raw_2a.jsonl", big_rows)
+        out_p = st / "reduced_2a.jsonl"
+        red, _ = batch._dispatch([
+            "--workspace", str(self.ws), "reduce-staging", "--novel", "W2Book", "--batch", "C1_3",
+            "--stage", "w2", "--emit-2b-packs", "--inputs", str(in_p), "--out", str(out_p), "--json",
+        ])
+        self.assertGreater(len(red["research_packs"]), 1)  # 25 rows * ~1.9 KB > 35 KB -> split by bytes, NOT fixed 65!
+        self.assertTrue(any("qa_identity_conflict" in x for x in red["resolve_first"]))
+        parts = [g for pack in red["research_packs"] for g in pack if g["root"] == "龙石"]
+        self.assertEqual([g["qa_ids"] for g in parts], [["Q058"], ["Q111"]])
+        first_group = red["research_packs"][0][0]
+        self.assertTrue(any(lk["canonical_id"] == "T_CLEAN" for lk in first_group.get("related_locked", [])))
+
+
+if __name__ == "__main__":
+    unittest.main()

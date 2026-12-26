@@ -42,6 +42,7 @@ _EPUB_SCENE_BREAK_RE = re.compile(r"^(?:\*\s*\*\s*\*+|\*{3,}|-{3,}|—\s*—(?:\
 # Author-note vs scene-break & translator-note patterns
 _GENERIC_DASH_SEP_RE = re.compile(r"^\s*(?:-{3,}|={3,}|_{3,}|~{3,}|—{3,}|─{3,}|━{3,}|-\s+-\s+-)\s*$")
 _STAR_SCENE_BREAK_RE = re.compile(r"^\s*(?:\*{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
+_PURE_STAR_BREAK_RE = re.compile(r"^\s*\*{3,}\s*$")
 _TRANSLATOR_NOTE_LINE_RE = re.compile(
     r"^\s*(?:[\(\[\{【（*_\-—–]*\s*)?(?:"
     r"chú\s+thích(?:\s+(?:của\s+)?(?:người\s+dịch|dịch\s+giả))?(?:\s*[:：.\-—–\)\]\}】）]|\s*$)|"
@@ -530,12 +531,14 @@ def _format_publish_chapter_detailed(
     body_lines = lines[1:]
 
     prefix_rule = profile.get("reader_prefix_rule") or {}
+    has_hako_prefix = "hako_prefix" in prefix_rule
     hako_prefix = str(prefix_rule.get("hako_prefix", ""))
     if apply_hako_prefix:
         if hako_prefix and not heading.startswith(hako_prefix):
             heading = f"{hako_prefix}{heading}"
     else:
-        heading = cm._strip_hako_prefix(heading, hako_prefix or "*** ").strip()
+        strip_prefix = hako_prefix if has_hako_prefix else "*** "
+        heading = cm._strip_hako_prefix(heading, strip_prefix).strip()
 
     stripped_note = False
     ambiguous: list[dict[str, Any]] = []
@@ -1802,10 +1805,20 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 if apply_hako_prefix:
                     if profile.get("blank_line_policy") == "zero_blank_lines":
                         rendered_txt = _hako_spacing(rendered_txt)
-                    for number,line in enumerate(rendered_txt.splitlines()[1:],2):
-                        if line.lstrip().startswith("***"):
-                            raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
-                                              f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
+                    ch_lines_hako = rendered_txt.splitlines(True)
+                    if ch_lines_hako and ch_lines_hako[0].lstrip().startswith("***"):
+                        converted_lines = [ch_lines_hako[0]]
+                        for number, raw_line in enumerate(ch_lines_hako[1:], 2):
+                            eol_part = raw_line[len(raw_line.rstrip("\r\n")):]
+                            core = raw_line[:-len(eol_part)] if eol_part else raw_line
+                            if _PURE_STAR_BREAK_RE.match(core):
+                                converted_lines.append("* * *" + eol_part)
+                            else:
+                                if core.lstrip().startswith("***"):
+                                    raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
+                                                      f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
+                                converted_lines.append(raw_line)
+                        rendered_txt = "".join(converted_lines)
                 heading_line = raw_txt.splitlines()[0].strip() if raw_txt.splitlines() else f"Chương {ch}"
                 if publish_format == "markdown":
                     heading_for_check = heading_line.lstrip("#").strip()
@@ -1820,6 +1833,11 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                 publish_item_map[ch] = rendered_txt.encode("utf-8")
                 publish_heading_map[ch] = heading_for_check
                 publish_note_count_map[ch] = len(kept_spans)
+
+            if apply_hako_prefix and any(h.lstrip().startswith("***") for h in publish_heading_map.values()):
+                for ch in chapter_nums:
+                    if not publish_heading_map[ch].lstrip().startswith("***"):
+                        raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX", f"C{ch}: mixed chapter prefixes.")
 
             def _render_publish_part(part_chs: list[int], part_canon: str) -> tuple[str, bytes]:
                 part_chunks = [publish_item_map[c] for c in part_chs]
@@ -1890,6 +1908,15 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     body_ls = [sb_repl if _SCENE_BREAK_EXPORT_RE.match(ln) else ln.strip() for ln in ch_lines[1:] if ln.strip()]
                     rendered_custom.append((ch, h_line, h_line + p_sep + p_sep.join(body_ls) + "\n"))
 
+                if any(h.lstrip().startswith("***") for _, h, _ in rendered_custom):
+                    for ch, h_line, content in rendered_custom:
+                        if not h_line.lstrip().startswith("***"):
+                            raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX", f"C{ch}: mixed chapter prefixes.")
+                        for number, line in enumerate(content.splitlines()[1:], 2):
+                            if line.lstrip().startswith("***"):
+                                raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
+                                                  f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
+
                 if c_split == "per_chapter":
                     fn_tpl = str(tpl.get("chapter_filename_template", f"Chapter_{{chapter:04d}}{ext}"))
                     if "{chapter" not in fn_tpl:
@@ -1932,7 +1959,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                         if not fn or fn != raw_fn or ".." in fn or fn.casefold() in seen_names:
                             raise cm.NWUError(cm.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Unsafe or colliding filename {raw_fn!r}")
                         seen_names.add(fn.casefold())
-                        pb = "\n\n".join(x[2] for x in grp).encode("utf-8")
+                        pb = "\n".join(x[2] for x in grp).encode("utf-8")
                         pchs = [x[0] for x in grp]
                         publish_specs.append(
                             {
@@ -1957,7 +1984,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                     if fn.casefold() in seen_names:
                         raise cm.NWUError(cm.EXIT_CONFLICT, "EXPORT_FILENAME_COLLISION", f"Colliding filename {fn!r}")
                     seen_names.add(fn.casefold())
-                    pb = "\n\n".join(x[2] for x in rendered_custom).encode("utf-8")
+                    pb = "\n".join(x[2] for x in rendered_custom).encode("utf-8")
                     publish_specs.append(
                         {
                             "member": fn,

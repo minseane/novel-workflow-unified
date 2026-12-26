@@ -1,6 +1,7 @@
 """Live meanings and chapter-specific renderings. Intervals are inclusive."""
 from __future__ import annotations
 import re
+from typing import Any
 
 DIMENSIONS = ("edition_id", "sense_id", "condition")
 
@@ -70,14 +71,14 @@ def project(terms, edition=None, chapters=None, *, include_deprecated=False, tex
         if not term.get("uses"):
             result.append(term)
             continue
-        rules = [r for r in term["uses"] if not edition or r.get("edition_id",edition)==edition]
+        rules = [r for r in term["uses"] if not edition or (r.get("edition_id") or edition)==edition]
         active, labels = [], set()
         covered = set()
         for number in numbers or (None,):
             if number and texts is not None:
                 body = texts.get(number,"")
-                
-                if not any(word in body for word in [term["source"], *term.get("source_variants",[])] if word):
+
+                if not any(present(word,body) for word in [term["source"], *term.get("source_variants",[])] if word):
                     continue
             matches = [r for r in rules if number is None or
                        r.get("from_chapter",1) <= number and (r.get("through_chapter") is None or number <= r["through_chapter"])]
@@ -108,7 +109,7 @@ def project(terms, edition=None, chapters=None, *, include_deprecated=False, tex
             if labels and term["target"] not in labels:
                 t["target"] = " / ".join(sorted(labels))
         notes = [f"C{r.get('from_chapter',1)}–{r.get('through_chapter') or '∞'} "
-                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] + (" · "+r["usage_note"] if r.get("usage_note") else "") for r in active]
+                 + " ".join(str(r[k]) for k in DIMENSIONS if r.get(k)) + " → " + r["target"] + (" · "+usage if (usage:=reading_note(r.get("usage_note"))) else "") for r in active]
         if notes:
             t["remark"] = " · ".join(filter(None,[term.get("remark"), *notes]))
         result.append(t)
@@ -207,20 +208,86 @@ def old_names(term, text):
                 yield old
                 break
 
+_AUDIT_META_TOKENS = (
+    r"(?:PASS|OK|FAIL|verified|approved|checked|accepted|reviewed|recorded|closed|"
+    r"đạt|đã\s+duyệt|đã\s+kiểm|xác\s+nhận|independent|qa|audit|review|verdict|status|"
+    r"result|by|on|at|for|in|batch|range|round|run|sha|worker|reviewer|main|w[1-6]|"
+    r"c\d+(?:[-_–]\d+)?|q\d+(?:[-_–]\d+)?|[0-9a-f]{7,64}|\d{4}[-/.]\d{2}[-/.]\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?Z?)?)"
+)
+_PURE_AUDIT_RE = re.compile(
+    r"^(?:"
+    r"(?:Prior:\s*)?Migrated from historical milestones:\s*(?:C\d+(?:[_-]C?\d+)?(?:_APPROVED)?(?:\s+audited in batch v[\d.]+(?:\s*\(ref R\d+, unchanged across \d+ passes, zero collisions detected\))?)?|obsolete)"
+    r"|\[(?:QA|audit|review|independent[- ]?qa)\](?:[\s:.,;/#@()\-–—]+" + _AUDIT_META_TOKENS + r")*[\s:.,;/#@()\-–—]*"
+    r"|(?:(?:independent|W[1-6])\s+)?(?:QA|audit|review)\s+(?:PASS|OK|verified|approved|checked|verdict|log|record|report|đạt)"
+    r"(?:[\s:.,;/#@()\-–—]+" + _AUDIT_META_TOKENS + r")*[\s:.,;/#@()\-–—]*"
+    r"|(?:biên bản|nhật ký)\s+(?:QA|audit|kiểm(?:\s+độc lập)?)"
+    r"(?:[\s:.,;/#@()\-–—]+" + _AUDIT_META_TOKENS + r")*[\s:.,;/#@()\-–—]*"
+    r")$",
+    re.I,
+)
+_AUDIT_HEADER_RE = re.compile(
+    r"^(?:\[(?:QA|audit|review|independent[- ]?qa)\]|(?:independent\s+)?(?:QA|audit)\s+(?:PASS|verdict|log|record|report)\b|"
+    r"(?:biên bản|nhật ký)\s+(?:QA|audit|kiểm(?:\s+độc lập)?)\b|(?:Prior:\s*)?Migrated from historical milestones:)",
+    re.I,
+)
+
+
+def _is_pure_audit_fragment(text: str) -> bool:
+    s = str(text or "").strip()
+    return bool(s) and not has_unresolved_remark(s) and bool(_PURE_AUDIT_RE.fullmatch(s))
+
+
+def has_audit_log_remark(text: Any) -> bool:
+    """Detect audit/QA log stamps so new Master remarks cannot store audit transcripts."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    for line in raw.splitlines():
+        for part in line.split("|"):
+            for sub in part.split(";"):
+                s = sub.strip()
+                if not s:
+                    continue
+                if _is_pure_audit_fragment(s) or _AUDIT_HEADER_RE.match(s):
+                    return True
+    return False
+
+
+def reading_note(note):
+    """Keep uncertain or mixed prose. Strip only standalone audit/provenance fragments."""
+    pieces = []
+    for part in str(note or "").split("|"):
+        text = part.strip()
+        if not text:
+            continue
+        if _is_pure_audit_fragment(text):
+            continue
+        if ";" in part or "\n" in part:
+            sep = "\n" if "\n" in part else ";"
+            kept = [sub.strip() for sub in part.split(sep) if sub.strip() and not _is_pure_audit_fragment(sub)]
+            if kept:
+                pieces.append((sep + " ").join(kept) if sep == ";" else "\n".join(kept))
+            continue
+        pieces.append(part)
+    return "|".join(pieces).strip()
+
+
 def compact_term(term, *, linked=False):
-    """Project current authority without copying migration logs into the reading view."""
+    """Project current authority without copying migration/audit logs into the reading view."""
+    row = term.copy()
+    note = reading_note(str(row.get("remark") or ""))
+    locked = term.get("locked") or term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked"
+    if locked and "CEO_LOCK" not in note:
+        note = ("CEO_LOCK " + note).strip()
+    usage = reading_note(row.get("usage_note"))
+    if usage and usage != note:
+        row["usage_note"] = usage
+    else:
+        row.pop("usage_note",None)
+    row["remark"] = note
     if linked or term.get("decision_status","approved") != "approved" or term.get("scope")=="contextual" or any(
             term.get(k) for k in ("uses","condition","context_condition")):
-        return term
-    row = term.copy()
-    note = str(row.get("remark") or "")
-    if note.startswith("Migrated from historical milestones:"):
-        history, _, rest = note.partition("|")
-        if not has_unresolved_remark(history):
-            note = rest.lstrip()
-    if term.get("locked") or term.get("target_lock")=="ceo_lock" or term.get("authority_tier")=="ceo_locked":
-        note = "CEO_LOCK " + note
-    row["remark"] = note.strip()
+        return row
     if not has_unresolved_remark(note) and not term.get("negative_guards") and len(term.get("senses") or []) <= 1:
         row.pop("source_context_short",None)
     return row
@@ -317,52 +384,69 @@ def validate_master(workspace, nd, doc, *, cast=None):
     return errors + cast_issues(workspace, cast, doc, editions)
 
 
-def relations_for(novel_dir, terms, edition, chapters, text="", prev_tail=""):
-    """Select only active directed rules. A pinned rule still respects its interval."""
+def load_cast(novel_dir):
+    """Read once per operation. Reuse this exact snapshot for validation and selection."""
     from workflow.helpers import _common as cm
     path = cm.assert_no_junction_escape(novel_dir/"CAST_RELATIONS.json",novel_dir)
     if not path.is_file():
+        return None
+    return cm.read_json_file(path)
+
+
+_NARRATOR_TRIGGERS = frozenset({"narrator", "narration", "người kể chuyện", "người kể", "dẫn chuyện", "旁白", "語り手"})
+
+
+def relations_for(novel_dir, terms, edition, chapters, text="", prev_tail="", *, cast=None):
+    """Select directed rules by scene, edition and inclusive cutover, independent of JSON size."""
+    doc = cast if cast is not None else load_cast(novel_dir)
+    if doc is None:
+        from workflow.helpers import _common as cm
         if cm.read_json_file(novel_dir/"MASTER_GLOSSARY.json").get("schema_version")==2:
             raise ValueError("Missing CAST_RELATIONS.json")
         return []
-    data = cm.read_bytes_strict(path)
-    doc = cm.strict_json_loads(data.decode("utf-8"))
     if doc.get("novel_id") != novel_dir.name or doc.get("schema_version") != 1:
         raise ValueError("Invalid CAST identity")
     if not doc["relations"]:
         return []
     refs = {t["canonical_id"]:t for t in terms}
     scene = prev_tail[-1600:] + "\n" + text
-    def present(who):
+    def side_present(who):
         words = list(who.get("triggers",[]))
         for cid in who.get("ids",[]):
             t = refs.get(cid)
             if not t:
                 raise ValueError("Unknown CAST reference: "+cid)
-            words.extend([t["source"],t["target"],*t.get("source_variants",[])])
-            if t.get("uses"):
-                for active in project([t], edition, chapters):
-                    words.extend(rule["target"] for rule in active["uses"])
-        return any(word in scene for word in words if word)
+            for active in project([t], edition, chapters):
+                words.extend(forms(active))
+                words.append(active["target"])
+                words.extend(rule["target"] for rule in active.get("uses",[]))
+                nick = active.get("nicknames")
+                if isinstance(nick, str) and nick.strip():
+                    words.append(nick.strip())
+                elif isinstance(nick, list):
+                    words.extend(x.strip() for x in nick if isinstance(x, str) and x.strip())
+        return any(present(word, scene) for word in words if word)
     def matches_scene(edge):
         speaker = edge["from"]
+        sp_triggers = [str(x).strip().casefold() for x in speaker.get("triggers", []) if str(x).strip()]
         narrator = not speaker.get("ids") and (
             edge["id"].casefold().startswith(("narrator_", "narration_"))
-            or not speaker.get("triggers")
+            or not sp_triggers
+            or all(tok in _NARRATOR_TRIGGERS for tok in sp_triggers)
         )
-        return (narrator or present(speaker)) and present(edge["to"])
+        return (narrator or side_present(speaker)) and side_present(edge["to"])
 
     return [edge for edge in doc["relations"] if
-            edge.get("edition_id",edition) == edition and
+            (not edition or not edge.get("edition_id") or edge["edition_id"] == edition) and
             any(edge["from_ch"] <= n and (edge["through_ch"] is None or n <= edge["through_ch"]) for n in chapters)
-            and (len(data)<=4096 or edge.get("pin") or matches_scene(edge))]
+            and (edge.get("pin") or matches_scene(edge))]
 
 def watch_rows(projected):
     """Legacy reader shape, computed only from active Master decisions."""
     return [{"term_cn":t["source"],"canonical_id":t["canonical_id"],
              "source_variants":t.get("source_variants",[]),"expected_target":t["target"],
              "branch":t["decision_status"][7].upper(),
-             "ordinary_senses_note":t.get("usage_note") or t.get("remark","")}
+             "ordinary_senses_note":reading_note(t.get("usage_note")) or reading_note(t.get("remark"))}
             for t in projected if t.get("decision_status","").startswith("branch_")]
 
 
@@ -373,3 +457,116 @@ def overlap(a,b):
                and (x.get("through_chapter") or float("inf"))>=y.get("from_chapter",1)
                and (y.get("through_chapter") or float("inf"))>=x.get("from_chapter",1)
                for x in ranges(a) for y in ranges(b))
+
+
+# Match aliases in the actual source and project the cues for local translation.
+def watch_matches_term(watch_item: dict, term: dict) -> bool:
+    """A pinned ID must agree with the supplied names. Legacy rows match by name."""
+    names = set(forms(watch_item))
+    wid = str(watch_item.get("canonical_id") or "").strip()
+    tid = str(term.get("canonical_id") or "").strip()
+    if wid and tid:
+        return wid == tid and (not names or bool(names.intersection(forms(term))))
+    return bool(names.intersection(forms(term)))
+
+
+def forms(term):
+    primary = term.get("source") or term.get("term_cn") or term.get("term_source") or ""
+    return list(dict.fromkeys(s.strip() for part in [primary, *(term.get("source_variants") or term.get("variants") or [])]
+                              if isinstance(part,str) for s in part.split("|") if s.strip()))
+
+
+def present(token, text):
+    if not token or token not in text:
+        return False
+    # Latin names must not create phantom cast inside longer names. Han script runs are unsegmented.
+    left = r"(?<![A-Za-zÀ-ÖØ-öø-ÿĀ-žẠ-ỹ0-9_])" if token[0].isascii() and token[0].isalnum() else ""
+    right = r"(?![A-Za-zÀ-ÖØ-öø-ÿĀ-žẠ-ỹ0-9_])" if token[-1].isascii() and token[-1].isalnum() else ""
+    return not (left or right) or re.search(left+re.escape(token)+right,text) is not None
+
+
+def active_projected_terms(
+    master_terms: list[dict[str, Any]],
+    *,
+    source_text: str | None = None,
+    include_branch_c: bool = False,
+) -> list[dict[str, Any]]:
+    """Filter active non-deprecated terms (omitting Branch C short forms by default)."""
+    selected: list[dict[str, Any]] = []
+    for term in master_terms:
+        if not isinstance(term, dict):
+            continue
+        status = term.get("decision_status", "approved")
+        if status == "deprecated":
+            continue
+        if status == "branch_c_watchlist" and not include_branch_c:
+            continue
+        if source_text is not None:
+            if not any(present(c,source_text) for c in forms(term)):
+                continue
+        selected.append(term)
+    selected.sort(key=lambda t: (-len(str(t.get("source", ""))), str(t.get("canonical_id", "")), str(t.get("source", ""))))
+    return selected
+
+
+def sense_notes(term):
+    """Conditions shared by the Direct brief and scene window."""
+    senses = term.get("senses") or []
+    for sense in senses:
+        meaning = sense["meaning"].strip()
+        if len(senses) == 1 and meaning == term["target"] and sense.get("usage_type") in {"proper", "proper_noun"}:
+            continue
+        yield f"{sense.get('sense_id', '')} {sense.get('usage_type', 'Sense')}: {meaning}".strip()
+    guards = term.get("negative_guards") or []
+    if guards:
+        yield "Avoid: " + "; ".join(guards)
+
+
+VALID_CAST_GENDERS = frozenset({"male", "female", "neutral"})
+
+
+def always_inject_cast_gender_block(terms, *, source_text=None):
+    rows = []
+    for term in active_projected_terms(terms, source_text=source_text, include_branch_c=True):
+        gender = term.get("gender")
+        category = str(term.get("category") or "").strip().lower().removeprefix("entity.").split(".", 1)[0]
+        if gender == "not_applicable" or (category not in {"character", "person"} if category else gender not in VALID_CAST_GENDERS):
+            continue
+        names = [s for s in forms(term) if source_text is None or present(s, source_text)]
+        condition = " · only for this character" if term.get("decision_status") == "branch_c_watchlist" else ""
+        rows.append(f"- {term['target']} ({' | '.join(names)}): {gender or 'unknown'}{condition}")
+    return "# CAST - CHARACTER GENDERS\n" + "\n".join(dict.fromkeys(rows)) + "\n" if rows else ""
+
+
+def _app_remark(text, source, target):
+    """Remove only whole administrative fragments. Projected usage follows ' · '."""
+    redundant = {target, f"{source} → {target}", f"{source} -> {target}", f"{source} = {target}"}
+    admin = (r"(?:chờ Main tra|pending (?:Main )?review|[\w.-]+_TERM_\d+|"
+             r"(?:auto[- ]?)?(?:imported|migrated)(?: from (?:legacy|v\d+(?:\.\d+)*|MASTER_GLOSSARY(?:\.json)?))?|"
+             r"(?:nhập|di chuyển) từ (?:bản cũ|v\d+(?:\.\d+)*))[.!]?")
+    notes = []
+    for fragment in text.split(" · "):
+        part = re.sub(r"(?i)(?:^|\s*\|\s*)(?:prior:\s*)?migrated from historical milestones\b[^|]*",
+                      "", fragment).strip(" |")
+        if part and part not in redundant and not re.fullmatch(admin, part, re.I):
+            notes.append(part)
+    return " · ".join(notes)
+
+
+def contextual_notes(terms):
+    """Keep actual distinctions, without repeating the dictionary in the brief."""
+    for term in terms:
+        details = list(sense_notes(term))
+        details = [" ".join(note.split()) for note in details]
+        scope = term.get("scope", "global")
+        if scope != "global" or term.get("decision_status") == "branch_b_watchlist":
+            details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
+        if term.get("decision_status") == "branch_c_watchlist":
+            details.insert(0, "Only in the stated context. No automatic substitution.")
+        if not details and not term.get("uses"):
+            continue
+        remark = _app_remark(term.get("remark") or "", term["source"], term["target"])
+        if remark:
+            details.append("Reference (may be outdated): " + " ".join(remark.split()))
+        if details:
+            yield f"- {term['source']} → {term['target']} · " + " · ".join(details)

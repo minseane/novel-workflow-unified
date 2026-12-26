@@ -23,9 +23,9 @@
 
 ## 3. Nhiệm Vụ Cốt Lõi
 
-1. **Kiểm encoding & vệ sinh cấu trúc theo profile:** Phát hiện ký tự lỗi (`\ufffd`), dòng rác trang web, tiêu đề lặp 69shuba, ruby, thụt dòng, ngoặc toàn độ rộng sai chuẩn, hoặc dòng trắng có dụng ý bị xóa nhầm khi chuẩn hóa.
+1. **Kiểm encoding & vệ sinh cấu trúc theo profile:** Phát hiện ký tự lỗi (`\ufffd`), dòng rác trang web, tiêu đề lặp 69shuba, ruby, thụt dòng, ngoặc toàn độ rộng sai chuẩn, kiểu xuống dòng (`CRLF`/`LF`, `trailing_eol`, `zero_blank_lines`, `compact`, `preserve`), hoặc dòng trắng có dụng ý bị xóa nhầm khi chuẩn hóa. Kiểm tra bảo vệ chương đã đăng (`POSTED_CLEAN_GUARD`) theo đúng ấn bản; không tự loại chương đã đăng khi người dùng chưa yêu cầu.
 2. **Đọc hai phía mọi chỗ cắt đáng ngờ:**
-   - So sánh dòng thô trước chuẩn hóa với kết quả tách chương.
+   - So sánh dòng thô trước chuẩn hóa với kết quả tách chương. Với ranh quyển nghi vấn, xem khoảng **5 dòng cuối trước ranh** và phần nối kế tiếp để phân biệt lời tác giả với chính văn theo chính sách truyện — không giả định regex tự quyết và không tự xén.
    - Phân biệt dứt khoát vết trang web lặp (nên bỏ) với câu trong lời kể/lời thoại/tên chương hoặc đoạn cố ý ngắt (phải giữ nguyên 100% nội dung và đề xuất `false_heading_guards[]`).
    - Không bao giờ đề xuất xóa theo tần suất hay sửa chữ trong chính văn để tránh khớp regex.
 3. **Phân loại `TITLE_ONLY` và `BODY_MISSING`:**
@@ -57,4 +57,4 @@
 
 Kiểm cả hai mẫu nhiễu ở W1_SOURCE, trích cảnh để Main xét.
 
-Khi nối lát, đọc lại phần nguồn động và kiểm đủ mốc theo bản gốc.
+Khi nối lát, đọc lại phần nguồn động và kiểm đủ mốc theo bản gốc. Vai trò auditor hỗ trợ nguồn khó, không thay quyền chốt `W1`.

@@ -6,7 +6,9 @@
 - **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; tuyệt đối không đọc hay vay mượn thuật ngữ từ truyện khác.
 Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi. 2B xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh. Ghi quy ước đã chốt một lần trong CANON_STYLE qua Main. Giữ needs_research cho địa danh, lịch sử, điển cố, từ mượn và tiếng lóng còn nghi vấn. Hai bản sao cùng bài là một nguồn. Trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ. Không gửi văn truyện riêng vào truy vấn.
 
-- Ưu tiên `read_parts`. Chỉ tra `window.json` khi thiếu hoặc nghi lệch. Xem cả đoạn nối, lát Master và nguồn. Tra CANON_STYLE cho phần còn thiếu.
+- **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A mở phần đã cấp bằng công cụ đọc, **không tự chạy shell**, **không tra web** và không sửa nguồn/tri thức. Thiếu cảnh thì mở đúng tệp/đoạn bằng công cụ đọc hoặc yêu cầu Main cấp bổ sung (nếu host chỉ có shell, Main trích phần cần đọc). Chỉ 2B mới tra web khi cần bằng truy vấn công khai ngắn; không tự đưa bản thảo riêng lên mạng.
+- **Ưu tiên `read_parts`.** Chỉ tra `window.json` khi bật `--debug-json` hoặc nghi lệch. Xem cả đoạn nối, lát Master và nguồn. Tra `CANON_STYLE.md` cho phần còn thiếu.
+- **Báo cáo:** Khi có quyền ghi, ghi tối đa một file JSONL/báo cáo vào đúng đường staging được giao và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp qua kênh có sẵn.
 
 ---
 
@@ -19,7 +21,7 @@ Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đ
 
 ### Chỉ được ghi vào 1 file staging JSONL được giao
 - Ví dụ: `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_mine_<tên_phần>.jsonl`
-- **Cấm ghi vào:** `MASTER_GLOSSARY.json`, `CAST_RELATIONS.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, `BATCH_GLOSSARY.json`, `STYLE.yaml`, gói giao dịch và mọi file hệ thống. Main là người duy nhất gom và ghi chính thức.
+- **Cấm ghi vào:** `MASTER_GLOSSARY.json`, `CAST_RELATIONS.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl` và mọi file hệ thống. Main là người duy nhất gom và ghi chính thức.
 
 ---
 
@@ -33,13 +35,13 @@ Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đ
    - Phân biệt tên thật, chức danh/vai, biệt hiệu, kẻ mạo danh, người trùng tên, tên chế nhại và nghĩa phổ thông.
    - Xem đủ **hai chiều xưng hô** (`A -> B` và `B -> A`), tự xưng, lời trích và mốc chuyển vai/danh tính (để Main ghi vào `CAST_RELATIONS.json` cho `W3`, giúp người dịch biết ở cảnh nào ai đã biết gì).
    - Để trống điều chưa biết thay vì suy đoán. Bỏ các cụm không có giá trị lặp lại nếu xử lý tại cảnh đã đủ.
-3. **Định tuyến 3 nhánh đa nghĩa (`A / B / C`) & vệ sinh `|`:**
-   - **Nhánh A:** đơn nghĩa -> đưa vào `BATCH_GLOSSARY.json` và `MASTER_GLOSSARY.json`.
-   - **Nhánh B** gồm tên chính và nghĩa thường. Nêu dấu hiệu phân biệt thật, giữ đủ câu trong `ordinary_senses_note` để Main lập `usage_note`.
-   - **Nhánh C** bỏ dạng ngắn đa nghĩa khỏi bảng thay cứng. Giữ điều kiện cho Direct và W4. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
-   - **Vệ sinh `|`:** chỉ gom vào `variants` / nối `|` các dạng bề mặt của **cùng một thực thể duy nhất**.
+3. **Định tuyến 3 nhánh đa nghĩa (`A / B / C`) & vệ sinh biến thể:**
+   - **Nhánh A:** đơn nghĩa -> lưu chuẩn trong `MASTER_GLOSSARY.json`, cấp rõ cho Direct.
+   - **Nhánh B:** gồm tên chính và nghĩa thường. Nêu dấu hiệu phân biệt thật, giữ đủ câu trong `ordinary_senses_note` để Main lập `usage_note`.
+   - **Nhánh C:** dạng ngắn dễ va chạm -> giữ đủ nghĩa và điều kiện cảnh trong `ordinary_senses_note` và `senses` cho Direct và `W4`. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
+   - **Vệ sinh biến thể:** chỉ gom vào `variants` các dạng bề mặt của **cùng một thực thể duy nhất**. Chủ động báo `risky_old_hits` (mục cũ còn hiệu lực, biến thể, bí danh lẫn danh từ thường, mục con nuốt cụm dài, nghĩa theo mốc). Không ghi biên bản audit hay nhật ký vào `evidence`/`remark` mới.
 4. **Xác minh ngay trong lát được giao.**
-2A đọc trọn lát cả tiêu đề và legacy_verify_ids, không tra web. Ghi nghĩa, vị trí, biến thể và needs_research cho cả tên hiếm có rủi ro. Main gom bằng reduce-staging theo ID, nghĩa và ấn bản, với --emit-2b-packs, các nhóm research_packs dẫn đến số hàng rows_file tính từ 1. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B. Tra web ở 2B bằng từ khóa công khai, mở shared_terms và tra ID cho bí danh.
+2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, không tra web, không chạy shell. Ghi nghĩa, vị trí, biến thể và `needs_research` cho cả tên hiếm có rủi ro. Main gom bằng `reduce-staging` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, kèm `--emit-2b-packs` chia theo byte thực (thử khoảng **40 gốc trong ~35 KB**; một gốc dài có thể tách nhiều phần giữ đủ chứng cứ, mang tên khóa liên quan để khỏi tra lại). Số hàng trong `rows_file` tính từ 1. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B. Tra web ở 2B bằng từ khóa công khai ngắn (không xin phép từng từ), mở `shared_terms` và tra ID cho bí danh.
    - Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào evidence. Không tra lại nghĩa đã chốt có căn cứ và hết nghi vấn. Nếu thiếu quyền, công cụ hoặc chưa xác minh được, báo Main rõ lý do và giữ needs_research=true. Không suy ra tác giả tự đặt vì tìm không thấy.
 
 ---
@@ -72,8 +74,8 @@ Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên 
 - Chỉ lướt `pending-terms` mà không đọc nguyên văn lát cắt `SOURCE_CLEAN.txt` (dễ bỏ sót tên trong tiêu đề chương và câu thoại).
 - Để từ xuất hiện lặp lại kẹt ở pending mà không đề xuất nhánh `A / B / C` hoặc lý do cần người dùng chốt.
 - Tự bịa tên khóa cho `op` hoặc trường đích ngoài chuẩn trên.
-- Gộp hai thực thể khác nhau vào cùng một mảng `variants` / chuỗi `|`.
-- Tự sửa trực tiếp `MASTER_GLOSSARY.json`, `BATCH_GLOSSARY.json` hay `STYLE.yaml`.
+- Gộp hai thực thể khác nhau vào cùng một mảng `variants`.
+- Tự sửa trực tiếp `MASTER_GLOSSARY.json`, `CAST_RELATIONS.json` hay `CANON_STYLE.md`.
 
 ---
 
