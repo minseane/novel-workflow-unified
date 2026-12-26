@@ -20,8 +20,8 @@
       "bytes": 14425
     },
     "CHANGELOG.md": {
-      "sha256": "c43df6e7a3605b3a87a4107f20872a3d17f345ad8c2a28cede03f82b0eaac216",
-      "bytes": 46590
+      "sha256": "2dc6713ea39c293955fa0289e635592c50bae8ed7720f19e0aad5e1faf7611a5",
+      "bytes": 46737
     },
     "CLAUDE.md": {
       "sha256": "0b85de8fb77bdb3b651a3306bd44fd8897b5039d15f49e609d9f964797161a8a",
@@ -188,8 +188,8 @@
       "bytes": 41049
     },
     "workflow/helpers/CLI_INTERFACE.md": {
-      "sha256": "3a0640510e8c4465e257d6a061b5a26195284faa46cacf85f9d9a29e84cb7fbd",
-      "bytes": 32551
+      "sha256": "4d6fe916ade8ac4e279b0d393dbb2d6dc6fa6eab874e6854f06c563f65c14042",
+      "bytes": 32813
     },
     "workflow/helpers/__init__.py": {
       "sha256": "69427d7207014fbef2bd1b82359fa650ccfccbfc72e5673abed2bf3b31304ab0",
@@ -236,8 +236,8 @@
       "bytes": 34
     },
     "workflow/publishers/hako.py": {
-      "sha256": "c919350e12eff4469a4b434172e9b29ca6826232816a20c4a41c3dcb091e7bae",
-      "bytes": 69310
+      "sha256": "cc2692609d330d914bfecf98fdacf9f784c6fffc18a977fbf866abc8abd9f935",
+      "bytes": 80572
     },
     "workflow/schemas/BATCH_STATE.schema.json": {
       "sha256": "2f3cc753cfc615d72d8103fbe85459ad77b2de844266aecdc680a98a5fb5d014",
@@ -308,8 +308,8 @@
       "bytes": 27647
     },
     "workflow/stages/W5_CORRECTION_EXPORT.md": {
-      "sha256": "89ebb2ef1cba45ee00e7bdc5cb7449bb4edabb99751cdcb9c65fe25355ec2c91",
-      "bytes": 19015
+      "sha256": "3f3aac07b5901936d40af2b14be2fe431e30f73f9ddc0508a615b48930f5b29f",
+      "bytes": 19178
     },
     "workflow/stages/W6_LEARNING.md": {
       "sha256": "b91075f5708d2141a9a2d5bf0e88973e962b056b5d13895fcf9be13655148474",
@@ -476,8 +476,8 @@
       "bytes": 11888
     },
     "workflow/tests/test_hako_delta.py": {
-      "sha256": "6d7518bfbef0c7bf50e21517e3bea30f91c5e552eee608f47a7db5fd91749c54",
-      "bytes": 114557
+      "sha256": "e8b585bb00a889ac4e9f33f253e98288bef2ea0c4f977da834ad49b65ca8a164",
+      "bytes": 125680
     },
     "workflow/tests/test_helpers.py": {
       "sha256": "c9f0f3e46e267a4c3b6bbe87b8d956b9cd7fe751b6bf4930a3e18d6b2b58e631",
