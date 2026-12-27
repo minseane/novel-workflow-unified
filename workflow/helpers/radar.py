@@ -1093,6 +1093,13 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             # Check 9a (inconsistent mixed CJK+VI), Check 11 (strays)
             from workflow.helpers import inline_notes as _inotes  # noqa: PLC0415
 
+            for line in cm.find_editorial_placeholders(rdr_full):
+                e = rdr_lines[line-1]
+                emit("broken_placeholder", ch,
+                     _format_anchor(coord_mode, e["abs_line"], e["nonempty_idx"], e["text"]),
+                     _extract_context_sentences(rdr_full, needle=e["text"], target_line_idx=e["rel_idx"]),
+                     {"file":reader_label, "markers":["EDITORIAL_PLACEHOLDER"], "line_text":e["text"]},
+                     message="Remove editorial label from Reader")
             ch_joined = "\n".join(e["text"] for e in rdr_lines)
             masked_ch_joined, ch_note_syntax_errs = _inotes.mask_inline_notes_for_radar(ch_joined, source_script_re=_CJK_SPAN_RE)
             marker_lines = _inotes.without_note_markup(ch_joined).split("\n")

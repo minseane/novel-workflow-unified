@@ -518,7 +518,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         p_pl = subprocess.run(
             [sys.executable, "-B", str(nwu_py), "batch", "preset-list", "--json"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )
         self.assertEqual(p_pl.returncode, 0, p_pl.stderr)
         pl_doc = json.loads(p_pl.stdout)
@@ -528,7 +528,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         p_diag = subprocess.run(
             [sys.executable, "-B", str(nwu_py), "diagnose", "--json"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
         )
         self.assertEqual(p_diag.returncode, 0, p_diag.stderr)
         diag_doc = json.loads(p_diag.stdout)

@@ -2097,8 +2097,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None):
             mode = ""
         if term.get("locked"):
             meta.append("CEO_LOCK")
-        meta = list(dict.fromkeys(re.sub(r"\s*\| Prior: Migrated from [^|\n·;]+$", "",v).strip()
-                                  for v in [*meta,*sense_notes(term)]))
+        meta = list(dict.fromkeys(v.strip() for v in [*meta,*sense_notes(term)]))
         lead = "xét đúng nghĩa trong cảnh" if conditional else "→"
         rows.append(f"- {label} {lead} {term['target']}"+"".join(" · "+x for x in [mode,*meta] if x))
     for i,item in enumerate(watches):
@@ -4449,11 +4448,11 @@ def build_parser() -> cm.NWUArgumentParser:
             sp.add_argument("--reopen", action="store_true")
             sp.add_argument("--chapters")
         elif name == "build-review-pkg":
-            sp.add_argument("--delta-from",help="Full packet candidate SHA to compare")
+            sp.add_argument("--delta-from",help="Latest complete Full or Delta candidate SHA (not partial/debug)")
             sp.add_argument("--debug-json",action="store_true",help="Also export independent.json")
             sp.add_argument("--full-scenes",action="store_true",help="Keep full text even for long chapters with sparse edits")
             sp.add_argument("--chapters", help="Review subset only. Cover all changed/KEEP chapters across initial packets.")
-            sp.add_argument("--keep", help="Consequential KEEP JSON array: chapter_id, line, text")
+            sp.add_argument("--keep", help="KEEP JSON: chapter_id, line, text. Delta carries prior KEEP. Supply only new or intentionally reopened lines.")
             sp.add_argument("--out-dir", required=True, help="New folder inside batch staging")
         else:
             sp.add_argument("--reason", help="Ignored (legacy). Approval requires the draft SHA.")

@@ -796,6 +796,33 @@ def cmd_sha256(workspace: Path, args: Any) -> dict[str, Any]:
         }
 
 
+def _expired_scope_hits(terms, cast, edition, texts):
+    """Find reappearances before projection removes the term or its CAST edge."""
+    from workflow.helpers.terms import forms, present
+    hits = []
+    for t in terms:
+        if t.get("scope") not in ("arc","chapter") or t.get("decision_status")=="deprecated":
+            continue
+        uses = [u for u in t.get("uses",[]) if not u.get("edition_id") or u["edition_id"]==edition]
+        ends = [u["through_chapter"] for u in uses if u.get("through_chapter")]
+        if not ends:
+            continue
+        expired = [n for n in texts if n>min(ends) and not any(
+            u.get("from_chapter",1)<=n and (not u.get("through_chapter") or n<=u["through_chapter"]) for u in uses)]
+        if not expired:
+            continue
+        cid = t["canonical_id"]
+        chapters = [n for n in expired if any(present(word,texts[n]) for word in forms(t) if word)]
+        edges = [e["id"] for e in cast["relations"] if (not e.get("edition_id") or e["edition_id"]==edition)
+                 and any(cid in e[side].get("ids",[]) for side in ("from","to"))
+                 and any(e["from_ch"]<=n and (not e.get("through_ch") or n<=e["through_ch"]) for n in expired)]
+        if chapters or edges:
+            hits.append(dict(canonical_id=cid, chapter_count=len(chapters), chapters=chapters[:5],
+                             through_chapter=max(end for end in ends if end<=(chapters or expired)[0]-1),
+                             relation_ids=edges))
+    return hits
+
+
 def _w2_master(workspace, nd, state, profile, source, args):
     """Validate before projection. Scope terms by actual chapter before source matching."""
     from workflow.helpers import _common as cm
@@ -830,7 +857,8 @@ def _w2_master(workspace, nd, state, profile, source, args):
         [t for t in doc["terms"] if t["canonical_id"] in participants], edition, chapters)}
     evidence = dict(master_sha256=sha256_file(path), cast_sha256=sha256_file(cast_path),
                     source_clean_sha=sha256_bytes(source), legacy_verify_ids=pending)
-    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names), evidence
+    return dict(doc, terms=terms, relations=list(edges.values()), relation_names=names,
+                expired_scope_hits=_expired_scope_hits(doc["terms"],cast,edition,texts)), evidence
 
 
 def cmd_verify_w2_delivery(workspace, args):
@@ -867,7 +895,7 @@ def _verify_locked(workspace, args, nd, bd):
     state.update(stage="W3", w2_verified=dict(evidence, verified_at=now), updated_at=now)
     atomic_write_json(bd/"BATCH_STATE.json", state)
     return dict(status="OK", stage="W3", w2_verified=state["w2_verified"],
-                check_name_meanings=mismatches(master["terms"]))
+                expired_scope_hits=master["expired_scope_hits"], check_name_meanings=mismatches(master["terms"]))
 
 
 def _check_intake(state, origin, digest):
@@ -912,7 +940,9 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             if "\ufffd" in raw0_text:
                 raise NWUError(EXIT_IO, "REPLACEMENT_CHAR_ERROR", f"Replacement character U+FFFD found in {raw0_src}")
             raw0_sha = sha256_bytes(raw0_bytes)
+            from workflow.helpers import _common as cm
             origin = args.origin or "w3_direct"
+            editorial = cm.check_editorial(raw0_text, manual=origin=="manual")
             raw = assert_no_junction_escape(batch_dir/"RAW0.txt", novel_dir)
             if raw.exists():
                 if read_bytes_strict(raw) != raw0_bytes:
@@ -924,7 +954,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                         "RAW0_ORIGIN_MISMATCH",
                         f"Existing RAW0 origin is {existing_origin!r}; cannot relabel as {origin!r}",
                     )
-                return dict(status="NOOP", raw0=str(raw), raw0_sha=raw0_sha, raw0_origin=existing_origin, reader_unchanged=True)
+                return dict(status="NOOP", raw0=str(raw), raw0_sha=raw0_sha, raw0_origin=existing_origin, reader_unchanged=True, warnings=editorial)
             _check_intake(bs, origin, raw0_sha)
 
             # Vietnamese content detection (whole file AND per-chapter body so Vietnamese heading never masks Chinese body!)
@@ -990,7 +1020,6 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
                         {"chapter_id": sl.chapter_num, **body_lang, **vi_density},
                     )
 
-            from workflow.helpers import _common as cm
             spans = {s.chapter_num: s for s in parse_chapters_from_bytes(source, profile, mode="source")}
             if list(cm.indexed_chapters(source, profile, "source")) != expected_active:
                 raise NWUError(EXIT_CONFLICT, "RAW0_RANGE_MISMATCH", batch_dir.name)
@@ -1002,7 +1031,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             cm.execute_write_ahead_transaction(novel_dir,batch_dir/"history",operation="intake",batch_id=batch_dir.name,
                 targets=[(raw,raw0_bytes),(meta,cm.dump_json_bytes(bs))],expected_before={raw:None,meta:state_sha})
             return {**spacing,**(cm.merged_hint(batch_dir,raw0_sha) if origin=="w3_direct" else {}),"raw0_origin":origin,"raw0":str(raw),"raw0_sha":raw0_sha,"chapters":parsed_nums,"reader_unchanged":True,
-                    "warnings":_quote_mix(raw0_bytes.decode("utf-8"))+_intake_quote_warnings(
+                    "warnings":editorial+_quote_mix(raw0_bytes.decode("utf-8"))+_intake_quote_warnings(
                         ((s.chapter_num, spans[s.chapter_num].raw_bytes.decode(), s.raw_bytes.decode())
                          for s in slices if s.chapter_num in spans))}
 
@@ -1289,6 +1318,7 @@ def validate_chunk(workspace,args,*,record=False):
         else:
             data = read_bytes_strict(staged(candidate) if candidate is not None else path)
         text = data.decode("utf-8")
+        cm.check_editorial(text)
         src = inputs["source"]
         if not text.strip() or "\ufffd" in text or _detect_chinese_content(text)["is_chinese"]:
             raise NWUError(EXIT_CONFLICT,"CHECK_TRANSLATION",str(path))

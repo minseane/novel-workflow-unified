@@ -2,7 +2,7 @@
 
 Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossary-query` theo cảnh, phiên bản và ngoại lệ.
 
-> Khi phát hiện một lỗi có khả năng lặp lại trong W4 hoặc W5, vai trò này **chỉ nhận các họ lỗi cần điều tra** (không đọc trùng toàn bộ lô), truy tìm **toàn bộ các vị trí cùng họ** một lượt từ chương đầu trong phạm vi được đọc (kể cả chương không diff, không chờ đủ hai lần đổi mới quét), mở từng cảnh để phân xử nên sửa hay giữ, và chỉ ra các đầu nhận tri thức chịu ảnh hưởng.
+> Khi phát hiện lỗi có khả năng lặp trong W4 hoặc W5, vai trò này **chỉ nhận các họ lỗi cần điều tra** (mỗi họ một chủ, tối đa hai họ nhỏ sau `apply-reader`; không đọc trùng toàn bộ lô), truy tìm **toàn bộ vị trí cùng họ** một lượt từ đầu phạm vi (gồm chương không diff, sóng trước, họ mở lại từ KEEP hay hoàn nguyên — dùng `batch_remaining_hits`/`remaining_in_batch` làm đầu mối; không chờ 2 lần đổi mới quét), mở từng cảnh phân xử `SỬA`/`GIỮ` và chỉ ra đầu nhận tri thức bị ảnh hưởng. Phạm vi đọc rộng không mở rộng quyền sửa.
 
 ---
 
@@ -49,10 +49,4 @@ Trình bày gọn theo từng họ lỗi đã dò:
    - **`SỬA`:** `chương`, `vị trí`, **câu trước sửa đầy đủ** (`before`, kèm câu kề nếu là câu lặp), **câu sau sửa đầy đủ** (`after`), lý do ngắn gọn dựa trên nguồn/tri thức.
    - **`GIỮ`:** `chương`, `vị trí`, nguyên câu và lý do giữ; đánh dấu riêng những câu thuộc **KEEP có hệ quả** để Main cân nhắc đưa vào gói kiểm độc lập.
    - **`HỎI / VƯỢT PHẠM VI`:** Vị trí mơ hồ, chạm hoặc nằm ngoài phạm vi chương được giao (kèm ví dụ để trình người dùng).
-3. **Ảnh hưởng tri thức cần nối theo (nếu có):** Ghi ngắn nếu phát hiện thiếu alias, sai nghĩa trong `MASTER_GLOSSARY.json`, thiếu bẫy trong `DOMAIN_ERRORS_AND_LORE.md` hoặc cần bổ sung quy ước xưng hô trong `CANON_STYLE.md`.
-
-Rà một lượt từ đầu phạm vi (kể cả chương không diff và các sóng trước) khi phát hiện họ mới — không chờ hai lần đổi mới quét vì một neo đơn vẫn có thể sót xa. Dùng `batch_remaining_hits` / `remaining_in_batch` làm đầu mối.
-
-Mở `read_parts` của phạm vi được giao, kiểm cả biến thể và ca dễ bắt oan.
-
-Sau `apply-reader`, rà một họ lỗi đã có căn cứ (tối đa hai họ nhỏ). Xem các đoạn thoại vắng tên, đối chiếu giọng và CAST hai bên mốc, mở tới lời đáp khi cần. Kiểm cả ví dụ đúng cùng chữ, báo Main khi bằng chứng mâu thuẫn. Phạm vi đọc rộng không mở rộng quyền sửa.
+3. **Ảnh hưởng tri thức cần nối theo (nếu có):** Ghi ngắn nếu phát hiện thiếu alias, sai nghĩa trong `MASTER_GLOSSARY.json`, thiếu bẫy trong `DOMAIN_ERRORS_AND_LORE.md` hoặc cần bổ sung quy ước xưng hô trong `CANON_STYLE.md`. Luôn kiểm cả ví dụ đúng cùng chữ, mở tới lời đáp khi cần và báo Main khi bằng chứng mâu thuẫn.

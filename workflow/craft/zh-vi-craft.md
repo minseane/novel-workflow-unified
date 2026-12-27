@@ -173,7 +173,7 @@ Giữ lực cảm thán và thế giới của nhân vật khi gặp 瘟疫在�
 ## 8. Dấu Câu, Ranh Giới Thoại & 7 Điểm Tự Kiểm Thầm Trước Khi Giao Khối
 
 - Tần suất lặp chỉ gợi ý chỗ cần đọc lại. Giữ cách lặp đúng lời nhân vật và mạch cảnh trong nguồn. Đừng đặt hạn ngạch, xoay từ đồng nghĩa hay sửa câu đúng chỉ để tạo khác biệt.
-- Giữ nguyên lời ngập ngừng hoặc bị ngắt. Nếu nguồn hỏng hay OCR mất chữ, đánh dấu chỗ thiếu cho Main, không tự điền bằng trí nhớ game hoặc lore.
+- Giữ nguyên lời ngập ngừng hoặc bị ngắt. **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; chỗ vỡ thật không phục hồi được thì **ghi vị trí và câu kề ra ngoài truyện** (bàn giao/báo cáo cho Main), trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** — không chèn nhãn biên tập (`[OCR lỗi]`, `[thiếu chữ]`...) vào văn bản giao, không tự điền bằng trí nhớ game/lore và không sửa mù bằng regex khi mơ hồ (đối chiếu đúng cảnh nguồn).
 - **Chuẩn hóa dấu câu CJK → Việt & bảo toàn ranh giới thoại:**
   - `“…” / 「…」 -> “…”` (hoặc `"..."` theo `NOVEL_PROFILE.json`), lọc ngoặc kép lồng trùng; `…… -> ...` (bảo toàn dấu ba chấm cố ý của tác giả thể hiện ngập ngừng/bỏ lửng thoại — khác hoàn toàn với lỗi AI tự cắt cụt bản dịch); `1、 -> 1. `; viết hoa đầu câu và đầu lượt thoại sau dấu mở ngoặc; xóa khoảng trắng thừa trước `! ? , . : ;` và trong ngoặc.
   - Thể hiện tựa sách `《…》` theo quy ước truyện. Giữ dụng ý lời bình mở lửng như `（笑` hay `（悲`, tránh để ngoặc rỗng. Không tự thêm Markdown (`*…*`, `**…**`) vào văn xuôi thuần. Giữ dấu phân cảnh và che từ có chủ ý.

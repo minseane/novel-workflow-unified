@@ -1651,6 +1651,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         raw_note_counts_by_ch: dict[int, int] = {}
         for sl in slices:
             ch_txt = sl.raw_bytes.decode("utf-8", errors="strict")
+            cm.check_editorial(ch_txt, chapter=sl.chapter_num)
             chapter_texts_raw.append(ch_txt)
             try:
                 spans = inline_notes.validate_inline_notes(ch_txt, max_note_chars=None, chapter_id=sl.chapter_num)

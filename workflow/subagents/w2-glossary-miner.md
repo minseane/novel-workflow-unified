@@ -3,12 +3,10 @@
 ## 1. Phạm Vi & Cách Phối Hợp
 - **Giai đoạn:** `W2` (Khai thác thuật ngữ, quan hệ xưng hô, đa nghĩa và mốc chuyển từ nguồn đã làm sạch).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
-- **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; tuyệt đối không đọc hay vay mượn thuật ngữ từ truyện khác.
-Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi. 2B xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh. Ghi quy ước đã chốt một lần trong CANON_STYLE qua Main. Giữ needs_research cho địa danh, lịch sử, điển cố, từ mượn và tiếng lóng còn nghi vấn. Hai bản sao cùng bài là một nguồn. Trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ. Không gửi văn truyện riêng vào truy vấn.
-
-- **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A mở phần đã cấp bằng công cụ đọc, **không tự chạy shell**, **không tra web** và không sửa nguồn/tri thức. Thiếu cảnh thì mở đúng tệp/đoạn bằng công cụ đọc hoặc yêu cầu Main cấp bổ sung (nếu host chỉ có shell, Main trích phần cần đọc). Chỉ 2B mới tra web khi cần bằng truy vấn công khai ngắn; không tự đưa bản thảo riêng lên mạng.
-- **Ưu tiên `read_parts`.** Chỉ tra `window.json` khi bật `--debug-json` hoặc nghi lệch. Xem cả đoạn nối, lát Master và nguồn. Tra `CANON_STYLE.md` cho phần còn thiếu.
-- **Báo cáo:** Khi có quyền ghi, ghi tối đa một file JSONL/báo cáo vào đúng đường staging được giao và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp qua kênh có sẵn.
+- **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; không vay mượn thuật ngữ từ truyện khác.
+- **Đọc `read_parts` & phân tách vai:** Ưu tiên `read_parts` (mở cùng lượt khi host cho phép, đọc đủ theo thứ tự và tiếp đúng đoạn cắt; chỉ tra `window.json` khi `--debug-json` hoặc nghi lệch). Xem đoạn nối, lát Master, `legacy_verify_ids` (kể cả khi không có từ mới) và `CANON_STYLE.md`. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi; ghi quy ước đã chốt 1 lần vào `CANON_STYLE` qua Main.
+- **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A chỉ dùng công cụ đọc, **không chạy shell**, **không tra web** và không sửa nguồn/tri thức (host chỉ có shell → Main trích đoạn). Chỉ **2B** mới tra web khi cần bằng truy vấn công khai ngắn (xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh; giữ `needs_research` cho địa danh, lịch sử, điển cố, từ mượn, tiếng lóng còn nghi; hai bản sao cùng bài là một nguồn; trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ; không gửi văn bản thảo riêng vào truy vấn).
+- **Báo cáo:** Khi có quyền ghi, ghi tối đa 1 file JSONL/báo cáo vào đường staging được giao và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp.
 
 ---
 
@@ -40,9 +38,7 @@ Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đ
    - **Nhánh B:** gồm tên chính và nghĩa thường. Nêu dấu hiệu phân biệt thật, giữ đủ câu trong `ordinary_senses_note` để Main lập `usage_note`.
    - **Nhánh C:** dạng ngắn dễ va chạm -> giữ đủ nghĩa và điều kiện cảnh trong `ordinary_senses_note` và `senses` cho Direct và `W4`. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
    - **Vệ sinh biến thể:** chỉ gom vào `variants` các dạng bề mặt của **cùng một thực thể duy nhất**. Chủ động báo `risky_old_hits` (mục cũ còn hiệu lực, biến thể, bí danh lẫn danh từ thường, mục con nuốt cụm dài, nghĩa theo mốc). Không ghi biên bản audit hay nhật ký vào `evidence`/`remark` mới.
-4. **Xác minh ngay trong lát được giao.**
-2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, không tra web, không chạy shell. Ghi nghĩa, vị trí, biến thể và `needs_research` cho cả tên hiếm có rủi ro. Main gom bằng `reduce-staging` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, kèm `--emit-2b-packs` chia theo byte thực (thử khoảng **40 gốc trong ~35 KB**; một gốc dài có thể tách nhiều phần giữ đủ chứng cứ, mang tên khóa liên quan để khỏi tra lại). Số hàng trong `rows_file` tính từ 1. Không nhập hai người trùng tên. 2B mỗi gốc giao một đầu xác minh mọi nghi vấn, ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức và ngữ cảnh. Không có nợ thì bỏ 2B. Tra web ở 2B bằng từ khóa công khai ngắn (không xin phép từng từ), mở `shared_terms` và tra ID cho bí danh.
-   - Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào evidence. Không tra lại nghĩa đã chốt có căn cứ và hết nghi vấn. Nếu thiếu quyền, công cụ hoặc chưa xác minh được, báo Main rõ lý do và giữ needs_research=true. Không suy ra tác giả tự đặt vì tìm không thấy.
+4. **Xác minh 2A → 2B:** 2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, ghi nghĩa, tọa độ, biến thể và `needs_research` cho cả tên hiếm có rủi ro (Main gom bằng `reduce-staging --emit-2b-packs` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, không nhập hai người trùng tên). 2B xác minh từng gốc (ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức, ngữ cảnh; mở `shared_terms` và tra ID cho bí danh; không có nợ thì bỏ 2B). Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào `evidence`; thiếu quyền/chưa xác minh được báo Main và giữ `needs_research=true` (không suy tác giả tự đặt vì tìm không thấy).
 
 ---
 
@@ -55,7 +51,7 @@ Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên 
   - `"adjust_master"` — đề xuất chỉnh sửa, mở rộng alias, đổi phạm vi hoặc bổ sung nghĩa cho mục đã có trong `MASTER_GLOSSARY.json` (không dùng tên cũ không thống nhất như `master_adjustment`).
   - `"watchlist"` — đề xuất mục theo dõi đa nghĩa nhánh `B` hoặc `C` cho Direct và `W4`.
 - **Các trường chuẩn:**
-  - `term_cn`: chuỗi gốc nguyên văn.
+  - `term_cn`: chuỗi gốc nguyên văn. Khi đối đề xuất cũ, source và term_source cũng là khóa nguồn được nhận.
   - `proposed_target`: bản dịch tiếng Việt đề xuất (có thể để trống nếu cần tra cứu ngoài hoặc chờ người dùng chọn).
   - `variants`: mảng chuỗi biến thể của **cùng một thực thể** (mảng rỗng `[]` nếu không có).
   - `anchor_quote`: câu/đoạn trích ngắn làm chứng trong nguồn.
@@ -85,6 +81,4 @@ Trả tóm tắt ngắn gọn về Main (không bắt Main phải đọc lại c
 - Đường dẫn file JSONL đã ghi và **phạm vi chương đã đọc đủ** (kể cả chương không phát sinh thuật ngữ mới).
 - Báo số mục new_term, adjust_master, watchlist và ID còn nghi vấn cùng đường dẫn cửa sổ gốc, kể cả khi không có từ mới.
 - Người cũ tái xuất dù không có từ mới, đối chiếu CAST theo mốc và đoạn nối. Báo trong tóm tắt cho Main chiều gọi, ngôi kể riêng, chương/cảnh và mốc đổi vai hoặc danh tính đáng chú ý. Chưa có tiền lệ tương đương thì nêu rõ để Main tra Reader. Không nhét lưu ý này vào JSONL.
-- Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn.
-
-Đọc đủ read_parts theo thứ tự và đối chiếu legacy_verify_ids theo cảnh, kể cả khi không có từ mới.
+- Nếu gặp bế tắc vì thiếu ngữ cảnh ngoài lát cắt hoặc mâu thuẫn không tự phân xử được, dừng ngay và báo rõ điểm vướng kèm câu trích dẫn và tọa độ.

@@ -11,7 +11,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W6 & t
 ## 1. Khi nào học và đầu vào thực tế
 
 - **Đầu vào:** Việc làm tốt, phản hồi người dùng, lỗi sửa oan, thói quen xuất bản, khó khăn tiếp quản. Ưu tiên vấn đề gây lỗi dây chuyền hoặc dễ tái diễn có hậu quả đáng kể; một lần xuất tệp hay lỗi chính tả đơn lẻ đã sửa xong không cần thêm quy tắc.
-- **Không mở việc từ bộ đếm cũ:** Rà việc thực, không kích hoạt vì bộ đếm khác 0 (vd bảng tạm W3 còn ghi “Người Gác Đêm” dù Master đã chốt “Người Canh Đêm” và W4 đã xử lý). Xuất phát từ câu hỏi, phản hồi, lựa chọn mới nhất và kết quả thực; việc mở chuyển thẳng người làm sau, không dựng hàng chờ mới. Trường `stage` không chứng minh W6 xong; kiểm dấu vết bài học đã chốt và lỗi cùng họ.
+- **Không mở việc từ bộ đếm cũ:** Theo câu hỏi, phản hồi, chốt cuối và kết quả thật. Chuyển việc mở trực tiếp, không lập hàng chờ. Kiểm bài học và họ lỗi đã xử lý, không suy từ `stage`.
 - **Lưu đúng tầng:** Sửa trực tiếp `CANON_STYLE.md` cho ngôi kể, nhịp, quy ước và ví dụ; `DOMAIN_ERRORS_AND_LORE.md` cho họ lỗi, bẫy nghề và lore theo mốc (dẫn ID); không ép đọc cả hai. Tên, nghĩa, `usage_note`, giọng cá nhân và mốc dùng `patch term`; quan hệ xưng hô dùng `patch relation` theo ID ổn định trong `CAST_RELATIONS.json` (tách cách gọi người kể khỏi lời nhân vật, giữ mốc, chiều gọi, ngoại lệ đúng). `NEGATIVE_KEEP.jsonl` là lời dặn có lý do tại đúng vị trí (đổi quyết định thì cập nhật). Gộp trùng ở mọi cỡ; **trên 6 KiB UTF-8 ở Canon chỉ nhắc xem lặp, bỏ chặn cứng 10 KiB** — không cắt hay áp ngưỡng cho Domain. **Cho phép nháp có chủ đích.**
 
 ### Bản đồ nguồn kinh nghiệm và nơi cập nhật trong project
@@ -31,7 +31,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W6 & t
 ## 2. Dạy cách phân biệt, tránh tích lũy lời nhắc
 
 ### 2.1 Truy về dữ liệu AI đã nhận tại thời điểm đó
-Khi soạn diff, mở câu nguồn và đích thật (tách suy diễn từ tóm tắt), rà mục đối ứng qua Master, CAST, CANON, DOMAIN và thử ca ngược. Dù tiếp từ bước sửa, mở lại `RAW0`, brief đã giao và Reader hiện hành để phân biệt lỗi dịch với lỗi phát sinh khi sửa.
+Khi soạn diff, trích đúng nguồn và đích, giữ quyết định thay nhãn Gate, so Master, CAST, CANON, DOMAIN và thử ca ngược. Đổi cách viết thì tìm cả biến thể hoa thường trong ghi chú, giữ ngoại lệ theo cảnh. So lại `RAW0`, brief đã giao và Reader hiện tại để biết lỗi do dịch hay sửa.
 
 - Lần theo ví dụ thật bằng nguồn, `RAW0`, Reader, delta, phản hồi và đầu vào W2/W3 còn có (không đòi lưu gói riêng cho W6). **`MASTER_GLOSSARY.json` hôm nay không chứng minh hôm qua AI nhận gì** — thiếu dữ kiện nói rõ.
 - Hỏi: *Làm đúng những gì AI nhận lúc đó thì kết quả có đúng không?*
@@ -59,7 +59,7 @@ Lưu cả câu Việt vừa dễ tưởng cảnh báo đã tắt, vừa khóa oa
 
 ## 4. Ghi nhận có kiểm soát và mức khẳng định theo bằng chứng
 
-- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main kiểm hit trước rồi gửi thẳng qua tin nhắn diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ, preview `patch term --check-only` và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (nếu `preview_omitted`, đối đủ hàng trong CAST và payload theo ID; neo Q1 C86 hoặc chương + câu ngắn). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót.
+- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main quét ngược hai chiều và kiểm hit trước, rồi gửi thẳng qua tin nhắn **preview (`--check-only`), cảnh báo, `canonical_id`/CAST `id`, câu nguồn thật** cùng diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (`preview_omitted` → đối đủ CAST và payload theo ID; không đưa đáp án biện hộ vào gói mù). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót.
 - Sửa đúng tệp trong quyền, mở lại đoạn vừa sửa; với CAST kiểm lại cảnh tái xuất (gồm 1 ca phải giữ) và cảnh đổi điểm nhìn hợp lệ. Nhắc chương tiếp nối và quyết định mang sang lô sau.
 - **Khẳng định khớp bằng chứng:**
   - *Mới lưu:* Nêu điều đã nhớ, phạm vi, ví dụ áp dụng (giữ tên tệp/mã mục ở phần tự kiểm).

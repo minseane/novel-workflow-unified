@@ -30,7 +30,7 @@ python -B nwu.py patch apply-reader --novel demo --chapter 1 --before "Anh gật
 
 ### 2.1 Bẫy dịch Trung–Việt thường gặp khi sửa W5
 - **Người nói, người nghe và chủ thể từng mệnh đề:** Trong `“他叫她慢一点”`, người bảo và người được bảo chậm lại là hai người khác nhau — không lấy danh xưng kính trọng của người trước thay tự động cho cả hai.
-- **Tránh lặp danh xưng khi sửa tên:** Yêu cầu kiểu *"sửa tên thầy Lâm"* phải kiểm *"thầy"* là quan hệ, danh xưng đi kèm tên hay trích dẫn tên; đọc thành tiếng cả câu sau sửa.
+- **Tránh lặp danh xưng khi sửa tên (tra đủ hai trật tự):** Yêu cầu kiểu *"sửa tên thầy Lâm"* phải kiểm *"thầy"* là quan hệ, danh xưng đi kèm tên hay trích dẫn tên, và **tra đủ cả hai trật tự danh xưng** (trước tên *“thầy Lâm / Đại nhân X”* và sau tên *“Lâm tiên sinh / X đại nhân”*); đọc thành tiếng cả câu sau sửa.
 - **Cùng gốc khác nhịp và chủ ý:** *"Thế này mẹ kiếp"* và *"cái này mẹ kiếp"* có thể chung câu Trung nhưng khác nhịp và sắc thái — không thay hàng loạt theo cụm.
 - **Rà tên ghép khi đổi cách gọi lâu dài:** Chốt đổi tên/thuật ngữ (vd họ **Madara**) → rà ngay tên ghép và phần còn dùng, cập nhật thẳng tri thức project trong quyền thay vì chờ W6. Tên nhiều nghĩa tra [W2](W2_TERMINOLOGY.md) rồi trở lại câu đang sửa.
 
@@ -42,12 +42,14 @@ Yêu cầu soát toàn bộ theo quy ước → lấy các mục xuất hiện t
 - **Áp sửa & hậu kiểm:**
   - `patch apply-reader` (hunk nhiều dòng, đích chỉ rõ; câu trùng kèm câu trước/sau). Preview và ghi dùng chung kết quả sau ghép (khóa trước ghi, đúng câu/biên, không chồng lấn, chương, thân, byte ngoài phạm vi, đọc lại) và báo tín hiệu có vị trí: cụm bị xóa ở hunk, lặp mới qua mối nối, hai biến thể còn sót, đổi số/đơn vị/phủ định khả nghi, lệch bố cục/ngoặc và `batch_remaining_hits`/`remaining_in_batch` (không tự sửa theo cảnh báo).
   - `patch bulk-replace` chỉ cho biến đổi rõ ràng, đơn nghĩa (tên riêng chắc chắn, lỗi chính tả xác nhận) sau preview và đối chiếu ngoại lệ.
-  - **Thứ tự bắt buộc:** Áp sửa → mở lại tệp đọc đoạn sửa, câu kề, ca không được sửa, phạm vi và tác dụng thực → **rồi mới báo số chỗ đã sửa**.
+  - **Thứ tự bắt buộc:** Áp sửa → mở lại tệp đọc đoạn sửa, câu kề, ca không được sửa, phạm vi và tác dụng thực → **rồi mới báo số chỗ đã sửa** (trình diff ròng khớp bản cuối cùng lý do thật).
 - **QA preview ở W5:** Miễn cho xuất đơn thuần, sửa đúng chữ hẹp hoặc bulk đơn nghĩa (có radar ngữ cảnh, kiểm sau vá và mẫu dương/ngoại lệ). Sửa có lựa chọn nghĩa, phủ định hoặc vai vế chưa được duyệt chính xác cần **QA preview đúng chỗ** (một chữ cũng đảo nghĩa — không miễn theo mốc 15/20 dòng). Sửa cục bộ xong dừng ngay tại câu, không chép nhật ký từng lượt.
 
 ---
 
 ## 3. Xuất đúng bản được chọn (`w5-export --chapters`)
+
+Soát nhãn biên tập trên chương xuất và sau sửa Reader, kể cả xem trước. Docs đủ thì khỏi thêm TXT.
 
 ```text
 python -B nwu.py export w5-export --novel N --chapters 590-610 --reader-only --out-dir novels/N/exports/reader_590_610
@@ -69,13 +71,13 @@ Dùng **4 lệnh** (`publish map`, `publish push`, `publish edit`, `publish admi
 | Lệnh | Cú pháp chuẩn | Hành vi chính |
 |---|---|---|
 | **`publish map`** | `python -B nwu.py publish map --novel N --series URL [--chapters EXPR] [--apply]` | Đọc tập/chương (giữ host, phân mục công khai vs category quản trị), khớp sổ theo site/series/category/book/ID/số xuất bản/tên NFC/thứ tự. Mặc định xem trước; `--apply` ghi mapping (`--chapters` gắn ánh xạ). Khoanh trùng tên, số đặt lại, ngoại truyện, xung đột ID. |
-| **`publish push`** | `python -B nwu.py publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` | Nhận Reader/PUBLISH hoặc Hako TXT (`*** `). Gom **1–20 chương chữ thuần**, `<=5.000.000` B (gồm đầu đề, separator, LF) theo tập (`--books '{"151":"82"}'` nếu ngoại lệ tập). Đóng cụm trước HTML, ảnh, note hoặc dòng thân bắt đầu `***`, tạo lẻ tại `/action/chapter/store` rồi gom tiếp. Tự xử lý ảnh theo §4.2. Không tự tạo tập hay sửa văn để ép batch. |
-| **`publish edit`** | `python -B nwu.py publish edit --novel N --series URL (--id ID --before TEXT --after TEXT [--replace-all] \| --edits-file JSON) [--apply]` | Đọc editor 1 lần/chương, sửa trên **nền remote hiện thời**, giữ nguyên byte khác; NOOP không POST. Dùng `--replace-all` cho nhiều chỗ trong 1 chương hoặc `--edits-file` (JSON mảng nhiều chương, 1 phiên trình duyệt, `1 GET + 1 POST`/chương) khi đồng bộ hàng loạt. Khóa dãy `<img>` và neo note mặc định; thêm/đổi ảnh cần `--allow-image-change`. Không dội bản local lên web. |
+| **`publish push`** | `python -B nwu.py publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` | Nhận Reader/PUBLISH hoặc Hako TXT (`*** `). **Chặn nhãn biên tập xác định cả dải trước POST đầu tiên hoặc tải ảnh.** Gom **1–20 chương chữ thuần**, `<=5.000.000` B theo tập (`--books '{"151":"82"}'` nếu ngoại lệ). Đóng cụm trước HTML, ảnh, note hoặc dòng thân bắt đầu `***`, tạo lẻ tại `/action/chapter/store` rồi gom tiếp. Tự xử lý ảnh theo §4.2. Không tự tạo tập hay sửa văn để ép batch. |
+| **`publish edit`** | `python -B nwu.py publish edit --novel N --series URL (--id ID --before TEXT --after TEXT [--replace-all] \| --edits-file JSON) [--apply]` | Đọc editor 1 lần/chương, sửa trên **nền remote hiện thời**, giữ nguyên byte khác; NOOP không POST. **Kiểm nhãn biên tập xác định trên kết quả sau sửa (cho phép sửa sạch nhãn cũ), gồm tiêu đề và nội dung note.** Preview lấy mẫu từ spans đã bảo vệ (đơn/lô/nhiều sửa nối tiếp), hiện ngữ cảnh khác nhau & tiếng lặp, đếm hit ẩn, không lộ HTML/khóa, 0 HTTP thêm. Dùng `--replace-all` hoặc `--edits-file` (`1 GET + 1 POST`/chương). Khóa `<img>` và neo note mặc định (`--allow-image-change` khi đổi ảnh). |
 | **`publish admin`** | `python -B nwu.py publish admin doctor` · `python -B nwu.py publish admin delete --novel N --series URL --id ID [--apply]` *(cùng tạo/đổi tên/xóa tập rỗng, di chuyển, sắp thứ tự, note ≤500 ký tự)* | `doctor` chẩn đoán cục bộ (`"imgbb_configured": true/false`, không mạng). Kiểm ID & hoán vị khi sắp thứ tự; giữ `download` không rỗng khi đổi tên tập; note cần `chapter_id` và `note_id` (gỡ neo trước xóa note). Phân biệt xóa chờ điều hành viên với đã xóa thật. |
 
 ### 4.1 HTTP, nhịp gửi và lỗi thực tế
-- **Số lượt chuẩn:** `push` thuận lợi dùng `2(B+C)+2` lượt (`1` GET manage đầu + `1` GET form/`1` POST mỗi cụm hay tạo lẻ + `1` GET manage cuối); `edit` `n` chương biết ID là `2n`. Đếm riêng note, phân trang, đọc bổ sung, lỗi, ImgBB.
-- **Nhịp gửi & `Retry-After`:** Mặc định `pacing: adaptive` (đọc limit/remaining/reset thực, dự phòng cấu hình; `fixed` đặt tay). Tôn trọng `Retry-After` (giây/ngày): `<=120`s chờ đủ rồi chạy tiếp phần an toàn, `>120`s báo mốc nối lại; không cắt xuống 120, không giữ khóa ghi truyện khi chờ.
+- **Số lượt chuẩn & hậu kiểm `push`:** `push` thuận lợi dùng `2(B+C)+2` lượt (`1` GET manage đầu + `1` GET form/`1` POST mỗi cụm hay tạo lẻ + `1` GET manage cuối); `edit` `n` chương biết ID là `2n`. **Hậu kiểm `push`:** đọc `manage` ngay rồi chờ **2/3/5 giây** chỉ khi thiếu tương thích (tối đa 1 lần đọc mục lục mỗi lượt), đối đủ nhóm trên cùng `pending` và `prior_ids` trước kết sổ; xung đột dừng, thiếu giữ `pending` để `publish map` đối chiếu — không phát lại POST.
+- **Nhịp gửi & `Retry-After`:** Mặc định `pacing: adaptive` dùng đồng hồ đơn điệu (`monotonic`), tái neo khi hết hạn, `remaining` tăng hoặc `limit` đổi, ưu tiên `reset` thật, bảo toàn `fixed`. **GET 429 thử lại tối đa 1 lần** với `Retry-After` hợp lệ `<=120`s (`>120`s báo mốc nối lại, không cắt xuống 120, không giữ khóa ghi truyện khi chờ).
 - **Chống ghi trùng & an toàn:** Đánh dấu nguyên tử trong sổ trước POST; timeout/đứt mạng **không phát lại POST mù** — đối chiếu qua `publish map`/đọc đích rồi nối phần thiếu. Tách rõ: đã gửi, đã xác nhận thao tác, đã ghép ID, đã đối nội dung; chỉ đăng lại sau khi xác minh đã xóa và có yêu cầu rõ. Bắt redirect đăng nhập cùng site (`HAKO_AUTH`) trước kiểm 200; escape văn bản mới 1 lần (giữ entity/thẻ cũ, cho phép `A & B`, `[Hệ thống]`); kiểm đủ dãy note và ảnh trên mọi nhánh sửa.
 - **Dán tay 1 chương vào ô Hako:** Chỉ khi được xin, bỏ tựa và xuống dòng 1 lần giữa đoạn văn xuôi (không dòng trống thừa), giữ bố cục có dụng ý và giữ nguyên định dạng xuất hàng loạt.
 
