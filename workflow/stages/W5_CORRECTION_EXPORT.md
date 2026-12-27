@@ -43,7 +43,7 @@ Yêu cầu soát toàn bộ theo quy ước → lấy các mục xuất hiện t
   - `patch apply-reader` (hunk nhiều dòng, đích chỉ rõ; câu trùng kèm câu trước/sau). Preview và ghi dùng chung kết quả sau ghép (khóa trước ghi, đúng câu/biên, không chồng lấn, chương, thân, byte ngoài phạm vi, đọc lại) và báo tín hiệu có vị trí: cụm bị xóa ở hunk, lặp mới qua mối nối, hai biến thể còn sót, đổi số/đơn vị/phủ định khả nghi, lệch bố cục/ngoặc và `batch_remaining_hits`/`remaining_in_batch` (không tự sửa theo cảnh báo).
   - `patch bulk-replace` chỉ cho biến đổi rõ ràng, đơn nghĩa (tên riêng chắc chắn, lỗi chính tả xác nhận) sau preview và đối chiếu ngoại lệ.
   - **Thứ tự bắt buộc:** Áp sửa → mở lại tệp đọc đoạn sửa, câu kề, ca không được sửa, phạm vi và tác dụng thực → **rồi mới báo số chỗ đã sửa** (trình diff ròng khớp bản cuối cùng lý do thật).
-- **QA preview ở W5:** Miễn cho xuất đơn thuần, sửa đúng chữ hẹp hoặc bulk đơn nghĩa (có radar ngữ cảnh, kiểm sau vá và mẫu dương/ngoại lệ). Sửa có lựa chọn nghĩa, phủ định hoặc vai vế chưa được duyệt chính xác cần **QA preview đúng chỗ** (một chữ cũng đảo nghĩa — không miễn theo mốc 15/20 dòng). Sửa cục bộ xong dừng ngay tại câu, không chép nhật ký từng lượt.
+- **QA preview ở W5:** Miễn cho xuất đơn thuần, sửa đúng chữ hẹp hoặc bulk đơn nghĩa (có radar ngữ cảnh, kiểm sau vá và mẫu dương/ngoại lệ). Sửa có lựa chọn nghĩa, phủ định hoặc vai vế chưa được duyệt chính xác cần **QA preview đúng chỗ** (một chữ cũng đảo nghĩa — không miễn theo mốc 15/20 dòng). Sửa cục bộ xong dừng ngay tại câu, không chép nhật ký từng lượt. Khi Reader đổi, xuất lại. Nếu cần JSON đủ, dùng `--full-output` ngay từ đầu.
 
 ---
 

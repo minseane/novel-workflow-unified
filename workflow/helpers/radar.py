@@ -711,6 +711,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                    detail.get("file"),tuple((v["token"],v["reason"]) for v in detail.get("stray_tokens",[])))
             if key in watch_groups:
                 where = dict(anchor=anchor)
+                if detail.get("target_unlocated"):
+                    where["target_unlocated"] = True
                 if "source_line" in detail:
                     where.update(source_line=detail["source_line"], occurrences=detail["line_occurrences"])
                 watch_groups[key].setdefault("additional_anchors",[]).append(where)
@@ -1806,7 +1808,6 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
         # --- Check 8: watchlist_hit (Branches B & C against SOURCE_CLEAN, scene-aware & boundary-safe) ---
         if src_sl is not None and watchlist:
-            src_full = src_sl.raw_bytes.decode("utf-8")
             src_lines = _chapter_lines_with_coords(src_sl, src_ne_map)
             rdr_full_w = rdr_sl.raw_bytes.decode("utf-8") if rdr_sl is not None else ""
             src_para_rel_to_idx = {sp["rel_idx"]: i for i, sp in enumerate(src_paras)}
@@ -1876,7 +1877,6 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             matching_rdr_lines.append(rentry)
 
                 for scene_idx, (src_entry, line_occ) in enumerate(matched_src_entries, 1):
-                    src_ctx = _extract_context_sentences(src_full, needle=term_cn, target_line_idx=src_entry["rel_idx"])
                     detail_w: dict[str, Any] = {
                         "branch": witem["branch"],
                         "canonical_id": witem.get("canonical_id"),
@@ -1888,14 +1888,12 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         "scene_index": scene_idx,
                         "source_line": src_entry["abs_line"],
                         "source_line_text": src_entry["text"],
-                        "source_context_sentences": src_ctx,
                     }
 
                     if rdr_sl is None:
                         detail_w["file"] = "SOURCE_CLEAN.txt"
                         detail_w["line_text"] = src_entry["text"]
                         detail_w["target_present_in_reader"] = False
-                        detail_w["reader_context_sentences"] = []
                         anchor = _format_anchor(
                             coord_mode,
                             src_entry["abs_line"],
@@ -1906,7 +1904,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             "watchlist_hit",
                             ch,
                             anchor,
-                            src_ctx,
+                            [],
                             detail_w,
                             message=f"Watchlist ({witem['branch']}) {term_cn!r} -> {exp_target!r}: {witem['ordinary_senses_note']}",
                         )
@@ -1927,7 +1925,6 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
                     anchor_entry: dict[str, Any] | None = None
                     target_present = False
-                    rdr_ctx: list[str] = []
 
                     if mapped_rdr_entry is not None:
                         all_sp, unprot_sp = _line_probe_spans(
@@ -1939,19 +1936,10 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                 continue
                             anchor_entry = mapped_rdr_entry
                             target_present = bool(target_rx and target_rx.search(mapped_rdr_entry["text"]))
-                            rdr_ctx = _extract_context_sentences(
-                                rdr_full_w,
-                                needle=exp_target if target_present else term_cn,
-                                target_line_idx=mapped_rdr_entry["rel_idx"],
-                            )
                         elif len(matched_src_entries) > 1:
                             # Multi-scene chapter: keep exact per-scene Reader locus even when rendered as ordinary sense
                             anchor_entry = mapped_rdr_entry
                             target_present = False
-                            rdr_ctx = _extract_context_sentences(
-                                rdr_full_w,
-                                target_line_idx=mapped_rdr_entry["rel_idx"],
-                            )
                         else:
                             # Single source occurrence & not on mapped line: check if expected target shifted elsewhere
                             shifted_any = False
@@ -1968,17 +1956,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                     continue
                                 anchor_entry = shifted_unprot
                                 target_present = True
-                                rdr_ctx = _extract_context_sentences(
-                                    rdr_full_w,
-                                    needle=exp_target,
-                                    target_line_idx=shifted_unprot["rel_idx"],
-                                )
                             else:
                                 target_present = False
-                                rdr_ctx = _extract_context_sentences(
-                                    rdr_full_w,
-                                    target_line_idx=mapped_rdr_entry["rel_idx"],
-                                )
                     else:
                         if len(matching_rdr_lines) >= scene_idx:
                             cand_line = matching_rdr_lines[scene_idx - 1]
@@ -1989,17 +1968,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                 continue
                             anchor_entry = cand_line
                             target_present = bool(target_rx and target_rx.search(cand_line["text"]))
-                            rdr_ctx = _extract_context_sentences(
-                                rdr_full_w,
-                                needle=exp_target if target_present else term_cn,
-                                target_line_idx=cand_line["rel_idx"],
-                            )
                         else:
                             target_present = bool(target_rx and target_rx.search(rdr_full_w))
-                            rdr_ctx = _extract_context_sentences(
-                                rdr_full_w,
-                                needle=exp_target if target_present else None,
-                            )
 
                     if anchor_entry is not None:
                         anchor = _format_anchor(
@@ -2010,6 +1980,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                         )
                         detail_w["line_text"] = anchor_entry["text"]
                     else:
+                        detail_w["target_unlocated"] = True
                         anchor = _format_anchor(
                             coord_mode,
                             rdr_sl.start_line,
@@ -2017,12 +1988,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                             rdr_sl.heading_line,
                         )
                     detail_w["target_present_in_reader"] = target_present
-                    detail_w["reader_context_sentences"] = rdr_ctx
                     emit(
                         "watchlist_hit",
                         ch,
                         anchor,
-                        rdr_ctx if rdr_ctx else src_ctx,
+                        [],
                         detail_w,
                         message=f"Watchlist ({witem['branch']}) {term_cn!r} -> {exp_target!r}: {witem['ordinary_senses_note']}",
                     )

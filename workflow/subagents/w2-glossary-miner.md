@@ -4,9 +4,9 @@
 - **Giai đoạn:** `W2` (Khai thác thuật ngữ, quan hệ xưng hô, đa nghĩa và mốc chuyển từ nguồn đã làm sạch).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; không vay mượn thuật ngữ từ truyện khác.
-- **Đọc `read_parts` & phân tách vai:** Ưu tiên `read_parts` (mở cùng lượt khi host cho phép, đọc đủ theo thứ tự và tiếp đúng đoạn cắt; chỉ tra `window.json` khi `--debug-json` hoặc nghi lệch). Xem đoạn nối, lát Master, `legacy_verify_ids` (kể cả khi không có từ mới) và `CANON_STYLE.md`. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi; ghi quy ước đã chốt 1 lần vào `CANON_STYLE` qua Main.
+- **Đọc `read_parts` & phân tách vai:** Ưu tiên `read_parts` (mở cùng lượt khi host cho phép, đọc đủ theo thứ tự và tiếp đúng đoạn cắt; chỉ tra `window.json` khi `--debug-json` hoặc nghi lệch). Xem đoạn nối, lát Master, `legacy_verify_ids` (kể cả khi không có từ mới) và Canon nếu thiếu. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi; ghi quy ước đã chốt 1 lần vào `CANON_STYLE` qua Main.
 - **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A chỉ dùng công cụ đọc, **không chạy shell**, **không tra web** và không sửa nguồn/tri thức (host chỉ có shell → Main trích đoạn). Chỉ **2B** mới tra web khi cần bằng truy vấn công khai ngắn (xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh; giữ `needs_research` cho địa danh, lịch sử, điển cố, từ mượn, tiếng lóng còn nghi; hai bản sao cùng bài là một nguồn; trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ; không gửi văn bản thảo riêng vào truy vấn).
-- **Báo cáo:** Khi có quyền ghi, ghi tối đa 1 file JSONL/báo cáo vào đường staging được giao và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp.
+- **Báo cáo:** Nếu được ghi, dùng một JSONL staging riêng và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp.
 
 ---
 

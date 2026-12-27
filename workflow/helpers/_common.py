@@ -1148,13 +1148,13 @@ def _iter_intent_files(novel_dir: Path) -> list[Path]:
     return found
 
 
-def _intent_sha(root: Path, path: Path) -> str | None:
+def _intent_sha(root: Path, path: Path, phase="hash") -> str | None:
     path = assert_no_junction_escape(path, root, code="INTENT_TARGET_ESCAPE")
     if not os.path.lexists(path):
         return None
     started = time.monotonic()
     if not path.is_file() or not unique_link(path):
-        raise NWUError(EXIT_CONFLICT, "INTENT_TARGET_ESCAPE", "WAL hash: invalid or aliased target "+_link_detail(path, started))
+        raise NWUError(EXIT_CONFLICT, "INTENT_TARGET_ESCAPE", f"WAL {phase}: invalid or aliased target "+_link_detail(path, started))
     return sha256_file(path)
 
 
@@ -1175,7 +1175,7 @@ def _check_members(root, paths):
                 or any(is_within(real, root / "SOURCE" / sub) for sub in ("ORIGINAL", "WITNESSES"))):
             raise NWUError(EXIT_CONFLICT, "INTENT_TARGET_ESCAPE", f"Overlapping or protected target: {p}")
         seen.add(key)
-        _intent_sha(root, real)
+        _intent_sha(root, real, "preflight")
 
 
 def _release_intent_stage(root, stage, targets):
@@ -1381,7 +1381,7 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
                     bkp_name = tgt.get("backup_name")
                     bkp_path = (staging_subdir / bkp_name) if isinstance(bkp_name, str) and bkp_name else None
                     if bkp_path and (not re.fullmatch(r"before_[0-9]+\.bin", bkp_name)
-                                     or _intent_sha(novel_dir, bkp_path) is None):
+                                     or _intent_sha(novel_dir, bkp_path, "recovery") is None):
                         bkp_path = None
                     if not bkp_path or not bkp_path.is_file():
                         raise NWUError(
@@ -1404,7 +1404,7 @@ def recover_pending_intents(novel_dir: Path, *, authorize=None) -> list[dict[str
             # Roll back every target to its exact pre-transaction state and verify before_sha
             action = "rolled_back_incomplete_intent"
             for (tpath, bkp_bytes, expected_before), tgt in zip(validated_restores, reversed(targets)):
-                if _intent_sha(novel_dir, tpath) == expected_before:
+                if _intent_sha(novel_dir, tpath, "recovery") == expected_before:
                     continue
                 _check_image(novel_dir, tpath, tgt["after_sha"])
                 if bkp_bytes is not None:
@@ -2699,14 +2699,17 @@ def _assert_staging_module_containment() -> None:
         sys.exit(11)
 
 
-def run_cli_main(handler: Any, argv: list[str] | None = None) -> int:
+def run_cli_main(handler: Any, argv: list[str] | None = None, *, json_output=None) -> int:
     configure_utf8_stdio()
     _assert_staging_module_containment()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     as_json_hint = "--json" in raw_argv
     try:
         result, as_json = handler(raw_argv)
-        emit_output(result, as_json)
+        if as_json and json_output:
+            sys.stdout.write(json_output(result))
+        else:
+            emit_output(result, as_json)
         return EXIT_OK
     except NWUError as exc:
         err_payload = {
@@ -2717,7 +2720,7 @@ def run_cli_main(handler: Any, argv: list[str] | None = None) -> int:
             "details": exc.details,
         }
         if as_json_hint:
-            sys.stdout.write(json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.write(json_output(err_payload) if json_output else json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
         sys.stderr.write(f"[{exc.code}] {exc.message}\n")
         return exc.exit_code
     except Exception as exc:
@@ -2729,7 +2732,7 @@ def run_cli_main(handler: Any, argv: list[str] | None = None) -> int:
             "details": {},
         }
         if as_json_hint:
-            sys.stdout.write(json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
+            sys.stdout.write(json_output(err_payload) if json_output else json.dumps(err_payload, ensure_ascii=False, indent=2) + "\n")
         sys.stderr.write(f"[UNEXPECTED_ERROR] {exc}\n")
         return EXIT_IO
 
@@ -2999,8 +3002,8 @@ def unique_link(path):
     if first.st_nlink < 2 or not first.st_ino:
         return False
     # Drive can hold an upload link for 2–8 s. Never trust a link by its name.
-    deadline = time.monotonic() + 10
-    delays = (0, .025, .050, .100, .150) + (.5,) * 18 if os.name == "nt" else (0,)
+    deadline = time.monotonic() + 15
+    delays = (0, .025, .050, .100, .150) + (.5,) * 30 if os.name == "nt" else (0,)
     for delay in delays:
         if delay:
             left = deadline - time.monotonic()
@@ -3147,6 +3150,28 @@ def paragraph_spacing(profile, pairs):
                                "unaligned": uncertain, "review_chapters": review}}
 
 
+def _reading_radar(row):
+    if not isinstance(row,dict) or row.get("kind") != "watchlist_hit":
+        return row
+    d = row.get("detail",{})
+    ch = row.get("chapter_id")
+    if not isinstance(d,dict) or not d.get("source_line") or "target_present_in_reader" not in d:
+        return row
+    hits = [dict(d,anchor=row.get("anchor")), *d.get("additional_anchors",[])]
+    if any(not hit.get("source_line") or not hit.get("anchor") for hit in hits):
+        return row
+    def locus(hit):
+        point = hit["anchor"]
+        if hit.get("target_unlocated") or d.get("file") == "SOURCE_CLEAN.txt":
+            point = f"chưa định vị đích, mở C{ch}"
+        return f"S{hit['source_line']}×{hit.get('occurrences',hit.get('line_occurrences',1))} · {point}"
+    return (f"{row.get('candidate_id','')} C{ch} watchlist {d.get('branch','')} {d.get('canonical_id') or ''} "
+            f"{d.get('term_cn','')} → {d.get('expected_target','')} · {d.get('file','')} "
+            f"target_present={d['target_present_in_reader']} · {row.get('coord_mode','')} · "
+            + " / ".join(locus(hit) for hit in hits)
+            + " · " + str(d.get("ordinary_senses_note") or ""))
+
+
 def scene_text(pack, *, numbered=False):
     """Resolve shared indices before presentation. Native scenes only carry target text."""
     def render(value):
@@ -3157,7 +3182,7 @@ def scene_text(pack, *, numbered=False):
             continue
         # Keep the ordered JSON array, but let reading parts break between findings.
         if key == "radar" and isinstance(val,list) and val:
-            rows.append("radar: [\n" + ",\n".join(json.dumps(x,ensure_ascii=False,separators=(",",":")) for x in val) + "\n]")
+            rows.append("radar: [\n" + ",\n".join(json.dumps(_reading_radar(x),ensure_ascii=False,separators=(",",":")) for x in val) + "\n]")
         else:
             rows.append(f"{key}: {render(val)}")
     refs = {}

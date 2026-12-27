@@ -4,7 +4,7 @@
 - **Giai đoạn:** `W3_DIRECT` (Dịch trực tiếp Trung → Việt trong AI IDE).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Độc lập với mô hình:** Không giả định cứng một mô hình hay công cụ ngoài cố định.
-- Đọc thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép; **không đọc lại tệp mẫu đã nhúng sẵn trong `brief`**). Giữ Gate **mẫu 5 chương đầu** (lô ngắn dịch hết, trừ `--direct`): dịch xong mẫu thì dừng chờ người dùng góp ý. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
+- Đọc thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép). Dùng Canon trong brief đúng mốc, mở gốc khi thiếu hoặc đổi. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
 
 ---
 
@@ -79,4 +79,4 @@
 Gửi báo cáo ngắn gọn về Main gồm:
 - Đường dẫn file bản dịch khối vừa hoàn thành (và file thuật ngữ mới nếu có).
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
-- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, phần lệch mẫu, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, ghi theo khối vào `staging/W3_HANDOFF.md` (khử trùng chính xác qua ngắt phiên; giữ TSV trong staging; không chép lại hướng dẫn).
+- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, ghi theo khối vào `staging/W3_HANDOFF.md` (khử trùng chính xác qua ngắt phiên; giữ TSV trong staging; không chép lại hướng dẫn).

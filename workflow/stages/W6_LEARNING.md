@@ -59,13 +59,13 @@ Lưu cả câu Việt vừa dễ tưởng cảnh báo đã tắt, vừa khóa oa
 
 ## 4. Ghi nhận có kiểm soát và mức khẳng định theo bằng chứng
 
-- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main quét ngược hai chiều và kiểm hit trước, rồi gửi thẳng qua tin nhắn **preview (`--check-only`), cảnh báo, `canonical_id`/CAST `id`, câu nguồn thật** cùng diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (`preview_omitted` → đối đủ CAST và payload theo ID; không đưa đáp án biện hộ vào gói mù). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót.
+- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main quét ngược hai chiều và kiểm hit trước, rồi gửi thẳng qua tin nhắn **preview (`--check-only`), cảnh báo, `canonical_id`/CAST `id`, câu nguồn thật** cùng diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (`preview_omitted` → đối đủ CAST và payload theo ID; không đưa đáp án biện hộ vào gói mù). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót. Gửi lát ID theo W2 và cảnh Reader cuối, không dội cả Master hay tra từng hàng.
 - Sửa đúng tệp trong quyền, mở lại đoạn vừa sửa; với CAST kiểm lại cảnh tái xuất (gồm 1 ca phải giữ) và cảnh đổi điểm nhìn hợp lệ. Nhắc chương tiếp nối và quyết định mang sang lô sau.
 - **Khẳng định khớp bằng chứng:**
   - *Mới lưu:* Nêu điều đã nhớ, phạm vi, ví dụ áp dụng (giữ tên tệp/mã mục ở phần tự kiểm).
   - *Đã kiểm đầu vào bước sau:* Nêu rõ người làm sẽ nhận gì trong gói.
   - *Cải thiện bản dịch/thao tác:* Chỉ nhận khi có kết quả áp dụng thật (cảnh từng sai, cảnh mới tương tự hoặc ngoại lệ phân biệt; tận dụng lượt thật kế tiếp, không ép A/B hay tệp thành tích). Chưa tới bước sau thì nêu giới hạn ngay.
-- `batch close` tự dọn phần tạm tái tạo được của chính lô vừa đóng (giữ `*HANDOFF*`, `sample_guidance`, `W1_NOTES.md` và tệp không tái tạo được; hỗ trợ `--keep-staging`, không dọn hồi tố).
+- `batch close` tự dọn phần tạm tái tạo được của chính lô vừa đóng (giữ `*HANDOFF*`, `sample_guidance` cũ, `W1_NOTES.md` và tệp không tái tạo được; hỗ trợ `--keep-staging`, không dọn hồi tố).
 
 ---
 

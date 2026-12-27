@@ -141,7 +141,7 @@ class _NWUEvolutionBase(HelperTestBase):
 
 
 class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
-    """W3 Direct brief, sample guidance, seam continuity, newterms & merge arbitration."""
+    """W3 Direct brief, seam continuity, newterms & merge arbitration."""
 
     def test_agent_direct_brief_crlf_cast_heading_and_delivery_guards(self) -> None:
         cond_term = _make_master_term(
@@ -196,7 +196,7 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
         finally:
             canon_p.write_text(orig_canon, encoding="utf-8")
 
-    def test_w3_sample_guidance_propagation_and_reissue_without_downstream_invalidation(self) -> None:
+    def test_w3_parallel_and_reissue_without_downstream_invalidation(self) -> None:
         nd, bd, bid = self._seed_batch(
             "SYNTH_W3_SAMPLE",
             [
@@ -210,49 +210,9 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
         )
         self._project_and_verify_direct("SYNTH_W3_SAMPLE", bd, bid)
 
-        # 1. Assigning beyond first 5 chapters without sample feedback or --direct fails closed
-        with self.assertRaises(cm.NWUError) as ctx_sf:
-            batch._dispatch(
-                [
-                    "--workspace",
-                    str(self.ws),
-                    "w3-next",
-                    "--novel",
-                    "SYNTH_W3_SAMPLE",
-                    "--batch",
-                    bid,
-                    "--chunk-id",
-                    "c_early6",
-                    "--chapters",
-                    "6",
-                ]
-            )
-        self.assertEqual(ctx_sf.exception.code, "SAMPLE_FIRST")
-
-        # Empty --sample-guidance fails closed
-        empty_sg = bd / "staging" / "empty_sample.md"
-        empty_sg.write_text("   \n", encoding="utf-8")
-        with self.assertRaises(cm.NWUError) as ctx_empty:
-            batch._dispatch(
-                [
-                    "--workspace",
-                    str(self.ws),
-                    "w3-next",
-                    "--novel",
-                    "SYNTH_W3_SAMPLE",
-                    "--batch",
-                    bid,
-                    "--chunk-id",
-                    "c1",
-                    "--chapters",
-                    "1-2",
-                    "--sample-guidance",
-                    str(empty_sg),
-                ]
-            )
-        self.assertEqual(ctx_empty.exception.code, "EMPTY_SAMPLE_GUIDANCE")
-
-        # 2. Translate & record sample chunk c1 (ch 1-2)
+        opts = ["--workspace", str(self.ws), "w3-next", "--novel", nd.name, "--batch", bid]
+        early, _ = batch._dispatch([*opts, "--chunk-id", "early", "--chapters", "6", "--check-only"])
+        self.assertEqual(early["chapters"], [6])
         r1, _ = batch._dispatch(
             [
                 "--workspace",
@@ -291,32 +251,13 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
             ]
         )
 
-        # 3. Supply approved sample guidance on c2 (ch 3-4) -> propagates into brief prefix for c2 & c3 (ch 5-6)
-        sg_file = bd / "staging" / "approved_sample.md"
-        sg_text = "Giữ nhịp kể dứt khoát, gọi Lâm Thanh là 'hắn'.\nĐoạn mẫu: Lâm Thanh bước vào Tinh Lan Điện, ánh mắt bình thản."
-        sg_file.write_text(sg_text, encoding="utf-8", newline="\n")
-
-        r2, _ = batch._dispatch(
-            [
-                "--workspace",
-                str(self.ws),
-                "w3-next",
-                "--novel",
-                "SYNTH_W3_SAMPLE",
-                "--batch",
-                bid,
-                "--chunk-id",
-                "c2",
-                "--chapters",
-                "3-4",
-                "--sample-guidance",
-                str(sg_file),
-            ]
-        )
-        prefix2_text = Path(r2["prefix"]).read_text(encoding="utf-8")
-        self.assertIn("## Giọng đã chốt và đoạn mẫu", prefix2_text)
-        self.assertIn("gọi Lâm Thanh là 'hắn'", prefix2_text)
-        self.assertNotEqual(r2["prefix"], r1["prefix"])
+        r2, _ = batch._dispatch([*opts, "--chunk-id", "c2", "--chapters", "3-4",
+                                 "--direct", "--sample-guidance", "absent.md"])
+        self.assertEqual(r2["prefix"], r1["prefix"])
+        state = cm.read_json_file(bd / "BATCH_STATE.json")
+        self.assertNotIn("sample_guidance", state)
+        self.assertNotIn("skip_sample", state)
+        self.assertEqual(state["w3_chunks"][-1]["pack_mode"], "compact_v2")
         out2 = Path(r2["output"])
         out2.write_text(
             "Chương 3: Ba\n\nLâm Thanh dừng chân ngắm dãy núi xa.\n\n"
@@ -340,7 +281,6 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
             ]
         )
 
-        # c3 covers ch 5-6 (allowed now that sample_guidance is saved) and shares exact prefix file with c2
         r3, _ = batch._dispatch(
             [
                 "--workspace",

@@ -1,5 +1,13 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.2 (2026-12-27)
+
+- **Dịch cả lô.** Sau khi kiểm nguồn và chốt thuật ngữ, AI dịch song song theo nguyên tác từng cảnh và giọng văn của truyện. Các lô đang làm tiếp tục dùng được.
+- **Soát bản dịch.** Gói đọc gọn hơn, giữ mốc xưng hô và ngoại lệ. Khi vị trí nguồn chỉ là ước lượng, người kiểm độc lập có thêm câu kề để đối chiếu.
+- **Sửa văn bản và thuật ngữ.** JSON mặc định tối đa 32 KiB, dùng `--full-output` khi cần kết quả đầy đủ. Báo rõ tiêu đề bỏ qua, ghi chú dài và Canon lớn. Trên Windows, chờ tối đa 15 giây khi tệp đang có thêm liên kết tạm thời.
+
+Nếu dùng Gemini Tasks, hãy cập nhật Saved Skill NWU và dùng CORE_HYDRATION.zip cùng phiên bản.
+
 ## 2.1.1 (2026-12-27)
 
 - **Soát bản đọc W4.** Mỗi nhóm lỗi lặp có một người phụ trách. Lượt kiểm sau sửa dùng mốc gần nhất và chỉ mở lại phần cần xét. Nếu bản đổi sau khi chốt, báo cáo đi cùng Reader phản ánh đúng bản nhận.

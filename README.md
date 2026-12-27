@@ -26,7 +26,7 @@
 
 ## 💡 Vì sao người dịch cần NWU?
 
-Dịch thử 5–10 chương bằng AI rất dễ. Nhưng bắt tay làm một bộ tiên hiệp, đô thị hay huyền huyễn dài hàng nghìn chương thì hầu hết người dịch đều vấp đúng những cái bẫy này:
+Khi dịch một bộ tiên hiệp, đô thị hay huyền huyễn dài hàng nghìn chương, người dịch thường gặp những khó khăn sau.
 
 - **Tên riêng, cảnh giới và chiêu thức tự trôi:** Chương 15 gọi là *Thanh Vân Kiếm Quyết*, đến chương 240 lại nhảy thành *Kiếm pháp Mây Xanh*.
 - **Xưng hô gãy mạch nhân vật:** Hai sư huynh đệ vừa vào sinh ra tử quay đi quay lại thành *cậu – tôi*, hoặc nhân vật nữ bị gọi nhầm đại từ giữa một đoạn đối thoại.
@@ -76,7 +76,7 @@ python -B nwu.py --help
 
 ### 2. Dùng `NEW` để tạo hoặc tiếp nhận truyện
 
-**Dùng `NEW` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ, văn phong và cách dịch. Nếu đang dịch dở, gửi kèm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng và báo rõ đã đăng đến chương nào.
+**Dùng `NEW` khi đưa một bộ truyện vào NWU lần đầu.** AI lập thư mục dự án, chốt nguồn, ngôn ngữ và văn phong. Nếu đang dịch dở, gửi kèm bản dịch, bảng thuật ngữ, quy tắc hoặc Skill đang dùng và báo rõ đã đăng đến chương nào.
 
 - **Thông tin cần có** gồm tên truyện, thể loại, ngôn ngữ nguồn, ngôn ngữ đích và tệp bản gốc.
 - **Nếu đã có lựa chọn**, cho biết bạn dùng AI Agent nào, mức hiểu nguyên tác và giọng văn bản dịch mong muốn.
@@ -135,7 +135,7 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 
 ## ✨ Điểm khiến người dịch dùng là mê
 
-- **Dịch trực tiếp gọn nhẹ hoặc nhận bản dịch sẵn:** Mặc định AI dịch trực tiếp từng nhịp câu mượt mà ngay trong AI IDE (làm mẫu 5 chương đầu rồi mới dịch phần còn lại, trừ khi bạn bảo dịch thẳng). Nếu bạn đã có bản dịch sẵn từ bên ngoài, chỉ cần gửi tệp để AI kiểm kỹ thuật và đưa thẳng vào bước soát lỗi W4.
+- **Dịch truyện:** AI dịch song song các chương bạn chọn theo từng cảnh, giữ đúng cách gọi và văn phong đã chốt.
 - **Sạch văn dịch cứng mà không đánh mất chất Hán–Việt:** Không ép tỷ lệ Hán–Việt máy móc; NWU vừa loại bỏ lối nói sượng mặt chữ, lặp nghĩa, vừa bảo toàn những từ Hán–Việt đắt giá đúng sắc thái của từng dòng truyện.
 - **Tiếp nhận gọn cả bộ truyện bạn đã dịch dở từ trước:** Bạn đã làm sẵn 200 chương kèm bảng từ riêng? NWU tiếp nhận nguyên tác, bản dịch cũ và từ điển hiện có, phân biệt rõ bản đã dịch (chưa đăng) với các chương thực sự đã đăng để bảo vệ và nối tiếp mượt mà.
 - **Tôn trọng bản tự sửa tay & vá chọn lọc chương đã đăng:** Nếu bạn tự chỉnh câu chữ trong bản đọc rồi lưu lại, AI sẽ làm việc trực tiếp trên bản mới nhất đó (và báo rõ nếu có chỗ lệch nguyên tác); khi độc giả góp ý lỗi trên chương đã đăng, NWU vá đúng đoạn cần sửa và xuất riêng phần cập nhật mà không làm xáo trộn phần còn lại.
@@ -162,7 +162,7 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 
 ## 🔄 6 quy trình dịch thuật chuyên nghiệp
 
-> **Mở đầu một lần (`NEW`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, cách dịch, định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
+> **Mở đầu một lần (`NEW`):** Dành cho khi bắt đầu một truyện mới (hoặc tiếp nhận bộ bạn đã dịch dở) từ `TXT`, `EPUB`, `DOCX` — chọn thể loại, giọng văn và định dạng xuất bản mong muốn và chốt khung làm việc chỉ trong một lượt hỏi đáp ngắn.
 
 Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành cho góp ý hoặc xuất thêm. Trước khi đóng lô, AI luôn rà W6.
 
@@ -181,8 +181,8 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 - **Giá trị thực tế:** Phân tách rõ từ nhiều nghĩa theo từng ngữ cảnh thay vì thay thế cứng nhắc, bảo vệ cụm từ dài để không bị chữ ngắn đè mất nghĩa, trình bảng thuật ngữ dễ đọc để bạn chốt rồi kiểm sẵn sàng trước khi vào dịch.
 
 ### 3. Dịch theo mạch văn cảnh (`W3`)
-- **Mục đích:** Mở chat mới để AI dịch trực tiếp từ nguyên tác tiếng Trung sang tiếng Việt tự nhiên ngay trong AI IDE — hoặc tiếp nhận bản dịch sẵn bạn gửi vào để kiểm kỹ thuật trước khi soát lỗi.
-- **Giá trị thực tế:** Khi dịch trực tiếp, AI mặc định dịch mẫu 5 chương đầu để bạn đọc góp ý rồi mới áp dụng cho phần còn lại (bạn có thể yêu cầu dịch thẳng nếu muốn), giữ sát bộ xưng hô và văn phong vừa chốt và cho phép nối tiếp mượt mà qua nhiều phiên.
+- **Cách làm:** Mở chat mới, nêu tên truyện và dải chương. AI dịch từ nguyên tác tiếng Trung sang tiếng Việt.
+- **Giọng văn:** AI bám nguyên tác từng cảnh và quy ước của truyện. Bạn góp ý khi đọc và sửa ở W4, W5.
 
 ### 4. Soát đối chiếu nguyên tác & Kiểm định độc lập (`W4`)
 - **Mục đích:** Mở phiên chat mới sau W3 để AI đối chiếu toàn bộ phạm vi bản dịch với nguyên tác (gồm cả độ tự nhiên dưới góc nhìn độc giả), tự sửa các lỗi rõ cùng nguyên nhân, rồi chạy một lượt kiểm định độc lập trên toàn bộ chỗ đã sửa và những đoạn quan trọng cần giữ nguyên.
@@ -258,7 +258,7 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `NEW` | Mở một bộ truyện mới hoặc tiếp nhận bộ truyện đã dịch dở từ trước |
 | `W1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
 | `W2` | Quét từ mới, chốt tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
-| `W3` | Dịch trực tiếp (mẫu 5 chương rồi dịch tiếp, trừ khi bạn bảo dịch thẳng) hoặc tiếp nhận bản dịch sẵn bạn gửi vào |
+| `W3` | Dịch song song toàn bộ phạm vi đã chọn theo nguyên tác và thuật ngữ đã chốt. |
 | `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
 | `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
 | `W6` | Rà trước khi đóng lô và lưu bài học mới cho riêng truyện này |
@@ -315,7 +315,7 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 - **6 Dedicated Workflows:**
   1. **`W1` (`W1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, flag empty/stub chapters early, and confirm the source report before moving on.
   2. **`W2` (`W2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns in the same chat as `W1` with context-aware disambiguation and compound-term protection before drafting.
-  3. **`W3` (`W3`) — Direct Translation or Manual Intake:** Translate directly inside your AI IDE (reviewing a 5-chapter sample first, or go straight through on request) — or intake a pre-translated file you already prepared.
+  3. **`W3` · Translate the story.** Translate the selected chapters in parallel, following the original scenes and approved terminology.
   4. **`W4` (`W4`) — Source Review & Independent QA:** In a fresh chat, check the full batch against the original, fix related errors, and run a genuine independent review on all edits and important passages that should stay unchanged before sign-off.
   5. **`W5` (`W5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes, export `TXT`, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`, or publish/update on Hako on request.
   6. **`W6` (`W6`) — Cross-Batch Learning:** Promote recurring real root-cause lessons into scoped rules for this novel only.

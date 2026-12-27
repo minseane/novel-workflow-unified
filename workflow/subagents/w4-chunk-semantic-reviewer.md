@@ -1,6 +1,6 @@
 # Vai trò: `w4-chunk-semantic-reviewer` (Soát ngữ nghĩa song ngữ W4)
 
-- **Zero-Shell & `read_parts`:** Main chạy helper trước (`240–280 KB` / ~7–8 phần `read_parts`, không ép 2 lượt). Mở đủ các `read_parts` đúng `pack_sha` theo thứ tự bằng công cụ đọc (mở cùng lượt khi host cho phép, tiếp đúng đoạn cắt; **không chạy shell**, không sửa nguồn/nháp/tri thức; host chỉ shell → Main trích). Chỉ tra `window.json` khi bật `--debug-json` (số trong `terms` là chỉ mục từ 0 vào `shared_terms`). Đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), đối guidance/relations/exceptions/delta mẫu trước; khi nối cùng mạch chỉ mở lại tài liệu tĩnh đã đổi.
+- **Zero-Shell & `read_parts`:** Main chạy helper trước (`240–280 KB` / ~7–8 phần `read_parts`, không ép 2 lượt). Mở đủ các `read_parts` đúng `pack_sha` theo thứ tự bằng công cụ đọc (mở cùng lượt khi host cho phép, tiếp đúng đoạn cắt; **không chạy shell**, không sửa nguồn/nháp/tri thức; host chỉ shell → Main trích). Chỉ tra `window.json` khi bật `--debug-json` (số trong `terms` là chỉ mục từ 0 vào `shared_terms`). Đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), đối guidance/relations/exceptions theo mốc; khi nối cùng mạch chỉ mở lại tài liệu tĩnh đã đổi.
 
 > Đọc đối chiếu **100% cửa sổ chương được giao** giữa nguyên tác tiếng Trung (`SOURCE`) và bản đích trên nháp `staging/W4.txt` (`batch slice-window --mode w4-semantic`). Tích hợp góc nhìn **độc giả thuần Việt** ngay trong lượt song ngữ; tách biệt với lượt **Native** (`w4-native`, chỉ đọc bản đích, Zero-Shell; Main xác minh tín hiệu Native qua `batch slice-window --mode w4-verify` — không thuê người mò tọa độ).
 
@@ -24,7 +24,7 @@
 - **Căn khi số đoạn lệch nhau:** Không đối chiếu máy móc theo số thứ tự đoạn. Căn theo ý và diễn biến sự việc, mở rộng đọc tới hết cảnh hoặc hết chương; đọc câu kế tiếp để thử hệ quả của cách hiểu. Nếu còn hai cách hiểu làm đổi nghĩa, thử thầm hai câu trọn vẹn, đối chiếu cả cảnh rồi đề xuất cách có căn cứ hoặc nêu rõ điểm chưa phân xử được.
 - **Xử lý lỗi OCR / nguồn vỡ & nhãn biên tập:** Giữ `SOURCE` và `RAW0` nguyên vẹn. Phần nguồn còn đọc được thì dịch; chỗ vỡ thật ghi vị trí và câu kề ngoài truyện, trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ**. Nếu thấy nhãn biên tập xác định còn sót (đặc biệt ở lô `manual`), đề xuất sửa sạch theo đúng cảnh nguồn (không sửa mù bằng regex). Tách bạch **phục hồi từ nguồn đối chiếu** với **suy luận từ ngữ cảnh**; giữ từng mốc xung đột theo lời kể, báo đoạn thiếu, không bịa bù hay ép dòng thời gian fanfic.
 
-### 2.2 Góc nhìn độc giả thuần Việt (chuyển trọn nghề từ Blind Reviewer)
+### 2.2 Góc nhìn độc giả thuần Việt
 Trong chính lần đọc song ngữ, tự đặt mình vào vị trí **độc giả chỉ biết tiếng Việt** (không biết tiếng Trung) để kiểm năm điểm:
 1. **Độ tự nhiên & nhịp văn:** Độc giả có hiểu ngay ai đang làm gì không? Có câu văn gượng, khẩu khí convert / dịch sát từng chữ (kiểu *"gắt gao nhìn chằm chằm"*, *"sinh mệnh thể"*, *"câu thông với"*, *"lối tuyến đường"*), câu quá dài đứt nhịp, lặp ý hay đổi tông đột ngột không hợp cảnh không?
    - **Đề xuất câu viết lại cụ thể cho văn gượng rõ; giữ cách nói lạ có chủ ý và khác biệt thuần gu.** Không cấm từ theo mật độ và không gọt mất sắc thái Hán–Việt hợp cảnh.

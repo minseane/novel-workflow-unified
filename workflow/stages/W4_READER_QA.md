@@ -2,14 +2,14 @@
 
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W4`), mặc định **mid-tier High**, **1–3 người đồng thời ngang hàng** theo tải (không giới hạn tổng peer, không Lead), sau Semantic, Native và ghép sửa, trước Gate. Trước khi ghi tri thức dùng lại, giao diff cho QA theo W6. Chốt W4 xong giao Reader và tệp yêu cầu; lấy bản đọc không tự đóng lô. Không còn góp ý hay xuất thêm thì có thể bỏ W5, luôn rà W6 trước đóng.
 
-> **Phạm vi:** Soát và sửa bản dịch trên bản nháp W4, kiểm độc lập đúng thành phẩm định giao (phương án A), trình người dùng chốt thật rồi ghi nhận bản chốt.
+> **Phạm vi:** Soát và sửa bản dịch trên bản nháp W4, kiểm độc lập đúng thành phẩm định giao, trình người dùng chốt thật rồi ghi nhận bản chốt.
 > **Các vai:** `w4-chunk-semantic-reviewer`, `w4-failure-family-hunter`, `independent-qa-reviewer` (`workflow/subagents/`). Người soát song ngữ đọc [cẩm nang](../craft/zh-vi-craft.md).
 
 ---
 
 ## 1. Mở phiên, bảo vệ dữ liệu và nền làm việc
 
-1. **Phiên mới sau W3** cho cả `manual` và Direct (không mớm lời giải tự kiểm cho QA; lô `manual` không nhận nhầm thẻ mẫu hay `newterms` từ lần Direct cũ). Dùng nền trước W4 thật (gồm sửa hợp lệ đã có), không quay lại `RAW0` nếu nền đã khác. Bản đã chốt vẫn đọc và xuất được khi soát lại.
+1. **Mở phiên mới sau W3.** Không mớm lời giải cho QA. Chỉ dùng `newterms` thuộc đúng bản W3 đang soát. Dùng nền trước W4 thật (gồm sửa hợp lệ đã có), không quay lại `RAW0` nếu nền đã khác. Bản đã chốt vẫn đọc và xuất được khi soát lại.
 2. **Tạo và giữ bản nháp W4:**
    ```text
    python -B nwu.py batch begin-w4 --novel N --batch B [--chapters EXPR]
@@ -60,7 +60,7 @@ python -B nwu.py batch slice-window --mode w4-semantic --novel N --batch B --cha
 - **Cảnh tái xuất:** Cách gọi/ngôi kể đổi không rõ lý do → Main so CAST theo mốc + 1 cảnh tương đương trong Reader cùng ấn bản, cấp căn cứ cho người soát; theo tiếp câu vắng tên, giữ chuyển giọng/đổi điểm nhìn có căn cứ.
 
 ### 3.3 Dò họ lỗi một lượt (`radar.py sweep-family`)
-- Một chủ rà mỗi họ dễ lặp **một lượt từ đầu phạm vi**, kể cả chương không đổi, không đợi lỗi thứ hai. Gom cặp cũ/mới, biến thể từ sửa thực, glossary, `batch_remaining_hits`/`remaining_in_batch`. Dùng `radar sweep-family` hai chiều (tiếng đệm bỏ phân biệt hoa thường, tên/mã giữ nếu có nghĩa). Main xử lý hoặc giao [w4-failure-family-hunter.md](../subagents/w4-failure-family-hunter.md) đúng họ cần, đủ hit kèm cảnh hai phía, không chỉ số dòng hay 10 mẫu, không đọc trùng cả lô. Mở nguồn trước khi kết luận. So cả biến thể phân tán **何止百倍** và **7 dòng xưng hô** vắng tên theo cả hai chiều tới lời đáp. Đọc rộng không mở quyền sửa.
+- Một chủ rà mỗi họ dễ lặp **một lượt từ đầu phạm vi**, kể cả chương không đổi, không đợi lỗi thứ hai. Gom cặp cũ/mới, biến thể từ sửa thực, glossary, `batch_remaining_hits`/`remaining_in_batch`. Dùng `radar sweep-family` hai chiều (tiếng đệm bỏ phân biệt hoa thường, tên/mã giữ nếu có nghĩa). Main xử lý. Khi còn tranh chấp hoặc được yêu cầu, giao [w4-failure-family-hunter.md](../subagents/w4-failure-family-hunter.md) đúng họ cần, đủ hit kèm câu hai phía và ngoại lệ, không chỉ số dòng hay 10 mẫu, không đọc trùng cả lô. Mở nguồn trước khi kết luận. So cả biến thể phân tán **何止百倍** và **7 dòng xưng hô** vắng tên theo cả hai chiều tới lời đáp. Đọc rộng không mở quyền sửa.
 
 ### 3.4 Áp sửa trên nháp (`patch apply-reader --draft`) & đọc thuần đích (`w4-native`)
 ```text
@@ -68,13 +68,13 @@ python -B nwu.py patch apply-reader --draft --novel N --batch B --patch-file nov
 ```
 - `apply-reader` và `bulk-replace` dùng chung kết quả sau ghép cho preview và ghi (khóa, đúng câu/biên, không chồng lấn, đọc lại) và báo tín hiệu có vị trí (xóa cụm, lặp qua mối nối, còn hai biến thể, đổi số/đơn vị/phủ định khả nghi, lệch ngoặc). Không tự sửa theo cảnh báo; khớp quyết định thì bỏ `--check-only`.
 - Main duy nhất tổng hợp và áp sửa trên `staging/W4.txt`; đối chiếu các lát bắt tên ngoài từ điển dịch lệch và hai khái niệm dịch gộp; hai cách hiểu đổi nghĩa → thử thầm 2 câu trọn vẹn, dùng cảnh bác cách sai. Trước khi áp gợi ý rút gọn, mở hai câu kề nếu lặp, đổi vai hoặc sắc thái; giữ dòng trống có dụng ý, đọc lại đoạn thay và hai biên.
-- **Đọc thuần đích (`w4-native`) sau sửa Hunter, trước Independent:**
+- **Đọc thuần đích (`w4-native`) sau xử lý họ lỗi, trước Independent:**
   - Cắt `batch slice-window --mode w4-native` toàn bộ bản đích (**mid-tier High**, **Zero-Shell**, gối 1 chương chỉ đọc, chỉ văn đích; `240–280 KB` / ~7–8 phần). Giao **mỗi gói 1 người mới** kèm **toàn bộ `read_parts` theo thứ tự**; đọc đủ mọi phần, trả ngay dải đã đọc + câu neo + tín hiệu (hoặc không thấy). Main đối chiếu phần/dòng cuối đọc liền mạch, chỉ nối phần thiếu (**tạo gói/radar/song ngữ ≠ Native**).
   - Chỉ báo câu gượng, cụt, lặp, lỗi gõ, xưng hô, giới tính, logic; không đề xuất đổi tên/thuật ngữ/meme. Xác minh qua **`batch slice-window --mode w4-verify --chapters N --lines 101,120 --draft-sha <sha> --out-dir <DIR> [--debug-json]`** (±2 dòng khớp cấu trúc, ±5 khi lệch; bỏ thuê người mò tọa độ), đối `SOURCE`/`CAST`/`CANON_STYLE`/`NEGATIVE_KEEP` trước khi sửa; chỉ đề xuất đổi Master tại Gate khi có nguồn thật, lý do và `canonical_id` + số chỗ theo chương.
 
 ---
 
-## 4. Independent QA phương án A
+## 4. Independent QA
 
 ### 4.1 Nguồn công việc là bản chuẩn bị giao
 ```text
@@ -83,7 +83,7 @@ python -B nwu.py batch build-review-pkg --json --novel demo --batch C1_2 --out-d
 *(Thêm `[--keep FILE]` khi có KEEP hệ quả.)*
 
 - Tool so **chênh lệch thực** giữa nền trước W4 và nháp định giao theo chương cộng `--keep`, mặc định xuất **`read_parts`** (giữ ±2 dòng đích không trắng thực, gộp vùng chồng, **viết phẳng bỏ lặp tọa độ vật lý** đã hiện trong After/KEEP ngay tại tầng render — giữ nguyên nguồn, dòng trống trong hunk, hai biên, CAST, ngoại lệ; term thực sự đơn nghĩa in 1 dòng; `output` trỏ thư mục, chỉ xuất `independent.json` khi bật `--debug-json` và không đổi dữ liệu debug/`--full-scenes`).
-- **Một chủ mỗi họ (`remaining_in_batch`):** Mỗi họ còn sót thuộc **đúng một nhóm** (nhóm chứa chương đầu phát sinh trong `pairs`, không lấy từ `hits`). Nếu `--chapters` bỏ mất chương chủ, kết quả lệnh trả `unassigned_remaining_in_batch` cho Main xử lý, không lặp trong từng gói. Mẫu 10 dòng không thay xử lý toàn họ.
+- **Một chủ mỗi họ (`remaining_in_batch`):** Mỗi họ còn sót thuộc **đúng một nhóm** (nhóm chứa chương đầu phát sinh trong `pairs`, không lấy từ `hits`). Nếu `--chapters` bỏ mất chương chủ, kết quả lệnh trả `unassigned_remaining_in_batch` cho Main xử lý, không lặp trong từng gói. Mẫu 10 dòng không thay xử lý toàn họ. Full xét KEEP và câu kề. Delta dùng `--keep` mở lại điểm tranh chấp, họ vừa chạm hoặc nguồn ước lượng. So chủ thể, câu đáp trước khi sửa.
 - Main chuyển đủ `candidate_sha`, `review_groups`, `read_parts`, `changes`, `keep`, `included_chapters`, `required_chapters` từ `--json` không mớm đáp án; chia `review_groups` cho **1–3 người đồng thời ngang hàng** theo tải (**không giới hạn tổng peer, không Lead**), mỗi nhóm 1 ngữ cảnh sạch, tách ở biên chương khi vượt **250 mục hoặc 320.000 B UTF-8** thực (gồm KEEP; `oversized_chapter: true` nêu rõ, giữ trọn giao riêng). Đối chiếu chương thực đọc với phạm vi bắt buộc.
 - **Một `review_mark` trượt (`staging/W4.json`):** Ghi nguyên tử hunks nền → ứng viên, SHA và KEEP sau xuất đủ Full/Delta và kiểm lại meta/nháp, trừ `--chapters` hoặc `--debug-json`. Mốc dựng gói không chứng minh peer đã đọc. Delta dựng lại từ nền đã ghim. Mốc thiếu/sai hoặc nền đổi thì báo lý do và dựng Full từ nền thật, không đoán hay thay bằng `RAW0`.
 - Gom **mọi thay đổi thực tế** (cơ học, sửa tay, ngoài danh sách worker, khoảng trắng cấu trúc); xử lý sai phạm vi trước khi dựng gói. Không thay phép so thực bằng patch cuối, danh sách phát hiện hay `RAW0` khi khác nền thật. Không có thay đổi và không có KEEP hệ quả → báo thẳng không có đối tượng kiểm độc lập; W4 vẫn đọc đủ và chờ chốt.
