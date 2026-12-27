@@ -1,5 +1,13 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.1 (2026-12-27)
+
+- **Soát bản đọc W4.** Mỗi nhóm lỗi lặp có một người phụ trách. Lượt kiểm sau sửa dùng mốc gần nhất và chỉ mở lại phần cần xét. Nếu bản đổi sau khi chốt, báo cáo đi cùng Reader phản ánh đúng bản nhận.
+- **Thuật ngữ và bản dịch.** Cảnh báo ghi chú duyệt lẫn trong cách dùng, đối chiếu quan hệ theo vai và mốc chương. Chặn nhãn biên tập hoặc OCR rõ ràng khi giao bản. Bản nhập thủ công vẫn có thể đưa sang W4 để sửa.
+- **Fast Hako.** Điều chỉnh nhịp gửi theo hạn mức máy chủ, cải thiện sửa nhiều chỗ và kiểm tra mục lục sau khi đăng.
+
+Nếu dùng Gemini Tasks, hãy cập nhật Saved Skill NWU và dùng CORE_HYDRATION.zip cùng phiên bản.
+
 ## 2.1.0 (2026-12-26)
 
 NWU 2.1.0 là bản đại tinh giản quy trình, nâng cấp mạnh tốc độ xuất bản Hako và cắt giảm đáng kể chi phí ngữ cảnh trong suốt W1–W6.

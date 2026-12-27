@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "rules_version": 46,
-  "updated_at": "2026-12-26",
+  "rules_version": 47,
+  "updated_at": "2026-12-27",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
       "sha256": "ed9f8e69f84ee88ead54da7a9ce81e01fe23735ea0db0e418f5c9b2e7434874d",
@@ -20,8 +20,8 @@
       "bytes": 14236
     },
     "CHANGELOG.md": {
-      "sha256": "2dc6713ea39c293955fa0289e635592c50bae8ed7720f19e0aad5e1faf7611a5",
-      "bytes": 46737
+      "sha256": "1a0a0b5a0197edc6e5826832138f0e8f71df3362e40ebf224f49562224729736",
+      "bytes": 47570
     },
     "CLAUDE.md": {
       "sha256": "0b85de8fb77bdb3b651a3306bd44fd8897b5039d15f49e609d9f964797161a8a",
@@ -56,7 +56,7 @@
       "bytes": 1220
     },
     "UPGRADE.md": {
-      "sha256": "5bd7fc9c3bc02db623b719fda03112db0f9a6c93ed68c193cffd866f80527872",
+      "sha256": "dce765d77772635c2ca803a6b3492e1a46e05902c33a409448be6d7791a2d4f9",
       "bytes": 18755
     },
     "assets/nwu-workflow-hero.svg": {
@@ -104,7 +104,7 @@
       "bytes": 1239
     },
     "nwu.py": {
-      "sha256": "2b0964a77b63d59b4762fcf9a1a6b027445355aea374e87aefc43d7cddf04527",
+      "sha256": "3ce2ff0b5370873720bdea85e5a4a33dbbcaf6c47f1fb11fab8ef4b23c165ebd",
       "bytes": 21993
     },
     "presets/RARE_CASE_INDEX.md": {
@@ -156,7 +156,7 @@
       "bytes": 13912
     },
     "pyproject.toml": {
-      "sha256": "b3e33dc30a6cb9ebfd8b30c0a40a4791ba9f8947f3162fec8853c0d9260220a5",
+      "sha256": "2f7f7d31e8c9494e8be54316f4a1bbd41c045db89a68982fc79eb27b9ba4a3ce",
       "bytes": 1268
     },
     "tools/export_public_nwu.py": {
@@ -464,7 +464,7 @@
       "bytes": 54974
     },
     "workflow/tests/test_build2_parity.py": {
-      "sha256": "72bc37d6e6941cc2a69fe7f33d26e76fe4fbbe9ac51bd60fb50117d395c3ad1d",
+      "sha256": "678cd2eb22d523c632d2cb5121a5631bc0fa6e567240a98866a46c771293f319",
       "bytes": 42858
     },
     "workflow/tests/test_e05_evolution.py": {
