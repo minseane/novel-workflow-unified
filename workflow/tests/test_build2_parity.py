@@ -614,7 +614,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.3")
+        self.assertEqual(pyp["project"]["version"], "2.1.4")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -724,6 +724,36 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
 
 
 class TestReviewRoutes(unittest.TestCase):
+    def test_new_and_w6_review_scope(self):
+        workflow = Path(__file__).resolve().parents[1]
+        new = (workflow / "stages/NEW.md").read_text("utf8")
+        w6 = (workflow / "stages/W6_LEARNING.md").read_text("utf8")
+        card = (workflow / "subagents/independent-qa-reviewer.md").read_text("utf8")
+        tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
+        takeover = new.split("3. **Tiếp quản:**", 1)[1].split("4. **", 1)[0]
+        self.assertIn("trước khi nhập", takeover)
+        self.assertIn("bản ghép dự kiến", takeover)
+        blind, primary = new.split("**Đọc thử mù**", 1)[1].split("**QA chính**", 1)
+        for item in ("AGENTS.md", "mid-tier High", "flagship", "bảng lớn"):
+            self.assertIn(item, blind)
+        self.assertIn("một tầng hoặc chỉ đủ một lượt", primary)
+        self.assertIn("trước khi đọc Canon", primary)
+        cross = w6.split("**Đổi hồ sơ:**", 1)[1].split("**Master, CAST, KEEP:", 1)[0]
+        for name in ("NOVEL_PROFILE.json", "CANON_STYLE.md", "DOMAIN_ERRORS_AND_LORE.md"):
+            self.assertIn(name, blind)
+            self.assertIn(name, cross)
+        self.assertIn("ba tệp hiện hành kèm diff", cross)
+        onboarding = card.split("## `NEW / W1`", 1)[1].split("## ", 1)[0]
+        reader, reviewer = onboarding.split("**QA chính NEW**", 1)
+        self.assertIn("chưa xác minh", reader)
+        self.assertIn("flagship", reviewer)
+        learning = card.split("## `W6 & tri thức`", 1)[1].split("## ", 1)[0]
+        self.assertIn("ba tệp hiện hành", learning)
+        self.assertIn("cảnh phải giữ", learning)
+        route = tasks.split("Follow NEW.md", 1)[1].split("W4", 1)[0]
+        for item in ("mid-tier High blind read", "fresh flagship QA", "one tier or call", "all three current files"):
+            self.assertIn(item, route)
+
     def test_each_stage_has_real_module(self):
         workflow = Path(__file__).resolve().parents[1]
         root = workflow.parents[0]

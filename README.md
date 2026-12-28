@@ -208,8 +208,10 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 
 Bạn chỉ cần chọn model AI và Effort (mức suy luận) cho Main Agent (AI điều phối). Nếu ứng dụng hỗ trợ, Main Agent tự giao việc và chọn model cho từng Subagent (AI phụ trách một phần việc).
 
-- **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho hầu hết công việc và **mặc định cho Independent QA (1–3 người ngang hàng, effort High)**.
-- **High-tier · Cao cấp** · Neon, Opus. Ưu tiên cho người kiểm độc lập ở NEW. Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
+- **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho hầu hết công việc và **mặc định cho Independent QA ở W2/W4/W6 (1–3 người ngang hàng, effort High)**.
+- **High-tier · Cao cấp** · Neon, Opus. Ưu tiên cho QA chính ở NEW. Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
+
+Ở NEW, khi truyện có lựa chọn riêng và đủ lượt cho cả hai tầng, một người tầm trung đọc thử hồ sơ mà chưa biết nhận định của Main. Main sửa lỗi đã kiểm chứng rồi giao người khác soát độc lập với nguyên tác. Nếu chỉ có một tầng hoặc một lượt, một người kiểm độc lập làm cả hai việc. Ở W6, nếu thay đổi Profile, Canon hoặc Domain, người kiểm đọc cả ba trong cùng lượt QA.
 
 | Chặng | Model | Effort và việc cần làm |
 |---|---|---|

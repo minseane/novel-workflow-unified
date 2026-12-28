@@ -1,5 +1,10 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.4 (2026-12-29)
+
+- NEW thử dùng hồ sơ có lựa chọn riêng trước khi soát nguyên tác. Nếu chỉ có một tầng model hoặc một lượt, cùng một người kiểm độc lập làm cả hai việc.
+- W6 so chéo Profile, Canon và Domain trong lượt QA hiện có khi sửa bất kỳ tệp nào trong ba tệp này.
+
 ## 2.1.3 (2026-12-28)
 
 - NEW đọc cảnh đối chứng và kiểm độc lập một lượt trước W1. Dò nguồn báo đoạn lặp trong chương và chỉ đường tới chương ngắn.
