@@ -371,7 +371,7 @@ class TestUpgrade210NWU(unittest.TestCase):
             finally:
                 hl_prefs.unlink()
 
-    def test_migrate_novel_busy_checks_like_nguoi_choi(self) -> None:
+    def test_migrate_novel_busy_checks_for_open_and_closed_batches(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ws = _copy_ws(Path(tmp))
             nd = ws / "novels" / "NC_LIKE"
@@ -409,7 +409,7 @@ class TestUpgrade210NWU(unittest.TestCase):
 
             # Historical closed app batch WITH non-empty w3_chunks must NOT block
             _seed_batch_state(nd, "C1_1", stage="CLOSED", completed="reader", w3_chunks=[{"chunk_id": "old", "status": "assigned"}])
-            # Clean open W2 batch (like Nguoi Choi C1601_1900) must NOT block
+            # Clean open W2 batch must NOT block
             bd_open = _seed_batch_state(nd, "C2_2", stage="W2", w3_chunks=[])
             res = batch.cmd_migrate_novel(ws, Namespace(novel="NC_LIKE", patch_file=None, clean_config=False, dry_run=True, apply=False))
             self.assertEqual(res["status"], "PREVIEW")
@@ -434,6 +434,181 @@ class TestUpgrade210NWU(unittest.TestCase):
             (bd_open / "BATCH_STATE.json").write_text(json.dumps(st), encoding="utf-8")
             with self.assertRaises(cm.NWUError):
                 batch.cmd_migrate_novel(ws, Namespace(novel="NC_LIKE", patch_file=None, clean_config=False, dry_run=True, apply=False))
+
+    def test_migrate_novel_terms_list_replacement_and_locks(self) -> None:
+        base_senses = [
+            {"sense_id": "s_proper", "meaning": "Ngân Linh", "usage_type": "proper"},
+            {"sense_id": "s_ord", "meaning": "chuông bạc", "usage_type": "ordinary"},
+        ]
+        base_uses = [
+            {"edition_id": "main", "from_chapter": 1, "through_chapter": 4, "sense_id": "s_proper", "target": "Ngân Linh"},
+            {"edition_id": "main", "from_chapter": 5, "through_chapter": 9, "sense_id": "s_ord", "target": "chuông bạc"},
+        ]
+        plain_uses = [
+            {"edition_id": "main", "from_chapter": 1, "through_chapter": 4, "condition": "tên riêng", "target": "Ngân Linh"},
+            {"edition_id": "main", "from_chapter": 5, "through_chapter": 9, "condition": "nghĩa thường", "target": "chuông bạc"},
+        ]
+
+        def _seed_v1(tmp_root: Path, *, with_sense_id_in_uses: bool = True):
+            ws = _copy_ws(tmp_root)
+            nd = ws / "novels" / "MIG_TERMS"
+            (nd / "history").mkdir(parents=True, exist_ok=True)
+            (nd / "staging").mkdir(parents=True, exist_ok=True)
+            (nd / "NOVEL_PROFILE.json").write_text(json.dumps({
+                "schema_version": 1,
+                "novel_id": "MIG_TERMS",
+                "display_title": "Synthetic Migration Book",
+                "source_authority_state": "PINNED_PRIMARY",
+                "primary_edition_id": "main",
+                "editions": [{"edition_id": "main", "label": "Main", "status": "PRIMARY", "source_relpath": "SOURCE/ORIGINAL/main.txt", "source_sha256": "0" * 64}],
+                "source_encoding": "utf-8",
+                "source_eol": "LF",
+                "trailing_eol": True,
+                "blank_line_policy": "single_blank_between_paragraphs",
+                "coord_mode": "absolute_line",
+                "chapter_heading_regex": r"^Chương\s+(\d+)",
+                "false_heading_guards": [],
+                "reader_prefix_rule": {
+                    "reader_has_triple_star_prefix": False,
+                    "hako_prefix": "",
+                    "distinguish_reader_vs_hako_by_prefix_alone": False,
+                },
+                "author_note_policy": {
+                    "strip_for_hako": False,
+                    "separator_patterns": [],
+                    "preserve_in_full_reader": True,
+                },
+                "q1_editorial_allowed": False,
+                "legacy_source_inventory_ref": None,
+            }), encoding="utf-8")
+            uses_init = base_uses if with_sense_id_in_uses else plain_uses
+            master_v1 = {
+                "schema_version": 1,
+                "novel_id": "MIG_TERMS",
+                "terms": [
+                    {
+                        "canonical_id": "T_OPEN",
+                        "source": "银铃",
+                        "target": "Ngân Linh",
+                        "category": "entity.object",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "usage_note": "Tên riêng khi chỉ vật phẩm, nghĩa thường khi tả chuông.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                    {
+                        "canonical_id": "T_TIER_LOCK",
+                        "source": "青铃",
+                        "target": "Thanh Linh",
+                        "category": "entity.object",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "authority_tier": "ceo_locked",
+                        "usage_note": "Khóa bằng authority_tier.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                    {
+                        "canonical_id": "T_TARGET_LOCK",
+                        "source": "金铃",
+                        "target": "Kim Linh",
+                        "category": "entity.object",
+                        "decision_status": "branch_b_watchlist",
+                        "scope": "contextual",
+                        "target_lock": "ceo_lock",
+                        "usage_note": "Khóa bằng target_lock.",
+                        "senses": list(base_senses),
+                        "uses": list(uses_init),
+                    },
+                ],
+            }
+            (nd / "MASTER_GLOSSARY.json").write_text(json.dumps(master_v1, ensure_ascii=False), encoding="utf-8")
+            (nd / "CANON_STYLE.md").write_text("# Style\n", encoding="utf-8")
+            (nd / "DOMAIN_ERRORS_AND_LORE.md").write_text("# Lore\n", encoding="utf-8")
+            self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+            return ws, nd
+
+        cases = [
+            ("omit_unchanged", True, {"terms": [{"canonical_id": "T_OPEN", "voice": "trang trọng"}]}),
+            (
+                "full_revised",
+                True,
+                {
+                    "terms": [{
+                        "canonical_id": "T_OPEN",
+                        "senses": [
+                            {"sense_id": "s_proper", "meaning": "Ngân Linh (bảo vật)", "usage_type": "proper"},
+                            {"sense_id": "s_ord", "meaning": "chuông bạc nhỏ", "usage_type": "ordinary"},
+                        ],
+                        "uses": [
+                            {"edition_id": "main", "from_chapter": 1, "through_chapter": 6, "sense_id": "s_proper", "target": "Ngân Linh"},
+                            {"edition_id": "main", "from_chapter": 7, "through_chapter": 12, "sense_id": "s_ord", "target": "chuông bạc"},
+                        ],
+                    }]
+                },
+            ),
+            ("partial_uses", True, {"terms": [{"canonical_id": "T_OPEN", "uses": [base_uses[0]]}]}),
+            ("partial_senses", False, {"terms": [{"canonical_id": "T_OPEN", "senses": [base_senses[0]]}]}),
+            ("clear_uses", True, {"terms": [{"canonical_id": "T_OPEN", "uses": []}]}),
+            ("clear_senses", False, {"terms": [{"canonical_id": "T_OPEN", "senses": []}]}),
+            ("clear_both", True, {"terms": [{"canonical_id": "T_OPEN", "uses": [], "senses": []}]}),
+        ]
+        for label, with_sid, patch_obj in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                ws, nd = _seed_v1(Path(tmp), with_sense_id_in_uses=with_sid)
+                mp = nd / "MASTER_GLOSSARY.json"
+                before_bytes = mp.read_bytes()
+                v1_open = next(
+                    t for t in json.loads(before_bytes.decode("utf-8"))["terms"]
+                    if t["canonical_id"] == "T_OPEN"
+                )
+                patch_row = patch_obj["terms"][0]
+                expected_uses = patch_row["uses"] if "uses" in patch_row else v1_open["uses"]
+                expected_senses = patch_row["senses"] if "senses" in patch_row else v1_open["senses"]
+                pf = nd / "staging" / "patch.json"
+                pf.write_text(json.dumps(patch_obj, ensure_ascii=False), encoding="utf-8")
+
+                prev = batch.cmd_migrate_novel(ws, Namespace(novel="MIG_TERMS", patch_file=str(pf), clean_config=False, dry_run=True, apply=False))
+                self.assertEqual(prev["status"], "PREVIEW")
+                self.assertEqual(prev["issues"], [])
+                self.assertFalse(prev["written"])
+                self.assertEqual(mp.read_bytes(), before_bytes)
+                self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+
+                applied = batch.cmd_migrate_novel(ws, Namespace(novel="MIG_TERMS", patch_file=str(pf), clean_config=False, dry_run=False, apply=True))
+                self.assertEqual(applied["status"], "REVIEW")
+                self.assertTrue(applied["written"])
+                self.assertTrue((nd / "CAST_RELATIONS.json").is_file())
+                saved = json.loads(mp.read_text(encoding="utf-8"))
+                self.assertEqual(saved["schema_version"], 2)
+                by_id = {t["canonical_id"]: t for t in saved["terms"]}
+                t_open = by_id["T_OPEN"]
+                self.assertEqual(t_open.get("uses", []), expected_uses)
+                self.assertEqual(t_open.get("senses", []), expected_senses)
+                if label == "omit_unchanged":
+                    self.assertEqual(t_open.get("voice"), "trang trọng")
+                if not expected_uses:
+                    self.assertNotIn("uses", t_open)
+                if not expected_senses:
+                    self.assertNotIn("senses", t_open)
+                self.assertTrue(by_id["T_TIER_LOCK"].get("locked"))
+                self.assertTrue(by_id["T_TARGET_LOCK"].get("locked"))
+
+        for cid in ("T_TIER_LOCK", "T_TARGET_LOCK"):
+            for field, val in (("uses", base_uses), ("uses", []), ("senses", base_senses), ("senses", [])):
+                with self.subTest(locked_id=cid, field=field, empty=(val == [])), tempfile.TemporaryDirectory() as tmp:
+                    ws, nd = _seed_v1(Path(tmp), with_sense_id_in_uses=True)
+                    mp = nd / "MASTER_GLOSSARY.json"
+                    before_bytes = mp.read_bytes()
+                    pf = nd / "staging" / "locked_patch.json"
+                    pf.write_text(json.dumps({"terms": [{"canonical_id": cid, field: val}]}, ensure_ascii=False), encoding="utf-8")
+                    with self.assertRaises(cm.NWUError) as ctx:
+                        batch.cmd_migrate_novel(ws, Namespace(novel="MIG_TERMS", patch_file=str(pf), clean_config=False, dry_run=False, apply=True))
+                    self.assertIn("Locked", str(ctx.exception))
+                    self.assertEqual(mp.read_bytes(), before_bytes)
+                    self.assertFalse((nd / "CAST_RELATIONS.json").exists())
+                    self.assertEqual(list((nd / "history").glob("migration_v1_*.zip")), [])
 
     def test_close_staging_cleanup_safety(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

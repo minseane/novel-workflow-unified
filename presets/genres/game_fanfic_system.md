@@ -9,14 +9,14 @@
 
 Trong cảnh gọt táo, 刀子 là con dao. Sau đoạn nhân vật hi sinh, người bình luận kêu 发刀 có thể đang trách tác giả ngược tâm. Đối chiếu với lời kể, hộp thoại và người nhận trước khi chọn cách diễn đạt. Tên người chơi trùng tiếng reo cũng cần được phân biệt theo cảnh.
 
-Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san phẳng mọi lớp văn bản thành một giọng duy nhất** hoặc nhầm lẫn sự kiện trong game/trailer với thực tại cốt truyện. Ngay tại `NEW`, tách rõ trong `CANON_STYLE.md` các tầng thực sự có trong `Source Tổng`:
+Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san phẳng mọi lớp văn bản thành một giọng duy nhất**, nhầm lẫn sự kiện trong game/trailer với thực tại cốt truyện, hoặc để nhân vật trong cảnh dùng thông tin chỉ khán giả/kênh bình luận mới nhìn thấy. Ngay tại `NEW`, tách rõ trong `CANON_STYLE.md` các tầng thực sự có trong `Source Tổng` (nhân vật ngoài kênh luôn giữ đúng tên gọi và tri thức họ biết tại cảnh đó):
 
 | Tầng thực tại | Dấu hiệu nhận diện trong nguồn `zh` | Thanh ghi tiếng Việt & Quy tắc bảo toàn |
 |---|---|---|
 | **1. Thế giới thực (`REAL`)** | Tương tác đời thường, cốt truyện chính của nhân vật | Nhịp văn tự nhiên hiện đại (hoặc cổ phong nếu là xuyên không cổ đại). |
 | **2. Nội dung Game / Phó bản (`IN_GAME`)** | Nhiệm vụ, chiến đấu kỹ năng, lời thoại NPC | Bám sát giọng nhân vật/bối cảnh game gốc; giữ chuẩn tên kỹ năng/vật phẩm canon. |
-| **3. Khung UI / Hệ thống (`SYSTEM_UI`)** | `【...】`, `[...]`, `叮！`, bảng chỉ số, log sát thương | Ngắn gọn, chuẩn cấu trúc giao diện game, nhất quán nhãn (`HP`, `MP`, `CD`, `Cấp`, `Độ hảo cảm`, `Nhiệm vụ`). Không văn hoa hóa bảng hệ thống! |
-| **4. Diễn đàn / Bình luận / Đạn mạc (`FORUM / DANMU`)** | `1L / 2L / 楼主`, `弹幕`, `直播间`, tin nhắn chat | Tốc độ nhanh, khẩu ngữ mạng sắc bén, giàu sắc thái cà khịa/phấn khích; tách chat đồng đội với lúc người chơi đang diễn vai trước NPC. Một người vừa gọi bạn là “ông” có thể quay sang chắp tay thưa “tiền bối”. Giữ cách nhại cổ phong có chủ ý trong chat. |
+| **3. Khung UI / Hệ thống (`SYSTEM_UI`)** | `【...】` (khi đúng là khung hệ thống), `[...]`, `叮！`, bảng chỉ số, log sát thương | Ngắn gọn, chuẩn cấu trúc giao diện game, nhất quán nhãn (`HP`, `MP`, `CD`, `Cấp`, `Độ hảo cảm`, `Nhiệm vụ`). Không văn hoa hóa bảng hệ thống — và không ép `【...】` phi hệ thống (đạn mạc, tiêu đề diễn đàn, sổ tay, lời tác giả) thành giao diện game! |
+| **4. Diễn đàn / Bình luận / Đạn mạc (`FORUM / DANMU`)** | `1L / 2L / 楼主`, `弹幕`, `直播间`, `【...】` bình luận/tiêu đề diễn đàn, tin nhắn chat | Tốc độ nhanh, khẩu ngữ mạng sắc bén, giàu sắc thái cà khịa/phấn khích; tách chat đồng đội với lúc người chơi đang diễn vai trước NPC. Một người vừa gọi bạn là “ông” có thể quay sang chắp tay thưa “tiền bối”. Giữ cách nhại cổ phong có chủ ý trong chat. |
 | **5. Trailer / PV / Cắt cảnh (`PV / CUTSCENE`)** | Kịch bản dựng phim, hồi ức mô phỏng, màn hình quảng bá | Tách rõ là cảnh chiếu/mô phỏng; không biến cái chết hay biến cố trong PV thành sự thật đã xảy ra ngoài đời thực. |
 | **6. Ký ức / Ảo cảnh / Mộng (`DREAM / MEMORY`)** | Chuyển cảnh không gian tâm trí | Giữ dấu hiệu chuyển tầng (nghiêng/ngắt cảnh/từ nối) không làm nhòe ranh giới thực – ảo. |
 | **7. Lời tác giả (`AUTHOR_NOTE`)** | `PS`, `作者说`, `本章完`, xin phiếu | Tách biệt hoàn toàn khỏi chính văn theo `author_note_policy`. |
@@ -26,8 +26,8 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 ## 2. Tên Riêng Canon IP, Biệt Danh Cộng Đồng & Parody
 
 1. **Nguyên tắc đối chiếu Canon IP (W2 Bắt buộc):**
-   - Nếu là đồng nhân của game/anime/tiểu thuyết có bản Việt hóa chính thức hoặc bản dịch cộng đồng ổn định: tra cứu xác minh **tên nhân vật, phe phái, địa danh, kỹ năng, vật phẩm, tên bản cập nhật/PV** trước khi chốt `MASTER_GLOSSARY.json`.
-   - Không tự chế bản dịch Hán–Việt cho tên/khái niệm đã có dạng chính thức quen thuộc (trừ khi Operator chủ động chọn thuần Hán–Việt ở `NEW`).
+   - Nếu là đồng nhân của game/anime/tiểu thuyết có bản Việt hóa chính thức hoặc bản dịch cộng đồng ổn định: tra cứu xác minh **tên nhân vật, phe phái, địa danh, kỹ năng, vật phẩm, tên bản cập nhật/PV và tên ca khúc/OST chính thức** trước khi chốt `MASTER_GLOSSARY.json` (vẫn bảo toàn dụng ý nhại khi tác giả cố tình chế tên).
+   - Không tự chế bản dịch Hán–Việt cho tên/khái niệm đã có dạng chính thức quen thuộc (trừ khi Operator chủ động chọn thuần Hán–Việt ở `NEW`). **Bảo toàn dòng thời gian fanfic:** khi tác giả cố ý thay đổi mốc lịch sử, kết cục hoặc thiết lập khác wiki game gốc, bám văn bản truyện — không tự "sửa ngược" về lore gốc.
 2. **Giữ nguyên 3 lớp định danh (KHÔNG gộp phẳng):**
    - **Tên chính thức (Canon):** Dùng trong lời kể trung tính, giao diện chính thức, đối thoại trang trọng.
    - **Biệt danh thân mật / Cộng đồng / Cà khịa (`爱称 / 外号`):** Ví dụ cách gọi thân mật kiểu `阿X`, `小X`, hay biệt danh fan đặt cho nhân vật game — giữ sắc thái riêng, không thay bằng tên đầy đủ làm mất chất hài hoặc mức độ thân thiết!
@@ -35,8 +35,9 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 3. **Ký hiệu Game / Gacha / Esports (Giữ chuẩn cộng đồng Việt):**
    - Giữ nguyên: `HP`, `MP`, `EXP`, `DPS`, `Tank`, `Support`, `Buff`, `Debuff`, `CD`, `AOE`, `DOT`, `Boss`, `NPC`, `GM`, `PVP`, `PVE`, `SSR/SR`, `Gacha`, `Roll`, `Pity`, `648` (mức nạp cao nhất), `0+0` / `2+1` / `6+5` (số tinh hồn/cung mệnh + vũ khí), `AFK`, `GG`, `OP`, `Nerf`, `Bug`.
    - Giữ nguyên kaomoji/ký hiệu mạng có dụng ý: `(doge)`, `666`, `2333` (có thể chuyển thành `haha` hoặc giữ `233` tùy gu khóa ở `NEW`), `QAQ`, `Orz`, `草` (cỏ khi tả bãi cỏ, tiếng cười trong một số cộng đồng, cũng có thể là lời chửi). Đọc câu đáp kế tiếp và mức tục đã chốt.
-4. **Rào Chống Spoiler Dòng Thời Gian (`Anti-Spoiler Canon Lock`):**
-   - Không dùng tên thật/thân phận tương lai của nhân vật canon (chưa được tiết lộ tại chương hiện tại của truyện) để ghi đè tên giả/mật danh ở chương đầu!
+4. **Rào Chống Spoiler Dòng Thời Gian & Diễn Tiến Ngôn Ngữ (`Anti-Spoiler Canon Lock`):**
+   - Không dùng tên thật/thân phận tương lai của nhân vật canon (chưa được tiết lộ tại chương hiện tại của truyện) để ghi đè tên giả/mật danh ở chương đầu, và không để nhân vật ngoài kênh (như NPC) sử dụng thông tin chỉ hiện cho khán giả/độc giả.
+   - Trong truyện xuyên không / Đệ Tứ Thiên Tai, giữ giọng bản địa cho NPC ở giai đoạn đầu và chỉ để lây slang hiện đại theo đúng tiến độ mà nguồn thể hiện — không kéo slang ở mốc sau về chương đầu.
 
 ---
 
@@ -61,7 +62,7 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 | `吃瓜 / 吃瓜群众` | "ăn dưa / quần chúng ăn dưa" (chỉ giữ khi đã khóa kiểu slang vui) | `hóng biến / dân hóng hớt / đội hóng drama` |
 | `破防` | "phá phòng ngự" (chỉ đúng khi đang đánh nhau thật!) | `cay cú / chạm nọc / sụp đổ tâm lý / gãy tinh thần` (khi là slang mạng) |
 | `草 / 卧槽 khi cảm thán` | "cỏ" / "nằm máng" | `vãi / đệt / trời đất ơi / má ơi` (tùy mức độ khóa) |
-| `有毒` *(Branch C!)* | Lúc nào cũng dịch "có độc" | Đời thường/game: `bị ngáo / khó đỡ / có vấn đề / gây nghiện`; chỉ dịch `có độc` khi trúng độc thật! |
+| `有毒` *(đa nghĩa theo cảnh)* | Lúc nào cũng dịch "có độc" | Đời thường/game: `bị ngáo / khó đỡ / có vấn đề / gây nghiện`; chỉ dịch `có độc` khi trúng độc thật! |
 | `背锅` | "vác nồi" | `đổ vỏ / gánh tội thay / chịu trận` |
 | `吃独食` | "ăn cơm một mình" | `ăn mảnh / giấu anh em hưởng riêng` |
 | `论坛炸了` | "diễn đàn phát nổ" | `diễn đàn nổ tung / bùng nổ tranh cãi` (khác với `服务器炸了` = *sập server*!) |
@@ -78,7 +79,7 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 ## 5. Danh Mục Lỗi AI Đặc Thù & Cặp Ví Dụ Đối Chiếu
 
 1. **Bẻ gãy cụm dài `Longest-Match`:** Ví dụ tên danh hiệu/kỹ năng ghép có chứa tên kỹ năng ngắn hơn -> luôn áp thuật ngữ dài nhất trước.
-2. **Dịch tên ID người chơi / tên kỹ năng trùng từ thường (`Branch C`):** Tên nick người chơi kiểu *“Toán Cao Cấp”*, *“Mì Bò”*, hoặc kỹ năng trùng chữ ngắn (`Ảnh`, `Chân`, `Hư Không`) phải đưa vào `Master usage_note` để tránh khóa toàn cục làm hỏng câu văn thường!
+2. **Tên ID người chơi, kỹ năng hay tiếng lóng dễ đụng từ thường:** Không mặc nhiên gán Nhánh B/C chỉ vì là biệt danh, từ ngắn hay tiếng lóng. Chỉ phân nhánh đa nghĩa theo [W2](../../workflow/stages/W2_TERMINOLOGY.md) (`senses[]` + `usage_note`) khi văn bản thật có cả hai cách dùng (ví dụ *“Tủ Sách vừa đăng nhập”* đối lập *“đặt lên tủ sách”*, hoặc kỹ năng ngắn trùng chữ thường) để tránh khóa toàn cục làm hỏng câu văn thường.
 3. **Cặp ví dụ đối chiếu:**
    - **Gốc `zh`:** `【叮！恭喜宿主完成隐藏任务，获得积分3.5W！当前声望：1亿。】楼下弹幕瞬间刷屏：“卧槽楼主这波吃独食，简直有毒！”`
    - **Sai (AI / Convert):** *"[Đinh! Chúc mừng túc chủ hoàn thành ẩn giấu nhiệm vụ, nhận được tích phân 3,5 nghìn! Trước mắt danh vọng: 1 tỷ.] Đạn mạc dưới lầu lập tức quét màn hình: 'Nằm máng chủ lầu đợt này ăn cơm một mình, quả thực có độc!'"*
@@ -92,9 +93,9 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 
 ## 6. Bảng Kiểm Chứng Nhanh (`W2` / `W4` Verification Checklist)
 
-- [ ] **Tách tầng sạch sẽ:** Bảng UI `[...]` / `【...】`, chat diễn đàn, PV và chính văn có đúng giọng văn riêng không? Có biến sự kiện game/PV thành biến cố thật không?
+- [ ] **Tách tầng sạch sẽ:** Bảng UI (chỉ khi đúng là khung hệ thống), `【...】` phi hệ thống (đạn mạc/tiêu đề/ghi chú), chat diễn đàn, PV và chính văn có đúng giọng văn riêng không? Có biến sự kiện game/PV thành biến cố thật không?
 - [ ] **Canon IP & Biệt danh:** 100% tên nhân vật, kỹ năng, phe phái khớp `MASTER_GLOSSARY.json`; các biệt danh/parody có bị ghi đè phẳng không?
-- [ ] **Rào `Branch C`:** Rà toàn bộ từ ngắn trùng nghĩa thường và nick người chơi — không lỗi khóa nhầm toàn cục.
+- [ ] **Đa nghĩa có chứng cứ:** Rà từ ngắn, biệt danh và slang thật sự có hai nghĩa đối lập trong truyện theo đúng hợp đồng `W2` — không khóa nhầm toàn cục cũng không tạo nhánh đa nghĩa khi chỉ có một nghĩa.
 - [ ] **Số gacha / `W` / `亿`:** Kiểm tra mọi con số kinh tế game, sát thương, danh vọng (`W = 10.000`, `亿 = 100 triệu`), ký hiệu `2+1`, `648`.
 - [ ] **Slang & Chửi thề:** Đúng chức năng giao tiếp, xét nghĩa đen và nghĩa lóng của `草`, `楼主`, `破防`, `吃独食`; `0` chú thích giải thích meme của AI chen vào chính văn.
 - [ ] **Xưng hô kép:** Kiểm từng cặp khi MC chuyển giữa vai NPC/thế giới thực và chat người chơi/hệ thống.

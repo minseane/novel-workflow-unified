@@ -839,7 +839,7 @@ class TestW3DirectNewtermsAndSeam(_NWUEvolutionBase):
         self.assertIn("dialogue", warn_checks_1)
         self.assertIn("paragraphs", warn_checks_1)
 
-        # Chunk 2: SAME source 还魂 with second valid ordinary meaning 'hoàn hồn' + masked CJK profanity advisory (C478)
+        # Chunk 2: SAME source 还魂 with second valid ordinary meaning 'hoàn hồn' + masked CJK profanity advisory
         r2, _ = batch._dispatch(
             [
                 "--workspace",
@@ -1774,7 +1774,7 @@ class TestGuardedPatchAndDiagnostics(_NWUEvolutionBase):
         disabled_pol = cm.resolve_profanity_policy({"profanity_policy": {"enabled": False}})
         self.assertEqual(cm.scan_explicit_profanity("địt cụ!", disabled_pol), [])
 
-        # 3. Radar scan flags explicit profanity AND masked CJK profanity (C478-style *操*) without false-firing safe traps
+        # 3. Radar scan flags explicit profanity AND masked CJK profanity (e.g. *操*) without false-firing safe traps
         (bd / "Reader_CURRENT.txt").write_text(
             "Chương 1: Một\n\n"
             "Hắn ngồi phịch xuống ghế, chửi thề: địt cụ nhà ngươi và gầm lên *操* thật đấy!\n\n"

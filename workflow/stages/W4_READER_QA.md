@@ -29,7 +29,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W4`), 
 
 Mọi sửa trong W4 (gồm phản hồi tại Gate) và W5 đi theo 5 bước:
 
-1. **Dấu hiệu → cảnh → bản → ý người nói → nguyên nhân.** Không sửa mù theo dòng rời hay thay hàng loạt chỉ vì khớp chuỗi.
+1. **Dấu hiệu → cảnh → bản → ý người nói → nguyên nhân.** Không sửa mù theo dòng rời hay thay hàng loạt chỉ vì khớp chuỗi. Nghi nguồn nhầm tên hay sự thật, so hành động trước–sau, người kể và chỗ đính chính; nhân vật nhận nhầm thì giữ đúng lời họ (không gộp bí danh); chỉ sửa khi đủ chứng cứ và báo rõ, chưa rõ thì giữ và báo.
 2. **Dò đủ chiều ảnh hưởng:** Trung và Việt, cách nói khác, tên tắt, đoạn nối cảnh, mốc đổi quan hệ và các chỗ chịu tác động.
 3. **Mở từng cảnh quyết sửa hay giữ:** Tôn trọng chỗ đúng, `NEGATIVE_KEEP.jsonl`, quyết định còn hiệu lực và phạm vi được giao.
 4. **Đọc lại phần sửa và biên:** Kiểm toàn câu, câu trước và câu sau (sửa tên dễ lệch danh xưng; sửa thoại không kéo hỏng dẫn chuyện).

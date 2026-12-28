@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "rules_version": 50,
+  "rules_version": 51,
   "updated_at": "2026-12-29",
   "tracked_files": {
     ".agents/rules/nwu-safety-invariants.md": {
@@ -20,8 +20,8 @@
       "bytes": 14490
     },
     "CHANGELOG.md": {
-      "sha256": "02a271fc657d4cb7c5e1eaebc9527e505295a21ca47f94ec2f6bc6e2b78b693e",
-      "bytes": 49327
+      "sha256": "31e7d2a0bab3bd5fd1ce05ee83809b03aa9d7adf08b64e259e683d8702e78325",
+      "bytes": 50592
     },
     "CLAUDE.md": {
       "sha256": "0b85de8fb77bdb3b651a3306bd44fd8897b5039d15f49e609d9f964797161a8a",
@@ -40,12 +40,12 @@
       "bytes": 613
     },
     "README.md": {
-      "sha256": "2dd30bde45c48634eddf2830a85a3323488f32e3d5b57dd414f121b5662f059f",
-      "bytes": 39612
+      "sha256": "8f7d15f1005260295b423a44a4c8643830279f5b30da8f3f2403ce6eda478ef4",
+      "bytes": 40045
     },
     "START_HERE.md": {
-      "sha256": "33fbea0369e34cc1d00ed43488826646827819ad8fc2bf731f867946127321cb",
-      "bytes": 13386
+      "sha256": "efc3ee5bcb1e86c9b5c1b4de807bb442c8b3cda71c6aa3951094e5186b0e9f1f",
+      "bytes": 13522
     },
     "THIRD_PARTY_LICENSES.md": {
       "sha256": "d49f4103e1f4d75a810850eb91318caea2dc0ed93666b431df2786801eb86141",
@@ -56,24 +56,24 @@
       "bytes": 1220
     },
     "UPGRADE.md": {
-      "sha256": "1dd53f5f392b06e231ca852f64d74cc9547f24287535525cb8e90572716c6189",
-      "bytes": 18755
+      "sha256": "17a43b8dbd6d676bd5f037c5ae3cdc816c526df93af7ece84c23984762a380b0",
+      "bytes": 29395
     },
     "assets/nwu-workflow-hero.svg": {
       "sha256": "4a443dfae77dca69b0cadf155d3ff2d91e9debcb4bdcb95ed9b9a99fc0383bb1",
       "bytes": 9574
     },
     "docs/GEMINI_TASK_USER_SKILL.md": {
-      "sha256": "fb66368d51d0df34ad2d7a5c50b99e7a83af39306ffca6ad790be039a5d5f88d",
-      "bytes": 26784
+      "sha256": "f90d3e978fa0c73136108e7ebec2bb36c02130bee3217b404eb8a75b78bfd0a2",
+      "bytes": 26720
     },
     "docs/QUICK_START_EN.pdf": {
-      "sha256": "25fb6ec8e6a9fe7cb98f0657f9fb0c009d625b8d008d426d2f603c6211cc04b8",
-      "bytes": 2044321
+      "sha256": "c3684eafcb38d4a876f60b15c7417a830da1f0a514aea5ede338e6fa4d87f60d",
+      "bytes": 2065433
     },
     "docs/QUICK_START_VI.pdf": {
-      "sha256": "75ba9787b323edec8be1aae1232620e32d504c081b4b0b742c25b22bb426f53b",
-      "bytes": 2080147
+      "sha256": "d5cd7e197919e677231c0ace7e7ebcd22c2a57afcb4c69926443ecec22de9314",
+      "bytes": 2103234
     },
     "novels/_template/CANON_STYLE.md": {
       "sha256": "d73047625904d1ab67c22d6e3cd38024c8c846c8b0b1ac4a666eca00be3b924a",
@@ -104,16 +104,16 @@
       "bytes": 1239
     },
     "nwu.py": {
-      "sha256": "12e9fd7198366c8a09ec87e141b4f5dc67c3d22313f87139f7608f9633a85b04",
+      "sha256": "452042d2cfebaf88331a03b91157a19f796d2213ddd1566172b0100f035948fa",
       "bytes": 22238
     },
     "presets/RARE_CASE_INDEX.md": {
-      "sha256": "48d1c1be8e3358e50d9b84a50074de8903a598a01d1488766e8fb64e0250efce",
-      "bytes": 7614
+      "sha256": "5c66970d3a3dcd6ba6b89bcef761e2c5a12684c4087d366b0fb37e3082b3118a",
+      "bytes": 7967
     },
     "presets/README.md": {
-      "sha256": "c0edf52827c11456b9a36bd9bf87b8d7fb5f8d6a55544cdfe1c18fe553ec3bca",
-      "bytes": 6598
+      "sha256": "dc335a862211a9ff7592398c074b5f981dca84697f04eff82376099b822ea42f",
+      "bytes": 6608
     },
     "presets/genres/ancient_court_sliceoflife.md": {
       "sha256": "ef19f4ce87148ccf6701413734211f64842f89f9ea1a64c09e150b5798022a54",
@@ -124,24 +124,24 @@
       "bytes": 10441
     },
     "presets/genres/game_fanfic_system.md": {
-      "sha256": "92affdc9ca1e657237cc73065c5dfc873e0ec897e7fa0657bf22ca5fc377d987",
-      "bytes": 13225
+      "sha256": "64c6207cbb404398ebec647221d702c31201d91bfc70d6902e5ff77b40abaf92",
+      "bytes": 14839
     },
     "presets/genres/historical_scitech.md": {
       "sha256": "8423dbc195c0526e8f08d9abf10dd979e59b21008ccb1f03855539a44152260c",
       "bytes": 10448
     },
     "presets/genres/hybrid_rulebreaker.md": {
-      "sha256": "635cb203411197109724eb09cc3f07448f2485330cc2231fcb74895ef8445a80",
-      "bytes": 9659
+      "sha256": "96576da536cf1f6cdf8d45f1b5dbe1a7dec8af5df0d2acc2806a75845cbb69a1",
+      "bytes": 9921
     },
     "presets/genres/mystery_forensic_crime.md": {
       "sha256": "4b11035a89d54f8b054ae8dc82a402e3696a51cd05792b6230b07044af2ab126",
       "bytes": 9449
     },
     "presets/genres/mythology_cthulhu.md": {
-      "sha256": "b9bb796a92f000251b8a41778e56982d10acfd7d0ce47e1e9c01a70058b129ef",
-      "bytes": 10065
+      "sha256": "4d61518eb8a65a6186c2b775629819a23d5e686946036dbb9ad5851581458d0f",
+      "bytes": 10450
     },
     "presets/genres/supernatural_folk_horror.md": {
       "sha256": "c7c1cc0afa01bd9fd714ce1e9de9a72ae969e5073c7147492ba0a35e239982b6",
@@ -156,7 +156,7 @@
       "bytes": 13912
     },
     "pyproject.toml": {
-      "sha256": "9a96c39be7760291a3dcf666cdac34d8a1187030d27295fd54ad33db61dc1a9d",
+      "sha256": "37b751e6d1ca8bf714743e14db4fb49f19d7d2341d663357ab950b6c34bb74b5",
       "bytes": 1268
     },
     "tools/export_public_nwu.py": {
@@ -164,16 +164,16 @@
       "bytes": 36171
     },
     "workflow/COMMUNICATION_PROTOCOL.md": {
-      "sha256": "57cd922a6ffc4d785b33c32f40713b50e6ad11798e17739ae9841eb9f6df3c73",
-      "bytes": 8436
+      "sha256": "5b4815a91802459cbc7554e10983bd5ec55f9ab582a629405406ae636caa5aa0",
+      "bytes": 9186
     },
     "workflow/__init__.py": {
       "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "bytes": 0
     },
     "workflow/craft/zh-vi-craft.md": {
-      "sha256": "059df25b6f116d0ff4eef0912d7ab36e9bd47d0f7da6452d5e91bae0a8e61d2b",
-      "bytes": 35839
+      "sha256": "e0f17bd1b1aa7bf91f62ad6bbcc44c1b9d993d593290aeb1859070a24bfa2afc",
+      "bytes": 40367
     },
     "workflow/crawlers/__init__.py": {
       "sha256": "3447b9716bdd8cda58d321646040c7e67f382e7235ac69371dfdf748c1ffe99b",
@@ -188,8 +188,8 @@
       "bytes": 41049
     },
     "workflow/helpers/CLI_INTERFACE.md": {
-      "sha256": "76ad117d9505a9fae938cb9981beaec2f2fabfb918e12e482f6509f3f6dbdfb6",
-      "bytes": 35861
+      "sha256": "cd65056432f6b43e24c88d4dfbd76f41bd537b85d8d945d6ad245c0d54644a70",
+      "bytes": 36390
     },
     "workflow/helpers/__init__.py": {
       "sha256": "69427d7207014fbef2bd1b82359fa650ccfccbfc72e5673abed2bf3b31304ab0",
@@ -296,16 +296,16 @@
       "bytes": 14603
     },
     "workflow/stages/W2_TERMINOLOGY.md": {
-      "sha256": "1f1131dd39b10c3b0e5b3b86116bfb01ab81e09591215b70c76fceef0a868b7e",
-      "bytes": 26324
+      "sha256": "6e6289466e8b5555d7d714019fdc63c8221fb0cc48d525f8cece14cf9661cb33",
+      "bytes": 26296
     },
     "workflow/stages/W3_DIRECT.md": {
-      "sha256": "13a67a7b58cf0f81fb0f794c6169eb43ea5603df9a3a0389d32b882fe8b090c4",
-      "bytes": 12726
+      "sha256": "91103e74c46c0828801624784a120ce9a3b0c39131f73a8d8e8955cab40f973a",
+      "bytes": 12476
     },
     "workflow/stages/W4_READER_QA.md": {
-      "sha256": "b353fde78a589ff131d90aead723b0f1db116f69f675a171c82615c9a0f81809",
-      "bytes": 26679
+      "sha256": "6b2801da2f4de01a87048a07f507f265e4710b653ae4b48c1ffa45ed21221bfc",
+      "bytes": 26953
     },
     "workflow/stages/W5_CORRECTION_EXPORT.md": {
       "sha256": "73359d02298493b426d0f6ef8883853f35ac546cc5e14499eaf487d4026fd064",
@@ -464,12 +464,12 @@
       "bytes": 54974
     },
     "workflow/tests/test_build2_parity.py": {
-      "sha256": "d3c69081d53b53511fedabbd46b9b435d66eed6707b467c597dcdc20a9f3edf5",
-      "bytes": 44774
+      "sha256": "1fe632e44fb4b17fa2f94ff60857c03b7fe00f44b01ba08ad606b2dd78090a6c",
+      "bytes": 49206
     },
     "workflow/tests/test_e05_evolution.py": {
-      "sha256": "1d8348844b9360c30ac6c45053373e6be168b22b2cce8d3bb7983b3ce39a5eb9",
-      "bytes": 81712
+      "sha256": "6600381dac0b4faef708b56626f0dfb1a349819997e76a3adab6209f9f817ca6",
+      "bytes": 81699
     },
     "workflow/tests/test_e2e_integration.py": {
       "sha256": "b60eea0e6c7a4278b5eebd68fd16d326bae820805ed16517c5025b9e38273dc0",
@@ -488,7 +488,7 @@
       "bytes": 17628
     },
     "workflow/tests/test_knowledge210.py": {
-      "sha256": "d686dc01613195b6931d2792576d4f9f04f53a1e0e134b0e9692dd5a42f110a9",
+      "sha256": "e78b8226ccc33a320a0e286c3a25996506923ea84a53528c741023590473acc7",
       "bytes": 54707
     },
     "workflow/tests/test_radar_scene.py": {
@@ -500,8 +500,8 @@
       "bytes": 39584
     },
     "workflow/tests/test_reader_flow.py": {
-      "sha256": "954f3abe4411fa063af0f868aa84b1bad4dafdfd2834c7594ba564cbc939f400",
-      "bytes": 63160
+      "sha256": "b63b00b4a17ecf1a8627c2c3a4248a4804df7dc573563ff693c08951181b76d0",
+      "bytes": 63166
     },
     "workflow/tests/test_release.py": {
       "sha256": "a4ada5d596f25789ab7dc5e4fa8353889f533f6eae79c32a7bfc31c148119bb0",
@@ -516,8 +516,8 @@
       "bytes": 4742
     },
     "workflow/tests/test_upgrade210.py": {
-      "sha256": "7aaf91dc77561e2c9521755650857e83a6968077107665c9e624a196ddb92847",
-      "bytes": 34731
+      "sha256": "7ad7c4d6e04805a6260687e349a9dd6eaca6364b744d4954654686dcc760c12f",
+      "bytes": 44742
     },
     "workflow/tests/validate_schemas.py": {
       "sha256": "475d07a71a3c22e5677008c0d183c7f88cb703bc5b85d5d168148a99415bac16",

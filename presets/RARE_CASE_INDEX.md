@@ -24,9 +24,9 @@
 ### `RC-03` — Cross-Batch Polysemy Drift & Late Proper-Noun Collision
 - **Trigger:** An established term in `MASTER_GLOSSARY.json` or an approved prior `Reader` acquires a distinct contextual meaning, homograph collision, or faction-specific alias inside a newly onboarded batch.
 - **Evidence Required:** Matching context excerpts from prior canon (`Reader` / `MASTER_GLOSSARY.json`) alongside the colliding passage in `SOURCE_CLEAN.txt`.
-- **Handling Protocol:** Apply the **3-Branch Polysemy Routing** in `W2`: unambiguous global rename (`update`), strictly context-scoped entry (`Master usage_note` + disambiguation note), or unresolved semantic split escalated to `grilling` at W2 CEO Gate; protect compound longest-match precedence over short substrings.
-- **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of the ambiguous root word.
-- **Active Consumer:** [workflow/stages/W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md), [workflow/stages/W4_READER_QA.md](../workflow/stages/W4_READER_QA.md)
+- **Handling Protocol:** Compare prior and new scenes separately and resolve under [W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md): keep entity renames (`adjust_master` preserving `canonical_id`) distinct from genuine multi-sense entries (`senses[]` + distinguishing cues in `usage_note`, verified in emitted W3/W4 packets). If meaning remains unclear, raise an open question at the W2 gate instead of defaulting to Branch C; use longest-match to locate overlapping entries, never to adjudicate sense blindly.
+- **Negative Example:** Running blind `Replace All` in `W4`/`W5` across all occurrences of an ambiguous root word, or forcing a work title and an ordinary verb sharing the same root into one rigid string.
+- **Active Consumer:** [workflow/stages/W2_TERMINOLOGY.md](../workflow/stages/W2_TERMINOLOGY.md), [workflow/stages/W3_DIRECT.md](../workflow/stages/W3_DIRECT.md), [workflow/stages/W4_READER_QA.md](../workflow/stages/W4_READER_QA.md)
 
 ### RC-04 · Long chapter and continuity across scenes
 - **Trigger:** A chapter is split by line range or adjacent passages are translated independently.

@@ -1,5 +1,11 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.5 (2026-12-29)
+
+- Tách `UPGRADE.md` thành 2 phần: ghi chú riêng cho đợt nâng cấp mới nhất (`v2.1.2 → v2.1.3–2.1.5`) và hướng dẫn chung lâu dài cho chuyển đổi `v1 → v2` (kiểm độc lập sau `REVIEW` kèm hợp đồng `NO-LOSS` của `--patch-file` trong `CLI_INTERFACE.md`) lẫn rà soát nâng cấp hồ sơ `v2` tạo từ bản cũ (kiểm độc lập **trước khi ghi**, tham khảo `presets/genres/` đi kèm và đối chứng hai cảnh trong chính bộ truyện, giữ nguyên nguồn và bản dịch).
+- Sau khi thay Core thành công, mở đọc lại `UPGRADE.md` (`## After the upgrade`, dùng bản mới trong sandbox đã kiểm trên Drive B) để hỏi người dùng đúng 1 lần cho phần chưa quyết định.
+- Chưng cất và thống nhất hướng dẫn dịch thuật (`W2`–`W4`, `zh-vi-craft.md`, `RARE_CASE_INDEX.md`, `presets/genres/`): bổ sung cách phân xử lỗi nguồn với dụng ý nhân vật, thống nhất một hợp đồng đa nghĩa `senses[]` + `usage_note`, đọc chức năng trước khi chuẩn hóa dấu câu/ngoặc và tôn xưng theo ngữ cảnh, đồng thời dọn sạch ví dụ cũ nhận diện được sang tình huống tự tạo.
+
 ## 2.1.4 (2026-12-29)
 
 - NEW thử dùng hồ sơ có lựa chọn riêng trước khi soát nguyên tác. Nếu chỉ có một tầng model hoặc một lượt, cùng một người kiểm độc lập làm cả hai việc.

@@ -30,7 +30,7 @@ Lô mới không ghi/hiện `w3_lane` hay `w3_adapter`; dựa vào tình trạng
 
 ### Nghề dịch & tự đối chiếu ngay tại chỗ
 - **Dấu câu, cảnh & tự sửa ngay** (chi tiết ở [w3-chunk-translator.md](../subagents/w3-chunk-translator.md) và [cẩm nang Trung–Việt](../craft/zh-vi-craft.md)): không tự thêm `—`/`——` chen ý (ưu tiên viết liền hoặc `, : ; . ... (...)`); tôn trọng quy ước thoại, thán từ, câu cửa miệng, lặp có dụng ý, nhịp gộp theo cảnh, tên chuỗi, neo ảnh, lời nhắc nghỉ và chữ thuần tránh Markdown. Đọc đủ cảnh/lore biết ai nhìn/nói/biết gì ngay ở cảnh tái xuất; vừa dịch vừa tự đối chiếu với nguồn và sửa ngay lỗi đã biết.
-- **Không nhét giải thích, nhãn biên tập & không đẩy lỗi đã biết sang `W4`:** Giải thích trò đùa/chơi chữ để ngoài truyện. **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; nếu nguồn vỡ thật, người dịch gửi Main vị trí và câu kề. Trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** (không chèn nhãn biên tập xác định; không bắt chữ OCR trần hay thẻ hệ thống hợp lệ). Tự kiểm vị trí cùng nguyên nhân trước khi giao.
+- **Không nhét giải thích, nhãn biên tập & không đẩy lỗi đã biết sang `W4`:** Giải thích trò đùa/chơi chữ để ngoài truyện. **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; nếu nguồn vỡ thật, người dịch gửi Main vị trí và câu kề. Trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** (không chèn nhãn biên tập xác định; bộ kiểm tự động không bắt chữ OCR trần hay thẻ hệ thống hợp lệ). Tự kiểm vị trí cùng nguyên nhân trước khi giao.
 
 ### Dịch song song toàn lô
 - Chia cụm theo mật độ ngay từ đầu. Dịch chữ trong thẻ hệ thống, giữ khung. Giọng theo cảnh và `CANON_STYLE.md`. Phản hồi W4/W5 chỉ thành quy ước dùng lại khi được chốt qua W6.
@@ -68,9 +68,9 @@ Lô mới không ghi/hiện `w3_lane` hay `w3_adapter`; dựa vào tình trạng
    ```
    Kiểm thứ tự chương, nối liền các phần chương dài, biên chương và đầu/cuối lời thoại.
 2. **Kiểm cứng vs tín hiệu ngữ cảnh & đa nghĩa hợp lệ:**
-   - Giữ kiểm cứng cho thiếu dữ liệu, sai dải hay nhầm đầu vào. Coi cảnh báo gộp đoạn, sót chữ nguồn, lặp câu, lệch ngoặc hay tỷ lệ độ dài là **tín hiệu mở đúng đoạn đó lên đọc** — không chặn cứng chỉ vì số đoạn, kiểu ngoặc, tỷ lệ hay một ký tự đơn lẻ. *Ví dụ:* C478 có tiếng chửi bị che ký hiệu xen chữ nguồn -> xét chủ ý tác giả để chuyển tự nhiên thay vì để nguyên ký hiệu cụt hay tạo ngoại lệ vĩnh viễn để vượt lệnh.
-   - Không ép mọi dòng thuật ngữ tạm giống hệt nhau mới cho ghép: mở cảnh phân xử, giữ đa nghĩa có căn cứ (ví dụ *“Thơ Hoàn Hồn”* tên tác phẩm vs *“hoàn hồn”* động từ thường trong cùng chương), thống nhất chỗ gọi lệch và tôn trọng mục đã khóa.
-   - *Bài học thực tế:* Trong một lô 240 file hoàn chỉnh hình thức, từng có 6 chương gộp lượt thoại, C460 mất ranh ngoặc kép dù đủ 2 đoạn, và C483 người dịch tự bịa *“Kẻ Lang Thang”* vào hai tên gọi liền nhau để “tránh lặp”. Luôn đọc câu để giữ đúng hai sắc thái riêng, giữ đối lập tên riêng/danh từ thường và không bịa danh tính để tránh lặp.
+   - Giữ kiểm cứng cho thiếu dữ liệu, sai dải hay nhầm đầu vào. Coi cảnh báo gộp đoạn, sót chữ nguồn, lặp câu, lệch ngoặc hay tỷ lệ độ dài là **tín hiệu mở đúng đoạn đó lên đọc** — không chặn cứng chỉ vì số đoạn, kiểu ngoặc, tỷ lệ hay một ký tự đơn lẻ. Với tiếng chửi che ký hiệu xen chữ nguồn, xét chủ ý tác giả để chuyển tự nhiên thay vì để ký hiệu cụt hay tạo ngoại lệ vĩnh viễn để vượt lệnh.
+   - Không ép mọi dòng thuật ngữ tạm giống hệt nhau mới cho ghép: mở cảnh phân xử, giữ đa nghĩa có căn cứ (ví dụ tên bài thơ *“Thơ Hoàn Hồn”* vs động từ thường *“hoàn hồn”* trong cùng chương), thống nhất chỗ gọi lệch và tôn trọng mục đã khóa.
+   - Đủ đoạn vẫn có thể gộp thoại hoặc mất ranh ngoặc kép; luôn đọc câu để giữ hai cách gọi khác sắc thái và không tự bịa danh hiệu thứ ba để “tránh lặp”.
 3. **Soát trước `intake-raw0` & chốt `RAW0.txt`:**
    - Trước khi nạp, đọc **hai dòng không trống mỗi bên từng mối nối** (mở rộng khi đổi vai nói); rà bản ghép, `\n{3,}`, ngoặc thẳng, `——` và cả dấu mở/đóng theo chương với quy ước (kể cả khung khớp nguồn). Sửa khối lỗi rồi `w3-record` và ghép lại.
    - Chốt `RAW0.txt` bất biến (`intake-raw0` Direct chặn nhãn biên tập xác định):

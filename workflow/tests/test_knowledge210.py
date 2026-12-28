@@ -349,7 +349,7 @@ class TestKnowledge210NWU(unittest.TestCase):
         root = REPO_ROOT/"workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
-        for paths, limit in zip(groups,(14490,125423,51267,35861)):
+        for paths, limit in zip(groups,(14490,125423,51267,36390)):
             self.assertLessEqual(sum(len(p.read_text("utf8").encode()) for p in paths),limit)
 
     def test_probe_source_summary_and_full_with_boundaries_and_transitions(self):

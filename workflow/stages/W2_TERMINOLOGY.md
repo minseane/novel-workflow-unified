@@ -2,7 +2,7 @@
 
 Trước đề xuất đầu tiên, Main đọc Canon hiện hành và phần nghề về tên, đa nghĩa, Hán–Việt, xưng hô và ngoại lệ. Trước khi phân loại, 2A đọc mục tên, đa nghĩa và xưng hô. 2B thuần tra cứu được miễn. Khi đề xuất đích, 2B đọc mục liên quan và quy ước Main cấp.
 
-Chỉ gắn `needs_research=true` khi nguồn công khai có thể đổi đích. Ghi rõ điểm chưa chắc về IP ngoài (Diablo, WoW), điển cố, tên ngoại lai có gốc thật, meme hay chơi chữ. Tên tác giả tự đặt thì giải từ cảnh. Dùng `usage_note` cho điều kiện chọn B/C. Dùng `senses[]` cho các nghĩa riêng kèm dấu hiệu phân biệt. Không chép lặp vào `remark`.
+Chỉ gắn `needs_research=true` khi nguồn công khai có thể đổi đích. Ghi rõ điểm chưa chắc về IP ngoài (Diablo, WoW), điển cố, tên ngoại lai có gốc thật, meme hay chơi chữ. Tên tác giả tự đặt thì giải từ cảnh. Dùng `senses[]` cho từng nghĩa riêng; ghi điều kiện và dấu hiệu phân biệt B/C trong `usage_note`. Không chép lặp vào `remark`.
 
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W2`). Mặc định **mid-tier High**, một lượt theo rủi ro (**1–2 người ngang hàng** chia theo tải). Miễn lô không đổi không nợ và mục nhánh A mới thực sự đã xác minh, không va chạm, không chạm Master cũ hay CAST. Kiểm B/C, đổi mục cũ, mọi cạnh quan hệ mới/đổi, tên chưa chắc, `risky_old_hits` và mọi gói phụ. Không Delta mặc định. Lệch ID xử bằng máy; quyết định nghĩa còn tranh chấp phân xử trước chốt W2. Chỉ lưu remark nghiệp vụ trung lập (chặn ghi biên bản audit vào remark mới).
 
@@ -56,7 +56,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W2`). 
   ```
   Dùng `op`: `new_term`, `adjust_master`, `watchlist` (tool vẫn đọc `master_adjustment` cũ) cùng `term_cn`, `proposed_target`, `variants`, `anchor_quote`, `chapters`, `evidence`, `canonical_id` (cho `adjust_master`), `ordinary_senses_note` (cho B/C). Với `--emit-2b-packs`, gói chia theo byte thực (~40 gốc / ~35 KB; gốc dài có thể nhiều phần giữ đủ chứng cứ, mang tên khóa liên quan để khỏi tra lại); số hàng trong `rows_file` tính từ 1, `research_packs` tham chiếu hàng theo gốc; gom theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, không nhập hai người trùng tên. Với gói 2B hay QA lớn, mở theo khoảng dòng liên tiếp trọn hàng đến hết.
 - **Dùng trực tiếp JSONL đã gom làm đề xuất** — không dựng lại danh sách bằng tay. Xử lý trường thiếu, `resolve_first`, `needs_research` và đối chiếu từng `legacy_verify_ids` trước khi trình. Nếu nhãn ghép bằng `/` vắng nhưng từng vế có trong nguồn, tách cách gọi khác nghĩa hoặc dùng biến thể khi cùng nghĩa (giữ dấu `/` thuộc tên thật).
-- **Soát điểm dễ rơi:** Đối chiếu tên ở **tiêu đề chương** (như `阿丑`, `玄冬林擒`), alias, tên lặp, cách gọi trái nhau và ngoại lệ quan trọng với đầu ra (không lập sổ giải thích mọi mục bị loại, không coi mọi chuỗi vắng là lỗi).
+- **Soát điểm dễ rơi:** Đối chiếu tên ở **tiêu đề chương**, alias, tên lặp, cách gọi trái nhau và ngoại lệ quan trọng với đầu ra (không lập sổ giải thích mọi mục bị loại, không coi mọi chuỗi vắng là lỗi).
 - **Giữ mạch cho `W3`:** Khi người cũ tái xuất (kể cả không có từ mới), đối chiếu CAST theo mốc và một cảnh tương đương trong Reader hiện hành đúng ấn bản nếu đoạn nối chưa đủ. Tách hai chiều xưng hô khỏi cách người kể gọi; ghi mốc đổi vai, ai biết bí mật, chuyển giọng công khai/riêng tư hoặc đổi tuyến ngay lúc đọc. Sau mỗi đợt miner, Main gộp lưu ý có hệ quả vào mục **Quan hệ & ngôi kể đáng chú ý** trong nháp đề xuất W2 trên đĩa (tiếp quản mở lại mục này; giữ nguyên JSONL thuật ngữ, không thêm op/sổ riêng). Khi giao `W3`, chuyển đúng khối lời báo nghỉ ngoài truyện, câu neo ảnh, tên chuỗi nhiều phần và quy ước nhấn giọng chữ thuần.
 - **Kiểm độc lập theo rủi ro trước Gate:** Giao 1–2 người ngang hàng (mid-tier High, mục `W2` trong [independent-qa-reviewer.md](../subagents/independent-qa-reviewer.md)) cửa sổ `w2-source` gốc, CAST theo mốc, đề xuất theo `(qa_id, source)`, ID, thẻ vai, tọa độ, nghĩa và phạm vi — không kèm biện hộ. Đối `shared_terms`, kiểm B/C có hệ quả, đổi cũ, nợ cũ, đích trái ghi chú, cạnh CAST mới/đổi và ID cũ tái dùng (tra tên hai đầu theo vai), tên chưa chắc, `risky_old_hits` và gói phụ; tách thêm/sửa, nêu cách đối chiếu, số gửi vs cần kiểm và phần thực kiểm; thiếu công cụ báo giới hạn, giữ nháp; bỏ tra/bịa nguồn/sai căn cứ trả `NEEDS_FIX`. Khác biệt thuần gu hỏi thẳng người dùng.
 
@@ -68,7 +68,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W2`). 
 |---|---|---|---|
 | **Nhánh A** *(Đơn nghĩa)* | Tên riêng, danh hiệu, thuật ngữ ít/không va chạm từ thường (`approved`). | Lưu tên chuẩn và phạm vi áp dụng. | Áp chuẩn theo ngữ cảnh. |
 | **Nhánh B** | `赤霄` thường là kiếm Xích Tiêu, đôi lúc là trời đỏ (`branch_b_watchlist`). | Ghi nghĩa thường và dấu hiệu phân biệt trong `usage_note`. | Cấp tên chính kèm điều kiện; xét lại theo cảnh. |
-| **Nhánh C** | `银铃` thường là chuông bạc, đôi lúc là tên Ngân Linh (`branch_c_watchlist`). | Giữ đủ nghĩa, `senses` và điều kiện trong `usage_note`. | Gửi đủ các dạng kèm mốc, tránh ép dạng ngắn. |
+| **Nhánh C** | `银铃` thường là chuông bạc, đôi lúc là tên Ngân Linh (`branch_c_watchlist`). | Ghi từng nghĩa vào `senses[]`. Ghi cách phân biệt trong `usage_note`. | Gửi đủ các dạng kèm mốc, tránh ép dạng ngắn. |
 
 Ví dụ cập nhật mục `Ảnh` bằng một dòng JSONL:
 ```json

@@ -208,14 +208,14 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 
 Bạn chỉ cần chọn model AI và Effort (mức suy luận) cho Main Agent (AI điều phối). Nếu ứng dụng hỗ trợ, Main Agent tự giao việc và chọn model cho từng Subagent (AI phụ trách một phần việc).
 
-- **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho hầu hết công việc và **mặc định cho Independent QA ở W2/W4/W6 (1–3 người ngang hàng, effort High)**.
-- **High-tier · Cao cấp** · Neon, Opus. Ưu tiên cho QA chính ở NEW. Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
+- **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho **W1–W6**, lượt đọc thử mù ở NEW/Upgrade `v2` và **mặc định cho Independent QA ở W2/W4/W6 (1–3 người ngang hàng, effort High)**.
+- **High-tier · Cao cấp** · Neon, Opus. **Ưu tiên cho Main và QA chính ở NEW** (và QA chính khi làm mới hồ sơ `v2` cũ ở Upgrade). Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
 
-Ở NEW, khi truyện có lựa chọn riêng và đủ lượt cho cả hai tầng, một người tầm trung đọc thử hồ sơ mà chưa biết nhận định của Main. Main sửa lỗi đã kiểm chứng rồi giao người khác soát độc lập với nguyên tác. Nếu chỉ có một tầng hoặc một lượt, một người kiểm độc lập làm cả hai việc. Ở W6, nếu thay đổi Profile, Canon hoặc Domain, người kiểm đọc cả ba trong cùng lượt QA.
+Ở NEW và khi làm mới hồ sơ `v2` cũ ở Upgrade, khi truyện có lựa chọn riêng và đủ lượt cho cả hai tầng, một người tầm trung đọc thử hồ sơ mà chưa biết nhận định của Main. Main sửa lỗi đã kiểm chứng rồi giao người khác soát độc lập với nguyên tác. Nếu chỉ có một tầng hoặc một lượt, một người kiểm độc lập làm cả hai việc. Ở W6, nếu thay đổi Profile, Canon hoặc Domain, người kiểm đọc cả ba trong cùng lượt QA.
 
 | Chặng | Model | Effort và việc cần làm |
 |---|---|---|
-| NEW | Mid-tier | High. Main chốt vai vế, xưng hô và giọng truyện. Chỉ nâng Main khi tiếp quản cực khó hoặc bạn yêu cầu rõ. |
+| NEW | High-tier | High. Ưu tiên chốt nền, vai vế, xưng hô, giọng truyện và QA chính (đọc thử mù Mid-tier High; có thể dùng Mid-tier cho Main khi cần tiết kiệm hạn mức). |
 | W1–W2 · Nguồn và thuật ngữ | Mid-tier | High. Làm sạch nguồn, thống nhất tên và thuật ngữ. |
 | W3 · Dịch | Mid-tier | High. Dịch theo thuật ngữ và giọng văn đã chốt. |
 | W4 · Soát bản dịch | Mid-tier | High. Đối chiếu bản dịch với nguyên tác; QA độc lập mặc định 1–3 người ngang hàng mid-tier High. |
@@ -304,7 +304,7 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 - **Khi nào chọn NWU và khi nào dùng UNTW?**  
   **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
 - **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
-  Khi nâng, AI chỉ cập nhật hệ thống và mẫu cho truyện mới. Sau đó bạn có thể chọn truyện để AI sao lưu, sắp gọn và kiểm tra độc lập ngay hoặc để khi dịch tiếp. Bạn vẫn có thể sửa nhẹ và xuất lại ngay. Xem [cách nâng cấp](UPGRADE.md).
+  Khi nâng, AI cập nhật hệ thống và mẫu cho truyện mới, giữ nguyên truyện cũ. Sau đó AI mở lại hướng dẫn nâng cấp mới và hỏi gọn một lần cho các bộ `v1` cần chuyển cấu trúc (sao lưu và kiểm độc lập sau khi ghi) lẫn các bộ `v2` tạo từ bản cũ cần làm mới hồ sơ (kiểm độc lập hai tầng trước khi ghi, tự hoãn bộ đang mở lô `W2–W5`). Bạn vẫn có thể sửa nhẹ và xuất lại ngay. Xem [cách nâng cấp](UPGRADE.md).
 
 ---
 

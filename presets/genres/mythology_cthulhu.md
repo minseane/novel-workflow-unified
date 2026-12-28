@@ -23,7 +23,7 @@
 
 | Cặp thực thể / Ngữ cảnh | Quy tắc chuẩn `vi` | Ghi chú & Chuyển pha (`Shift Trigger`) |
 |---|---|---|
-| **Lời kể hoặc Tín đồ nhắc tới Thần linh (`祂`)** | `[HARD]` **`Ngài`** (viết hoa chữ `N`) hoặc tôn xưng đã khóa (`Đấng Tối Cao`, `Đức Ngài`, `Bệ Hạ`) | Không hạ cấp `祂` xuống `hắn / y / nó` trong nghi thức, kinh văn hay lời kể trang nghiêm. |
+| **Lời kể hoặc Tín đồ nhắc tới Thần linh (`祂`)** | `[HARD]` **`Ngài`** (viết hoa chữ `N`) hoặc tôn xưng đã khóa (`Đấng Tối Cao`, `Đức Ngài`, `Bệ hạ`) | Không hạ cấp `祂` xuống `hắn / y / nó` trong nghi thức, kinh văn hay lời kể trang nghiêm. |
 | **Kẻ dị giáo / Phản thần / Người nhìn xuyên bản chất nhắc tới Tà Thần** | `[EXCEPTION]` Có thể dùng `nó / thứ đó / gã` **CHỈ KHI** nguyên tác chủ đích dùng `它` hoặc thể hiện thái độ báng bổ, ghê tởm, phi nhân hóa! | Không tự ý viết hoa tôn kính khi nhân vật đang nguyền rủa hoặc gọi một thực thể vô tri. |
 | **Thần linh / Cổ Thần nói với Phàm nhân** | `[DEFAULT]` `Ta – ngươi / phàm nhân / kẻ thờ phụng` (hoặc `Ngô / Bản thần` theo cổ văn) | Giữ khoảng cách siêu việt, đôi khi lạnh lẽo vô cảm không mang cảm xúc con người. |
 | **Tư tế / Giáo đồ / Tín đồ ↔ Thần linh** | `[DEFAULT]` `kẻ hèn mọn / tín đồ / tôi tớ / con – Ngài / Đức Ngài / Chủ` | Khóa 1 hệ tôn xưng xuyên suốt cùng một giáo phái (không chương trước `tôi tớ`, chương sau `đệ tử`). |
@@ -37,11 +37,11 @@
    - Tên người/địa danh gốc phương Tây viết bằng chữ Hán phiên âm (`亚瑟`, `艾伦`, `阿撒托斯`, `克苏鲁`) chỉ chuyển sang dạng Latinh chuẩn khi xác minh được nguyên gốc hoặc đã khóa nhất quán ở `W2` (`Arthur`, `Allen`, `Azathoth`, `Cthulhu`).
    - **Cấm đoán bừa chính tả Tây hóa** cho tên tự sáng tác của tác giả mà không có bằng chứng; nếu là tên hư cấu phiên âm thuần túy, chốt 1 dạng phát âm Latinh gọn đẹp (hoặc Hán–Việt nếu là bối cảnh Đông phương) trong `MASTER_GLOSSARY.json` và giữ bất biến!
 2. **`[HARD]` Phân biệt thuật ngữ thần học / bản thể luận hay bị AI dịch lệch:**
-   - `祭司` -> **`tư tế`** (chuẩn tôn giáo/thần thoại, KHÔNG dịch nhầm thành `tế tư` hay `linh mục` trừ khi là giáo hội Công giáo rõ rệt!).
+   - `祭司` -> **`tư tế`** (chuẩn tôn giáo/thần thoại, KHÔNG dịch nhầm thành `tế tư`). Với các chức vị giáo hội phương Tây hay tôn giáo khác (`神甫`, `司铎`, giáo sĩ, mục sư...), phân biệt theo đúng ngữ cảnh, cấp bậc và hệ thống giáo hội thực tế của truyện thay vì gán một bảng quy đổi cứng.
    - `祈愿` (*nguyện ước / ước nguyện*) ≠ `祈祷` (*cầu nguyện* — nghi thức tôn giáo).
    - `信仰` (*đức tin / tín ngưỡng*) ≠ `虔诚` (*lòng thành kính / sùng kính*).
    - `亵渎` (*báng bổ*), `堕落` (*sa đọa*), `异化` (*dị hóa / biến dị*), `污染` (*ô nhiễm* — tinh thần/linh tính, tránh dịch thành *ô nhiễm môi trường*!), `失控` (*mất kiểm soát*), `呓语` (*tiếng thì thầm điên loạn / lời mê sảng*), `不可名状` (*không thể gọi tên / bất khả danh trạng*), `晋升` (*thăng cấp / tấn thăng* — khóa 1 từ nhất quán!).
-   - **Đưa ngay vào `Master usage_note` (`Branch B/C`):** `深渊` (*Thâm Uyên* thực thể/cảnh giới vs *vực sâu* địa hình vật lý), `虚空` (*Hư Không* khái niệm vs *khoảng trống*), `神国` (*Thần Quốc* vs đất nước), `锚` (*mỏ neo* tinh thần vs neo tàu), `灵体` (*linh thể*) vs `尸骸` (*xác cốt / thi hài*).
+   - **Từ dễ đa nghĩa (phân loại theo chứng cứ cảnh ở `W2`, lưu `senses[]` + `usage_note` khi thật sự có cả hai nghĩa):** `深渊` (*Thâm Uyên* thực thể/cảnh giới vs *vực sâu* địa hình vật lý), `虚空` (*Hư Không* khái niệm vs *khoảng trống*), `神国` (*Thần Quốc* vs đất nước), `锚` (*mỏ neo* tinh thần vs neo tàu), `灵体` (*linh thể*) vs `尸骸` (*xác cốt / thi hài*). Không mặc định gán Nhánh B/C nếu bộ truyện chỉ dùng một nghĩa duy nhất.
 
 ---
 

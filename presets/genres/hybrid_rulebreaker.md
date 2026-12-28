@@ -9,13 +9,10 @@
 
 Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins`), sai lầm lớn nhất của AI là **áp một giọng văn "trung bình cộng" nhạt nhẽo cho toàn bộ truyện**, hoặc để giọng của tuyến này tràn sang phá hỏng tuyến kia.
 
-1. **`[HARD]` Bắt buộc Lấy Mẫu Phân Tầng Mở Rộng Tại `NEW` (`R2–R3`):**
-   - Đọc tối thiểu 3–4 điểm cắt đại diện (`đầu ~5–10%`, `chuyển arc ~30%`, `giữa ~60%`, `muộn ~85–90%` của `Source Tổng`) để kiểm chứng xem bộ truyện đổi thể loại theo **cảnh xen kẽ trong cùng chương** hay đổi theo **từng đại thế giới / phó bản (`快穿 / 诸天流`)**.
-2. **`[HARD]` Kiến Trúc Tách Thanh Ghi Theo Ranh Giới Tuyến (`Register Partitioning`):**
-   - Trong `CANON_STYLE.md`, KHÔNG viết một đoạn mô tả giọng văn chung chung. Phải kẻ bảng tách rõ từng tuyến/thế giới:
-     - **Tuyến A (ví dụ: Thế giới cổ đại / Tu tiên):** Tỷ lệ Hán–Việt, khung xưng hô, dấu câu.
-     - **Tuyến B (ví dụ: Diễn đàn / Hệ thống / Thế giới hiện đại):** Khẩu ngữ, slang, ký hiệu UI.
-     - **Điểm giao thoa (`Seam / Bleed-Through`):** Quy định rõ điều gì được phép *tràn qua* để tạo hài hước/tương phản (ví dụ: MC dùng từ hiện đại trong đầu khi sống ở cổ đại) và điều gì **CẤM** tràn qua (ví dụ: NPC cổ đại không được tự nhiên nói giọng công sở hiện đại!).
+1. **`[HARD]` Lấy Mẫu Theo Điểm Chuyển Tại `NEW`:**
+   - Mở cảnh thật ở đầu truyện, giữa truyện, các điểm chuyển tập/chuyển giọng và cuối truyện (đọc hết nếu nguồn ngắn vừa sức theo `NEW.md`) để xác định bộ truyện đổi giọng **xen kẽ trong cùng một cảnh** hay đổi theo **từng đại thế giới / tuyến (`快穿 / 诸天流`)**.
+2. **`[HARD]` Tách Thanh Ghi Đúng Nơi Lưu (`Register Partitioning`):**
+   - Trong `CANON_STYLE.md`, ghi rõ **dấu hiệu nhận diện đổi giọng** của từng tuyến và ranh giới giao thoa (`Seam / Bleed-Through`: điều gì được phép tràn qua tạo tương phản và điều gì **CẤM** tràn qua — không ép kẻ bảng cứng hay nhồi danh sách tên/xưng hô vào Canon). Tên riêng lưu tại `MASTER_GLOSSARY.json`, cặp xưng hô có hướng lưu tại `CAST_RELATIONS.json`, bẫy và phản ví dụ lưu tại `DOMAIN_ERRORS_AND_LORE.md`; không sinh thêm tệp mới theo từng thế giới.
 3. **`[HARD]` Quản Trị Xung Đột Giữa Các Chiều (`Conflict Precedence`):**
    - Khi quy tắc của hai thể loại đụng nhau trong cùng một câu, giải quyết theo thứ tự bất biến:
      1. **Đúng nghĩa & dụng ý nghệ thuật của cảnh hiện tại** (hài châm biếm, bất an, trang nghiêm, hay phá bức tường thứ tư).
@@ -29,7 +26,7 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
 
 | Kiểu phá khuôn | Dấu hiệu trong nguồn `zh` | Lỗi AI hay mắc nhất | Chiến lược xử lý chuẩn `vi` |
 |---|---|---|---|
-| **1. Khoái xuyên / Chư thiên lưu (`快穿 / 诸天`)** | Mỗi arc 30–100 chương nhảy sang 1 thế giới hoàn toàn khác (cổ đại -> tinh tế -> mạt thế -> vườn trường) | Kéo xưng hô và thuật ngữ của thế giới trước sang thế giới sau! | `[HARD]` Tách nhóm glossary và bảng xưng hô theo `Arc / World Tag` trong `CANON_STYLE.md`; dùng `Cold-Shelf Reference` đọc preset thể loại tương ứng của arc mới ở `W2` trước khi dịch lô đó! |
+| **1. Khoái xuyên / Chư thiên lưu (`快穿 / 诸天`)** | Mỗi arc 30–100 chương nhảy sang 1 thế giới hoàn toàn khác (cổ đại -> tinh tế -> mạt thế -> vườn trường) | Kéo xưng hô và thuật ngữ của thế giới trước sang thế giới sau! | `[HARD]` Gắn phạm vi chương/mốc cho tên riêng trong `MASTER_GLOSSARY.json` và cặp xưng hô trong `CAST_RELATIONS.json`, ghi dấu hiệu đổi giọng ở `CANON_STYLE.md`; tra đọc preset thể loại tương ứng ở `W2` trước khi dịch arc mới (không sinh tệp riêng theo thế giới). |
 | **2. Phản sáo lộ / Tự giễu / Meta-fiction (`反套路 / 吐槽`)** | Nhân vật cố ý chế giễu mô-típ tu tiên, tổng tài, hệ thống hoặc phá bức tường thứ tư nói với độc giả | AI dịch nghiêm túc quá mức làm chết sạch lớp hài châm biếm, hoặc biến giọng mỉa mai thành khen thật! | `[DEFAULT]` Giữ nguyên sự khập khiễng cố ý giữa "ngôn từ sáo lộ được nhại" và "phản ứng tỉnh táo của nhân vật"; không tự làm văn hay hóa câu tấu hài. |
 | **3. Người kể chuyện không đáng tin cậy (`不可靠叙述者`)** | Nhân vật tự kể khác với sự thật, cố ý dùng từ né tránh, tự lừa dối mình hoặc lẫn lộn thực – ảo | AI tự ý "sửa logic" câu kể cho hợp lý hoặc diễn giải rõ sự thật sớm hơn tác giả! | `[EXCEPTION]` Giữ nguyên mọi câu nói vòng vo, tự mâu thuẫn, rào đón (`似乎`, `大概`, `我确定`); ghi nhận vào `DOMAIN_ERRORS_AND_LORE.md` để `W4` không sửa nhầm thành lỗi dịch! |
 | **4. Chuyển tông đột ngột (`Tone Whiplash`)** | Đang hài hước nhẹ nhàng bỗng cắt cái rụp sang kinh dị lạnh gáy hoặc bi kịch tàn khốc | AI làm mềm cú chuyển tông bằng từ nối êm ái hoặc vẫn giữ giọng bông đùa ở câu rợn người! | `[HARD]` Tôn trọng tuyệt đối điểm ngắt nhịp (câu ngắn, đoạn 1 dòng, ngắt cảnh `***`), chuyển thanh ghi dứt khoát ngay đúng câu đổi tông của nguyên tác. |
@@ -50,7 +47,7 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
   - **Sai (AI đồng hóa 1 giọng):** *"Thanh Vi Chân Nhân phất tay áo hừ lạnh: 'Các ngươi tiểu nhân mà cũng dám nhòm ngó động phủ của tôi à?' Đạn mạc lập tức sôi trào: [Thật nực cười, tiền bối đã nổi giận] [Hàng đầu bán hạt dưa, ngồi đợi cao nhân đánh kẻ khoe khoang này]."* (Phá sạch cả 2 giọng!)
   - **Chuẩn Việt:** *"Thanh Vi Chân Nhân phất tay áo hừ lạnh: “Lũ tiểu nhân các ngươi mà cũng dám nhòm ngó động phủ của bản tọa?” Dòng bình luận lập tức bùng nổ: [Cười chết mất, lão già cay cú rồi kìa] [Hàng đầu bán hạt dưa đây, ngồi hóng cao thủ đập gã thích làm màu này thành ảnh chế!]"*
 - **Phản ví dụ (`[EXCEPTION]` — Không tự chữa lỗi văn có dụng ý):** Nếu tác giả cố ý viết một đoạn báo cáo giả cổ trộn từ hiện đại để tạo hiệu ứng hài hước (như *"Thánh chỉ ban rằng: tên này hôm nay lại cúp làm"*), **giữ nguyên độ lệch giọng đó** thay vì sửa cho chuẩn cổ trang!
-- **Tình huống nhập nhằng (Ambiguous — Giao thoa thuật ngữ liên tuyến):** Cùng một từ như `深渊` (*Thâm Uyên* thực thể thần thoại ở Tuyến A vs tên hầm ngục game ở Tuyến B vs vực sâu vật lý) hoặc đại từ `您` (kính trọng thật ở thế giới cổ đại vs mỉa mai trêu chọc trên diễn đàn) phải ghi rõ vùng áp dụng theo tuyến trong `Master usage_note` thay vì áp 1 nghĩa toàn cục.
+- **Tình huống nhập nhằng (Ambiguous — Giao thoa thuật ngữ và xưng hô liên tuyến):** Cùng một thuật ngữ như `深渊` (*Thâm Uyên* thực thể thần thoại ở Tuyến A vs tên hầm ngục game ở Tuyến B vs vực sâu vật lý) phải tách nghĩa và điều kiện áp dụng theo [W2](../../workflow/stages/W2_TERMINOLOGY.md) (`senses[]` + `usage_note` trong `MASTER_GLOSSARY.json`) thay vì áp 1 nghĩa toàn cục; còn chuyển sắc thái đại từ như `您` (kính trọng thật ở thế giới cổ đại vs mỉa mai trêu chọc trên diễn đàn) ghi ở `CAST_RELATIONS.json` và dấu hiệu đổi giọng ở `CANON_STYLE.md` (không đẩy đại từ thường vào Master).
 
 ---
 
@@ -58,6 +55,6 @@ Khi chọn `hybrid_rulebreaker` (hoặc ghép `1 Primary + <= 2 Secondary Mixins
 
 - [ ] **Phân vùng thanh ghi rõ ràng:** Mỗi tuyến/thế giới/tầng thực tại có đúng giọng kể trong `CANON_STYLE.md` và cặp trong `CAST_RELATIONS.json` không? Có bị "tràn giọng" trái phép không?
 - [ ] **Bảo toàn độ lệch có chủ đích:** Các cú chuyển tông đột ngột, đoạn nhại sáo lộ và điểm tương phản xuyên không có còn sắc bén như nguyên tác không?
-- [ ] **Kiểm xung đột thuật ngữ liên tuyến:** Cùng một từ (`深渊`, `灵气`, `boss`, `đại nhân`) ở tuyến A và tuyến B có được phân định rõ trong `Master usage_note` không?
+- [ ] **Kiểm xung đột thuật ngữ & đại từ liên tuyến:** Thuật ngữ đa nghĩa liên tuyến (`深渊`, `灵气`, `boss`...) đã ghi rõ `senses[]` + `usage_note` theo `W2` trong `MASTER_GLOSSARY.json`, và chuyển xưng hô/tôn xưng (`您`, `đại nhân`) đã khóa đúng ở `CAST_RELATIONS.json` / `CANON_STYLE.md` chưa?
 - [ ] **Đúng ranh giới Arc (với truyện Khoái xuyên / Chư thiên):** Đổi thế giới mới đã cập nhật lại bảng xưng hô và glossary phạm vi arc mới chưa?
 - [ ] **Không làm phẳng `Unreliable Narrator`:** Các chi tiết mâu thuẫn cố ý trong lời kể vẫn còn nguyên vẹn, không bị AI "hợp lý hóa".

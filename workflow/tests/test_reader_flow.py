@@ -707,10 +707,10 @@ class TestReader(HelperTestBase):
             return self.cli("integrity",*args,**kw)
         batch("start","--range","1-2")
         src = nd/"sample.txt"
-        src.write_bytes("第1章 阿丑\n火水是酒。\n第2章 牛\n另一种火水。\n".encode())
+        src.write_bytes("第1章 阿松\n火水是酒。\n第2章 牛\n另一种火水。\n".encode())
         batch("check-source","--source",src,"--build-map")
         stage = bd/"staging"
-        term = _make_master_term("B01","阿丑","Ushi",variants=["丑哥"])
+        term = _make_master_term("B01","阿松","A Tùng",variants=["松哥"])
         rule = _make_master_term("B02","火水","rượu lửa",decision_status="branch_c_watchlist",scope="contextual")
         rule["usage_note"] = "Giữ nghĩa thường khi đang nói về nước"
         rule["negative_guards"]=["Giữ nghĩa thường khi đang nói về nước"]
@@ -725,7 +725,7 @@ class TestReader(HelperTestBase):
                     anchor_ref="C1:L2",source_exact="rượu lửa",verdict_tag="KEEP_EXACT",reason="Chỉ trong quán rượu",
                     provenance="test")
         (nd/"NEGATIVE_KEEP.jsonl").write_bytes(cm.dump_jsonl_bytes([keep]))
-        for key,n,translated in [("a",1,"Chương 1: Ushi\n\"Đây\" là thứ rượu lửa rất ngon."),("b",2,"Chương 2: Bò\n“Một loại nước khác.”")]:
+        for key,n,translated in [("a",1,"Chương 1: A Tùng\n\"Đây\" là thứ rượu lửa rất ngon."),("b",2,"Chương 2: Bò\n“Một loại nước khác.”")]:
             part = batch("w3-next","--chapters",str(n),"--chunk-id",key)
             c = cm.read_json_file(bd/"BATCH_STATE.json")["w3_chunks"][-1]
             dest = bd/c["output_relpath"]
