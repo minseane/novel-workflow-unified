@@ -209,11 +209,11 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 Bạn chỉ cần chọn model AI và Effort (mức suy luận) cho Main Agent (AI điều phối). Nếu ứng dụng hỗ trợ, Main Agent tự giao việc và chọn model cho từng Subagent (AI phụ trách một phần việc).
 
 - **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho hầu hết công việc và **mặc định cho Independent QA (1–3 người ngang hàng, effort High)**.
-- **High-tier · Cao cấp** · Neon, Opus. Chỉ dùng ngoại lệ cho cảnh cực khó hoặc khi bạn yêu cầu rõ.
+- **High-tier · Cao cấp** · Neon, Opus. Ưu tiên cho người kiểm độc lập ở NEW. Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
 
 | Chặng | Model | Effort và việc cần làm |
 |---|---|---|
-| NEW | Mid-tier | High. Ưu tiên chốt vai vế, xưng hô và giọng truyện (chỉ dùng High-tier khi tiếp quản cực khó hoặc yêu cầu rõ). |
+| NEW | Mid-tier | High. Main chốt vai vế, xưng hô và giọng truyện. Chỉ nâng Main khi tiếp quản cực khó hoặc bạn yêu cầu rõ. |
 | W1–W2 · Nguồn và thuật ngữ | Mid-tier | High. Làm sạch nguồn, thống nhất tên và thuật ngữ. |
 | W3 · Dịch | Mid-tier | High. Dịch theo thuật ngữ và giọng văn đã chốt. |
 | W4 · Soát bản dịch | Mid-tier | High. Đối chiếu bản dịch với nguyên tác; QA độc lập mặc định 1–3 người ngang hàng mid-tier High. |

@@ -1,9 +1,11 @@
 # W4 · Biên tập song ngữ và kiểm độc lập đúng bản
 
+Main và Semantic đọc đủ cẩm nang trước khi soát. Main đọc Canon hiện hành. Bật ghi đúng một báo cáo staging cho từng Semantic. Native chỉ nhận văn đích và hướng dẫn đọc. Native và QA W4 luôn chỉ đọc, trả thẳng. Giao từng QA Full/Delta đường dẫn trung lập đến thẻ vai, cẩm nang và Canon để đọc phần hiệu lực cùng `read_parts`.
+
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W4`), mặc định **mid-tier High**, **1–3 người đồng thời ngang hàng** theo tải (không giới hạn tổng peer, không Lead), sau Semantic, Native và ghép sửa, trước Gate. Trước khi ghi tri thức dùng lại, giao diff cho QA theo W6. Chốt W4 xong giao Reader và tệp yêu cầu; lấy bản đọc không tự đóng lô. Không còn góp ý hay xuất thêm thì có thể bỏ W5, luôn rà W6 trước đóng.
 
 > **Phạm vi:** Soát và sửa bản dịch trên bản nháp W4, kiểm độc lập đúng thành phẩm định giao, trình người dùng chốt thật rồi ghi nhận bản chốt.
-> **Các vai:** `w4-chunk-semantic-reviewer`, `w4-failure-family-hunter`, `independent-qa-reviewer` (`workflow/subagents/`). Người soát song ngữ đọc [cẩm nang](../craft/zh-vi-craft.md).
+> **Các vai:** `w4-chunk-semantic-reviewer`, `w4-failure-family-hunter`, `independent-qa-reviewer` (`workflow/subagents/`). Với `w4-native`, dùng ngay mục 3.4 dưới đây, không có thẻ riêng. Người soát song ngữ đọc [cẩm nang](../craft/zh-vi-craft.md).
 
 ---
 
@@ -39,7 +41,7 @@ Mọi sửa trong W4 (gồm phản hồi tại Gate) và W5 đi theo 5 bước:
 
 ## 3. Đọc song ngữ, rà họ lỗi và áp sửa trên bản nháp
 
-Theo trần AGENTS (`run_workflow` chỉ khi host có): soát song ngữ toàn phạm vi → rà họ lỗi → đọc thuần đích `w4-native` → Independent QA. Cỡ lát **W4 Semantic & Native: `240–280 KB` hoặc khoảng `7–8` phần (`read_parts`) theo vai, không ép hai lượt**. **Zero-Shell** cho Semantic, Native, Independent QA; mỗi lát nặng và mỗi gói Native dùng người mới (chỉ nối 2–3 gói nhẹ liên quan khi còn đủ chỗ). Có quyền ghi: tối đa **1 báo cáo** staging riêng + tóm tắt **≤ 5 dòng**; chỉ đọc: trả đủ phát hiện và khoảng chưa đọc trực tiếp. Host chưa nạp đủ thì Main cấp đường dẫn thẻ vai và mục nghề thiếu. Giữ nhận xét Semantic ngoài gói Independent.
+Theo trần AGENTS (`run_workflow` chỉ khi host có): soát song ngữ toàn phạm vi → rà họ lỗi → đọc thuần đích `w4-native` → Independent QA. Cỡ lát **W4 Semantic & Native: `240–280 KB` hoặc khoảng `7–8` phần (`read_parts`) theo vai, không ép hai lượt**. **Zero-Shell** cho Semantic, Native, Independent QA; mỗi gói Semantic, Native và QA dùng một người mới. Host chưa nạp đủ thì Main cấp đường dẫn thẻ vai và mục nghề thiếu. Giữ nhận xét Semantic ngoài gói Independent.
 
 ### 3.1 Quét tín hiệu trên bản nháp (`radar scan --draft`)
 ```text

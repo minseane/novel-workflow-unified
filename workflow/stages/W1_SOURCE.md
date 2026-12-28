@@ -1,5 +1,7 @@
 # Quy Trình Giai Đoạn `W1` — Làm Sạch, Kiểm Nguồn & Chốt Dải Chương
 
+Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, chữ lỗi hoặc loại đoạn, đọc mục nghề liên quan và ngoại lệ nguồn trong Canon. Đối chiếu cảnh bị báo `internal_chapter_duplication` với nguồn. Không tự cắt đoạn hay chặn W1.
+
 `W1` nhận nguồn thô của bộ truyện đã khởi tạo, làm sạch trung thực thành `SOURCE_CLEAN.txt` đúng dải, cập nhật `CHAPTER_MAP.csv` và chốt dải trước khi sang [W2_TERMINOLOGY.md](W2_TERMINOLOGY.md). Nếu chưa có `NOVEL_PROFILE.json` hợp lệ, chuyển sang [NEW.md](NEW.md) trước.
 
 - **Chính sách QA & chốt:** `W1` sạch không gọi QA (auditor cho nguồn khó không thay quyền chốt). **Nguồn sạch, khớp dải, không xóa và người dùng đã giao cả `W1+W2` thì báo kết quả gọn rồi đi tiếp thẳng sang `W2`; chỉ giao `W1` thì dừng đúng đó.**
@@ -38,7 +40,7 @@
    Dải và ấn bản lưu trong `BATCH_STATE.json`; nếu thư mục lô đã tồn tại, chạy `batch resume` trước khi tiếp tục. Đối chiếu dải chương đã giao với nguồn thật và mốc hai đầu kể cả khi nối lô.
    - Nguồn tổng lớn: tách đúng dải bằng `split-source` trước khi kiểm (ví dụ nhận cả quyển nhưng chỉ dịch chương 110–263 -> tách dải bằng `split-source`, xem trước bằng `check-source`, rồi chạy `--build-map` trên phần đó).
    - Dải không liền (ví dụ chỉ lấy chương 1 và 3): `batch start --novel ID --range 1-3` -> `batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope"`.
-   - Làm sạch độc lập (`/clean-source`): chạy `--dry-run` xem trước và bỏ đúng phần đã xác nhận rồi ghi bằng `--apply --plan-sha <64-hex>` vào `SOURCE/CORRECTED/`; chỉ trình phần loại bỏ chưa chốt, nghi thiếu, sai biên, trùng hoặc xung đột ấn bản. Crawler tùy chọn (như Hako theo yêu cầu) giữ tách biệt khỏi nguồn chính thức và chạy kiểm nguồn trước khi dùng.
+   - Khi làm sạch (`/clean-source`), chạy `batch clean-source --novel ID --source FILE --dry-run` trước khi trình phần loại bỏ chưa chốt. Giữ lời thoại dù trùng từ với lời kêu gọi. Chỉ ghi phần đã xác nhận vào `SOURCE/CORRECTED/` bằng `--apply --plan-sha <64-hex>` của bản xem trước. Nếu phương án đổi, xem trước lại. Crawler tùy chọn (như Hako theo yêu cầu) giữ tách biệt khỏi nguồn chính thức và chạy kiểm nguồn trước khi dùng.
 3. **Giải mã không mất chữ (`GB18030 -> UTF-8`) & giữ dòng thô:**
    - Chạy một lệnh `python -B nwu.py batch check-source --novel N --batch B --source FILE --build-map` khi đủ điều kiện.
    - Ưu tiên `GB18030` thay `GBK`/`GB2312`; kiểm `0 \ufffd`, không bỏ qua hay thay mù ký tự lỗi (mở đúng byte lỗi thử `utf-8-sig`, `gb18030`, `big5hkscs` hoặc đối chiếu nguồn phụ).
@@ -94,4 +96,4 @@ Chỉ dùng `--title-only` khi xác minh chương thật sự chỉ có tiêu đ
 - [ ] `python -B nwu.py batch start --novel N --range 1-5` mở đúng dải, không đụng lô khác.
 - [ ] `check-source --build-map` sạch lỗi giải mã (`0 \ufffd`), giữ đủ lời thoại, chính văn, dấu ngắt cảnh, dòng trắng có dụng ý và lời tác giả.
 - [ ] Mọi chỗ cắt đáng ngờ đã đọc hai phía; mọi `false_heading_guards[]` không làm mất byte thân truyện.
-- [ ] Mọi chương ngắn/trống đã phân loại `TITLE_ONLY`/`BODY_MISSING` bằng ngữ cảnh/nguồn đối chiếu (không dùng tỷ lệ chữ).
+- [ ] Đã kiểm chương ngắn hoặc trống theo ngữ cảnh và nguồn đối chiếu. Giữ chương ngắn đủ nội dung như chương thường. Chỉ dùng `TITLE_ONLY` hoặc `BODY_MISSING` khi có căn cứ ở bảng trên.

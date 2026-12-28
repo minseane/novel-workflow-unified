@@ -1,5 +1,7 @@
 # Hướng Dẫn Vai Trò Hỗ Trợ: `w1-source-auditor`
 
+Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, chữ lỗi hoặc loại đoạn, đọc mục nghề liên quan và ngoại lệ nguồn trong Canon. Đối chiếu cảnh bị báo `internal_chapter_duplication` với nguồn. Không tự cắt đoạn hay chặn W1.
+
 ## 1. Phạm Vi & Cách Phối Hợp
 - **Giai đoạn:** `W1` (Kiểm nguồn, tiêu đề, biên chương và đối chiếu nguồn phụ).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.

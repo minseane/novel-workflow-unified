@@ -4,7 +4,7 @@
 - **Giai đoạn:** `W3_DIRECT` (Dịch trực tiếp Trung → Việt trong AI IDE).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Độc lập với mô hình:** Không giả định cứng một mô hình hay công cụ ngoài cố định.
-- Đọc thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép). Dùng Canon trong brief đúng mốc, mở gốc khi thiếu hoặc đổi. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
+- Đọc thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép). Người dịch đọc đủ cẩm nang Trung–Việt. Dùng Canon trong `brief_<sha16>.md` một lần mỗi cụm. Chỉ mở lại khi thiếu hoặc đổi. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
 
 ---
 
@@ -44,7 +44,7 @@
 - Coi tần suất lặp là tín hiệu đọc lại. **Giữ lặp có dụng ý** đúng lời nhân vật và mạch cảnh; không xoay từ đồng nghĩa theo hạn ngạch hay sửa câu đúng chỉ để tạo khác biệt.
 - **Tham chiếu tác phẩm (IP) & tên nhại:** (A) Tôn trọng khóa từ điển/lựa chọn người dùng; (B) khi xác định chắc nhân vật gốc, dùng tên quen thuộc và giữ nét hài ở tiền/hậu tố (đồng âm chưa đủ biến tên nhại độc lập thành nhân vật gốc); (C) khi chưa chắc, bám sát nguồn, không bịa tên Latin hay lore.
 - Một thành tố tên đã xác nhận chỉ chốt đúng thành tố đó. Chỉ giữ hậu tố khi nguồn có ghi, áp khóa dài nhất phù hợp một lần — **không nhân đôi hậu tố** hay ghép chồng khóa ngắn.
-- **Giữ thoại dở** (ngập ngừng, bị ngắt). **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; chỗ vỡ thật ghi vị trí và câu kề vào `staging/W3_HANDOFF.md` ngoài truyện, trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** — không chèn nhãn biên tập (`[OCR lỗi]`, `[thiếu chữ]`...) vào bản dịch (`validate-w3-chunk`/`w3-record` sẽ chặn) và không tự điền bằng trí nhớ.
+- **Giữ thoại dở** (ngập ngừng, bị ngắt). **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; khi nguồn vỡ thật, gửi Main vị trí và câu kề ngoài bản dịch. Trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** — không chèn nhãn biên tập (`[OCR lỗi]`, `[thiếu chữ]`...) vào bản dịch (`validate-w3-chunk`/`w3-record` sẽ chặn) và không tự điền bằng trí nhớ.
 - **Giữ nguyên mã số, tên gói nạp và phiên bản** (ví dụ `8190`, `648`, `1.3`). Không suy đoán đơn vị còn thiếu (ví dụ `1024+`).
 - Chỉ mô tả năng lực và vật phẩm thực có trong nguồn; **không tự bịa giao diện game**, cấp độ, cộng điểm hay đổi giọng sang hiện đại/cổ phong theo thói quen thể loại.
 - Với bài ca, lời thề, văn bia, nghi lễ và sách trong truyện, **giữ phép đối, nhịp lặp và độ trang trọng** sẵn có; không tự gieo vần hay thêm giáo điều.
@@ -79,4 +79,4 @@
 Gửi báo cáo ngắn gọn về Main gồm:
 - Đường dẫn file bản dịch khối vừa hoàn thành (và file thuật ngữ mới nếu có).
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
-- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, ghi theo khối vào `staging/W3_HANDOFF.md` (khử trùng chính xác qua ngắt phiên; giữ TSV trong staging; không chép lại hướng dẫn).
+- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, gửi Main theo khối. Chỉ Main ghi `staging/W3_HANDOFF.md`. Giữ TSV trong staging, không chép lại hướng dẫn.

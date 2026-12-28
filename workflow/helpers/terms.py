@@ -568,6 +568,11 @@ def _app_remark(text, source, target):
     return " · ".join(notes)
 
 
+def display_note(row):
+    return " · ".join(dict.fromkeys(str(row[key]).strip() for key in ("remark","usage_note")
+                                    if row.get(key) and str(row[key]).strip()))
+
+
 def window_term(term):
     """Render only. Leave authority, conflicts and contextual uses intact."""
     row = compact_term(term)
@@ -593,10 +598,13 @@ def contextual_notes(terms):
             details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
         if term.get("decision_status") == "branch_c_watchlist":
             details.insert(0, "Only in the stated context. No automatic substitution.")
+        usage = reading_note(term.get("usage_note"),target=term.get("target"))
+        if usage:
+            details.append("Usage: " + usage)
         if not details and not term.get("uses"):
             continue
         remark = _app_remark(term.get("remark") or "", term["source"], term["target"])
-        if remark:
+        if remark and remark != usage:
             details.append("Reference (may be outdated): " + " ".join(remark.split()))
         if details:
             yield f"- {term['source']} → {term['target']} · " + " · ".join(details)

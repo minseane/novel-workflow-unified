@@ -5,17 +5,18 @@
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Cô lập theo truyện:** Chỉ đọc dữ liệu của đúng `novel_id` được giao; không vay mượn thuật ngữ từ truyện khác.
 - **Đọc `read_parts` & phân tách vai:** Ưu tiên `read_parts` (mở cùng lượt khi host cho phép, đọc đủ theo thứ tự và tiếp đúng đoạn cắt; chỉ tra `window.json` khi `--debug-json` hoặc nghi lệch). Xem đoạn nối, lát Master, `legacy_verify_ids` (kể cả khi không có từ mới) và Canon nếu thiếu. Giữ riêng tên đầy đủ, họ và biệt hiệu theo người gọi; ghi quy ước đã chốt 1 lần vào `CANON_STYLE` qua Main.
-- **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A chỉ dùng công cụ đọc, **không chạy shell**, **không tra web** và không sửa nguồn/tri thức (host chỉ có shell → Main trích đoạn). Chỉ **2B** mới tra web khi cần bằng truy vấn công khai ngắn (xác định ấn bản, dừng tra tên hư cấu khi đủ phân xử cảnh; giữ `needs_research` cho địa danh, lịch sử, điển cố, từ mượn, tiếng lóng còn nghi; hai bản sao cùng bài là một nguồn; trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ; không gửi văn bản thảo riêng vào truy vấn).
+- **Zero-Shell cho lượt 2A:** Main chạy helper trước. 2A ghi đúng tệp staging được giao, **không chạy shell**, **không tra web** và không sửa nguồn/tri thức (host chỉ có shell → Main trích đoạn). Chỉ **2B** tra web. Xác định ấn bản và dùng truy vấn công khai ngắn. Không gửi bản thảo riêng. Hai bản sao cùng bài chỉ tính là một nguồn. Trích đoạn tìm kiếm chưa đủ chứng minh xuất xứ.
 - **Báo cáo:** Nếu được ghi, dùng một JSONL staging riêng và trả tóm tắt **≤ 5 dòng**. Nếu chỉ đọc, trả đủ phát hiện và khoảng chưa đọc trực tiếp.
+- Giải tên tác giả tự đặt từ cảnh. Chỉ gắn `needs_research=true` khi nguồn công khai có thể đổi cách dịch. Nêu rõ điểm còn nghi về địa danh hoặc lịch sử đời thực, tác phẩm khác (Diablo, WoW), điển cố, tên ngoại lai, từ mượn, tiếng lóng, meme hay chơi chữ. Chỉ đề xuất B/C khi có chứng cứ cho các nghĩa khác nhau. Người dùng chốt cách dịch chưa đủ để kết luận đa nghĩa.
 
 ---
 
 ## 2. Quyền Đọc & Quyền Ghi
 
 ### Được phép đọc
-- Tra đúng phần phân biệt nghĩa trong [cẩm nang Trung–Việt](../craft/zh-vi-craft.md) hoặc preset thể loại khi cần.
+- Đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md) theo nhiệm vụ. Trước khi phân loại, 2A đọc mục tên, đa nghĩa và xưng hô. 2B thuần tra cứu được miễn. Khi đề xuất đích, 2B đọc mục liên quan và quy ước Main cấp.
 - Dữ liệu cửa sổ do `slice-window --mode w2-source` tạo ra (`SOURCE_CLEAN.txt` lát cắt, lát cắt `MASTER_GLOSSARY.json`, đoạn nối `Reader` liền trước nếu có).
-- `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `NEGATIVE_KEEP.jsonl`, kết quả `pending-terms` nếu có, và dùng `glossary-query` khi cần xem đầy đủ lịch sử/ghi chú của một mục.
+- 2A dùng `NEGATIVE_KEEP.jsonl` và kết quả `pending-terms` nếu có. Đọc đủ `read_parts` theo thứ tự. Gói đã nhúng Canon và lát Master/CAST đúng cảnh. Không mở lại `CANON_STYLE.md` trừ khi thiếu. Cấm mở nguyên `MASTER_GLOSSARY.json` hay `CAST_RELATIONS.json`. Ngoài lát, nhờ Main chạy `glossary-query`. Chỉ mở đúng đoạn `DOMAIN_ERRORS_AND_LORE.md` khi nghi bẫy nguồn hoặc lore.
 
 ### Chỉ được ghi vào 1 file staging JSONL được giao
 - Ví dụ: `novels/<novel_id>/batches/<batch_id>/staging/<window_id>/w2_mine_<tên_phần>.jsonl`
@@ -34,11 +35,11 @@
    - Xem đủ **hai chiều xưng hô** (`A -> B` và `B -> A`), tự xưng, lời trích và mốc chuyển vai/danh tính (để Main ghi vào `CAST_RELATIONS.json` cho `W3`, giúp người dịch biết ở cảnh nào ai đã biết gì).
    - Để trống điều chưa biết thay vì suy đoán. Bỏ các cụm không có giá trị lặp lại nếu xử lý tại cảnh đã đủ.
 3. **Định tuyến 3 nhánh đa nghĩa (`A / B / C`) & vệ sinh biến thể:**
-   - **Nhánh A:** đơn nghĩa -> lưu chuẩn trong `MASTER_GLOSSARY.json`, cấp rõ cho Direct.
+   - **Nhánh A:** nghĩa duy nhất. Đề xuất cách dịch để Main ghi vào `MASTER_GLOSSARY.json` cho Direct.
    - **Nhánh B:** gồm tên chính và nghĩa thường. Nêu dấu hiệu phân biệt thật, giữ đủ câu trong `ordinary_senses_note` để Main lập `usage_note`.
-   - **Nhánh C:** dạng ngắn dễ va chạm -> giữ đủ nghĩa và điều kiện cảnh trong `ordinary_senses_note` và `senses` cho Direct và `W4`. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
+   - **Nhánh C:** dạng ngắn dễ va chạm -> ghi các nghĩa và điều kiện theo cảnh vào `ordinary_senses_note`. Main lập `senses[]` và `usage_note` cho Direct và W4, không chép lặp vào `remark`. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
    - **Vệ sinh biến thể:** chỉ gom vào `variants` các dạng bề mặt của **cùng một thực thể duy nhất**. Chủ động báo `risky_old_hits` (mục cũ còn hiệu lực, biến thể, bí danh lẫn danh từ thường, mục con nuốt cụm dài, nghĩa theo mốc). Không ghi biên bản audit hay nhật ký vào `evidence`/`remark` mới.
-4. **Xác minh 2A → 2B:** 2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, ghi nghĩa, tọa độ, biến thể và `needs_research` cho cả tên hiếm có rủi ro (Main gom bằng `reduce-staging --emit-2b-packs` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, không nhập hai người trùng tên). 2B xác minh từng gốc (ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức, ngữ cảnh; mở `shared_terms` và tra ID cho bí danh; không có nợ thì bỏ 2B). Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào `evidence`; thiếu quyền/chưa xác minh được báo Main và giữ `needs_research=true` (không suy tác giả tự đặt vì tìm không thấy).
+4. **Xác minh 2A → 2B:** 2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, ghi nghĩa, tọa độ, biến thể và giá trị `true` hoặc `false` của `needs_research`, kể cả với tên hiếm có rủi ro (Main gom bằng `reduce-staging --emit-2b-packs` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, không nhập hai người trùng tên). Main tách mục thiếu đích khỏi mục cần tra web. 2B xác minh từng gốc cần tra (ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức, ngữ cảnh; mở `shared_terms` và tra ID cho bí danh; không có nợ thì bỏ 2B). Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào `evidence`; thiếu quyền/chưa xác minh được báo Main và giữ `needs_research=true` (không suy tác giả tự đặt vì tìm không thấy).
 
 ---
 

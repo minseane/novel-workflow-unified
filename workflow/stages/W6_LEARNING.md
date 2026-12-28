@@ -1,5 +1,7 @@
 # W6 · Học đủ cho truyện, sửa đúng nguyên nhân
 
+Đóng trắng được miễn đọc. Khi thêm, sửa hay soát luật dùng lại, Main và QA đọc cẩm nang, Canon hiện hành và diff. Không chép luật nghề chung vào Canon.
+
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W6 & tri thức`). Trước mọi `batch close` (gồm `preparation/draft`), rà quyết định, lỗi tái diễn và việc dở theo phần đã làm. Không có bài học mới hoặc chỉ ghi chú hẹp đúng lời người dùng thì báo gọn rồi đóng — **không tạo ghi chú, không gọi QA**. Đổi quy tắc tái sử dụng có hệ quả mới chạy **1 lượt độc lập** (mid-tier High, qua tin nhắn, không tạo tệp nháp riêng, không Delta W6 mặc định); chưa giải được giữ đề xuất chưa ghi. **Không cản đóng lô vì thiếu lễ nghi.** Xuất lại lô đã đóng không cần rà lại.
 
 `python -B nwu.py batch glossary-query --novel demo --chapters 1 --query 阿宁`
@@ -12,7 +14,7 @@ Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mục `W6 & t
 
 - **Đầu vào:** Việc làm tốt, phản hồi người dùng, lỗi sửa oan, thói quen xuất bản, khó khăn tiếp quản. Ưu tiên vấn đề gây lỗi dây chuyền hoặc dễ tái diễn có hậu quả đáng kể; một lần xuất tệp hay lỗi chính tả đơn lẻ đã sửa xong không cần thêm quy tắc.
 - **Không mở việc từ bộ đếm cũ:** Theo câu hỏi, phản hồi, chốt cuối và kết quả thật. Chuyển việc mở trực tiếp, không lập hàng chờ. Kiểm bài học và họ lỗi đã xử lý, không suy từ `stage`.
-- **Lưu đúng tầng:** Sửa trực tiếp `CANON_STYLE.md` cho ngôi kể, nhịp, quy ước và ví dụ; `DOMAIN_ERRORS_AND_LORE.md` cho họ lỗi, bẫy nghề và lore theo mốc (dẫn ID); không ép đọc cả hai. Tên, nghĩa, `usage_note`, giọng cá nhân và mốc dùng `patch term`; quan hệ xưng hô dùng `patch relation` theo ID ổn định trong `CAST_RELATIONS.json` (tách cách gọi người kể khỏi lời nhân vật, giữ mốc, chiều gọi, ngoại lệ đúng). `NEGATIVE_KEEP.jsonl` là lời dặn có lý do tại đúng vị trí (đổi quyết định thì cập nhật). Gộp trùng ở mọi cỡ; **trên 6 KiB UTF-8 ở Canon chỉ nhắc xem lặp, bỏ chặn cứng 10 KiB** — không cắt hay áp ngưỡng cho Domain. **Cho phép nháp có chủ đích.**
+- **Lưu đúng tầng:** Sửa trực tiếp `CANON_STYLE.md` cho ngôi kể, nhịp, quy ước và ví dụ; `DOMAIN_ERRORS_AND_LORE.md` cho họ lỗi, bẫy nghề và lore theo mốc (dẫn ID); không ép đọc cả hai. Tên, nghĩa, `usage_note`, giọng cá nhân và mốc dùng `patch term`; quan hệ xưng hô dùng `patch relation` theo ID ổn định trong `CAST_RELATIONS.json` (tách cách gọi người kể khỏi lời nhân vật, giữ mốc, chiều gọi, ngoại lệ đúng). `NEGATIVE_KEEP.jsonl` là lời dặn có lý do tại đúng vị trí (đổi quyết định thì cập nhật). Gộp trùng ở mọi cỡ; **trên 8 KiB UTF-8 ở Canon chỉ nhắc xem lặp, bỏ chặn cứng 10 KiB** — không cắt hay áp ngưỡng cho Domain. **Cho phép nháp có chủ đích.**
 
 ### Bản đồ nguồn kinh nghiệm và nơi cập nhật trong project
 
@@ -59,7 +61,7 @@ Lưu cả câu Việt vừa dễ tưởng cảnh báo đã tắt, vừa khóa oa
 
 ## 4. Ghi nhận có kiểm soát và mức khẳng định theo bằng chứng
 
-- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main quét ngược hai chiều và kiểm hit trước, rồi gửi thẳng qua tin nhắn **preview (`--check-only`), cảnh báo, `canonical_id`/CAST `id`, câu nguồn thật** cùng diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (`preview_omitted` → đối đủ CAST và payload theo ID; không đưa đáp án biện hộ vào gói mù). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót. Gửi lát ID theo W2 và cảnh Reader cuối, không dội cả Master hay tra từng hàng.
+- **QA trước ghi quy tắc tái sử dụng có hệ quả:** Main quét hai chiều và kiểm hit trước. Gửi QA đường dẫn [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), Canon hiện hành và **preview (`--check-only`), cảnh báo, `canonical_id`/CAST `id`, câu nguồn thật** cùng diff `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, hồ sơ, ngoại lệ và (với CAST v2) cả hàng trước/sau từ `patch relation --check-only` (`preview_omitted` → đối đủ CAST và payload theo ID; không đưa đáp án biện hộ vào gói mù). QA kiểm nguyên nhân gốc, cảnh thật, phản ví dụ, hai chiều, mốc và bài học sót. Gửi lát ID theo W2 và cảnh Reader cuối, không dội cả Master hay tra từng hàng.
 - Sửa đúng tệp trong quyền, mở lại đoạn vừa sửa; với CAST kiểm lại cảnh tái xuất (gồm 1 ca phải giữ) và cảnh đổi điểm nhìn hợp lệ. Nhắc chương tiếp nối và quyết định mang sang lô sau.
 - **Khẳng định khớp bằng chứng:**
   - *Mới lưu:* Nêu điều đã nhớ, phạm vi, ví dụ áp dụng (giữ tên tệp/mã mục ở phần tự kiểm).

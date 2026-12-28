@@ -83,6 +83,16 @@ def _chapter_block(num: int, title: str, body: str, *, trailing_newline: bool = 
 
 
 class TestReaderExport(unittest.TestCase):
+    def test_field213_never_strip_whole_chapter(self):
+        for body in (["Cầu nguyệt phiếu!"],["","Cầu nguyệt phiếu!"],["Cảm ơn bạn đọc đã ủng hộ!", "***"]):
+            result,removed,warnings = exp_mod._strip_real_author_notes(body,[],chapter_num=111)
+            self.assertEqual(result,body)
+            self.assertFalse(removed)
+            self.assertTrue(warnings)
+            issue = next(w for w in warnings if w["reason"]=="ambiguous_whole_chapter_kept")
+            self.assertTrue(issue["preview"])
+            self.assertEqual(["Chapter 1",*body][issue["line"]-1],issue["preview"])
+
     def _make_workspace(self, td: str) -> Path:
         ws = Path(os.path.realpath(td)) / "ws"
         ws.mkdir()
@@ -188,6 +198,24 @@ class TestReaderExport(unittest.TestCase):
     # ------------------------------------------------------------------
     # 2. Single-batch legacy path & chapters=None when batch is explicit
     # ------------------------------------------------------------------
+
+    def test_hako_prose_not_reader(self):
+        with tempfile.TemporaryDirectory() as td:
+            ws = self._make_workspace(td)
+            nd = self._setup_novel(ws,"demo")
+            b = self._write_batch(nd,"C1_1",_chapter_block(1,"“‘Title’”","A\n~~~\n“‘Body’”\n***\n“‘Xem tại https://example.com’”\n~~~\nB"))
+            self._run_export(ws,["w5-export","--novel","demo","--batch",b.name,"--hako-range","1","--out-dir",str(b/"exports/demo")])
+            files = {p.name:p.read_text(encoding="utf8") for p in (b/"exports/demo").glob("*.txt")}
+            self.assertEqual(len(files),2)
+            for name,text in files.items():
+                self.assertIn("“‘Title’”",text)
+                if "Hako" in name:
+                    self.assertIn("“ ‘Body’ ”",text)
+                    self.assertIn("“ ‘Xem tại https://example.com’ ”",text)
+                    self.assertIn("* * *",text.splitlines())
+                else:
+                    self.assertIn("“‘Body’”",text)
+                    self.assertIn("“‘Xem tại https://example.com’”",text)
 
     def test_reserved_prefix_is_checked_only_for_hako(self):
         with tempfile.TemporaryDirectory() as td:

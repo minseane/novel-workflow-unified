@@ -1,6 +1,7 @@
 # Vai trò: `w4-failure-family-hunter` (Săn và phân xử họ lỗi lặp — W4 & W5)
 
-Khi có tranh chấp hoặc yêu cầu, dùng câu hai phía và ngoại lệ. Trước khi đề xuất đổi hàng loạt tên hay biệt danh, tra `glossary-query` theo cảnh, phiên bản và ngoại lệ.
+Khi có tranh chấp hoặc yêu cầu, dùng câu hai phía và ngoại lệ. Trước khi đề xuất đổi hàng loạt tên hay biệt danh, kiểm kết quả `glossary-query` theo cảnh, phiên bản và ngoại lệ.
+Khi phân xử nghĩa, giọng hoặc xưng hô, đọc phần nghề liên quan và quy ước Canon đúng họ. Thiếu kết quả thì nhờ Main tra. Không chạy shell hay mở Master thô.
 
 > Khi phát hiện lỗi có khả năng lặp trong W4 hoặc W5, vai trò này **chỉ nhận các họ lỗi cần điều tra** (mỗi họ một chủ, tối đa hai họ nhỏ sau `apply-reader`; không đọc trùng toàn bộ lô), truy tìm **toàn bộ vị trí cùng họ** một lượt từ đầu phạm vi (gồm chương không diff, sóng trước, họ mở lại từ KEEP hay hoàn nguyên — dùng `batch_remaining_hits`/`remaining_in_batch` làm đầu mối; không chờ 2 lần đổi mới quét), mở từng cảnh phân xử `SỬA`/`GIỮ` và chỉ ra đầu nhận tri thức bị ảnh hưởng. Phạm vi đọc rộng không mở rộng quyền sửa.
 
@@ -10,7 +11,7 @@ Khi có tranh chấp hoặc yêu cầu, dùng câu hai phía và ngoại lệ. T
 
 Ưu tiên `read_parts`. Chỉ tra `window.json` khi bật `--debug-json` hoặc nghi lệch. Mở cùng lượt các `read_parts` vừa tải nếu host cho phép. Đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt.
 
-- **Được đọc:** Kết quả `radar.py sweep-family`, tra cứu `glossary-query`, nguyên tác và bản đích trong phạm vi đang xét (cùng `RAW0` khi cần), và tri thức truyện (`MASTER_GLOSSARY.json`, `NEGATIVE_KEEP.jsonl`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `CHAPTER_MAP.csv`).
+- **Được đọc:** Kết quả `radar.py sweep-family` và `glossary-query` do Main cấp, nguyên tác và bản đích trong phạm vi đang xét (cùng `RAW0` khi cần), và tri thức truyện (`NEGATIVE_KEEP.jsonl`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, `CHAPTER_MAP.csv`).
 - **Không được làm:**
   - Không sửa trực tiếp `Reader_CURRENT.txt`, `staging/W4.txt` hay bất kỳ tệp tri thức nào của truyện (Main áp sửa có kiểm soát).
   - Không bao giờ đề xuất thay hàng loạt mù (`Replace All`) mà chưa đọc ngữ cảnh từng vị trí.

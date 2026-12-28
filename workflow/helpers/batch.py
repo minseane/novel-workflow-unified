@@ -24,7 +24,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from workflow.helpers.terms import forms, present as matches, compact_term, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names
+from workflow.helpers.terms import forms, present as matches, compact_term, display_note, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names
 from workflow.helpers import review, _common as cm  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -81,10 +81,46 @@ def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
 _HAN_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
 
 
+def _repeated_body(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines)<12:
+        return False
+    mid = len(lines)//2
+    first,last = lines[:mid],lines[mid:]
+    long = {x for x in first if len(x)>=10}
+    if len(long)<6 or len(long.intersection(last)) * 100 < 45 * len(long):
+        return False
+    triples = set(zip(first,first[1:],first[2:]))
+    return any(block in triples for block in zip(last,last[1:],last[2:]))
+
+
+def _sample_coords(parts,transitions):
+    if not parts:
+        return []
+    size = len(parts)
+    chosen = {i:"opening" for i in range(min(3,size))}
+    for pct in (4,30,60,90):
+        chosen[round((size-1)*pct/100)] = f"position_{pct}pct"
+    chosen[size-1] = "last_chapter"
+    lengths = [len(p.body_text.strip()) for p in parts]
+    for i in sorted((i for i,n in enumerate(lengths) if n),key=lengths.__getitem__)[:5]:
+        chosen[i] = "shortest_chapter"
+    result, counts = [], {}
+    for i,part in enumerate(parts):
+        num = part.chapter_num
+        counts[num] = counts.get(num,0)+1
+        if transitions and part.start_line==transitions[0]["line"]:
+            chosen.setdefault(i,"first_format_transition")
+        if i in chosen:
+            result.append(dict(chapter_num=num,occurrence_index=counts[num],start_line=part.start_line,
+                               end_line=part.end_line,body_chars=lengths[i],reason=chosen[i]))
+    return result
+
+
 def _compute_source_volume_stats(
     slices: list[Any],
     raw_bytes: bytes,
-    source_lang: str = "zh",
+    source_lang: str = "zh", *, full: bool = False,
 ) -> dict[str, Any]:
     """Compute language-appropriate volume statistics (pure stdlib; never conflates Han chars with words/tokens)."""
     per_ch_chars: list[tuple[int, int]] = []
@@ -127,7 +163,15 @@ def _compute_source_volume_stats(
         primary_unit, primary_count = "nonspace_chars", nonspace_chars
     else:
         primary_unit, primary_count = "words", word_count_spaced
+    repeated, counts = [], {}
+    for part in slices:
+        num = part.chapter_num
+        counts[num] = counts.get(num,0)+1
+        if _repeated_body(part.body_text):
+            repeated.append(dict(chapter_num=num,occurrence_index=counts[num],start_line=part.start_line))
+    samples = repeated if full else repeated[:25]
     return {
+        "internal_chapter_duplication": dict(count=len(repeated),chapters=[m["chapter_num"] for m in samples],samples=samples),
         "source_lang": slang,
         "total_bytes": len(raw_bytes),
         "chapter_count": len(slices),
@@ -1161,7 +1205,7 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         "last_heading": slices[-1].heading_line if slices else None,
         "duplicate_chapter_numbers": dup_ch_nums,
         "chapter_char_stats": char_stats,
-        "volume_stats": _compute_source_volume_stats(slices, raw_bytes, source_lang="zh"),
+        "volume_stats": _compute_source_volume_stats(slices, raw_bytes, source_lang="zh",full=getattr(args,"full",False)),
         "candidate_false_headings": candidate_false_headings,
         "author_note_marker_count": author_note_markers,
         "ui_bracket_marker_count": ui_bracket_markers,
@@ -1184,7 +1228,7 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     transitions = []
     prev_style = None
     for sl in slices:
-        sl_lines = sl.raw_bytes.decode(detected_encoding, errors="replace").splitlines()[1:]
+        sl_lines = sl.body_text.splitlines()
         if len([x for x in sl_lines if x.strip()]) < 2:
             continue
         style = _paragraph_spacing(sl_lines)
@@ -1192,6 +1236,7 @@ def cmd_probe_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             transitions.append({"chapter": sl.chapter_num, "line": sl.start_line, "from": prev_style, "to": style})
         prev_style = style
     result["format_transitions"] = transitions if full else transitions[:5]
+    result["sample_coords"] = _sample_coords(slices,transitions)
     result["boundary_samples"] = [dict(line=n, before=lines[max(0,n-6):n-1], after=lines[n-1:n+3])
                                   for n in (result["boundary_lines"] if full else result["boundary_lines"][:5])]
     if not full:
@@ -1755,12 +1800,13 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             slices = list(cm.indexed_chapters(utf8_bytes,profile,"source").values())
             if [x.chapter_num for x in slices] != new_active:
                 raise cm.NWUError(cm.EXIT_CONFLICT, "CHECK_RANGE", str(new_active))
+            volume_stats = _compute_source_volume_stats(slices, utf8_bytes, source_lang=str(profile.get("source_language") or "zh"))
             source_sha = cm.sha256_bytes(utf8_bytes)
             if (bs_doc.get("w3_chunks") or bs_doc.get("delivery_id")) and (
                     source_sha!=bs_doc.get("source_clean_sha") or new_active!=bs_doc["active_chapters"]):
                 raise cm.NWUError(cm.EXIT_CONFLICT,"SOURCE_ALREADY_IN_USE","Keep existing work and compare the corrected source separately")
             if bs_doc.get("w3_chunks") or bs_doc.get("delivery_id"):
-                return dict(status="NOOP",active_chapters=new_active,source_clean_sha=source_sha)
+                return dict(status="NOOP",active_chapters=new_active,source_clean_sha=source_sha,volume_stats=volume_stats)
             tx_targets: list[tuple[Path, bytes | None]] = []
             clean_out_path = batch_dir / "SOURCE_CLEAN.txt"
             if args.build_map:
@@ -1801,10 +1847,9 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 },
             )
 
-        volume_stats = _compute_source_volume_stats(slices, utf8_bytes, source_lang=str(profile.get("source_language") or "zh"))
         return {
             "status": "SOURCE_CHECKED",
-            "next": "Report W1 and wait for user decision",
+            "next": "Report W1. Continue only if W2 was assigned and the range is clean, confirmed and has no drops." if args.build_map else "Preview only",
             "novel_id": novel_id,
             "batch_id": batch_id,
             "edition_id": edition_id,
@@ -2066,7 +2111,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
         cid = term.get("canonical_id")
         if risky is not None and cid and (
                 term.get("decision_status","approved") != "approved" or term.get("needs_research")
-                or has_unresolved_remark(term.get("remark")) or term.get("uses")
+                or has_unresolved_remark(display_note(term)) or term.get("uses")
                 or term.get("scope", "global") != "global" or term.get("deprecated_targets")
                 or term.get("ordinary_senses_note") or term.get("condition") or term.get("context_condition")
                 or len(term.get("senses") or []) > 1 or term.get("negative_guards")
@@ -2086,13 +2131,13 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
             meta.extend(str(item[k]) for k in ("branch","remark","ordinary_senses_note","condition","context_condition","witness","source_context_short") if item.get(k))
         conditional = linked or mode.startswith("branch_") or term.get("scope")=="contextual" or any(
             term.get(k) for k in ("condition","context_condition","uses"))
-        if mode=="approved" and debt is not None and term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+        if debt is not None and term.get("canonical_id") and has_unresolved_remark(display_note(term)):
             debt.add(term["canonical_id"])
         if not conditional and mode=="approved":
             hidden = ("global","unknown")
             meta = [str(term[k]) for k in ("gender","scope","remark","nicknames","ordinary_senses_note","source_context_short","pronouns","address_notes","voice","usage_note")
                     if term.get(k) and (k not in ("gender","scope") or term[k] not in hidden)]
-            if term.get("canonical_id") and has_unresolved_remark(term.get("remark")):
+            if term.get("canonical_id") and has_unresolved_remark(display_note(term)):
                 meta.insert(0, term["canonical_id"])
             mode = ""
         if term.get("locked"):
@@ -2216,10 +2261,10 @@ def cmd_slice_window(workspace,args):
         if w4:
             for term in context:
                 for old in old_names(term,row["target"]):
-                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {window_term(term).get('remark','')}")
+                    row["terms"].append(f"Check earlier form {old} · {term['source']} → {term['target']} · {display_note(window_term(term))}")
                 labels = [term["target"], *(u["target"] for u in term.get("uses",[]))]
                 if any(matches(v,row["target"]) for v in labels if v) and not any(matches(v,row["source"]) for v in forms(term)):
-                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+str(window_term(term).get("remark") or "")
+                    hint = "Compare target in context · "+term["source"]+" → "+term["target"]+" "+display_note(window_term(term))
                     if hint not in row["terms"]:
                         row["terms"].append(hint)
             row["exceptions"] = scoped_notes(records,state,[n])

@@ -93,3 +93,5 @@ Trace props through grips and tails to their roots. Check injuries, finger overl
 Repair local defects locally. Re-stage a generic pose or failed composition. Save separately and check again.
 Never declare PASS by counting details. If acting, likeness or finish misses the brief, say what still fails.
 Deliver the path or link and disclose unverified details. Never claim visual QC without seeing the output.
+
+- Bìa Hako quan sát được có tỉ lệ rộng:cao 1:1.433. Kiểm lại khi nền tảng đổi.

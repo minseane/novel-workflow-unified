@@ -55,7 +55,7 @@
 
 Keep these protections in view even when no rare case applies.
 1. Immutable `SOURCE/ORIGINAL/`, `SOURCE/WITNESSES/`, and post-`RAW0` bound batch artifacts (`W3` Lane Lock once `raw0_sha != None`).
-2. Strict novel isolation (zero cross-novel or novel-to-Core leakage).
+2. Strict novel isolation. Only Main at NEW may consult general methods under NEW.md. Never transfer story data or open another novel’s Master, CAST, SOURCE or batches.
 3. Check each occurrence in context and respect scoped exceptions. Avoid blind replacement.
 4. Review in a fresh bilingual context. Independent A examines actual changes and consequential KEEP against the original. Obtain the reader’s decision before replacing the current text.
 5. Preserve earlier deliveries, legacy posted evidence and settled choices. Check the live destination independently.

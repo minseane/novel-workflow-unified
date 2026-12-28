@@ -1,5 +1,7 @@
 # W5 · Sửa qua nhiều lượt, xuất đúng bản và Fast Hako
 
+Xuất hoặc đăng thuần được miễn. Trước khi sửa nghĩa, câu chữ, giọng hay danh xưng, Main và QA đọc phần nghề liên quan và Canon hiện hành.
+
 Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mid-tier High, mục W5/W6 khi cần). Trước khi ghi tri thức dùng lại có hệ quả, giao diff cho QA theo W6. Chốt W4 xong giao Reader và tệp yêu cầu; lấy bản đọc không tự đóng lô. Không còn góp ý/xuất thêm thì bỏ W5, luôn rà W6 trước đóng.
 
 > **Phạm vi:** Sửa phản hồi nhiều lượt trên `Reader_CURRENT.txt` đúng ấn bản, xuất đúng chương/định dạng chọn (gồm Hako TXT chia 20 chương) và chạy **Fast Hako** khi được giao quyền rõ.
@@ -43,7 +45,7 @@ Yêu cầu soát toàn bộ theo quy ước → lấy các mục xuất hiện t
   - `patch apply-reader` (hunk nhiều dòng, đích chỉ rõ; câu trùng kèm câu trước/sau). Preview và ghi dùng chung kết quả sau ghép (khóa trước ghi, đúng câu/biên, không chồng lấn, chương, thân, byte ngoài phạm vi, đọc lại) và báo tín hiệu có vị trí: cụm bị xóa ở hunk, lặp mới qua mối nối, hai biến thể còn sót, đổi số/đơn vị/phủ định khả nghi, lệch bố cục/ngoặc và `batch_remaining_hits`/`remaining_in_batch` (không tự sửa theo cảnh báo).
   - `patch bulk-replace` chỉ cho biến đổi rõ ràng, đơn nghĩa (tên riêng chắc chắn, lỗi chính tả xác nhận) sau preview và đối chiếu ngoại lệ.
   - **Thứ tự bắt buộc:** Áp sửa → mở lại tệp đọc đoạn sửa, câu kề, ca không được sửa, phạm vi và tác dụng thực → **rồi mới báo số chỗ đã sửa** (trình diff ròng khớp bản cuối cùng lý do thật).
-- **QA preview ở W5:** Miễn cho xuất đơn thuần, sửa đúng chữ hẹp hoặc bulk đơn nghĩa (có radar ngữ cảnh, kiểm sau vá và mẫu dương/ngoại lệ). Sửa có lựa chọn nghĩa, phủ định hoặc vai vế chưa được duyệt chính xác cần **QA preview đúng chỗ** (một chữ cũng đảo nghĩa — không miễn theo mốc 15/20 dòng). Sửa cục bộ xong dừng ngay tại câu, không chép nhật ký từng lượt. Khi Reader đổi, xuất lại. Nếu cần JSON đủ, dùng `--full-output` ngay từ đầu.
+- **QA preview ở W5:** Miễn xuất hoặc đăng thuần, sửa đúng chữ hẹp hoặc bulk đơn nghĩa (có radar ngữ cảnh, kiểm sau vá và mẫu dương/ngoại lệ). Sửa có lựa chọn nghĩa, phủ định hoặc vai vế chưa được duyệt chính xác cần **QA preview đúng chỗ** (một chữ cũng đảo nghĩa — không miễn theo mốc 15/20 dòng). Sửa cục bộ xong dừng ngay tại câu, không chép nhật ký từng lượt. Khi Reader đổi, xuất lại. Nếu cần JSON đủ, dùng `--full-output` ngay từ đầu.
 
 ---
 
@@ -68,15 +70,14 @@ python -B nwu.py export w5-export --novel N --chapters 590-610 --reader-only --o
 
 Dùng **4 lệnh** (`publish map`, `publish push`, `publish edit`, `publish admin`) và **1 sổ** `novels/<ID>/publish/hako_ledger.json` (đọc mềm sổ v1/khóa lạ/pending/deleted; ngừng ghi `last_remote_edits`, `admin_runs`, `remote_deltas`). Đã gỡ `manage`, `sync`, `inspect`, `plan-delete`, `undo`, `export-bundle`, `verify-bundle`.
 
-| Lệnh | Cú pháp chuẩn | Hành vi chính |
-|---|---|---|
-| **`publish map`** | `python -B nwu.py publish map --novel N --series URL [--chapters EXPR] [--apply]` | Đọc tập/chương (giữ host, phân mục công khai vs category quản trị), khớp sổ theo site/series/category/book/ID/số xuất bản/tên NFC/thứ tự. Mặc định xem trước; `--apply` ghi mapping (`--chapters` gắn ánh xạ). Khoanh trùng tên, số đặt lại, ngoại truyện, xung đột ID. |
-| **`publish push`** | `python -B nwu.py publish push --novel N --series URL --chapters 150-169 --book ID --file PATH [--apply]` | Nhận Reader/PUBLISH hoặc Hako TXT (`*** `). **Chặn nhãn biên tập xác định cả dải trước POST đầu tiên hoặc tải ảnh.** Gom **1–20 chương chữ thuần**, `<=5.000.000` B theo tập (`--books '{"151":"82"}'` nếu ngoại lệ). Đóng cụm trước HTML, ảnh, note hoặc dòng thân bắt đầu `***`, tạo lẻ tại `/action/chapter/store` rồi gom tiếp. Tự xử lý ảnh theo §4.2. Không tự tạo tập hay sửa văn để ép batch. |
-| **`publish edit`** | `python -B nwu.py publish edit --novel N --series URL (--id ID --before TEXT --after TEXT [--replace-all] \| --edits-file JSON) [--apply]` | Đọc editor 1 lần/chương, sửa trên **nền remote hiện thời**, giữ nguyên byte khác; NOOP không POST. **Kiểm nhãn biên tập xác định trên kết quả sau sửa (cho phép sửa sạch nhãn cũ), gồm tiêu đề và nội dung note.** Preview lấy mẫu từ spans đã bảo vệ (đơn/lô/nhiều sửa nối tiếp), hiện ngữ cảnh khác nhau & tiếng lặp, đếm hit ẩn, không lộ HTML/khóa, 0 HTTP thêm. Dùng `--replace-all` hoặc `--edits-file` (`1 GET + 1 POST`/chương). Khóa `<img>` và neo note mặc định (`--allow-image-change` khi đổi ảnh). |
-| **`publish admin`** | `python -B nwu.py publish admin doctor` · `python -B nwu.py publish admin delete --novel N --series URL --id ID [--apply]` *(cùng tạo/đổi tên/xóa tập rỗng, di chuyển, sắp thứ tự, note ≤500 ký tự)* | `doctor` chẩn đoán cục bộ (`"imgbb_configured": true/false`, không mạng). Kiểm ID & hoán vị khi sắp thứ tự; giữ `download` không rỗng khi đổi tên tập; note cần `chapter_id` và `note_id` (gỡ neo trước xóa note). Phân biệt xóa chờ điều hành viên với đã xóa thật. |
+Kiểm cấu hình bằng `publish admin doctor --json`. So `browser_profile_id` giữa hai kho. Cấm mở, in hoặc giao `user_config/hako_config.json` cho worker.
+
+Đăng Reader hiện tại bằng `publish push --batch BID`. Chỉ dùng `--file` khi người dùng chỉ định. Báo nếu bản xuất cũ lệch Reader. Kiểm ID và tập ở `/action/series/{id}/manage`. Kiểm nội dung trong `<textarea>` editor, giải mã `html.unescape` đúng một lần. Trang công khai có thể ẩn hoặc lưu đệm.
+- Xem [CLI_INTERFACE.md](../helpers/CLI_INTERFACE.md) để chọn lệnh, chuyển chương hàng loạt và đối chiếu gói treo. Không phát lại POST khi chưa rõ kết quả. Chỉ dùng `publish map --release-missing` cho gói mất đã xác nhận vắng hoàn toàn.
+- Sửa đúng đoạn trên bản web hiện tại. Giữ nguyên mọi phần ngoài yêu cầu, kể cả ảnh và note. Đọc ví dụ, kiểm chỗ lặp và số hit ẩn trong preview. Đổi tên qua `--edits-file` với `[{"id":"123","title":"Tên chương đã sửa"}]`.
 
 ### 4.1 HTTP, nhịp gửi và lỗi thực tế
-- **Số lượt chuẩn & hậu kiểm `push`:** `push` thuận lợi dùng `2(B+C)+2` lượt (`1` GET manage đầu + `1` GET form/`1` POST mỗi cụm hay tạo lẻ + `1` GET manage cuối); `edit` `n` chương biết ID là `2n`. **Hậu kiểm `push`:** đọc `manage` ngay rồi chờ **2/3/5 giây** chỉ khi thiếu tương thích (tối đa 1 lần đọc mục lục mỗi lượt), đối đủ nhóm trên cùng `pending` và `prior_ids` trước kết sổ; xung đột dừng, thiếu giữ `pending` để `publish map` đối chiếu — không phát lại POST.
+- **Số lượt chuẩn & hậu kiểm `push`:** `push` đồng bộ thuận lợi dùng `2(B+C)+2` lượt (`1` GET manage đầu + `1` GET form/`1` POST mỗi cụm hay tạo lẻ + `1` GET manage cuối); sửa chữ ở `n` chương đã khớp ID dùng `2n` lượt nếu đều có thay đổi. Với `--images-file`, đọc lại editor thêm 1 GET sau POST. **Hậu kiểm `push`:** đọc `manage` ngay rồi chờ **2/3/5 giây** chỉ khi thiếu tương thích (tối đa 1 lần đọc mục lục mỗi lượt), đối đủ nhóm trên cùng `pending` và `prior_ids` trước kết sổ; xung đột dừng, thiếu giữ `pending` để `publish map` đối chiếu — không phát lại POST. Với `batch_queue`, đối chiếu trước khi gửi tiếp.
 - **Nhịp gửi & `Retry-After`:** Mặc định `pacing: adaptive` dùng đồng hồ đơn điệu (`monotonic`), tái neo khi hết hạn, `remaining` tăng hoặc `limit` đổi, ưu tiên `reset` thật, bảo toàn `fixed`. **GET 429 thử lại tối đa 1 lần** với `Retry-After` hợp lệ `<=120`s (`>120`s báo mốc nối lại, không cắt xuống 120, không giữ khóa ghi truyện khi chờ).
 - **Chống ghi trùng & an toàn:** Đánh dấu nguyên tử trong sổ trước POST; timeout/đứt mạng **không phát lại POST mù** — đối chiếu qua `publish map`/đọc đích rồi nối phần thiếu. Tách rõ: đã gửi, đã xác nhận thao tác, đã ghép ID, đã đối nội dung; chỉ đăng lại sau khi xác minh đã xóa và có yêu cầu rõ. Bắt redirect đăng nhập cùng site (`HAKO_AUTH`) trước kiểm 200; escape văn bản mới 1 lần (giữ entity/thẻ cũ, cho phép `A & B`, `[Hệ thống]`); kiểm đủ dãy note và ảnh trên mọi nhánh sửa.
 - **Dán tay 1 chương vào ô Hako:** Chỉ khi được xin, bỏ tựa và xuống dòng 1 lần giữa đoạn văn xuôi (không dòng trống thừa), giữ bố cục có dụng ý và giữ nguyên định dạng xuất hàng loạt.
@@ -85,19 +86,17 @@ Dùng **4 lệnh** (`publish map`, `publish push`, `publish edit`, `publish admi
 
 Khi yêu cầu đăng kèm ảnh, `publish push` tự giải quyết URL theo thứ tự (không hỏi lại từng ảnh; chỉ làm ảnh hoặc xem trước không tải lên, không ghi sổ):
 
-1. **Ưu tiên link có sẵn:**
-   - (a) URL HTTPS trực tiếp đã dán, trong HTML hoặc tệp giao (gồm `LINK_ANH_IMGBB*.txt`, R2, host khác) — dùng thẳng, không tải lại, không cần khóa.
-   - (b) `"image_urls"` trong `novels/<ID>/publish/hako_ledger.json` tra theo **SHA-256** đúng byte ảnh (`{ "<sha256>": { "url": "https://i.ibb.co/...", "file": "assets/...", "uploaded_at": "..." } }`): đổi tên cùng byte dùng lại, cùng tên khác byte tra lại.
-   - (c) Tệp ảnh cục bộ trong `novels/<ID>/assets/` chưa có link tải qua `urllib.request` + `base64` (`POST https://api.imgbb.com/1/upload`, tách phiên/cookie Hako; `key` và `image` trong **thân POST**, cấm đưa khóa vào URL, CLI, stdout/stderr, traceback, log, sổ hay bản phát hành). Ghi URL hợp lệ vào sổ ngay dưới khóa.
-2. **Khóa ImgBB & hướng dẫn 2 bước:** Tra `IMGBB_API_KEY`, rồi `user_config/hako_config.json["imgbb_api_key"]`; giữ `_FORBIDDEN_SECRET_KEYS` cho đăng nhập Hako. Truyện toàn chữ, link trực tiếp, URL có sẵn, xem trước hay chỉ sửa chữ không hỏi khóa.
+Ưu tiên link đã có, rồi cache SHA-256 trong sổ. Chỉ tải ảnh cục bộ còn thiếu theo quyền đã giao. Xem thứ tự chọn link, bảo mật và cách lưu khóa trong [CLI_INTERFACE.md](../helpers/CLI_INTERFACE.md).
+
    - Khi `IMGBB_KEY_MISSING`:
      > “1. Đăng nhập [ImgBB](https://imgbb.com). 2. Vào [trang API](https://api.imgbb.com), bấm **Get API key**. Bạn có thể dán khóa vào cuộc trò chuyện riêng này để mình lưu giúp và đăng tiếp. Hoặc tự tải ảnh lên ImgBB rồi gửi link trực tiếp.”
-   - Ưu tiên ô nhập bí mật nếu host hỗ trợ; không ép sửa JSON tay hay gửi lại khóa đã có. Khi được nhờ lưu, đọc JSON gốc, ghép riêng `imgbb_api_key`, ghi nguyên tử bằng `_common.atomic_write_json` và kiểm đọc kín (lỗi giữ bản cũ); thành công chỉ báo **“Đã lưu khóa ImgBB”**, không in ngược khóa hay cấu hình.
-3. **Neo ảnh (gồm chèn đầu/cuối chương) & lỗi tải:**
+   - Ưu tiên ô bí mật. Chỉ xác nhận đã lưu, không lặp lại khóa.
+**Neo ảnh và lỗi tải**
    - `push --images`: `{"150":[{"source":"assets/page.jpg","after":"Câu kết.","before":"Câu mở"}]}`. `edit` thêm ảnh: `--allow-image-change --image SOURCE --left "Câu kết." --right "Câu mở"` (thay ảnh: `--replace-url URL_CŨ`).
+   - Để chèn nhiều ảnh, dùng `edit --id ID --images-file JSON --allow-image-change`. Khóa JSON là số chương như ở `push --images`. ID trên web chỉ dùng cho `--id`. Kiểm lại editor trước khi báo thành công.
    - **Giữa hai đoạn:** `after`/`--left` khớp cuối đoạn trước và `before`/`--right` khớp đầu đoạn sau. **Đầu chương (trước đoạn đầu):** để rỗng `after` (`""` / `--left=""`) và `before`/`--right` khớp chính xác biên đoạn đầu. **Cuối chương (sau đoạn cuối):** `after`/`--left` khớp chính xác biên đoạn cuối và để rỗng `before` (`""` / `--right=""`). Không để rỗng cả hai; kiểm đủ số ảnh, thứ tự và cặp neo trước khi gửi, mơ hồ chỉ hỏi phần chưa rõ.
    - Khi `IMGBB_UPLOAD_FAILED`, nêu đúng chương và ảnh thiếu, gợi ý gửi link tay — không nhầm lỗi mạng thành thiếu khóa, không đăng thiếu ảnh. `/action/chapter/batch-store` cấm `<img>` (endpoint nội bộ); chương có ảnh tạo lẻ tại `/action/chapter/store`, escape `<img src="...">` một lần.
-4. **Ranh giới W5 & dự phòng:** Chỉ publisher chèn `<img>`; `export.py`, `Reader_CURRENT.txt` và `w5-export` (EPUB, TXT, Hako TXT 20 chương) không nhúng ảnh. Dịch/vẽ ảnh dùng [nwu-asset-localization](../../.agents/skills/nwu-asset-localization/SKILL.md) hoặc [nwu-scene-illustrator](../../.agents/skills/nwu-scene-illustrator/SKILL.md). Giữ tải tay ImgBB và đổi ảnh trên web làm dự phòng. Phân biệt người dùng báo đã sửa với chính AI đọc lại từ Hako.
+**Ranh giới W5 & dự phòng:** Chỉ publisher chèn `<img>`; `export.py`, `Reader_CURRENT.txt` và `w5-export` (EPUB, TXT, Hako TXT 20 chương) không nhúng ảnh. Dịch/vẽ ảnh dùng [nwu-asset-localization](../../.agents/skills/nwu-asset-localization/SKILL.md) hoặc [nwu-scene-illustrator](../../.agents/skills/nwu-scene-illustrator/SKILL.md). Giữ tải tay ImgBB và đổi ảnh trên web làm dự phòng. Phân biệt người dùng báo đã sửa với chính AI đọc lại từ Hako.
 
 ---
 

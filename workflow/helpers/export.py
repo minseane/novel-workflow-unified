@@ -42,7 +42,6 @@ _EPUB_SCENE_BREAK_RE = re.compile(r"^(?:\*\s*\*\s*\*+|\*{3,}|-{3,}|—\s*—(?:\
 # Author-note vs scene-break & translator-note patterns
 _GENERIC_DASH_SEP_RE = re.compile(r"^\s*(?:-{3,}|={3,}|_{3,}|~{3,}|—{3,}|─{3,}|━{3,}|-\s+-\s+-)\s*$")
 _STAR_SCENE_BREAK_RE = re.compile(r"^\s*(?:\*{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
-_PURE_STAR_BREAK_RE = re.compile(r"^\s*\*{3,}\s*$")
 _TRANSLATOR_NOTE_LINE_RE = re.compile(
     r"^\s*(?:[\(\[\{【（*_\-—–]*\s*)?(?:"
     r"chú\s+thích(?:\s+(?:của\s+)?(?:người\s+dịch|dịch\s+giả))?(?:\s*[:：.\-—–\)\]\}】）]|\s*$)|"
@@ -486,6 +485,14 @@ def _strip_real_author_notes(
         i += 1
 
     if stripped_any:
+        def first_prose(lines):
+            return next((i for i,line in enumerate(lines) if line.strip() and not _is_any_boundary_sep(line)
+                         and not _is_translator_note_line(line) and re.sub(r"\[\[note:.*?\]\]", "", line).strip()),None)
+        first = first_prose(body_lines)
+        if first is not None and first_prose(kept_lines) is None:
+            ambiguous.append(dict(chapter=chapter_num,line=first+2,reason="ambiguous_whole_chapter_kept",
+                                  separator="",preview=body_lines[first][:80]))
+            return body_lines, False, ambiguous
         while kept_lines and not kept_lines[-1].strip():
             kept_lines.pop()
     return kept_lines, stripped_any, ambiguous
@@ -1808,18 +1815,12 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                         rendered_txt = _hako_spacing(rendered_txt)
                     ch_lines_hako = rendered_txt.splitlines(True)
                     if ch_lines_hako and ch_lines_hako[0].lstrip().startswith("***"):
-                        converted_lines = [ch_lines_hako[0]]
-                        for number, raw_line in enumerate(ch_lines_hako[1:], 2):
-                            eol_part = raw_line[len(raw_line.rstrip("\r\n")):]
-                            core = raw_line[:-len(eol_part)] if eol_part else raw_line
-                            if _PURE_STAR_BREAK_RE.match(core):
-                                converted_lines.append("* * *" + eol_part)
-                            else:
-                                if core.lstrip().startswith("***"):
-                                    raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
-                                                      f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
-                                converted_lines.append(raw_line)
-                        rendered_txt = "".join(converted_lines)
+                        body = cm.format_hako_body("".join(ch_lines_hako[1:]))
+                        for number,line in enumerate(body.splitlines(),2):
+                            if line.lstrip().startswith("***"):
+                                raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
+                                                  f"C{ch} L{number}: reserved *** in body. Use individual chapters.")
+                        rendered_txt = ch_lines_hako[0] + body
                 heading_line = raw_txt.splitlines()[0].strip() if raw_txt.splitlines() else f"Chương {ch}"
                 if publish_format == "markdown":
                     heading_for_check = heading_line.lstrip("#").strip()

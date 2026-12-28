@@ -1,5 +1,11 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.3 (2026-12-28)
+
+- NEW đọc cảnh đối chứng và kiểm độc lập một lượt trước W1. Dò nguồn báo đoạn lặp trong chương và chỉ đường tới chương ngắn.
+- W2 phân biệt câu hỏi cần tra cứu và mục thiếu đích. W4 giữ ghi chú cách dùng. Xuất sách giữ nguyên chương nếu lọc lời tác giả có thể xóa hết thân bài.
+- Fast Hako đối chiếu từng gói, chuyển nhiều chương và chèn nhiều ảnh vào một chương. Kiểm cấu hình bằng `publish admin doctor --json`.
+
 ## 2.1.2 (2026-12-27)
 
 - **Dịch cả lô.** Sau khi kiểm nguồn và chốt thuật ngữ, AI dịch song song theo nguyên tác từng cảnh và giọng văn của truyện. Các lô đang làm tiếp tục dùng được.

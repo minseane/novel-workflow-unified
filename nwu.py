@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "2.1.2"
+_FALLBACK_VERSION = "2.1.3"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -355,7 +355,7 @@ def _novel_issues(nd):
         style = nd / "CANON_STYLE.md"
         if style.is_file() and not style.is_symlink() and not junction(style):
             size = style.stat().st_size
-            if size > 6144:
+            if size > 8192:
                 yield f"CANON_STYLE_LARGE:{nd.name}:{size}"
         yield from drive_issues(nd)
         batches = nd/"batches"

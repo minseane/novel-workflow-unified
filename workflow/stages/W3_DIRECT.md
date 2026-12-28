@@ -1,5 +1,7 @@
 # W3 · Dịch truyện
 
+Main thuần điều phối được miễn. Người dịch đọc đủ cẩm nang Trung–Việt. Dùng Canon trong `brief_<sha16>.md` một lần mỗi cụm. Chỉ mở lại khi thiếu hoặc đổi.
+
 Chỉ dịch văn thì không gọi QA. Ghi đúng thay đổi nhỏ người dùng đã chỉ rõ thì kiểm ánh xạ bằng máy. Trước khi tự suy rộng thành luật dùng lại và ghi vào Master, CAST, CANON hoặc DOMAIN (kể cả trước khi dịch), áp mục `W6 & tri thức` trong [independent-qa-reviewer.md](../subagents/independent-qa-reviewer.md) (`workflow/subagents/independent-qa-reviewer.md`). Nếu host chưa nạp đủ, Main giao đường dẫn thẻ vai và mục nghề còn thiếu.
 
 `python -B nwu.py batch w3-next --novel demo --batch C1_2 --chunk-id a --chapters 1`
@@ -28,7 +30,7 @@ Lô mới không ghi/hiện `w3_lane` hay `w3_adapter`; dựa vào tình trạng
 
 ### Nghề dịch & tự đối chiếu ngay tại chỗ
 - **Dấu câu, cảnh & tự sửa ngay** (chi tiết ở [w3-chunk-translator.md](../subagents/w3-chunk-translator.md) và [cẩm nang Trung–Việt](../craft/zh-vi-craft.md)): không tự thêm `—`/`——` chen ý (ưu tiên viết liền hoặc `, : ; . ... (...)`); tôn trọng quy ước thoại, thán từ, câu cửa miệng, lặp có dụng ý, nhịp gộp theo cảnh, tên chuỗi, neo ảnh, lời nhắc nghỉ và chữ thuần tránh Markdown. Đọc đủ cảnh/lore biết ai nhìn/nói/biết gì ngay ở cảnh tái xuất; vừa dịch vừa tự đối chiếu với nguồn và sửa ngay lỗi đã biết.
-- **Không nhét giải thích, nhãn biên tập & không đẩy lỗi đã biết sang `W4`:** Giải thích trò đùa/chơi chữ để ngoài truyện. **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; chỗ vỡ thật ghi vị trí và câu kề vào `staging/W3_HANDOFF.md`, trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** (không chèn nhãn biên tập xác định; không bắt chữ OCR trần hay thẻ hệ thống hợp lệ). Tự kiểm vị trí cùng nguyên nhân trước khi giao.
+- **Không nhét giải thích, nhãn biên tập & không đẩy lỗi đã biết sang `W4`:** Giải thích trò đùa/chơi chữ để ngoài truyện. **Nguồn vỡ/OCR hỏng:** phần còn đọc được thì dịch; nếu nguồn vỡ thật, người dịch gửi Main vị trí và câu kề. Trong chính văn ưu tiên **nối mượt có căn cứ → để lửng tự nhiên → bỏ đúng phần vỡ** (không chèn nhãn biên tập xác định; không bắt chữ OCR trần hay thẻ hệ thống hợp lệ). Tự kiểm vị trí cùng nguyên nhân trước khi giao.
 
 ### Dịch song song toàn lô
 - Chia cụm theo mật độ ngay từ đầu. Dịch chữ trong thẻ hệ thống, giữ khung. Giọng theo cảnh và `CANON_STYLE.md`. Phản hồi W4/W5 chỉ thành quy ước dùng lại khi được chốt qua W6.
@@ -51,7 +53,7 @@ Lô mới không ghi/hiện `w3_lane` hay `w3_adapter`; dựa vào tình trạng
    - Giao trọn cụm cùng mạch một lần cho một người dịch nối tiếp trong phiên; chỉ ghi phần mới. Giao `brief` và `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack); mở cùng lượt các `read_parts` vừa tải nếu host cho phép, đọc đủ theo thứ tự và tiếp đúng đoạn bị cắt. Giao kèm guidance, relations, exceptions theo lát.
    - Chương quá dài tách tự nhiên theo `***` hoặc ranh đoạn bằng `--lines START END`: chỉ phần đầu mang tiêu đề chương, các phần nối tiếp không lặp tiêu đề và giao **cùng một người dịch** nối tiếp. Nếu chỉ thấy đại từ thì đối chiếu người nói và mốc, báo Main khi thiếu căn cứ.
    - Gói cấp sẵn không tự nhận thuật ngữ vừa đổi: tách lượt ở chỗ phụ thuộc, chuyển lựa chọn mới và mối nối trước khi dịch tiếp. Chỉ dùng `--same-worker-prev ID` khi giao trước khối liền kề cho cùng người, cùng phiên và cùng brief; đổi người, nén mất mạch hoặc bị ngắt thì dùng `--reissue` không cờ và kiểm biên.
-2. **Gián đoạn (`RESUME FIRST — RE-DISPATCH LAST`) & `W3_HANDOFF.md`:** Sau 429, timeout hoặc nén, kiểm phiên còn sống, transcript và bản dịch trên đĩa (`unrecorded_on_disk`, `batch resume`) rồi so tuyến dịch và Canon theo mốc trước khi giao phần thiếu; byte đổi thì xem diff trước khi cấp lại. **Giữ ghi chú `staging/W3_HANDOFF.md` theo khối qua ngắt phiên, khử trùng chính xác** để người tiếp quản lạnh và `W4` nhận đủ cảnh, từ tạm và phần dở.
+2. **Gián đoạn (`RESUME FIRST — RE-DISPATCH LAST`) & `W3_HANDOFF.md`:** Sau 429, timeout hoặc nén, kiểm phiên còn sống, transcript và bản dịch trên đĩa (`unrecorded_on_disk`, `batch resume`) rồi so tuyến dịch và Canon theo mốc trước khi giao phần thiếu; byte đổi thì xem diff trước khi cấp lại. **Chỉ Main ghi `staging/W3_HANDOFF.md` theo khối.** Giữ ghi chú qua ngắt phiên và chỉ loại bản trùng khớp hoàn toàn để người tiếp quản lạnh và `W4` nhận đủ cảnh, từ tạm và phần dở.
 3. **Kiểm cơ học & ghi nhận (`w3-record`):**
    - Main ghi từng khối theo thứ tự qua `w3-record` (chạy `validate-w3-chunk`, **chặn nhãn biên tập xác định** cả tiêu đề và thân hiển thị; dùng lại kiểm spacing/ngoặc v2.0.3 phân biệt trích dẫn nhiều đoạn, thơ, danh sách hai phía và lọc markup ghi chú/ngoặc hợp lệ trước báo tồn chữ nguồn). Không ghi trước khi có file; không ép ID người dịch, TSV rỗng hay thủ tục thừa; đối chiếu đúng đoạn nguồn/đích trước khi giải thích cảnh báo.
 4. **Phạm vi làm lại:** Không đánh hỏng dây chuyền theo metadata: sửa dấu câu ở C365 ngoài đoạn nối → giữ C366–600; đổi quan hệ xưng hô từ mốc C365 → rà đúng cảnh nối và chỗ gọi bị ảnh hưởng (kể cả tuyến xa hơn). Chặn ghi đè từ lần giao cũ vào khối vừa đổi.
@@ -75,7 +77,7 @@ Lô mới không ghi/hiện `w3_lane` hay `w3_adapter`; dựa vào tình trạng
      ```text
      python -B nwu.py integrity intake-raw0 --novel <id> --batch <batch> --raw0 <path>
      ```
-   - Đọc lại đầu, cuối, mối nối `RAW0.txt` và `staging/w3_newterms_merged.json` nếu có (giữ đường Drive khi có `terms` hoặc `check`). Trích tiêu đề từ bản ghép. So cách gọi cùng vai xuyên cụm. Ghi cả hai dạng lệch trong `staging/W3_HANDOFF.md` cho W4 cùng mọi `check_seam` kể cả giữa chương, từ tạm, xung đột, ngoại lệ và neo nghi vấn, mỗi mục kèm chương, câu và điều kiện. Không thay theo số đếm.
+   - Đọc lại đầu, cuối, mối nối `RAW0.txt` và `staging/w3_newterms_merged.json` nếu có (giữ đường Drive khi có `terms` hoặc `check`). Trích tiêu đề từ bản ghép. So cách gọi cùng vai xuyên cụm. Main ghi cả hai dạng lệch trong `staging/W3_HANDOFF.md` cho W4 cùng mọi `check_seam` kể cả giữa chương, từ tạm, xung đột, ngoại lệ và neo nghi vấn, mỗi mục kèm chương, câu và điều kiện. Không thay theo số đếm.
    - Kiểm `temp_merged_files` trước bàn giao; chỉ dọn bản sao tạm hết tham chiếu của lượt này khi có quyền (giữ nguồn, `RAW0.txt`, gói/bản dịch/brief còn dùng, sản phẩm người dùng yêu cầu và bàn giao `W4`).
 4. **Bàn giao sang phiên `W4` độc lập:**
    - `begin-w4` trả sẵn `handoff_files`, tóm tắt `w3_newterms_summary` theo loại (giữ trường `check` của `w3_newterms_merged.json`) và câu hỏi chưa chốt — không scan lại sách hay mở sổ câu hỏi mới.
