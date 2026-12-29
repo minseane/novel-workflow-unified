@@ -248,6 +248,21 @@ class TestReaderExport(unittest.TestCase):
             self.assertTrue(res_all["reader_only"])
             self.assertEqual([p.name for p in out_all.iterdir()], ["demo_C1_3_Reader_C1_3.txt"])
 
+            base=["w5-export","--novel","demo","--batch","C1_3"]
+            dest=nd/"exports"
+            archive=bdir/"exports"/"mixed.zip"
+            self._run_export(ws,base+["--out-dir",str(dest/"mixed"),"--out-zip",str(archive)])
+            self.assertTrue(archive.is_file())
+            self.assertTrue(any((dest/"mixed").iterdir()))
+            self._run_export(ws,base+["--out-zip",str(dest/"only.zip")])
+            self.assertTrue((dest/"only.zip").is_file())
+            for flag,bad in [("--out-zip",archive),("--out-dir",dest),("--out-dir",dest/"mixed"),
+                             ("--out-dir",nd/"batches"/"C4_6"/"exports"/"other"),
+                             ("--out-dir",ws/"novels"/"other"/"exports"/"other")]:
+                with self.assertRaises(cm.NWUError):
+                    self._run_export(ws,base+[flag,str(bad)])
+            self.assertEqual((bdir/"Reader_CURRENT.txt").read_bytes(),b_text.encode())
+
             # Legacy single-batch --hako-range 1-2 emits Reader + Hako for C1_2 only (never C3, never receipt)
             out_hako = bdir / "exports" / "hako_1_2"
             res_hako = self._run_export(
@@ -778,6 +793,13 @@ class TestPlainText(unittest.TestCase):
         for s in ["(*/ω＼*) c*t c*t *boong*", "> line", "***", "2 ** 3", r"\**keep**", "`a+b`", "**unclosed", "***bold***", "```\n**unchanged**\n```"]:
             self.assertEqual(clean(title+s),title+s)
 
+class TestChapterEnd(unittest.TestCase):
+    def test_orphan_only(self):
+        from workflow.helpers import _common as cm
+        for marker in ("***","* * *","---","＊＊＊"):
+            self.assertEqual(cm.trim_orphan_scene("Body.\r\n"+marker+"\r\n"),"Body.\r\n")
+        for body in ("***","A\n***\nB","A\n****\n***","A\n> ***","A\n```\n***","“A\n***","A\n……","A\n——","A\n[[note: x]]\n***"):
+            self.assertEqual(cm.trim_orphan_scene(body),body)
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,7 +60,7 @@
    - Các phần nối tiếp (`b`, `c`...) của chương dài: **không** chèn lặp lại tiêu đề chương; tiếp nối mượt ngay tại ranh giới cảnh/đoạn.
 4. **Tự đối chiếu khối thật với nguồn trước khi giao:**
    - Đọc lại bản dịch trong mạch tiếng Việt và rà theo **7 điểm tự kiểm thầm** trong [cẩm nang](../craft/zh-vi-craft.md).
-   - Tự sửa ngay mọi lỗi phát hiện được, kiểm các vị trí cùng nguyên nhân ngay trong phần đã dịch và báo Main nếu ảnh hưởng tới tuyến khác — **không đẩy lỗi đã biết sang `W4`**.
+   - Trước khi trả khối, sửa mọi lỗi phát hiện được, kiểm các vị trí cùng nguyên nhân ngay trong phần đã dịch và báo Main nếu ảnh hưởng tới tuyến khác — **không đẩy lỗi đã biết sang `W4`**.
    - Nếu cần giải thích trò đùa hoặc chơi chữ, để ra phần trao đổi bên ngoài — không chen chú thích dịch giả vào chính văn.
 
 ---
@@ -79,4 +79,4 @@
 Gửi báo cáo ngắn gọn về Main gồm:
 - Đường dẫn file bản dịch khối vừa hoàn thành (và file thuật ngữ mới nếu có).
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
-- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, gửi Main theo khối. Chỉ Main ghi `staging/W3_HANDOFF.md`. Giữ TSV trong staging, không chép lại hướng dẫn.
+- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, gửi Main theo khối. Chỉ Main ghi `staging/W3_HANDOFF.md`. Giữ TSV trong staging, không chép lại hướng dẫn. Nếu nghĩa lóng hoặc điển tích chưa rõ có thể đổi câu dịch, đọc lại câu đáp rồi chỉ tra từ khóa công khai trong quyền. Không gửi bản thảo riêng. Nếu còn nghi, thiếu quyền, trùng nhiều cụm hoặc đụng khóa, dịch ít suy diễn, không gắn nhãn tạm. Gửi Main câu hỏi, chương và vị trí lúc bàn giao khối.

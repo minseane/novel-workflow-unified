@@ -2239,7 +2239,7 @@ def cmd_slice_window(workspace,args):
         return write_window(review.verify_slice(src,target,wanted[0],cm.parse_chapter_selection(args.lines)),wanted)
     if args.mode=="w4-native":
         order = [n for n in target if n in set(wanted)]
-        pack = dict(guidance='Đọc thuần đích lần lượt từng phần đến hết dòng cuối, nối chỗ bị cắt. Nêu phần và dòng cuối đã đọc liền mạch cùng khoảng thiếu. Báo câu gượng, lặp từ, xưng hô, giới tính hoặc logic kèm chương và trích dẫn. Cấm sửa glossary hoặc bịa tên IP.',
+        pack = dict(guidance='Có thể mở nhiều phần cùng lúc. Đọc thuần đích theo thứ tự đến dòng cuối, nối chỗ bị cắt. Nêu phần và dòng cuối đã đọc liền mạch cùng khoảng thiếu. Báo câu gượng, lặp từ, xưng hô, giới tính hoặc logic kèm chương và trích dẫn. Cấm sửa glossary hoặc bịa tên IP.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         return write_window(pack,order)
     from workflow.helpers.terms import forms, present as matches
@@ -2670,6 +2670,7 @@ def cmd_reduce_staging(workspace,args):
     if emit and args.stage!="w2":
         raise cm.NWUError(cm.EXIT_USAGE,"W2_ONLY","Research packs require --stage w2")
     research = {}
+    lookup_rows = set()
     qa_identity = {}
     for filename in args.inputs:
         file = cm.check_input_path(filename,workspace,args.novel)
@@ -2695,12 +2696,15 @@ def cmd_reduce_staging(workspace,args):
                         unresolved.append(dict(file=file.name, pack=pack_id, qa_id=qa_id,
                                                qa_identity_conflict=[prev_sig, sig]))
                 key = (src_name, *(str(term.get(k) or row.get(k) or "") for k in ("canonical_id","meaning","sense_id","edition_id","scope","condition","context_condition","question")))
-                if key[0] and (not value or row.get("needs_research") or term.get("needs_research")):
+                lookup = row.get("needs_research") or term.get("needs_research")
+                if key[0] and (not value or lookup):
                     group = research.setdefault((key[1] or key[0],*key[2:8]),[])
                     pos = rows.index(row)+1 if row in rows else len(rows)+1
+                    if lookup:
+                        lookup_rows.add(pos)
                     if pos not in group:
                         group.append(pos)
-                if not value or row.get("needs_research") or term.get("needs_research") or row.get("op") not in ("new_term","adjust_master","watchlist","add","update","delete") or not key[0]:
+                if not value or lookup or row.get("op") not in ("new_term","adjust_master","watchlist","add","update","delete") or not key[0]:
                     unresolved.append(dict(file=file.name,unknown=row))
                 else:
                     from workflow.helpers.terms import interval
@@ -2775,7 +2779,8 @@ def cmd_reduce_staging(workspace,args):
             if cur_rows:
                 chunks_for_root.append((cur_rows, cur_b))
             for part_no, (part_rows, part_b) in enumerate(chunks_for_root, 1):
-                entry = dict(root=k, rows=part_rows, bytes=part_b)
+                entry = dict(root=k, rows=part_rows, bytes=part_b,
+                             needs_research_rows=[i for i in part_rows if i in lookup_rows])
                 if len(chunks_for_root) > 1:
                     entry.update(part=part_no, parts=len(chunks_for_root))
                 qa_ids = sorted({str(rows[i-1].get("qa_id") or rows[i-1].get("term", rows[i-1]).get("qa_id") or "").strip()
@@ -4464,7 +4469,7 @@ def build_parser() -> cm.NWUArgumentParser:
     sp.add_argument("--novel", required=True)
     sp.add_argument("--source", required=True)
 
-    for name in ("begin-w4", "build-review-pkg", "accept-w4"):
+    for name in ("begin-w4", "build-review-pkg", "render-report", "accept-w4"):
         sp = sub.add_parser(name)
         cm.add_global_flags(sp, suppress_defaults=True)
         sp.add_argument("--novel", required=True)
@@ -4472,6 +4477,9 @@ def build_parser() -> cm.NWUArgumentParser:
         if name == "begin-w4":
             sp.add_argument("--reopen", action="store_true")
             sp.add_argument("--chapters")
+        elif name == "render-report":
+            sp.add_argument("--report-notes",help="JSON for final human report only. Omit both options to list keys.")
+            sp.add_argument("--out-dir",help="Fresh folder in staging, outside review packets")
         elif name == "build-review-pkg":
             sp.add_argument("--delta-from",help="Latest complete Full or Delta candidate SHA (not partial/debug)")
             sp.add_argument("--debug-json",action="store_true",help="Also export independent.json")
@@ -4520,7 +4528,7 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "glossary-query": lambda: cmd_glossary_query(workspace, args),
         "clean-source": lambda: cmd_clean_source(workspace, args),
         "estimate": lambda: cmd_estimate(workspace, args),
-        **{name: lambda: review.run(workspace, args) for name in ("begin-w4","build-review-pkg","accept-w4")},
+        **{name: lambda: review.run(workspace, args) for name in ("begin-w4","build-review-pkg","render-report","accept-w4")},
         "term-locus-delta": lambda: cmd_term_locus_delta(workspace, args),
         "scan-adoption-inputs": lambda: cmd_scan_adoption_inputs(workspace, args),
         "preset-list": lambda: cmd_preset_list(workspace, args),

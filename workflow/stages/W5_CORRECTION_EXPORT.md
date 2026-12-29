@@ -2,7 +2,7 @@
 
 Xuất hoặc đăng thuần được miễn. Trước khi sửa nghĩa, câu chữ, giọng hay danh xưng, Main và QA đọc phần nghề liên quan và Canon hiện hành.
 
-Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mid-tier High, mục W5/W6 khi cần). Trước khi ghi tri thức dùng lại có hệ quả, giao diff cho QA theo W6. Chốt W4 xong giao Reader và tệp yêu cầu; lấy bản đọc không tự đóng lô. Không còn góp ý/xuất thêm thì bỏ W5, luôn rà W6 trước đóng.
+Independent QA · `workflow/subagents/independent-qa-reviewer.md` (mid-tier High, mục W5/W6 khi cần). Trước khi ghi tri thức dùng lại có hệ quả, giao diff cho QA theo W6. Chốt W4 xong giao Reader và tệp yêu cầu; lấy bản đọc không tự đóng lô. Không còn góp ý/xuất thêm thì bỏ W5, luôn rà W6 trước đóng. Đọc `must_read` và phần `W3_HANDOFF.md` liên quan. Nếu lộ nghĩa mới, kiểm lại gốc trước khi sửa. Chạy `radar sweep-family`, so ngoại lệ, các chương chưa sửa và bản xuất thật. Không suy đủ từ mẫu.
 
 > **Phạm vi:** Sửa phản hồi nhiều lượt trên `Reader_CURRENT.txt` đúng ấn bản, xuất đúng chương/định dạng chọn (gồm Hako TXT chia 20 chương) và chạy **Fast Hako** khi được giao quyền rõ.
 > **Phương pháp sửa nền:** Dùng chung quy trình ở [W4_READER_QA.md](W4_READER_QA.md), giữ đúng phạm vi W5 — không tự rà lại toàn lô như W4.

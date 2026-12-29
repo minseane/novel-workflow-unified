@@ -1,5 +1,13 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.7 (2026-12-29)
+
+- W4 có thể ghép lý do sửa vào báo cáo cho người đọc sau QA mù bằng `batch render-report`. Gói soát gom lỗi lặp và giữ đủ vị trí.
+- Cả bốn lệnh `patch` mặc định trả JSON gọn, kể cả khi thiếu `--json`. Dùng `--full-output` nếu cần đủ dữ liệu. `verify-w2-delivery` trả `OK_WITH_WARNINGS` khi có nợ mềm, vẫn mã 0.
+- Hako nhận trang quản lý chưa có tập khi xác minh được và tự điều chỉnh nhịp tải. Cho xuất lô vào thư mục xuất của truyện. Bỏ vạch phân cảnh thừa ở cuối chương Hako và EPUB.
+- Làm rõ cách tra cứu lời ngầm, nối phiên và chia việc soát. Chỉ cập nhật Core.
+- Sau khi thay Core thành công, mở đọc lại `UPGRADE.md`. Nếu người dùng chọn nâng cấp truyện, kiểm độc lập sau `REVIEW` khi chuyển dữ liệu v1 có diễn giải, hoặc **trước khi ghi** khi sửa hồ sơ v2.
+
 ## 2.1.6 (2026-12-29)
 
 - Bổ sung cách đọc phủ định, hướng tác động, lối nói cổ, chữ giản thể nhiều nghĩa và chữ né lọc. Giữ “vạn” khi tự nhiên.

@@ -78,6 +78,7 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 
 ## 5. Danh Mục Lỗi AI Đặc Thù & Cặp Ví Dụ Đối Chiếu
 
+- Gặp câu nhại fandom chưa rõ gốc, tra ở W2 rồi dịch theo gu đã chốt tại NEW. Nếu luật cấm người chơi vào mà nhân vật thả thú triệu hồi vào, giữ đúng chữ ‘người chơi’ và giọng giả ngây. Đừng biến thông báo thật thành lời cà khịa.
 1. **Bẻ gãy cụm dài `Longest-Match`:** Ví dụ tên danh hiệu/kỹ năng ghép có chứa tên kỹ năng ngắn hơn -> luôn áp thuật ngữ dài nhất trước.
 2. **Tên ID người chơi, kỹ năng hay tiếng lóng dễ đụng từ thường:** Không mặc nhiên gán Nhánh B/C chỉ vì là biệt danh, từ ngắn hay tiếng lóng. Chỉ phân nhánh đa nghĩa theo [W2](../../workflow/stages/W2_TERMINOLOGY.md) (`senses[]` + `usage_note`) khi văn bản thật có cả hai cách dùng (ví dụ *“Tủ Sách vừa đăng nhập”* đối lập *“đặt lên tủ sách”*, hoặc kỹ năng ngắn trùng chữ thường) để tránh khóa toàn cục làm hỏng câu văn thường.
 3. **Cặp ví dụ đối chiếu:**

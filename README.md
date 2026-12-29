@@ -45,7 +45,7 @@ Khi dịch một bộ tiên hiệp, đô thị hay huyền huyễn dài hàng ng
 | :--- | :--- |
 | **Lệch nghĩa & dịch cứng:** *"Hắn gắt gao nhìn chằm chằm vào bóng lưng đang tiến hành di chuyển của đối phương, cả tòa đại điện nhất thời gà bay chó chạy."* | **Trung thành nguyên tác, mượt tiếng Việt:** *"Hắn nhìn chằm chằm bóng lưng đối phương đang bước đi, cả tòa đại điện lập tức náo loạn."* — Giữ trọn Hán–Việt hay, bỏ hẳn văn sượng. |
 | **Trôi tên & nhảy xưng hô:** Chương 12 *Huyền Âm Tông · ta – ngươi*, sang chương 310 thành *Tông Môn Âm U · tôi – anh*. | **Nhất quán thuật ngữ và xưng hô:** Khóa cứng tên riêng, chức vị, chiêu thức và cặp xưng hô theo từng quan hệ nhân vật — từ đa nghĩa được tách riêng theo ngữ cảnh thật. |
-| **Bỏ sót hoặc sửa đè mất kiểm soát:** Rớt chữ Hán, thiếu câu giữa chương dài, hoặc sửa thuật ngữ mới làm xáo trộn những chương đã đăng. | **Đảm bảo chất lượng bản dịch từ A đến Z:** Đối chiếu toàn bộ nguyên tác, kiểm định độc lập mọi chỗ đã sửa và những đoạn quan trọng cần giữ nguyên, sửa đúng phạm vi chương bạn chọn. |
+| **Thiếu câu, sai nghĩa hoặc sửa nhầm chương đã đăng.** | **Hậu kiểm 3 lớp.** Soát song ngữ, đọc mượt như độc giả thật và kiểm tra độc lập các thay đổi trong phạm vi bạn chọn. |
 
 ---
 
@@ -151,10 +151,10 @@ Bật **Remote Control** trong **Cài đặt** của Antigravity trên máy tín
 - **Giữ đúng nhân vật.** “Giữ mặt, tóc và trang phục của bà đưa thư ở ảnh 1. Lấy nét mực và màu nước từ ảnh 2. Vẽ bà ngồi đọc thư trên lưng rồng, nhìn từ bên cạnh.” Nếu vẽ nhiều cảnh, có thể xin bảng mẫu nhân vật ở vài góc nhìn.
 - **Nếu phiên chat không có công cụ vẽ.** Nêu tên công cụ bạn sẽ dùng, chẳng hạn Google Flow, Nano Banana Web hoặc Midjourney. “Soạn prompt cho Google Flow để vẽ cảnh bà đưa thư và rồng. Ghi rõ tỉ lệ khung hình, thứ tự tải ảnh mẫu, mỗi ảnh dùng để làm gì và những chi tiết cần giữ.” [Xem ví dụ ở trang 6](docs/QUICK_START_VI.pdf#page=6).
 - **Tải chương từ link Hako.** Gửi link để xem mục lục, chọn cả truyện, tập hoặc chương cần tải và định dạng TXT, Markdown hay EPUB. “Tải chương 10–25 thành EPUB, giữ chú thích.”
-- **Đăng và cập nhật nhanh trên Hako (Fast Hako):** Chỉ cần **gửi link trang truyện trên Hako** (hệ thống nhận cả link trang truyện `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` lẫn link quản trị `/action/series/{id}/manage`, tự suy phân mục từ link chương cùng ID trên chính trang đó mà không thêm GET) cùng dải chương. Bốn lệnh gọn (`publish map`, `publish push`, `publish edit`, `publish admin`) và một sổ duy nhất (`publish/hako_ledger.json`) hỗ trợ đăng lô 1–20 chương chữ thuần (tối đa 5 MB), tạo lẻ chương có HTML/ảnh/chú thích/`***`, và sửa đúng mảnh trên nền hiện hành mà không dội cả bản local lên web.
-- **Ảnh minh họa & ImgBB:** Khi bạn giao đăng chương kèm ảnh, trợ lý ưu tiên link HTTPS trực tiếp bạn gửi (gồm cả tệp `LINK_ANH_IMGBB*.txt` cũ) hoặc URL đã lưu trong sổ Hako. Chỉ khi cần tải ảnh cục bộ chưa có link, trợ lý mới cần khóa ImgBB (`IMGBB_API_KEY` hoặc `user_config/hako_config.json["imgbb_api_key"]`). Truyện toàn chữ, link trực tiếp, xem trước hay chỉ sửa chữ đều không hỏi khóa. Nếu thiếu khóa, trợ lý hướng dẫn ngắn:
-  > “1. Đăng nhập [ImgBB](https://imgbb.com). 2. Vào [trang API](https://api.imgbb.com), bấm **Get API key**. Bạn có thể dán khóa vào cuộc trò chuyện riêng này để mình lưu giúp và đăng tiếp. Hoặc tự tải ảnh lên ImgBB rồi gửi link trực tiếp.”
-  Thành công chỉ báo “Đã lưu khóa ImgBB”, không in ngược khóa. Khi sửa chữ, ảnh cũ được giữ nguyên; chỉ đổi/thêm ảnh khi bạn yêu cầu rõ (`--allow-image-change`). Bạn vẫn có thể tự tải ảnh lên ImgBB hoặc đổi ảnh trên web làm phương án dự phòng.
+- **Đăng và cập nhật nhanh trên Hako (Fast Hako):** Chỉ cần gửi link trang truyện trên Hako cùng dải chương và tự đăng nhập khi AI mở trình duyệt. Trợ lý hỗ trợ đăng hàng loạt chương chữ thuần, đăng riêng các chương có ảnh/chú thích, và sửa đúng đoạn bạn duyệt trên bài hiện có mà không làm ảnh hưởng các phần còn lại.
+- **Ảnh minh họa & ImgBB:** Dán trực tiếp link ảnh HTTPS nếu đã có, không cần API key. Chỉ khi cần tải ảnh lưu trên máy chưa có link, trợ lý mới hỏi **API key ImgBB** (truyện toàn chữ, link trực tiếp, xem trước hay chỉ sửa chữ đều không hỏi key):
+  > “1. Đăng nhập [ImgBB](https://imgbb.com). 2. Vào [trang API](https://api.imgbb.com), bấm **Get API key** rồi gửi key vào cuộc trò chuyện riêng này để mình lưu lại và đăng tiếp. Hoặc tự tải ảnh lên ImgBB rồi gửi link trực tiếp.”
+  Khi sửa chữ trên bài đã đăng, ảnh và chú thích cũ được giữ nguyên; chỉ đổi hoặc thêm ảnh khi bạn yêu cầu rõ. Bạn vẫn luôn có thể tự tải ảnh lên ImgBB hoặc chỉnh tay trên web khi muốn.
 - **Quản lý chương:** Sửa tên, nội dung hoặc trạng thái hoàn thành, chuyển chương sang tập khác, xếp lại thứ tự và xóa. Khi chọn nhiều chương trong cùng một tập để xóa, Hako xử lý từng chương. Chương cũ có thể chuyển sang chờ duyệt.
 - **Quản lý tập và chú thích:** Tạo tập, đổi tên, xếp lại tập hoặc xóa tập trống. Thêm, sửa, chuyển vị trí hoặc gỡ chú thích ngay trong chương. Bạn có thể chuẩn bị bản đăng trong Gemini Tasks rồi tự đăng trên nền tảng truyện, hoặc chuyển sang máy tính và nhờ AI đăng chương trên Hako.
 
@@ -184,9 +184,15 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 - **Cách làm:** Mở chat mới, nêu tên truyện và dải chương. AI dịch từ nguyên tác tiếng Trung sang tiếng Việt.
 - **Giọng văn:** AI bám nguyên tác từng cảnh và quy ước của truyện. Bạn góp ý khi đọc và sửa ở W4, W5.
 
-### 4. Soát đối chiếu nguyên tác & Kiểm định độc lập (`W4`)
-- **Mục đích:** Mở phiên chat mới sau W3 để AI đối chiếu toàn bộ phạm vi bản dịch với nguyên tác (gồm cả độ tự nhiên dưới góc nhìn độc giả), tự sửa các lỗi rõ cùng nguyên nhân, rồi chạy một lượt kiểm định độc lập trên toàn bộ chỗ đã sửa và những đoạn quan trọng cần giữ nguyên.
-- **Giá trị thực tế:** Bắt sạch chữ Hán còn sót, lỗi thiếu câu, sai nghĩa, nhảy xưng hô, chữ Hán–Việt sượng khó hiểu và văn dịch cứng; đọc rõ ngữ cảnh trước khi sửa (tuyệt đối không thay mù hàng loạt), báo cáo ví dụ trước/sau để bạn góp ý ngay và chốt bản đọc (kể cả khi không có lỗi).
+### 4. Hậu kiểm 3 lớp (`W4`)
+
+Mở chat mới sau W3. AI soát toàn bộ các chương bạn đã chọn qua ba lớp.
+
+1. **Soát song ngữ.** Đối chiếu với nguyên tác để phát hiện câu thiếu, sai nghĩa hoặc nhầm người nói.
+2. **Đọc mượt tự nhiên.** Đọc riêng bản dịch như độc giả thật để gọt câu gượng, lời thoại lạc giọng và cách xưng hô bất nhất.
+3. **Kiểm tra độc lập.** Rà lại mọi chỗ đã sửa và những đoạn quan trọng cần giữ nguyên.
+
+AI rà cả những chỗ dễ mắc cùng lỗi, trình ví dụ trước và sau khi sửa kèm lý do, rồi chờ bạn chốt bản đọc.
 
 > **Lấy bản đọc sau W4, chạy W6 rồi đóng lô**
 > “Chốt W4. Gửi mình bản đọc chương 11–50 kèm TXT cho Hako / EPUB. Kiểm tra đủ tệp. Nếu không cần sửa hay xuất thêm, bỏ qua W5. Chạy W6 rồi đóng lô.”
@@ -206,21 +212,21 @@ Sau khi mở truyện, bạn có thể lấy bản đọc ngay sau W4. W5 dành 
 
 ## Chọn model AI và cách chia phiên chat
 
-Bạn chỉ cần chọn model AI và Effort (mức suy luận) cho Main Agent (AI điều phối). Nếu ứng dụng hỗ trợ, Main Agent tự giao việc và chọn model cho từng Subagent (AI phụ trách một phần việc).
+Bạn chỉ cần chọn model và Effort (mức suy luận) cho AI chính trong cửa sổ chat. Nếu ứng dụng hỗ trợ, AI sẽ tự phân công các phần việc còn lại.
 
-- **Mid-tier · Cân bằng** · Helium, Sonnet. Dùng cho **W1–W6**, lượt đọc thử mù ở NEW/Upgrade `v2` và **mặc định cho Independent QA ở W2/W4/W6 (1–3 người ngang hàng, effort High)**.
-- **High-tier · Cao cấp** · Neon, Opus. **Ưu tiên cho Main và QA chính ở NEW** (và QA chính khi làm mới hồ sơ `v2` cũ ở Upgrade). Với W2/W4/W6, chỉ dùng khi cảnh cực khó hoặc bạn yêu cầu rõ.
+- **Mid-tier** · Helium, Sonnet. Phù hợp cho các chặng W1–W6.
+- **High-tier** · Neon, Opus. Ưu tiên khi tạo hồ sơ truyện ở NEW hoặc gặp cảnh khó.
 
-Ở NEW và khi làm mới hồ sơ `v2` cũ ở Upgrade, khi truyện có lựa chọn riêng và đủ lượt cho cả hai tầng, một người tầm trung đọc thử hồ sơ mà chưa biết nhận định của Main. Main sửa lỗi đã kiểm chứng rồi giao người khác soát độc lập với nguyên tác. Nếu chỉ có một tầng hoặc một lượt, một người kiểm độc lập làm cả hai việc. Ở W6, nếu thay đổi Profile, Canon hoặc Domain, người kiểm đọc cả ba trong cùng lượt QA.
+| Chặng | Model | Effort | Việc cần làm |
+|---|---|---|---|
+| NEW | High-tier | High | Chốt tên, xưng hô và giọng văn của truyện. |
+| W1–W2 · Nguồn & thuật ngữ | Mid-tier | High | Làm sạch nguồn, thống nhất tên và thuật ngữ. |
+| W3 · Dịch song song | Mid-tier | High | Dịch theo thuật ngữ và giọng văn đã chốt. |
+| W4 · Hậu kiểm 3 lớp | Mid-tier | High | Soát song ngữ, đọc mượt tự nhiên và kiểm tra độc lập. |
+| W5 · Sửa & xuất/đăng | Mid-tier | High | Sửa theo góp ý, xuất tệp theo định dạng bạn chọn. Có thể đăng lên Hako nếu bạn yêu cầu. |
+| W6 · Tự học cho truyện | Mid-tier | High | Ghi lại bài học để tránh lặp lỗi ở chương sau. |
 
-| Chặng | Model | Effort và việc cần làm |
-|---|---|---|
-| NEW | High-tier | High. Ưu tiên chốt nền, vai vế, xưng hô, giọng truyện và QA chính (đọc thử mù Mid-tier High; có thể dùng Mid-tier cho Main khi cần tiết kiệm hạn mức). |
-| W1–W2 · Nguồn và thuật ngữ | Mid-tier | High. Làm sạch nguồn, thống nhất tên và thuật ngữ. |
-| W3 · Dịch | Mid-tier | High. Dịch theo thuật ngữ và giọng văn đã chốt. |
-| W4 · Soát bản dịch | Mid-tier | High. Đối chiếu bản dịch với nguyên tác; QA độc lập mặc định 1–3 người ngang hàng mid-tier High. |
-| W5 · Sửa và xuất tệp | Mid-tier | High. Sửa theo góp ý, xuất chương theo định dạng bạn chọn hoặc chạy Fast Hako. |
-| W6 · Rút kinh nghiệm | Mid-tier | High. Dùng High-tier ngoại lệ khi tìm nguyên nhân lỗi phức tạp lặp qua nhiều lô. |
+Nếu muốn tiết kiệm hạn mức, bạn cũng có thể chọn Mid-tier cho NEW.
 
 **Ít khi cần XHigh. AI có thể suy luận lâu hơn, tốn thêm hạn mức mà bản dịch chưa chắc hay hơn.**
 
@@ -239,9 +245,9 @@ Chờ AI lưu xong rồi chuyển chat. Nếu đổi thiết bị, hãy đợi D
 > “W1 Pháp Sư Cuối Cùng, chương 11–50.”
 
 **Hết hạn mức (429) hoặc bị ngắt giữa chừng**  
-Chờ có lại hạn mức hoặc kết nối rồi nhắn tiếp trong cùng chat. Bạn không cần làm lại từ đầu.
+Chờ hết thời gian báo hạn hoặc cho AI biết khi bạn hay ứng dụng đã xác nhận hạn mức phục hồi. AI thử nối một phiên còn việc, dừng nếu bị giới hạn lần nữa. Giữ nguyên phần đã xong.
 
-> “Làm tiếp nhé.”
+> “Hạn mức đã phục hồi. Làm tiếp nhé.”
 
 **Bốn cách tiết kiệm hạn mức**  
 1. Chọn model và Effort phù hợp với từng chặng theo bảng trên.  
@@ -261,10 +267,10 @@ Bạn luôn có thể trò chuyện bằng tiếng Việt tự nhiên, hoặc g�
 | `W1` | Nạp, làm sạch nguồn thô và dựng bản đồ chương cho lô mới |
 | `W2` | Quét từ mới, chốt tên riêng, thuật ngữ và xưng hô từng cặp nhân vật |
 | `W3` | Dịch song song toàn bộ phạm vi đã chọn theo nguyên tác và thuật ngữ đã chốt. |
-| `W4` | Mở chat mới để soát đối chiếu nguyên tác, kiểm định độc lập và chốt bản đọc |
+| `W4` | Mở chat mới để soát song ngữ, đọc mượt tự nhiên và kiểm tra độc lập trước khi chốt bản đọc |
 | `W5` | Sửa hậu kiểm theo góp ý, xuất `TXT Hako` / `MD` / `EPUB 3` hoặc đăng Hako theo yêu cầu |
 | `W6` | Rà trước khi đóng lô và lưu bài học mới cho riêng truyện này |
-| `upgrade` | “Nâng cấp NWU lên bản mới nhất, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.” [UPGRADE.md](UPGRADE.md) |
+| `upgrade` | “Nâng cấp NWU lên bản mới nhất.” [UPGRADE.md](UPGRADE.md) |
 
 ---
 
@@ -302,9 +308,9 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 - **Đứt quãng giữa lô dài hoặc hết lượt AI giữa chừng có bị làm lại từ đầu không?**  
   Không. Tiến độ được ghi lại theo từng phần việc dưới máy; khi sử dụng lại được, bạn chỉ cần nhắn AI làm tiếp để hệ thống kiểm tra phần đã lưu và nối tiếp đúng phần còn thiếu. Nếu gặp lỗi hệ thống không thể khắc phục, bạn có thể nhờ AI tổng hợp thông tin lỗi để báo cáo qua GitHub hoặc thông báo cho nhà phát triển.
 - **Khi nào chọn NWU và khi nào dùng UNTW?**  
-  **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch nhiều cặp ngôn ngữ khác nhau (`ja/ko/en → en/vi/zh`…) cùng hàng loạt app ngoài khác, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
+  **NWU** tập trung chuyên sâu và tối ưu từng ly cho dịch **Trung → Việt (`zh → vi`)**. Nếu bạn cần dịch đa ngôn ngữ từ **4 ngôn ngữ nguồn** (Trung, Nhật, Hàn, Anh) sang **16 ngôn ngữ đích**, hãy xem **[Universal Novel Translation Workflow (UNTW)](https://github.com/minseane/universal-novel-translation-workflow)**.
 - **Nâng cấp phiên bản NWU mới có làm mất truyện và luật riêng của tôi không?**  
-  Khi nâng, AI cập nhật hệ thống và mẫu cho truyện mới, giữ nguyên truyện cũ. Sau đó AI mở lại hướng dẫn nâng cấp mới và hỏi gọn một lần cho các bộ `v1` cần chuyển cấu trúc (sao lưu và kiểm độc lập sau khi ghi) lẫn các bộ `v2` tạo từ bản cũ cần làm mới hồ sơ (kiểm độc lập hai tầng trước khi ghi, tự hoãn bộ đang mở lô `W2–W5`). Bạn vẫn có thể sửa nhẹ và xuất lại ngay. Xem [cách nâng cấp](UPGRADE.md).
+  Không. Khi nâng cấp, AI giữ nguyên mọi truyện, từ điển và quy tắc bạn đang có, chỉ cập nhật công cụ hệ thống và mẫu cho truyện mới. Nếu có bộ cũ cần nâng cấp tính năng hồ sơ truyện, AI sẽ sao lưu và hỏi gọn một lần trước khi làm. Bạn vẫn có thể sửa nhẹ và xuất lại ngay. Xem [cách nâng cấp](UPGRADE.md).
 
 ---
 
@@ -315,12 +321,12 @@ Chi tiết danh sách xem tại [presets/README.md](presets/README.md). Bộ m�
 
 - **Core Focus:** Faithful to the original Chinese source, consistent term & pair-wise pronoun usage across thousands of chapters, natural Vietnamese prose without robotic calques, and targeted updates for already published chapters.
 - **6 Dedicated Workflows:**
-  1. **`W1` (`W1`) — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, flag empty/stub chapters early, and confirm the source report before moving on.
-  2. **`W2` (`W2`) — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns in the same chat as `W1` with context-aware disambiguation and compound-term protection before drafting.
-  3. **`W3` · Translate the story.** Translate the selected chapters in parallel, following the original scenes and approved terminology.
-  4. **`W4` (`W4`) — Source Review & Independent QA:** In a fresh chat, check the full batch against the original, fix related errors, and run a genuine independent review on all edits and important passages that should stay unchanged before sign-off.
-  5. **`W5` (`W5`) — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes, export `TXT`, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`, or publish/update on Hako on request.
-  6. **`W6` (`W6`) — Cross-Batch Learning:** Promote recurring real root-cause lessons into scoped rules for this novel only.
+  1. **`W1` — Source Cleanup & Chapter Mapping:** Normalize `TXT`, `EPUB`, and `DOCX` raw files losslessly, preserve scene breaks, flag empty/stub chapters early, and confirm the source report before moving on.
+  2. **`W2` — Terminology & Pronoun Locking:** Mine characters, skills, factions, ranks, and pair-wise pronouns in the same chat as `W1` with context-aware disambiguation and compound-term protection before drafting.
+  3. **`W3` — Parallel Translation:** Translate the selected chapters in parallel, following the original scenes and approved terminology.
+  4. **`W4` — Three-Layer Review:** In a fresh chat, compare the full translation with the source, read the Vietnamese text on its own like a real reader for natural flow, then independently check all edits and key passages before sign-off.
+  5. **`W5` — Reader-Feedback Fixes & Multi-Format Publishing:** Apply targeted post-release fixes, export `TXT`, split Hako `TXT` bundles, `Markdown`, or dark-mode-ready `EPUB 3`, or publish/update on Hako on request.
+  6. **`W6` — Cross-Batch Learning:** Promote recurring real root-cause lessons into scoped rules for this novel only.
 
 </details>
 
@@ -348,5 +354,3 @@ python -B -W error::DeprecationWarning -m unittest discover -s workflow/tests -v
 
 - **Giấy phép phần mềm:** GNU Affero General Public License v3.0 only (**`AGPL-3.0-only`**) — xem [LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) và [CONTRIBUTING.md](CONTRIBUTING.md).
 - **Output Ownership:** NWU claims no copyright or copyleft over user source texts, glossaries, style guides, or translated outputs solely because they were generated or processed with NWU. All rights and obligations in the underlying source works, third-party materials, and any output containing substantial portions of NWU program code remain governed by their respective terms.
-
-W5 · Khi muốn tự đăng web trên điện thoại hoặc lưu bản đăng tay, nhắn “Xuất chương 150–169 thành TXT cho Hako (chia 20 chương mỗi tệp).” Khi đăng trực tiếp trên máy tính, chỉ cần gửi link trang truyện trên Hako (hoặc link quản trị) kèm dải chương để trợ lý chạy Fast Hako (`publish map`, `publish push`, `publish edit`, `publish admin`).

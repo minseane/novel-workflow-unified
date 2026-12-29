@@ -61,7 +61,7 @@ Lưu cả câu Việt vừa dễ tưởng cảnh báo đã tắt, vừa khóa oa
 
 ## 4. Ghi nhận có kiểm soát và mức khẳng định theo bằng chứng
 
-- **QA trước ghi:** Main quét hai chiều và kiểm hit trước. Giao đường dẫn [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), Canon hiện hành, diff, câu nguồn và cảnh Reader cuối. Không kèm biện hộ.
+- **QA trước ghi:** Main quét hai chiều và kiểm hit trước. Giao đường dẫn [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), Canon hiện hành, diff, câu nguồn và cảnh Reader cuối. Không kèm biện hộ. So đúng hai bản. Với mỗi ID cũ đổi, giao lát JSON trước/sau từ `before_diff` và đề xuất, hoặc tra trong quyền. Không ước lượng dòng. Khi đổi luật, tìm cách cũ trong tri thức và Reader liên quan. Báo phạm vi sót cần sửa hoặc xuất lại. Không tự sửa lô cũ hay đăng lại.
   - **Đổi hồ sơ:** Nếu sửa bất kỳ tệp nào trong `NOVEL_PROFILE.json`, `CANON_STYLE.md`, `DOMAIN_ERRORS_AND_LORE.md`, Main đối chiếu tên, mã và mốc cũ với mới. Gửi đủ ba tệp hiện hành kèm diff cho cùng người QA. Yêu cầu thử áp dụng ở lô kế tiếp và lần theo cả chỉ dẫn chưa sửa. Main xác minh đích ngoài gói.
   - **Master, CAST, KEEP:** Gửi lát ID theo W2 và cảnh thật. Nếu chỉ sửa nhóm này, không gửi thêm bộ ba. Kèm cảnh báo, `canonical_id`, preview `patch term --check-only` hoặc hàng CAST trước và sau theo `id` từ `patch relation --check-only`. Khi `preview_omitted`, đối đủ CAST và payload theo ID. Không dội cả Master hay tra từng hàng.
 - Sửa đúng tệp trong quyền, mở lại đoạn vừa sửa; với CAST kiểm lại cảnh tái xuất (gồm 1 ca phải giữ) và cảnh đổi điểm nhìn hợp lệ. Nhắc chương tiếp nối và quyết định mang sang lô sau.

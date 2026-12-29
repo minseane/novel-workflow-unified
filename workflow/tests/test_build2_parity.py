@@ -625,7 +625,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.6")
+        self.assertEqual(pyp["project"]["version"], "2.1.7")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -773,7 +773,7 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.6"))
+        self.assertTrue(latest_cl.startswith("2.1.7"))
         self.assertIn("mở đọc lại `UPGRADE.md`", latest_cl)
         self.assertIn("sau `REVIEW`", latest_cl)
         self.assertIn("**trước khi ghi**", latest_cl)
@@ -863,6 +863,31 @@ class TestReviewRoutes(unittest.TestCase):
             (cache/"real.py").touch()
             self.assertTrue(_has_live_retired_entries(folder))
 
+
+class TestRoutes217(unittest.TestCase):
+    def test_reader_contract(self):
+        from pathlib import Path
+        w=Path(__file__).resolve().parents[1]
+        d=w.parent if w.parent.name!="core" else w.parent.parent
+        cli=(w/"helpers/CLI_INTERFACE.md").read_text("utf8")
+        qa=(w/"subagents/independent-qa-reviewer.md").read_text("utf8")
+        for name in ("AGENTS.md","docs/GEMINI_TASK_USER_SKILL.md","README.md"):
+            data=(d/name).read_text("utf8")
+            self.assertNotRegex(data,r"1–3 (?:người|peers?|concurrent|equal)")
+            self.assertIn("429" if "SKILL" not in name else "quota",data)
+        for data in (qa,(w/"stages/W4_READER_QA.md").read_text("utf8")):
+            for token in ("6","10","Native","Delta"):
+                self.assertIn(token,data)
+        for token in ("--report-notes","missing_keys","before_diff","adaptive","OK_WITH_WARNINGS","--same-worker-prev"):
+            self.assertIn(token,cli)
+        w4=(w/"stages/W4_READER_QA.md").read_text("utf8")
+        handoff=w4.split("**Sau nhận:**", 1)[1]
+        for token in ("render-report","close","accept-w4","diff_report"):
+            self.assertIn(token,handoff)
+        self.assertNotIn("thay báo cáo cũ",w4)
+        self.assertNotIn("--report-notes",qa)
+        self.assertIn("open_errors",qa)
+        self.assertIn("needs_research",(w/"subagents/w2-glossary-miner.md").read_text("utf8"))
 
 if __name__ == "__main__":
     unittest.main()

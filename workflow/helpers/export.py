@@ -830,7 +830,7 @@ def _build_epub_bytes(
                 if inline_notes.OPEN_MARKER in raw_heading:
                     raw_heading, _ = inline_notes.render_notes_for_text(raw_heading, mode="strip")
                 heading = _xml_safe(raw_heading.strip() or f"Chapter {_ch}")
-                body_paras = [_xml_safe(ln.strip()) for ln in lines[1:] if _xml_safe(ln.strip())]
+                body_paras = [_xml_safe(ln.strip()) for ln in cm.trim_orphan_scene("\n".join(lines[1:])).splitlines() if _xml_safe(ln.strip())]
             expected_headings.append(heading)
             fname = f"ch_{idx:04d}.xhtml"
             item_id = f"ch_{idx:04d}"
@@ -1549,18 +1549,24 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
             novel_dir / "CHAPTER_MAP.csv",
         ]
 
+    def output_root(value, default=exports_dir):
+        root = novel_dir / "exports"
+        if batch_dir and value and Path(value).absolute().is_relative_to(root.absolute()):
+            return cm.assert_no_junction_escape(root, novel_dir) if root.exists() or root.is_symlink() else root
+        return default
+
     out_dir_path: Path | None = None
     out_zip_path: Path | None = None
     if require_zip:
         out_zip_path = cm.check_output_path(
             args.out_zip,
-            exports_dir,
+            output_root(args.out_zip),
             workspace,
             novel_id=novel_id,
             input_paths=input_paths,
         )
         if out_zip_path.exists() or out_zip_path.is_symlink():
-            cm.assert_no_junction_escape(out_zip_path, exports_dir)
+            cm.assert_no_junction_escape(out_zip_path, output_root(out_zip_path))
             raise cm.NWUError(
                 cm.EXIT_CONFLICT,
                 "ZIP_ALREADY_EXISTS",
@@ -1569,14 +1575,14 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
     else:
         out_dir_path = cm.check_output_path(
             args.out_dir,
-            exports_dir,
+            output_root(args.out_dir),
             workspace,
             novel_id=novel_id,
             input_paths=input_paths,
             allow_dir_root=False,
         )
         if out_dir_path.exists() or out_dir_path.is_symlink():
-            cm.assert_no_junction_escape(out_dir_path, exports_dir)
+            cm.assert_no_junction_escape(out_dir_path, output_root(out_dir_path))
             if not out_dir_path.is_dir():
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
@@ -1592,13 +1598,13 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         if getattr(args, "out_zip", None):
             out_zip_path = cm.check_output_path(
                 args.out_zip,
-                exports_dir,
+                output_root(args.out_zip),
                 workspace,
                 novel_id=novel_id,
                 input_paths=[*input_paths, out_dir_path],
             )
             if out_zip_path.exists() or out_zip_path.is_symlink():
-                cm.assert_no_junction_escape(out_zip_path, exports_dir)
+                cm.assert_no_junction_escape(out_zip_path, output_root(out_zip_path))
                 raise cm.NWUError(
                     cm.EXIT_CONFLICT,
                     "ZIP_ALREADY_EXISTS",
@@ -1815,7 +1821,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                         rendered_txt = _hako_spacing(rendered_txt)
                     ch_lines_hako = rendered_txt.splitlines(True)
                     if ch_lines_hako and ch_lines_hako[0].lstrip().startswith("***"):
-                        body = cm.format_hako_body("".join(ch_lines_hako[1:]))
+                        body = cm.format_hako_body(cm.trim_orphan_scene("".join(ch_lines_hako[1:])))
                         for number,line in enumerate(body.splitlines(),2):
                             if line.lstrip().startswith("***"):
                                 raise cm.NWUError(cm.EXIT_CONFLICT, "AMBIGUOUS_CHAPTER_PREFIX",
@@ -2098,6 +2104,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
 
         # Re-validate destination dir inside lock before creating/writing anything
         if out_dir_path is not None:
+            exports_dir = output_root(out_dir_path)
             exports_dir.mkdir(parents=True, exist_ok=True)
             out_dir_path.parent.mkdir(parents=True, exist_ok=True)
             cm.assert_no_junction_escape(out_dir_path.parent, exports_dir)
@@ -2120,6 +2127,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         zip_bytes: bytes | None = None
         out_zip_sha: str | None = None
         if out_zip_path is not None:
+            exports_dir = output_root(out_zip_path)
             exports_dir.mkdir(parents=True, exist_ok=True)
             out_zip_path.parent.mkdir(parents=True, exist_ok=True)
             cm.assert_no_junction_escape(out_zip_path.parent, exports_dir)
