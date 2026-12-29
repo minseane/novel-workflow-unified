@@ -157,6 +157,17 @@ class TestBuild2WP4UtilitiesAndParity(unittest.TestCase):
         prof_p.write_text(json.dumps(prof, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return nd
 
+    def test_leading_scale_in_headings_and_prose(self):
+        parse = cm.chinese_numeral_to_int
+        for raw, value in (("百万", 10**6), ("百萬", 10**6), ("千万", 10**7), ("千萬", 10**7),
+                           ("一百二十三万", 1230000), ("千百万", None), ("百千万", None),
+                           ("三百零五", 305), ("亿", None), ("十亿", None), ("万亿", None)):
+            for prose in (True, False):
+                self.assertEqual(parse(raw, colloquial_shorthand=prose), value, raw)
+        for raw, strict, prose in (("百五",105,150), ("千五",1005,1500), ("一万五",10005,15000)):
+            self.assertEqual(parse(raw), strict)
+            self.assertEqual(parse(raw, colloquial_shorthand=True), prose)
+
     def test_chinese_numeral_shorthand_and_radar_parity(self) -> None:
         from workflow.helpers import radar
 
@@ -614,7 +625,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.5")
+        self.assertEqual(pyp["project"]["version"], "2.1.6")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -762,7 +773,7 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.5"))
+        self.assertTrue(latest_cl.startswith("2.1.6"))
         self.assertIn("mở đọc lại `UPGRADE.md`", latest_cl)
         self.assertIn("sau `REVIEW`", latest_cl)
         self.assertIn("**trước khi ghi**", latest_cl)

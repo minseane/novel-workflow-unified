@@ -23,6 +23,7 @@ Các mô hình AI thường bị "làm mượt câu" dẫn đến đảo ngượ
 | Cấu trúc gốc `zh` | Bẫy AI / Convert hay mắc | Nguyên tắc xử lý chuẩn `vi` |
 |---|---|---|
 | `不是 A，而是 B` | Dịch lộn thành "không chỉ A mà còn B" hoặc mất vế phủ định A | Luôn giữ đúng trục đối lập: *"không phải A, mà là B"*. |
+| `都不是` / `不都是` | Đảo phạm vi phủ định | “Đều không phải” khác “Không phải tất cả đều là”. |
 | `差点(儿)没 + V` | Hiểu nhầm `没` là phủ định thật cho hành động không mong muốn | Thường gặp: với việc xấu (`差点没摔倒`, `差点没死`), `差点` ≈ `差点没` = *"suýt nữa thì ngã/chết"* (chưa xảy ra); với việc tốt mong muốn (`差点没赶上`), thường là *"suýt nữa thì không kịp"* (rốt cuộc vẫn kịp). Luôn đối chiếu mạch kết quả trước–sau: `他差点没摔倒，幸好扶住了门框` -> *"Anh suýt ngã, may mà vịn được vào khung cửa"*. |
 | `未免 / 未必 / 不见得 / 说不定` | Biến thành khẳng định cứng (`chắc chắn`, `hoàn toàn không`) | Giữ đúng độ rào đón: *"có phần hơi..."*, *"chưa chắc"*, *"chưa hẳn"*, *"biết đâu chừng"*. Ví dụ: `未必是他让她走的` -> *"Chưa chắc anh ta là người bảo cô ấy đi"*. |
 | `除非 A，否则(不) B` | Đảo chiều điều kiện cần | Giữ chặt quan hệ điều kiện duy nhất: *"trừ phi A, nếu không thì (không) B"*. |
@@ -35,6 +36,8 @@ Các mô hình AI thường bị "làm mượt câu" dẫn đến đảo ngượ
 
 ### 2.2. Tỉnh Lược Chủ Ngữ (`Pro-Drop`) & Hướng Hành Động (`把 / 被 / 由 / 用 / 以`)
 - Tiếng Trung thường xuyên bỏ chủ ngữ qua 3–5 câu liên tiếp trong cảnh hành động hoặc đối thoại nhiều người. **Cấm** gán mù chủ ngữ lược cho nhân vật vừa xuất hiện gần nhất.
+- Với `让`, xét người ra lời có quyền gì và người kia có lựa chọn không. Phân biệt cho phép, bảo, khiến, ép và cách nói bị động.
+- Với `被…所…` trung tính, có thể chuyển sang chủ động nếu giữ đúng tác nhân và điểm nhìn. Chỉ dùng “bị” hoặc “được” khi hợp sắc thái.
 - Trước khi chốt câu Việt, tự đối chiếu thầm 3 điểm: *(1) Ai là chủ thể hành động? (2) Ai/cái gì là đối tượng chịu tác động? (3) Vật liệu hay công cụ là gì (`由 A 用 B 制作` = do A dùng B chế tạo — không trộn tác nhân A với nguyên liệu B)*.
 - Khi tiếng Việt cho phép ẩn chủ ngữ mượt mà theo đúng mạch chủ thể của nguyên tác (đặc biệt khi tác giả cố ý che giấu danh tính kẻ ra tay), **không tự ý điền tên nhân vật** làm lộ tình tiết sớm. Ngược lại, khi hai nhân vật đã lộ diện dùng chung một đại từ (`anh/cô/hắn`) sát nhau trong cùng mệnh đề dễ nhầm chủ thể, gọi thẳng tên tách rõ người làm và người chịu tác động.
 - **Đại từ phản thân `自己`:** Có thể đổi chủ thể quy chiếu ngay trong cùng một đoạn tùy điểm nhìn (người nói, người nghe hay nhân vật đang suy nghĩ). Đọc hết câu trước, câu sau và lời đáp để xác định đúng chủ thể thay vì gán cứng cho danh từ đứng gần nhất.
@@ -46,7 +49,7 @@ Các mô hình AI thường bị "làm mượt câu" dẫn đến đảo ngượ
   - *Sai (Convert):* *"Tại một cái bị sương mù bao phủ đích cổ xưa hẻm núi bên trong, hắn chậm rãi đi ra."*
   - *Đúng (Chuẩn Việt):* *"Hắn chậm rãi bước ra từ một khe núi cổ xưa chìm trong sương mù."*
 - **Diệt "căn bệnh từ nối" của AI:** Cắt bỏ các cặp nối dư thừa (`bởi vì... cho nên...`, `tuy rằng... nhưng mà...`, `một cách + tính từ`, `lập tức liền`, `tiến hành + động từ`, `phát sinh biến hóa`, `cảm giác được`, `đối với ... mà nói`) khi nguyên tác chỉ dùng nhịp câu ngắn gọn.
-- **Giữ lại từ Hán–Việt khi đúng chỗ:** Không máy móc truy sát mọi từ `hắn`, `nàng`, `liền`, `bất quá`, `nhất thời` bằng danh sách cấm mù quáng — trong cổ trang/tiên hiệp, chúng mang nhịp văn tự nhiên; trong đô thị hiện đại, phải thay bằng khẩu ngữ tự nhiên.
+- **Giữ lại từ Hán–Việt khi đúng chỗ:** Không máy móc truy sát mọi từ `hắn`, `nàng`, `liền`, `bất quá`, `nhất thời` bằng danh sách cấm mù quáng — trong cổ trang/tiên hiệp, chúng mang nhịp văn tự nhiên; trong đô thị hiện đại, ưu tiên khẩu ngữ tự nhiên, trừ khi nhân vật cố ý nói giọng cổ hoặc khoa trương.
 
 ---
 
@@ -56,9 +59,9 @@ Lỗi số lượng là nhóm lỗi nghiêm trọng phổ biến bậc nhất �
 
 | Ký hiệu gốc `zh` | Giá trị chính xác | Lỗi AI hay mắc | Cách dịch chuẩn `vi` |
 |---|---|---|---|
-| `一万 / 萬` | `10.000` (10 nghìn) | Nhầm với nghìn hoặc triệu | `một vạn` (cổ trang/tu tiên) hoặc `mười nghìn / 10.000` (hiện đại) |
+| `一万 / 萬` | `10.000` (10 nghìn) | Nhầm với nghìn hoặc triệu | Giữ “một vạn”, “ba vạn”, “mười vạn” khi dễ hiểu. Với lượng khó nhẩm, ưu tiên 30 nghìn, 1 triệu, 10 triệu, 100 triệu, 1 tỷ theo đúng giá trị. |
 | `一亿 / 億` | **`100.000.000` (100 triệu)** | **Dịch nhầm thành `1 tỷ` (sai lệch 10 lần!)** | **`một trăm triệu` / `100 triệu`**. Chỉ `十亿` mới bằng `1 tỷ`; `22亿` = `2,2 tỷ`. |
-| `3.5W` / `10w` | `W = 万 = 10.000` | Hiểu nhầm `W` là nghìn (`K`) | `3,5W` = `35.000` (`3,5 vạn`); `10w` = `100.000`. |
+| `3.5W` / `10w` | `W = 万 = 10.000` khi chỉ số lượng hoặc tiền, trừ mã và đơn vị công suất | Hiểu nhầm `W` là nghìn (`K`) | `3,5W` = `35.000` (`3,5 vạn`); `10w` = `100.000`. |
 | `一成 / 三成 / 九成 / 九成九` | Khi định lượng, lần lượt là 10%, 30%, 90%, 99% | Lẫn chín phần mười với 99% | `九成` là chín phần mười. Giữ sắc thái ước lượng khi nói ví von. |
 | `九千八 / 一万二 / 两千五` | 9.800 / 12.000 / 2.500 | Đọc chữ số cuối thành hàng đơn vị | Chỉ khôi phục hàng kế tiếp khi ngữ cảnh xác nhận lối nói tắt. |
 | `一两 / 一斤` | Đại lục hiện đại thường: `1 cân = 500g`, `1 lạng = 50g`; nhiều triều đại cổ/thành ngữ `半斤八两`: `1 cân = 16 lạng` (tùy thiết lập truyện) | Quy đổi mù sang `1kg` hoặc `100g` kiểu Việt, hoặc ép cứng hệ 16 lạng cho mọi bối cảnh | Cổ trang giữ `cân / lạng` theo đúng thiết lập triều đại/thế giới; hiện đại đối chiếu ngữ cảnh vùng miền (tránh tự quy đổi toán học khi nguyên tác không nêu chuẩn đo). |
@@ -131,6 +134,7 @@ Xét vai và người gọi trước khi dịch 夫人. Lời người hầu, l�
 ---
 
 ## 6. Tên Riêng, Thuật Ngữ Đa Nghĩa (`3 Nhánh`) & Kỷ Luật Không Bịa Danh Tính
+- Xét cả cụm trước khi đổi Giản–Phồn. `后` có thể là `後/后` như trong `皇后身後`. Phân biệt `发 → 發/髮`, `干 → 乾/幹/干`, `面 → 麵/面`, `里 → 裡/里` và `钟 → 鐘/鍾`.
 
 Với danh xưng vay mượn như Witcher, thử bỏ “người” nếu bản thân danh xưng đã chỉ người. Giữ khi cần phân nghĩa.
 
@@ -152,6 +156,7 @@ Với danh xưng vay mượn như Witcher, thử bỏ “người” nếu bản
 ---
 
 ## 7. Tiếng Lóng, Thành Ngữ, Chửi Thề & Cấm Chú Thích Trong Chính Văn
+- Khi có dấu hiệu né lọc, xét `木仓` (súng), `夕匕` (chết), `河蟹` (kiểm duyệt), `口口` (che chữ) trong cảnh. Trong thực đơn, `河蟹` vẫn có thể là cua sông. Không tự điền chữ bị che.
 
 Giữ lực cảm thán và thế giới của nhân vật khi gặp 瘟疫在上 hay 梅林的鬍子, tránh dịch như lời kể hoặc áp một câu thay thế cố định.
 

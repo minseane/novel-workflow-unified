@@ -454,11 +454,47 @@ class TestRadarSceneContracts(unittest.TestCase):
         self.assertNotIn("cặc", l7_prof)
         self.assertIn("lồn", l7_prof)
 
+    def test_grouped_numbers_and_unit_conversions(self):
+        for raw, vi, mismatch in (
+            ("1000000", "1.000.000", False), ("百万", "1.000.000", False),
+            ("3万", "30.000", False), ("三万", "30 nghìn", False), ("3万", "30 nghìn", False),
+            ("1億", "100 triệu", False), ("一亿", "100 triệu", False), ("兩億", "200 triệu", False),
+            ("第12位", "13", True), ("3.14", "314", True), ("0.123", "123", True), ("0,123.00", "0.123,00", False),
+            ("1,000,000.50", "1.000.000,50", False), ("1.4", "1,4", False),
+            ("1.5万", "1,5 vạn và 50 nghìn", True), ("一万五", "10 nghìn", True),
+            ("一百零五亿", "10,5 tỷ", False), ("一百〇五億", "10,5 tỉ", False),
+            ("一百零五亿", "10,5 tỷ và 105", True),
+            ("一万五", "15 nghìn", False), ("一萬五", "1,5 vạn", False),
+            ("一万五", "15.000", False), ("一万五", "15 nghìn và 15.000", True),
+            ("一万五和一万五", "15 nghìn và 1,5 vạn", False),
+            ("千万别动，留10元", "10 tệ và 10 triệu", True),
+            ("千萬別動", "10.000.000", True), ("千万别动，留10元", "10 tệ", False),
+            ("一千万不是小数目", "10 triệu", False), ("千萬", "10 triệu", False),
+            ("3万", "30 nghìn và 10 nghìn", True), ("3 万", "30 nghìn và 10 nghìn", True),
+            ("十一亿", "1,1 tỷ", False), ("1.5亿", "150 triệu", False), ("1.5亿", "500 triệu", True),
+            ("22亿", "2,2 tỷ", False), ("1亿", "100.000.000", False),
+            ("十万", "10 vạn", False), ("1,234万", "12.340.000", False), ("A12B", "A13B", False),
+            ("12", "12, rồi 13", True), ("一亿", "100 triệu và 100 triệu", True),
+            ("1,000,000.50", "1,000,000.51", True), ("2.1.5", "2.1.6", False),
+            ("一二三四五", "1,2,3,4,5", False), ("3万和3万", "30.000 và 31.000", True)
+        ):
+            with self.subTest(raw=raw, vi=vi):
+                _, bd = self._setup_batch(source_text=f"第1章 数\n\n有{raw}。\n",
+                    reader_text=f"Chương 1: Số\n\nCó {vi}.\n", chapters=[1], watchlist=[])
+                out = bd/"staging/amounts.jsonl"
+                with self._ensure_common_hooks():
+                    rc,_,err = self._run_radar(["scan","--novel","SYNTH_RADAR","--batch","B_001","--out",str(out)])
+                self.assertEqual(rc, 0, err)
+                kinds = {json.loads(l)["kind"] for l in out.read_bytes().splitlines()}
+                self.assertEqual("number_mismatch" in kinds, mismatch)
+
     def test_yi_million_pair_counts(self):
         _, bd = self._setup_batch(source_text="第1章 金币\n\n他有1亿金币。\n",
                                   reader_text="Chương 1: Vàng\n\nCó 100 triệu.\n",chapters=[1],watchlist=[])
         out = bd/"staging/amounts.jsonl"
-        for amount, mismatch in (("100 triệu",False),("100",True),("100 triệu và 100 triệu",True),("1 tỷ",False)):
+        for amount, mismatch in (("100 triệu",False),("0,1 tỷ",False),
+                                 ("100 triệu, một tỷ lệ",False),("100 triệu, tỉ mỉ",False),
+                                 ("100 triệu. “Dừng—”",False),("100 triệu. “Dừng—’”",False),("100 triệu cho hai tỷ muội",False),("100",True),("100 triệu và 100 triệu",True),("1 tỷ",False)):
             (bd/"Reader_CURRENT.txt").write_bytes(f"Chương 1: Vàng\n\nCó {amount}.\n".encode())
             with self._ensure_common_hooks():
                 rc,_,err = self._run_radar(["scan","--novel","SYNTH_RADAR","--batch","B_001","--out",str(out)])
@@ -466,6 +502,7 @@ class TestRadarSceneContracts(unittest.TestCase):
             kinds = {json.loads(l)["kind"] for l in out.read_bytes().splitlines()}
             self.assertEqual("number_mismatch" in kinds,mismatch,amount)
             self.assertEqual("cjk_magnitude_yi_ty" in kinds,amount=="1 tỷ",amount)
+            self.assertNotIn("em_dash_overuse", kinds)
 
     def test_666_scene_distinction_character_name_vs_cheer_and_1666_boundary(self) -> None:
         source = (

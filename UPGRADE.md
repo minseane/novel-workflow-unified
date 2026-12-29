@@ -2,7 +2,7 @@
 
 Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. Nếu chỉ muốn xem, nhắn “Kiểm tra bản mới, chưa nâng cấp”. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Xem [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md).
 
-> “Nâng cấp NWU lên 2.1.5, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên 2.1.6, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
 ## From 1.6.13 to 2.0.0
 
@@ -13,7 +13,7 @@ Before replacing Core, read this transition in the verified new release. Start w
 3. With authority, use `python -B nwu.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
 4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B nwu.py --version` and `python -B nwu.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
 
-## Updates initiated from v2 (including v2.1.5)
+## Updates initiated from v2 (including v2.1.6)
 
 For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 
@@ -121,15 +121,6 @@ After Core, cache and Skill checks for this environment (and after reopening the
   > “Bộ A còn dùng cách lưu cũ, em có thể sao lưu rồi chuyển sang cách mới. Bộ B cần rà lại hồ sơ, em sẽ kiểm độc lập trước khi ghi. Bộ C đang dịch dở nên em giữ nguyên. Anh muốn làm A, B, cả hai hay để sau?”
   Drop inapplicable clauses; if no book is eligible right now, report only what is deferred. Silence or deferral ends the update with all novels untouched. Keep Drive write consent separate (do not re-ask if already clearly granted).
 - **Explicit user requests & multi-generation jumps:** If the user already named the target books/scope (or explicitly requests a `v1` migration or older `v2` profile refresh across multiple versions), execute **Part 2** directly within that exact scope without re-asking.
-
-### Part 1 — Latest-Release Project Delta (`v2.1.2 → v2.1.3–2.1.5`)
-
-*(Maintainer rule: keep this short section ONLY when the newest release vs. the immediately preceding latest release meaningfully impacts or recommends refreshing existing novel projects. Delete this block cleanly on the next Core-only release; always keep Part 2 below permanently.)*
-
-- **Who this applies to (evidence-based, never guess age):** Do not equate the installed Core version with when a book's profile was created or refreshed (schemas have no refresh timestamp). Identify older `v2` candidates from observable evidence only: missing `primary_genre`, thin or oversized `CANON_STYLE.md` (`> 8 KiB` reminds dedup; `> 10 KiB` mixed legacy files are skipped when `NEW` cross-references style), or stale progress/source notes. If evidence is unclear, do not claim the book predates `v2.1.3` and do not write. Exclude books already created or refreshed on `v2.1.3+`, and defer any book with an unclosed `W2–W5` batch or unclear status.
-- Include eligible books in the single combined post-upgrade question above; once approved, run **Part 2B** without asking piecemeal per novel.
-
----
 
 ### Part 2 — Permanent General Guide for Existing Novels (Multi-Generation Upgrades)
 

@@ -1746,7 +1746,7 @@ def chinese_numeral_to_int(text: str, *, colloquial_shorthand: bool = False) -> 
     num = 0
     last_unit: int | None = None
     has_any = False
-    for ch in s:
+    for idx, ch in enumerate(s):
         if ch in CN_DIGITS:
             num = CN_DIGITS[ch]
             if num == 0:
@@ -1761,7 +1761,9 @@ def chinese_numeral_to_int(text: str, *, colloquial_shorthand: bool = False) -> 
                 section = 0
                 num = 0
             else:
-                if num == 0 and unit == 10:
+                if num == 0 and unit in (100, 1000) and idx:
+                    return None  # Stacked scales such as 千百万 are not exact counts.
+                if num == 0 and unit in (10, 100, 1000):
                     num = 1
                 section += num * unit
                 num = 0

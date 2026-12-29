@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from decimal import Decimal
 import difflib
 import json
 import re
@@ -51,7 +52,16 @@ _BROKEN_PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("empty_parens_artifact", re.compile(r"(?:(?<!\w)\(\s*\)|\uff08\s*\uff09)")),
 )
 
-_ARABIC_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])(\d+(?:[.,]\d+)?)(?![A-Za-z0-9_])")
+_ARABIC_NUM_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?<!\d[.,])"
+    r"(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)"
+    r"(?![A-Za-z0-9_]|[.,]\d)"
+)
+_VI_TY_RE = re.compile(
+    r"(?<!\w)(?<!\d[.,])(?!(?:0[.,]\d+)\b)(?:\d+(?:[.,]\d+)*|một|hai|ba|bốn|tư|năm|sáu|bảy|tám|chín|mười|chục|trăm|vài|mấy|hơn|gần|nửa)"
+    r"[ \t]*t[ỷỉ]\b(?![ \t]+(?:lệ|số|trọng|suất|phú|mỉ|thí|dụ|như|muội|đệ)\b)"
+)
+
 _CN_NUM_SEQ_RE = re.compile(r"[零〇一二两兩三四五六七八九十百千万萬]+")
 
 _VI_SINGLE_DIGIT_WORDS: dict[str, tuple[str, ...]] = {
@@ -497,13 +507,63 @@ def _is_stray_ascii_token(tok: str) -> str | None:
     return None
 
 
-def _extract_source_cn_numeric_values(src_text: str) -> set[str]:
-    """Convert Chinese numerals in SOURCE prose text (colloquial_shorthand=True: 三百五->350, 两千五->2500, 一万五->15000)."""
-    vals: set[str] = set()
+def _number_key(token: str) -> str:
+    # Only remove complete thousands groups. Keep the fractional part.
+    if re.fullmatch(r"0[.,]\d+", token):
+        return token.replace(",", ".")
+    if re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?", token):
+        token = token.replace(".", "")
+    elif re.fullmatch(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?", token):
+        token = token.replace(",", "")
+    return token.replace(",", ".")
+
+
+def _match_scaled_numbers(source, reader, src_nums, cn_values):
+    """Credit each matching conversion once, including Vietnamese decimal commas."""
+    units = {"tỷ": 10**9, "tỉ": 10**9, "triệu": 10**6, "vạn": 10000, "nghìn": 1000, "ngàn": 1000}
+    amounts = {}
+    for match in _ARABIC_NUM_RE.finditer(reader):
+        key = _number_key(match[1])
+        unit = re.match(r"[ \t]*(triệu|nghìn|ngàn|vạn|tỷ|tỉ)\b", reader[match.end():match.end()+20])
+        value = Decimal(key) * (units[unit[1]] if unit else 1)
+        amounts.setdefault(value, []).append(key)
+
+    for match in _ARABIC_NUM_RE.finditer(source):
+        scale = re.match(r"[ \t]*([万萬亿億])", source[match.end():match.end()+12])
+        if scale:
+            key = _number_key(match[1])
+            value = Decimal(key) * (10000 if scale[1] in "万萬" else 10**8)
+            if amounts.get(value):
+                src_nums[key] -= 1
+                src_nums[amounts[value].pop()] += 1
+
+    # Consume each parsed amount once, including shorthand such as 一万五.
+    for raw, count in cn_values.items():
+        matches = amounts.get(Decimal(raw), [])
+        for _ in range(min(count, len(matches))):
+            cn_values[raw] -= 1
+            src_nums[matches.pop()] += 1
+
+
+def _extract_source_cn_numeric_values(src_text: str) -> Counter[str]:
+    """Read prose quantities once, including 三百五, 一万五 and 一百零五亿."""
+    vals: Counter[str] = Counter()
     for m in _CN_NUM_SEQ_RE.finditer(src_text):
-        val = cm.chinese_numeral_to_int(m.group(0), colloquial_shorthand=True)
+        raw = m.group()
+        after = src_text[m.end():m.end()+1]
+        start = m.start()
+        while start and src_text[start - 1] in " \t":
+            start -= 1
+        digit_before = start > 0 and src_text[start - 1].isdigit()
+        if raw in ("万", "萬") and digit_before:
+            continue  # The Arabic branch already handles 3万.
+        if raw in ("千万", "千萬") and not digit_before and after and after in "别別不莫要可":
+            continue
+        val = cm.chinese_numeral_to_int(raw, colloquial_shorthand=True)
         if val is not None:
-            vals.add(str(val))
+            if after in ("亿", "億"):
+                val *= 10**8
+            vals[str(val)] += 1
     return vals
 
 
@@ -1314,8 +1374,8 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     )
 
                 # Check 5: number_mismatch (respecting exact line+span protection for unexpected numbers)
-                src_nums = Counter(_ARABIC_NUM_RE.findall(src_body))
-                rdr_nums = Counter(_ARABIC_NUM_RE.findall(rdr_body))
+                src_nums = Counter(map(_number_key, _ARABIC_NUM_RE.findall(src_body)))
+                rdr_nums = Counter(map(_number_key, _ARABIC_NUM_RE.findall(rdr_body)))
                 unprot_rdr_nums: Counter[str] = Counter()
                 for entry in rdr_lines:
                     if entry["is_heading"] or not entry["text"].strip():
@@ -1323,19 +1383,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     lp = protected_by_line.get(entry["abs_line"], [])
                     for nm in _ARABIC_NUM_RE.finditer(entry["text"]):
                         if not _is_span_protected(lp, entry["text"], (nm.start(1), nm.end(1))):
-                            unprot_rdr_nums[nm.group(1)] += 1
+                            unprot_rdr_nums[_number_key(nm.group(1))] += 1
                 src_cn_num_vals = _extract_source_cn_numeric_values(src_body)
                 rdr_body_lower = rdr_body.casefold()
 
-                # Account for matched integer units only, once per actual conversion.
-                if "亿" in src_body and "triệu" in rdr_body_lower:
-                    millions = Counter(re.findall(r"(?<![\w.,])([1-9]\d*)\s+triệu\b",rdr_body_lower))
-                    for value in re.findall(r"(?<![A-Za-z0-9_.,])([1-9]\d*)\s*亿",src_body):
-                        scaled = value+"00"
-                        if millions[scaled] and src_nums[value]:
-                            millions[scaled] -= 1
-                            src_nums[value] -= 1
-                            src_nums[scaled] += 1
+                _match_scaled_numbers(src_body, rdr_body_lower, src_nums, src_cn_num_vals)
 
                 missing_nums: list[str] = []
                 for num_str, scnt in sorted(src_nums.items()):
@@ -1350,10 +1402,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 unexpected_nums: list[str] = []
                 for num_str, rcnt in sorted(unprot_rdr_nums.items()):
                     scnt = src_nums.get(num_str, 0)
-                    if rcnt > scnt:
-                        norm_int = num_str.replace(",", "").replace(".", "")
-                        if num_str in src_cn_num_vals or norm_int in src_cn_num_vals:
-                            continue
+                    if rcnt > scnt + src_cn_num_vals[num_str]:
                         if len(num_str) >= 2 or "." in num_str or "," in num_str:
                             unexpected_nums.append(num_str)
 
@@ -1373,9 +1422,9 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                     )
 
                 # Check 5b: 亿/億 (100M) -> tỷ magnitude false-friend guard
-                yi_small = len(re.findall(r"(?<![0-9.])(?:[1-9](?:\.[0-9]+)?|[一二三四五六七八九两兩])[亿億]", src_body))
-                yi_big = len(re.findall(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[十百千万萬])[亿億]", src_body))
-                vi_ty = len(re.findall(r"(?<!\w)t[ỷỉ](?!\w)", rdr_body_lower))
+                yi_small = len(re.findall(r"(?<![0-9.十百千])(?:[1-9](?:\.[0-9]+)?|[一二三四五六七八九两兩数几])[ \t]*[亿億]", src_body))
+                yi_big = len(re.findall(r"(?:[1-9][0-9]+(?:\.[0-9]+)?|[十百千万萬][一二三四五六七八九十百千零〇]*)[ \t]*[亿億]", src_body))
+                vi_ty = len(_VI_TY_RE.findall(rdr_body_lower))
                 if yi_small > 0 and vi_ty > yi_big:
                     emit(
                         "cjk_magnitude_yi_ty",
@@ -1396,7 +1445,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                 # Check 5c: Advisory-only prose/punctuation checks (span-protection aware)
                 src_dashes = len(re.findall(r"——?|--",src_body))
                 dst_em = rdr_body.count("—")
-                if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", rdr_body) or re.search(r"[^\s\n]—[^\s\n]", rdr_body):
+                if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", rdr_body) or re.search(r"[^\s—]—[^\s—”\"’'」』】\])]", rdr_body):
                     emit(
                         "em_dash_overuse",
                         ch,

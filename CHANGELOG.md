@@ -1,5 +1,11 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.6 (2026-12-29)
+
+- Bổ sung cách đọc phủ định, hướng tác động, lối nói cổ, chữ giản thể nhiều nghĩa và chữ né lọc. Giữ “vạn” khi tự nhiên.
+- Sửa kiểm số đầu trăm/nghìn, số có dấu phân nhóm và quy đổi đơn vị. Giảm báo nhầm ở tỷ lệ và dấu ngắt lời. Bản này chỉ đổi Core.
+- Sau khi thay Core thành công, mở đọc lại `UPGRADE.md`. Nếu người dùng chọn nâng cấp truyện, kiểm độc lập sau `REVIEW` khi chuyển dữ liệu v1 có diễn giải, hoặc **trước khi ghi** khi sửa hồ sơ v2.
+
 ## 2.1.5 (2026-12-29)
 
 - Tách `UPGRADE.md` thành 2 phần: ghi chú riêng cho đợt nâng cấp mới nhất (`v2.1.2 → v2.1.3–2.1.5`) và hướng dẫn chung lâu dài cho chuyển đổi `v1 → v2` (kiểm độc lập sau `REVIEW` kèm hợp đồng `NO-LOSS` của `--patch-file` trong `CLI_INTERFACE.md`) lẫn rà soát nâng cấp hồ sơ `v2` tạo từ bản cũ (kiểm độc lập **trước khi ghi**, tham khảo `presets/genres/` đi kèm và đối chứng hai cảnh trong chính bộ truyện, giữ nguyên nguồn và bản dịch).
