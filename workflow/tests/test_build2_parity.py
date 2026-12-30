@@ -618,7 +618,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.9")
+        self.assertEqual(pyp["project"]["version"], "2.1.10")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -766,10 +766,12 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.9"))
-        self.assertIn("mở đọc lại `UPGRADE.md`", latest_cl)
-        self.assertIn("sau `REVIEW`", latest_cl)
-        self.assertIn("**trước khi ghi**", latest_cl)
+        self.assertTrue(latest_cl.startswith("2.1.10"))
+        self.assertIn("w2-qa", latest_cl)
+        history_219 = changelog.split("## 2.1.9 ", 1)[1].split("## ",1)[0]
+        self.assertIn("mở đọc lại `UPGRADE.md`", history_219)
+        self.assertIn("sau `REVIEW`", history_219)
+        self.assertIn("**trước khi ghi**", history_219)
 
         comm_up = comm.split("## Khi nâng cấp", 1)[1]
         self.assertIn("`UPGRADE.md` (`## After the upgrade`)", comm_up)
@@ -897,7 +899,14 @@ class TestRoutes217(unittest.TestCase):
         for name in ("AGENTS.md","docs/GEMINI_TASK_USER_SKILL.md","README.md"):
             data=(d/name).read_text("utf8")
             self.assertNotRegex(data,r"1–3 (?:người|peers?|concurrent|equal)")
-            self.assertIn("429" if "SKILL" not in name else "quota",data)
+            if name == "README.md":
+                self.assertNotIn("429", data)
+            else:
+                self.assertIn("429", data)
+                self.assertNotIn("confirms quota recovery", data)
+        self.assertIn("web_root_count", cli)
+        self.assertIn("w2-qa", cli)
+        self.assertIn("dropped_variants", qa)
         for data in (qa,(w/"stages/W4_READER_QA.md").read_text("utf8")):
             for token in ("6","10","Native","Delta"):
                 self.assertIn(token,data)

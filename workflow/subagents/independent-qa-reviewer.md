@@ -15,7 +15,7 @@
 - **QA nguồn:** W1 sạch miễn. Soi đầu, giữa, cuối, đổi dạng, hồ sơ, ngôi kể, khóa, tùy chọn, ID (Master v2, CAST v1), mốc nối và bản cũ. Cả danh sách phát hiện và kiểm chứng cùng rỗng thì chưa đủ căn cứ. CAST mới có thể rỗng.
 
 ## `W2` · Trước chốt thuật ngữ
-- 1 lượt theo rủi ro; miễn lô không đổi/nợ & nhánh A mới (0 va chạm/không đụng Master-CAST cũ). Kiểm B/C, sửa cũ, cạnh CAST mới/đổi, tên chưa chắc, `risky_old_hits`, gói phụ (lệch ID xử máy). Đối `(gói, qa_id, source)` & hàng ghi vs `SOURCE`, `shared_terms`, `legacy_verify_ids` (cả 0 tên mới), xuyên gói. Sau chốt: `verify-w2-delivery`.
+- Một lượt đối mọi quyết định A/B/C, sửa cũ, CAST mới/đổi, tên nghi, `risky_old_hits` và gói phụ với SOURCE, shared_terms và legacy_verify_ids dù không có tên mới. Thử đích trong câu. So cả mục gộp, bỏ và dropped_variants. Nêu dải thực đọc, chỗ thiếu và cách sửa có căn cứ. Sau chốt dùng verify-w2-delivery.
 - Đối `(pack, qa_id, source)` sau gom, tách nghĩa và mốc. `watchlist` chỉ theo dõi.
 
 ## `W3` · Dịch trực tiếp & dịch sẵn
@@ -23,7 +23,7 @@
 
 ## `W4` · Trước Gate
 - `build-review-pkg --json`: khớp `candidate_sha`, `review_groups`, `required_chapters`. Mỗi nhóm 1 phiên sạch, tách biên chương >250 mục/320k B, `oversized_chapter` riêng. Đọc đủ `read_parts`. Delta so mốc trước; báo cáo so nền. KEEP cũ còn ở mốc nhưng không phát lại nếu không mở lại. Thiếu cảnh, `sliced_chapters`, `[ESTIMATED SOURCE]` → nhờ Main cấp trích đoạn nguồn/đích/RAW0, tra tên, `build-review-pkg --full-scenes` hay `--debug-json` (terms từ 0 → `shared_terms`). Đối remark với nguồn.
-- Nền vs nháp: neo, biên, chèn/xóa, dời dòng, cơ học (≥2 chỗ gom, giữ tọa độ/ngoại lệ). Đọc sâu `FIX`/`KEEP` (cả dòng sửa): cụt thoại vs ngắt/chơi chữ, chủ thể, số/đơn vị, phủ định, tình thái, giọng, tình tiết, vế kề, khóa; **người nói → nhóm → người nghe** tới lời đáp ("chúng tôi" ≠ "chúng ta"). **Nhãn biên tập rõ còn nguyên → `NEEDS_FIX`** (mơ hồ đối cảnh nguồn, không regex). **Mỗi họ 1 nhóm chủ** theo chương đầu trong `pairs` (Delta chỉ phát lại họ đổi/chạm/mở lại/hoàn nguyên; `unassigned_remaining_in_batch` trả Main); quét 2 chiều (gồm không diff) & `remaining_in_batch` (mẫu 10 dòng ≠ hết); báo lỗi nền riêng. Gói rỗng → báo không có đối tượng, chờ người dùng chốt. So cả chỗ còn sai kiểu cũ và chỗ áp cách mới sai, kể cả chương chưa sửa.
+- Nền vs nháp: neo, biên, chèn/xóa, dời dòng, cơ học (≥2 chỗ gom, giữ tọa độ/ngoại lệ). Đọc sâu `FIX`/`KEEP` (cả dòng sửa): cụt thoại vs ngắt/chơi chữ, chủ thể, số/đơn vị, phủ định, tình thái, giọng, tình tiết, vế kề, khóa, đồng âm gây hiểu sai, Hán–Việt tối nghĩa, cụm ghép vô nghĩa, IP/meme và ghi chú biên tập lọt trong `(...)`; **người nói → nhóm → người nghe** tới lời đáp ("chúng tôi" ≠ "chúng ta"). **Nhãn biên tập rõ còn nguyên → `NEEDS_FIX`** (mơ hồ đối cảnh nguồn, không regex). **Mỗi họ 1 nhóm chủ** theo chương đầu trong `pairs` (Delta chỉ phát lại họ đổi/chạm/mở lại/hoàn nguyên; `unassigned_remaining_in_batch` trả Main); quét 2 chiều (gồm không diff) & `remaining_in_batch` (mẫu 10 dòng ≠ hết); báo lỗi nền riêng. Gói rỗng → báo không có đối tượng, chờ người dùng chốt. So cả chỗ còn sai kiểu cũ và chỗ áp cách mới sai, kể cả chương chưa sửa.
 
 ## `W5` · Sửa sau W4 & xuất bản
 - Miễn xuất hoặc đăng thuần, sửa hẹp, bulk đơn nghĩa (radar + sau vá + mẫu/ngoại lệ). Đụng nghĩa/phủ định/vai vế chưa duyệt nguyên văn → QA preview (1 chữ đủ đảo nghĩa; cấm miễn 15/20 dòng): `patch apply-reader --check-only` vs nguồn, giữ/ngoại lệ/biên/diff.

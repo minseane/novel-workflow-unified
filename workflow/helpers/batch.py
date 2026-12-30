@@ -24,7 +24,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from workflow.helpers.terms import forms, present as matches, compact_term, display_note, window_term, has_unresolved_remark, normalize_watch, review_terms, old_names
+from workflow.helpers.terms import forms, present as matches, compact_term, display_note, window_term, w2_open_note, has_unresolved_remark, normalize_watch, review_terms, old_names
 from workflow.helpers import review, _common as cm  # noqa: E402
 from workflow.tests import validate_schemas as vs  # noqa: E402
 
@@ -2060,7 +2060,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
                 continue
             for word in forms(term):
                 fw = _ud.normalize("NFKC", word).casefold()
-                if fw and fw != word and present(fw, folded_text):
+                if fw and present(fw, folded_text):
                     risky.add(cid)
                     break
     for term in hits:
@@ -2068,7 +2068,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
         cid = term.get("canonical_id")
         if risky is not None and cid and (
                 term.get("decision_status","approved") != "approved" or term.get("needs_research")
-                or has_unresolved_remark(display_note(term)) or term.get("uses")
+                or w2_open_note(display_note(term)) or term.get("uses")
                 or term.get("scope", "global") != "global" or term.get("deprecated_targets")
                 or term.get("ordinary_senses_note") or term.get("condition") or term.get("context_condition")
                 or len(term.get("senses") or []) > 1 or term.get("negative_guards")
@@ -2088,7 +2088,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
             meta.extend(str(item[k]) for k in ("branch","remark","ordinary_senses_note","condition","context_condition","witness","source_context_short") if item.get(k))
         conditional = linked or mode.startswith("branch_") or term.get("scope")=="contextual" or any(
             term.get(k) for k in ("condition","context_condition","uses"))
-        if debt is not None and term.get("canonical_id") and has_unresolved_remark(display_note(term)):
+        if debt is not None and term.get("canonical_id") and w2_open_note(display_note(term)):
             debt.add(term["canonical_id"])
         if not conditional and mode=="approved":
             hidden = ("global","unknown")
@@ -2218,6 +2218,9 @@ def cmd_slice_window(workspace,args):
         data = cm.dump_json_bytes(pack) if getattr(args,"debug_json",False) else b""
         if data:
             cm.atomic_write_bytes(out/"window.json",data,create_only=True)
+        if pack.get("risky_old_hits"):
+            sources = {t["canonical_id"]: t["source"] for t in terms}
+            pack = dict(pack, risky_old_hits=[f"{k}({sources[k]})" for k in pack["risky_old_hits"]])
         body = cm.scene_text(pack,numbered=args.mode in ("w4-semantic","w4-native")).encode()
         parts = cm.read_parts(out,body)
         return dict(read_parts=parts,out=str(out/"window.json") if data else parts[0],chapters=order,
@@ -2230,7 +2233,7 @@ def cmd_slice_window(workspace,args):
         return write_window(review.verify_slice(src,target,wanted[0],cm.parse_chapter_selection(args.lines)),wanted)
     if args.mode=="w4-native":
         order = [n for n in target if n in set(wanted)]
-        pack = dict(guidance='Có thể mở nhiều phần cùng lúc. Đọc thuần đích theo thứ tự đến dòng cuối, nối chỗ bị cắt. Nêu phần và dòng cuối đã đọc liền mạch cùng khoảng thiếu. Báo câu gượng, lặp từ, xưng hô, giới tính hoặc logic kèm chương và trích dẫn. Cấm sửa glossary hoặc bịa tên IP.',
+        pack = dict(guidance='Đọc thuần đích theo thứ tự tới hết, có thể mở cùng lúc. Đọc nối chỗ bị cắt. Báo phần, dòng cuối đọc liền và khoảng thiếu. Dẫn chương, dòng, câu gượng, lặp, lệch xưng hô, giới, logic. Nêu cách hiểu khi vấp tên, hài, đơn vị hay lời biên tập. Không sửa hay bịa tên IP.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         return write_window(pack,order)
     from workflow.helpers.terms import forms, present as matches
@@ -2248,7 +2251,8 @@ def cmd_slice_window(workspace,args):
         context = list(review_terms(terms,state.get("edition_id"),n)) if w4 else project(terms,state.get("edition_id"),[n])
         row["terms"] = _window_glossary(context,watch,row["source"],compact=True,debt=debt,risky=risky)[0]
         prior = _previous(nd,profile,state,n) if n-1 not in src else ""
-        row["terms"].extend(_cast_lines(nd,master,state,[n],row["source"],src,tail=prior,projected=context))
+        cast_text = row["source"] + "\n" + row["target"] if w4 else row["source"]
+        row["terms"].extend(_cast_lines(nd,master,state,[n],cast_text,src,tail=prior,projected=context))
         if w4:
             for term in context:
                 for old in old_names(term,row["target"]):
@@ -2652,6 +2656,135 @@ def cmd_migrate_novel(workspace,args):
         return result
 
 
+def _active_source_ids(terms):
+    """Exact source or alias, with no guess when more than one active ID matches."""
+    owners = {}
+    for term in terms:
+        if term.get("decision_status") == "deprecated":
+            continue
+        cid = term["canonical_id"]
+        for form in {term["source"], *term.get("source_variants", [])}:
+            if owners.setdefault(form, cid) != cid:
+                owners[form] = None
+    return owners
+
+
+def _w2_qa(workspace, nd, bd, args, master):
+    """Show final decisions beside their independent inputs without applying a patch."""
+    from workflow.helpers.guarded_patch import _load_proposals, _NON_WRITE_DECISIONS
+    proposals, by_qa, aliases = _load_proposals(workspace, nd, args.proposal, for_qa=True)
+    old = {t["canonical_id"]: t for t in master()}
+    owners = None
+    issues, seen, views, destinations = [], set(), [], {}
+    fields = ("canonical_id", "source", "target", "source_variants", "decision_status",
+              "meaning", "scope", "uses", "senses", "usage_note", "remark", "gender")
+    def snapshot(term):
+        return {k: term[k] for k in fields if k in term}
+
+    names = {cid: [term["source"], term["target"]] for cid, term in old.items()}
+    for filename in args.inputs:
+        path = cm.check_input_path(filename, workspace, novel_id=nd.name)
+        for i, item in enumerate(_read_rows(path), 1):
+            if not isinstance(item, dict) or not isinstance(item.get("term", {}), dict):
+                raise cm.NWUError(cm.EXIT_USAGE, "INVALID_ITEM", f"{path.name}:{i}")
+            ref = f"{path.name}:{i}"
+            inner = cm.normalize_term_fields(item)
+            row = {**item, **inner}
+            for k in ("term", "discard_reason", "override_reason"):
+                row.pop(k, None)
+            if "from" in row and "to" in row:
+                views.append(dict(ref=ref, relation=row))
+                continue
+            pack = str(row.get("pack") or row.get("proposal_pack") or "").strip()
+            qid = str(row.get("qa_id") or "").strip()
+            key = (pack, qid)
+            if proposals:
+                keys = [k for k in by_qa.get(qid, []) if not pack or k[0] in aliases.get(pack, {pack})]
+                if len(keys) == 1:
+                    key = keys[0]
+                if len(keys) != 1 or key in seen:
+                    issues.append(f"{ref}: missing, duplicate or ambiguous proposal {key}")
+                else:
+                    seen.add(key)
+            prop = proposals.get(key, {})
+            action = row.get("decision") or row.get("resolution") or row.get("op")
+            update = action in ("update", "adjust_master", "master_adjustment")
+            cid = str(row.get("canonical_id") or "").strip()
+            if update and not cid and isinstance(row.get("source"), str):
+                if owners is None:
+                    owners = _active_source_ids(old.values())
+                cid = owners.get(row["source"])
+            else:
+                cid = cid or prop.get("canonical_id")
+            before = snapshot(old.get(cid, {}))
+            view = dict(ref=ref, proposal=prop, decision=row)
+            views.append(view)
+            if before:
+                view["before"] = before
+            src = row.get("source") or before.get("source") or prop.get("source")
+            if before and "source_variants" in row:
+                view["variant_mode"] = "replace" if row.get("replace_source_variants") else "append"
+            if prop and (row.get("source", prop["source"]) != prop["source"]
+                         or prop.get("canonical_id") not in (None, cid)
+                         or (action not in _NON_WRITE_DECISIONS and before
+                              and prop["source"] not in [before["source"], *before.get("source_variants", [])])):
+                issues.append(f"{ref}: source or ID mismatch")
+            if action in _NON_WRITE_DECISIONS:
+                continue
+            dst = row.get("target", before.get("target"))
+            if not src or not dst or (update and not before):
+                issues.append(f"{ref}: incomplete source, target or current entry")
+            if before and "target" not in row:
+                view["kept_target"] = dst
+            if cid:
+                names[cid] = [src, dst]
+            if qid:
+                destinations[key] = [src, dst]
+
+    for view in views:
+        if "relation" in view:
+            labels = {}
+            for side in ("from","to"):
+                end = view["relation"][side]
+                if not isinstance(end, dict) or not isinstance(end.get("ids", []), list):
+                    issues.append(f"{view['ref']}: check {side} format")
+                    continue
+                if not (end.get("ids") or end.get("triggers")):
+                    issues.append(f"{view['ref']}: missing {side} endpoint")
+                for cid in end.get("ids", []):
+                    if not isinstance(cid, str) or cid not in names:
+                        issues.append(f"{view['ref']}: unknown {cid}")
+                    else:
+                        labels[cid] = names[cid]
+            view["names"] = labels
+            continue
+        row = view["decision"]
+        action = row.get("decision") or row.get("resolution") or row.get("op")
+        if action in ("merge","merged"):
+            ref = str(row.get("merged_into") or row.get("merge_into") or row.get("canonical_id") or row.get("target") or "").strip()
+            pack, sep, qid = ref.rpartition(":")
+            keys = [(pack, qid)] if sep else by_qa.get(ref, [])
+            candidates = [destinations.get(k) for k in keys]
+            if ref in names:
+                candidates.append(names[ref])
+            if len(candidates) == 1 and candidates[0]:
+                view["merged_label"] = candidates[0]
+            else:
+                issues.append(f"{view['ref']}: unresolved merge {ref}")
+
+    missing = [dict(pack=p, qa_id=q, source=proposals[p,q]["source"]) for p,q in sorted(proposals.keys()-seen)]
+    result = dict(status="REVIEW" if issues or missing else "OK", resolve_first=issues,
+                  unaccounted_proposals=missing if proposals else None, items=len(views), written=False)
+    if not args.check_only:
+        if not args.out:
+            raise cm.NWUError(cm.EXIT_USAGE, "MISSING_OUTPUT", "Supply --out")
+        out = cm.check_output_path(args.out, bd/"staging", workspace, novel_id=args.novel)
+        data = cm.dump_jsonl_bytes(views)
+        out.mkdir(parents=True, exist_ok=False)
+        result.update(written=True, read_parts=cm.read_parts(out, data))
+    return result
+
+
 def cmd_reduce_staging(workspace,args):
     nd = cm.get_novel_dir(workspace,args.novel)
     bd = cm.get_batch_dir(workspace,args.novel,args.batch)
@@ -2659,6 +2792,19 @@ def cmd_reduce_staging(workspace,args):
     emit = getattr(args,"emit_2b_packs",False)
     if emit and args.stage!="w2":
         raise cm.NWUError(cm.EXIT_USAGE,"W2_ONLY","Research packs require --stage w2")
+    cached = None
+    def master():
+        nonlocal cached
+        if cached is None:
+            path = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
+            cached = cm.read_json_file(path).get("terms", []) if path.is_file() else []
+        return cached
+
+    if args.stage == "w2-qa":
+        return _w2_qa(workspace, nd, bd, args, master)
+    if getattr(args, "proposal", None):
+        raise cm.NWUError(cm.EXIT_USAGE, "W2_QA_ONLY", "--proposal requires --stage w2-qa")
+    owners = None
     research = {}
     lookup_rows = set()
     qa_identity = {}
@@ -2674,6 +2820,11 @@ def cmd_reduce_staging(workspace,args):
                 src_name = term.get("source")
                 value = term.get("target") or term.get("expected_target")
                 identity = (row["pack"],row["qa_id"])
+                if row.get("op") == "adjust_master" and not (term.get("canonical_id") or row.get("canonical_id")):
+                    if owners is None:
+                        owners = _active_source_ids(master())
+                    if cid := owners.get(src_name):
+                        term["canonical_id"] = cid
                 prior_row = qa_identity.setdefault(identity,row)
                 if prior_row is not row:
                     def core(obj):
@@ -2691,7 +2842,10 @@ def cmd_reduce_staging(workspace,args):
                                     dest.extend(v for v in other[field] if v not in dest)
                         continue
                 key = (src_name, *(str(term.get(k) or row.get(k) or "") for k in ("canonical_id","meaning","sense_id","edition_id","scope","condition","context_condition","question")))
-                lookup = row.get("needs_research") or term.get("needs_research")
+                flags = [obj["needs_research"] for obj in (row, term) if "needs_research" in obj]
+                if any(type(v) is not bool for v in flags):
+                    unresolved.append(dict(file=file.name,source=src_name,invalid="needs_research"))
+                lookup = any(v is True for v in flags)
                 if key[0] and (not value or lookup):
                     group = research.setdefault((key[1] or key[0],*key[2:8]),[])
                     pos = rows.index(row)+1 if row in rows else len(rows)+1
@@ -2740,16 +2894,8 @@ def cmd_reduce_staging(workspace,args):
         def category(root):
             row = rows[roots[root][0]-1]
             return str(row.get("term",row).get("category") or "")
-        locked_terms = []
-        mp = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
-        if roots and mp.is_file():
-            try:
-                mg_doc = cm.read_json_file(mp)
-                for t in mg_doc.get("terms") or []:
-                    if isinstance(t, dict) and (t.get("locked") or t.get("target_lock") == "ceo_lock" or t.get("authority_tier") == "ceo_locked"):
-                        locked_terms.append(t)
-            except Exception:
-                locked_terms = []
+        locked_terms = [t for t in (master() if roots else [])
+                        if t.get("locked") or t.get("target_lock") == "ceo_lock" or t.get("authority_tier") == "ceo_locked"]
         row_bytes = [len(json.dumps(r, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1 for r in rows]
         max_roots_per_pack = 40
         max_bytes_per_pack = 35_000
@@ -2800,6 +2946,7 @@ def cmd_reduce_staging(workspace,args):
             packs.append(cur_pack)
         result["research_packs"] = packs
         result["root_count"] = len(roots)
+        result["web_root_count"] = len({g["root"] for g in groups if g["needs_research_rows"]})
         if not args.check_only:
             result["rows_file"] = str(out)
             result["resolve_first"] = [dict(file=item["file"],row=rows.index(item["unknown"])+1)
@@ -4468,10 +4615,11 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--stage", required=True, choices=["w2", "w4", "w4-qa"])
+    sp.add_argument("--stage", required=True, choices=["w2", "w2-qa", "w4", "w4-qa"])
+    sp.add_argument("--proposal",action="append",default=[],help="Original W2 proposals for w2-qa (repeatable)")
     sp.add_argument("--inputs", nargs="+", required=True)
     sp.add_argument("--emit-2b-packs",action="store_true",help="Group W2 research by root, referencing rows in the output JSONL")
-    sp.add_argument("--out", default=None, help="Write JSON Lines (.jsonl)")
+    sp.add_argument("--out", default=None, help="New directory for w2-qa, otherwise JSON Lines (.jsonl)")
     sp.add_argument("--check-only",action="store_true")
 
     for name in ("w3-next","w3-record"):

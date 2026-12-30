@@ -35,7 +35,7 @@
 
 1. **`[HARD]` Đơn vị đo lường & thời gian cổ (KHÔNG quy đổi mù sang hệ SI nếu không có căn cứ!):**
    - Độ dài: `寸` (*thốn*), `尺` (*xích*), `步` (*bộ*), `丈` (*trượng*), `里` (*dặm* — 1 dặm cổ TQ ≈ 500m, không phải 1,6 km dặm Anh!).
-   - Khối lượng / Dung tích lương thảo: `钱` (*tiền*), `两` (*lạng*), `斤` (*cân* — cổ đại 1 cân = 16 lạng), `斗` (*đấu*), `石` (*thạch* — chú ý đa âm: đọc `thạch` khi là đơn vị lương thảo/bổng lộc `千石`, KHÔNG đọc `đá`!), `贯` (*quan tiền* = 1.000 văn `文`).
+   - Khối lượng / Dung tích lương thảo: `钱` (*tiền*), `两` (*lạng*), `斤` (*cân* — nhiều triều đại cổ dùng 1 cân = 16 lạng), `斗` (*đấu*), `石` (*thạch* — chú ý đa âm: đọc `thạch` khi là đơn vị lương thảo/bổng lộc `千石`, KHÔNG đọc `đá`!), `贯` (*quan tiền* = 1.000 văn `文`).
    - Diện tích ruộng đất: `亩` (*mẫu* — mẫu TQ nhỏ hơn mẫu Bắc Bộ VN; giữ nguyên chữ `mẫu` theo bối cảnh sử TQ, không tự nhân chia đổi số!).
    - Thời gian: `更` (*canh đêm*: canh một đến canh năm), `时辰` (*canh giờ* = 2 tiếng), `刻` (*khắc* = 15 phút).
    - **Bẫy số quân số (`万 / 亿`):** `十万大军` = `mười vạn đại quân` (`100.000`), `两万精兵` = `hai vạn tinh binh`; tuyệt đối không nhầm `亿` thành `tỷ`.

@@ -244,11 +244,6 @@ Chờ AI lưu xong rồi chuyển chat. Nếu đổi thiết bị, hãy đợi D
 
 > “W1 Pháp Sư Cuối Cùng, chương 11–50.”
 
-**Hết hạn mức (429) hoặc bị ngắt giữa chừng**  
-Chờ hết thời gian báo hạn hoặc cho AI biết khi bạn hay ứng dụng đã xác nhận hạn mức phục hồi. AI thử nối một phiên còn việc, dừng nếu bị giới hạn lần nữa. Giữ nguyên phần đã xong.
-
-> “Hạn mức đã phục hồi. Làm tiếp nhé.”
-
 **Bốn cách tiết kiệm hạn mức**  
 1. Chọn model và Effort phù hợp với từng chặng theo bảng trên.  
 2. Khi chỉ hỏi nhanh, giảm Effort và giữ nguyên model để tận dụng cache.  

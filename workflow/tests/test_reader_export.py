@@ -388,6 +388,18 @@ class TestReaderExport(unittest.TestCase):
     # 4. Author notes: default keep, locked config strip, scene breaks, mid-chapter prose, ambiguous, inline notes
     # ------------------------------------------------------------------
 
+    def test_2110_dividers(self):
+        for bar in ("―――","–––","———"):
+            for note in ([],["Lời tác giả: Cảm ơn.",bar]):
+                lines = ["Trước.", bar, *note, "Sau.", "– Thoại."]
+                cleaned = "\n".join(exp_mod._strip_real_author_notes(lines, [], chapter_num=1)[0])
+                self.assertIn("Trước.", cleaned)
+                self.assertIn("Sau.", cleaned)
+                self.assertIn("– Thoại.", cleaned)
+                self.assertNotIn("Cảm ơn.", cleaned)
+                if not note:
+                    self.assertIn(bar,cleaned)
+
     def test_author_notes_policy_scene_breaks_ambiguous_and_inline_notes(self) -> None:
         ch1_body = (
             "Lâm Phong bước ra khỏi đại điện.\n\n"

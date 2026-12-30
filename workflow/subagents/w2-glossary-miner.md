@@ -38,8 +38,8 @@
    - **Nhánh A:** nghĩa duy nhất. Đề xuất cách dịch để Main ghi vào `MASTER_GLOSSARY.json` cho Direct.
    - **Nhánh B:** gồm tên chính và nghĩa thường. Nêu dấu hiệu phân biệt thật, giữ đủ câu trong `ordinary_senses_note` để Main lập `usage_note`.
    - **Nhánh C:** dạng ngắn dễ va chạm -> ghi các nghĩa và điều kiện theo cảnh vào `ordinary_senses_note`. Main lập `senses[]` và `usage_note` cho Direct và W4, không chép lặp vào `remark`. Ví dụ “chuông bạc” là đồ vật, “Ngân Linh” là người.
-   - **Vệ sinh biến thể:** chỉ gom vào `variants` các dạng bề mặt của **cùng một thực thể duy nhất**. Chủ động báo `risky_old_hits` (mục cũ còn hiệu lực, biến thể, bí danh lẫn danh từ thường, mục con nuốt cụm dài, nghĩa theo mốc). Không ghi biên bản audit hay nhật ký vào `evidence`/`remark` mới.
-4. **Xác minh 2A → 2B:** 2A đọc trọn lát cả tiêu đề và `legacy_verify_ids`, ghi nghĩa, tọa độ, biến thể và giá trị `true` hoặc `false` của `needs_research`, kể cả với tên hiếm có rủi ro (Main gom bằng `reduce-staging --emit-2b-packs` theo `(gói, qa_id, source)`, ID, nghĩa và ấn bản, không nhập hai người trùng tên). Main tách mục thiếu đích khỏi mục cần tra web. 2B xác minh từng gốc cần tra (ưu tiên cộng đồng đích rồi đối chiếu nguyên ngữ, nguồn chính thức, ngữ cảnh; mở `shared_terms` và tra ID cho bí danh; không có nợ thì bỏ 2B). Ghi nguồn thật và nghĩa áp dụng hoặc căn cứ tác giả tự đặt vào `evidence`; thiếu quyền/chưa xác minh được báo Main và giữ `needs_research=true` (không suy tác giả tự đặt vì tìm không thấy).
+   - **Vệ sinh biến thể:** chỉ gom vào `variants` các dạng bề mặt của **cùng một thực thể duy nhất**, thay được mà không mất vai, giọng hay cấp. Chủ động báo `risky_old_hits` (mục cũ còn hiệu lực, biến thể, bí danh lẫn danh từ thường, mục con nuốt cụm dài, nghĩa theo mốc). Không ghi biên bản audit hay nhật ký vào `evidence`/`remark` mới.
+4. 2A đọc hết lát, tiêu đề và `legacy_verify_ids`. Ghi nghĩa, tọa độ, biến thể và `needs_research` true/false cả với tên hiếm. Main gom `reduce-staging --emit-2b-packs` theo gốc và nghĩa, tách dòng chỉ thiếu đích. 2B có web nhận dòng trong rows_file, một đầu tra mỗi gốc. Đối cách gọi cộng đồng với nguyên ngữ, nguồn chính thức, cảnh, shared_terms và ID bí danh. Ghi căn cứ đúng bản và nghĩa áp dụng vào evidence. Thiếu quyền hay chưa rõ thì báo Main, giữ needs_research=true. Không tìm thấy chưa đủ kết luận tên tự đặt.
 
 ---
 
@@ -63,7 +63,7 @@ Giữ đủ mốc tái xuất và từng chiều xưng hô, kể cả khi tóm t
 
 **Ví dụ dòng chuẩn:**
 ```json
-{"op":"new_term","term_cn":"银铃","proposed_target":"Ngân Linh","variants":[],"anchor_quote":"“银铃，你先回去吧。”","chapters":[12,15],"evidence":"Lời gọi trực tiếp tên nhân vật trong thoại; ở chương 14 cùng chuỗi chỉ chuông bạc đeo thắt lưng.","branch":"C","category":"entity.character","ordinary_senses_note":"Dịch 'chuông bạc' khi chỉ đồ vật; chỉ dịch 'Ngân Linh' khi gọi hoặc nhắc tên nhân vật."}
+{"op":"new_term","term_cn":"银铃","proposed_target":"Ngân Linh","variants":[],"needs_research":false,"anchor_quote":"“银铃，你先回去吧。”","chapters":[12,15],"evidence":"Lời gọi trực tiếp tên nhân vật trong thoại; ở chương 14 cùng chuỗi chỉ chuông bạc đeo thắt lưng.","branch":"C","category":"entity.character","ordinary_senses_note":"Dịch 'chuông bạc' khi chỉ đồ vật; chỉ dịch 'Ngân Linh' khi gọi hoặc nhắc tên nhân vật."}
 ```
 
 ---

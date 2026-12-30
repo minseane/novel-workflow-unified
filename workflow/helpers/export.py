@@ -40,7 +40,7 @@ _SCENE_BREAK_EXPORT_RE = re.compile(r"^\s*(?:\*{3,}|-{3,}|\*\s+\*\s+\*|＊\s*＊
 _EPUB_SCENE_BREAK_RE = re.compile(r"^(?:\*\s*\*\s*\*+|\*{3,}|-{3,}|—\s*—(?:\s*—)*)$")
 
 # Author-note vs scene-break & translator-note patterns
-_GENERIC_DASH_SEP_RE = re.compile(r"^\s*(?:-{3,}|={3,}|_{3,}|~{3,}|—{3,}|─{3,}|━{3,}|-\s+-\s+-)\s*$")
+_GENERIC_DASH_SEP_RE = re.compile(r"^\s*(?:-{3,}|={3,}|_{3,}|~{3,}|[—–―]{3,}|─{3,}|━{3,}|-\s+-\s+-)\s*$")
 _STAR_SCENE_BREAK_RE = re.compile(r"^\s*(?:\*{3,}|\*\s+\*\s+\*|＊\s*＊\s*＊)\s*$")
 _TRANSLATOR_NOTE_LINE_RE = re.compile(
     r"^\s*(?:[\(\[\{【（*_\-—–]*\s*)?(?:"

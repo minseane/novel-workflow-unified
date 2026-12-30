@@ -1,5 +1,10 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.10 (2026-12-30)
+
+- W2 rà cả nhánh A trên bản sắp ghi. Dùng `reduce-staging --stage w2-qa` cho bảng dài hoặc thưa và `web_root_count` để chia việc tra cứu. Tách hoặc loại biến thể mà vẫn giữ đề xuất gốc.
+- W3–W4 báo khóa gây hiểu sai trong cảnh. W4 đối quan hệ theo cả hai bản. Nối đúng phần việc bị ngắt và giữ cảnh sau vạch ngang khi xuất. Chỉ cập nhật Core.
+
 ## 2.1.9 (2026-12-30)
 
 - Bổ sung nhận diện đời hồ sơ truyện (`PROJECT_FOUNDATION_GEN = 1` và trường tùy chọn `foundation_gen` trên `NOVEL_PROFILE.json` v1/v2, chỉ ghi sau khi hoàn tất `NEW` hoặc làm mới nền `Part 2B`), mở rộng `diagnose` và `pending_upgrades` (`current_foundation_gen`, `foundation_review_novels`, `open_batches`, `master_version`, `foundation_gen`, `lifecycle_status`) với 1 lượt đọc dùng chung không đọc trùng và `_post_check` tính lười.

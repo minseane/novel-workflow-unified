@@ -6,7 +6,7 @@ Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. N�
 
 ## Updates initiated from v2 (including v2.1.9)
 
-**2.1.9 chỉ cập nhật Core và bổ sung nhận diện đời hồ sơ truyện (`foundation_gen`).** Các truyện hiện có, hồ sơ và gói W3 đang làm đều được giữ nguyên cho tới khi bạn chọn rà soát hoặc chuyển đổi. Nếu đầu vào đã ghim khác bản hiện tại, đối chiếu trước khi nối.
+**2.1.10 chỉ cập nhật Core.** Giữ nguyên hồ sơ, mốc `foundation_gen` và gói W3 đã cấp. Khi nối việc, đối chiếu đầu vào đã ghim nếu có thay đổi. Hướng dẫn rà nền từ 2.1.9 vẫn áp dụng cho truyện cũ chưa đạt.
 
 For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. If your old `workflow/crawlers/` contains custom files, install beside it. The 2.1.7 updater may notice them only after swapping Core. On `UPGRADE_POST_MANIFEST_MISMATCH` follow the recovery command before retrying. Python cache files are harmless. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 
