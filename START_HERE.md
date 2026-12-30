@@ -77,7 +77,7 @@ Thành công chỉ báo “Đã lưu khóa ImgBB”, không in ngược khóa. K
 
 > “Nâng cấp NWU lên bản mới nhất, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
-Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng Core, AI mở lại hướng dẫn nâng cấp mới và hỏi gọn một lần để bạn chọn bộ `v1` cần chuyển cấu trúc, bộ `v2` tạo từ bản cũ cần làm mới hồ sơ (kiểm độc lập hai tầng trước khi ghi, giữ nguyên nguồn và bản dịch, tạm hoãn bộ đang mở lô `W2–W5`), hoặc dọn cấu hình cũ ngay hay để khi dịch tiếp mới làm. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
+Khi nâng cấp, AI sao lưu rồi gỡ các hướng dẫn cũ đã được gộp và cập nhật mẫu cho truyện mới. Các truyện của bạn giữ nguyên. Bạn vẫn có thể sửa nhẹ hoặc xuất lại truyện đã hoàn thành ngay. Sau khi nâng Core — hoặc khi bạn chủ động nhắn nâng cấp / chép thư mục truyện cũ sang máy mới — AI mở lại hướng dẫn nâng cấp mới và hỏi gọn một lần để bạn chọn bộ `v1` cần chuyển cấu trúc, bộ `v2` cần làm mới hồ sơ theo chuẩn nền hiện hành (kiểm độc lập tương xứng trước khi ghi khi có sửa nội dung, giữ nguyên nguồn và bản dịch, tạm hoãn `Part 2B` với bộ đang mở lô `W2–W5`), hoặc dọn cấu hình cũ tách riêng ngay hay để khi dịch tiếp mới làm. Xem [hướng dẫn nâng cấp và khôi phục](UPGRADE.md).
 
 ## Giấy phép và quyền với thành phẩm
 

@@ -1,5 +1,10 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.9 (2026-12-30)
+
+- Bổ sung nhận diện đời hồ sơ truyện (`PROJECT_FOUNDATION_GEN = 1` và trường tùy chọn `foundation_gen` trên `NOVEL_PROFILE.json` v1/v2, chỉ ghi sau khi hoàn tất `NEW` hoặc làm mới nền `Part 2B`), mở rộng `diagnose` và `pending_upgrades` (`current_foundation_gen`, `foundation_review_novels`, `open_batches`, `master_version`, `foundation_gen`, `lifecycle_status`) với 1 lượt đọc dùng chung không đọc trùng và `_post_check` tính lười.
+- Hoàn thiện quy trình nâng cấp project riêng trong `UPGRADE.md`: mở đọc lại `UPGRADE.md` cả khi nâng Core thật lẫn khi người dùng chủ động yêu cầu nâng cấp mà Core trả `NOOP` nhưng còn truyện cần rà; cập nhật chuẩn `Part 2B` (`v2.1.8/v2.1.9` lọc luật trùng Core, đại từ MC ngôi ba, bỏ tự cấm AI đọc cốt truyện, quyền chọn riêng sửa `CAST_RELATIONS.json` kèm cảnh báo `--id` chỉ lọc xem trước, miễn vòng QA nội dung khi `0` sửa nội dung chỉ ghi mốc, ghi tệp nội dung trước rồi ghi `NOVEL_PROFILE.json` sau cùng, nối `2A → 2B`, và hướng dẫn rollback trên bản sao `Part 2C`). Giữ nguyên kiểm độc lập sau `REVIEW` cho di cư `v1` và **trước khi ghi** khi sửa nội dung hồ sơ `v2`.
+
 ## 2.1.8 (2026-12-30)
 
 - Dọn file nguồn trước khi tạo dự án. Trên PC, `publish pull` tải truyện của mình qua phiên Hako đã đăng nhập, thay cho tải công khai. Hỗ trợ nối khi gián đoạn, đăng kèm chú thích, sửa đúng lần xuất hiện và xuất EPUB có bìa, tác giả.

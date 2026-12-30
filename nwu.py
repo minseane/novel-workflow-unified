@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "2.1.8"
+_FALLBACK_VERSION = "2.1.9"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -123,6 +123,24 @@ def _print_help() -> None:
     )
 
 
+def _is_reparse_or_symlink_safe(p: Path) -> bool:
+    try:
+        if p.is_symlink():
+            return True
+        st = os.lstat(p)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+    except OSError:
+        return True
+
+
+def _is_within_real(target: Path, base_real: str) -> bool:
+    try:
+        t_real = os.path.realpath(str(target))
+        return os.path.commonpath([os.path.normcase(t_real), os.path.normcase(base_real)]) == os.path.normcase(base_real)
+    except (OSError, ValueError):
+        return False
+
+
 def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
     """Read-only workspace & runtime diagnostic (strictly separated from recovery; 0 writes/locks)."""
     as_json = "--json" in rest
@@ -175,7 +193,9 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
     upgrade_journal_pending = False
     novels_report: list[dict[str, object]] = []
     legacy = []
+    preloaded_novels: dict[str, dict[str, object]] = {}
     if ws_root is not None:
+        ws_real = os.path.realpath(str(ws_root))
         sp = ws_root / "shared" / "system_patches"
         sys_versions_ok = (sp / "SYSTEM_VERSIONS.json").is_file()
         if not sys_versions_ok:
@@ -187,13 +207,73 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
                 issues.append("UPGRADE_SWAP_JOURNAL_PENDING")
                 next_steps.append("Run 'python -B nwu.py integrity upgrade-recover --patch-id <id> --json'.")
         novels_dir = ws_root / "novels"
-        if novels_dir.is_dir():
+        if not _is_reparse_or_symlink_safe(novels_dir) and novels_dir.is_dir() and _is_within_real(novels_dir, ws_real):
             for nd in sorted(novels_dir.iterdir()):
-                if not nd.is_dir() or nd.name == "_template":
+                if _is_reparse_or_symlink_safe(nd) or not nd.is_dir() or nd.name == "_template" or not _is_within_real(nd, ws_real):
                     continue
                 if novel_filter and nd.name.casefold() != novel_filter.casefold():
                     continue
-                issues.extend(_novel_issues(nd))
+                master_ver: int | None = None
+                fgen_val: int | None = None
+                life_val: str | None = None
+                prof_ok = False
+                prof_doc: dict | None = None
+                master_ok = False
+                master_doc: dict | None = None
+                auth_err = False
+                try:
+                    from workflow.helpers import _common as store
+                    try:
+                        mp = store.assert_no_junction_escape(nd / "MASTER_GLOSSARY.json", nd)
+                        mdoc = store.read_json_file(mp)
+                        if isinstance(mdoc, dict):
+                            master_ok = True
+                            master_doc = mdoc
+                            sv = mdoc.get("schema_version")
+                            if type(sv) is int and sv in (1, 2):
+                                master_ver = sv
+                            else:
+                                auth_err = True
+                            if mdoc.get("novel_id") != nd.name:
+                                auth_err = True
+                        else:
+                            auth_err = True
+                    except (OSError, ValueError, AttributeError, store.NWUError):
+                        auth_err = True
+                    try:
+                        pp = store.assert_no_junction_escape(nd / "NOVEL_PROFILE.json", nd)
+                        pdoc = store.read_json_file(pp)
+                        if isinstance(pdoc, dict):
+                            prof_ok = True
+                            prof_doc = pdoc
+                            psv = pdoc.get("schema_version")
+                            if not (type(psv) is int and psv in (1, 2)):
+                                auth_err = True
+                            if pdoc.get("novel_id") != nd.name:
+                                auth_err = True
+                            fg = pdoc.get("foundation_gen")
+                            if type(fg) is int and fg >= 1:
+                                fgen_val = fg
+                            ls = pdoc.get("lifecycle_status")
+                            if isinstance(ls, str) and ls.strip():
+                                life_val = ls
+                        else:
+                            auth_err = True
+                    except (OSError, ValueError, AttributeError, store.NWUError):
+                        auth_err = True
+                    if master_ok and type(master_doc.get("schema_version")) is int and master_doc.get("schema_version") == 1 and master_doc.get("novel_id") == nd.name:
+                        prof_matches = prof_ok and prof_doc.get("novel_id") == nd.name
+                        if not prof_matches or prof_doc.get("lifecycle_status") not in ("completed", "archived"):
+                            legacy.append((prof_doc.get("display_title") if prof_matches else None) or nd.name)
+                except Exception:
+                    auth_err = True
+                preloaded_novels[nd.name] = {
+                    "profile_ok": prof_ok,
+                    "profile": prof_doc,
+                    "master_ok": master_ok,
+                    "master": master_doc,
+                }
+                issues.extend(_novel_issues(nd, preloaded_novels[nd.name]))
                 wal_intents: list[Path] = []
                 nd_real = os.path.realpath(str(nd))
                 hist_dirs: list[Path] = []
@@ -217,27 +297,31 @@ def _run_diagnose(rest: list[str], env_root: Path | None) -> int:
                 if wal_intents:
                     issues.append(f"PENDING_WAL_INTENTS:{nd.name}:{len(wal_intents)}")
                     next_steps.append(f"Check original write permission before running 'python -B nwu.py batch recover --novel {nd.name} --intent {wal_intents[0].name} --json' to recover WAL intents.")
-                try:
-                    from workflow.helpers import _common as store
-                    master = store.read_json_file(store.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json",nd))
-                    if master.get("schema_version")==1 and master.get("novel_id")==nd.name:
-                        profile = store.read_json_file(store.assert_no_junction_escape(nd/"NOVEL_PROFILE.json",nd))
-                        if not isinstance(profile, dict) or profile.get("lifecycle_status") not in ("completed", "archived"):
-                            legacy.append((profile.get("display_title") if isinstance(profile, dict) else None) or nd.name)
-                except (OSError, ValueError, AttributeError, store.NWUError):
+                if auth_err:
                     issues.append(f"CHECK_NOVEL_AUTHORITY:{nd.name}")
                 novels_report.append({
                     "novel_id": nd.name,
                     "pending_wal_intents": len(wal_intents),
+                    "master_version": master_ver,
+                    "foundation_gen": fgen_val,
+                    "lifecycle_status": life_val,
                 })
 
-    pending_upgrades = {"legacy_master_novels": [], "legacy_config": [], "suggested_action": None}
+    pending_upgrades = {
+        "legacy_master_novels": [],
+        "legacy_config": [],
+        "suggested_action": None,
+        "current_foundation_gen": None,
+        "foundation_review_novels": [],
+    }
     if ws_valid and ws_root is not None:
         try:
             from workflow.helpers import integrity as _integ
-            pending_upgrades = _integ._scan_pending_upgrades(ws_root, novel_filter=novel_filter)
+            pending_upgrades = _integ._scan_pending_upgrades(
+                ws_root, novel_filter=novel_filter, preloaded=preloaded_novels
+            )
         except Exception:
-            pass
+            issues.append("PENDING_UPGRADES_SCAN_UNAVAILABLE")
 
     status = "OK" if not issues else ("ERROR" if (not py_supported or not ws_valid or any(v != "ok" for v in helper_imports.values())) else "WARN")
     payload = {
@@ -330,7 +414,7 @@ def hydrate(argv):
         return 2
 
 
-def _novel_issues(nd):
+def _novel_issues(nd, preloaded=None):
     junction = getattr(os.path,"isjunction",lambda p: bool(getattr(p.lstat(),"st_file_attributes",0)&1024))
     try:
         from workflow.helpers._common import drive_issues
@@ -345,7 +429,7 @@ def _novel_issues(nd):
             size = style.stat().st_size
             if size > 8192:
                 yield f"CANON_STYLE_LARGE:{nd.name}:{size}"
-        yield from drive_issues(nd)
+        yield from drive_issues(nd, preloaded=preloaded)
         batches = nd/"batches"
         if batches.is_dir() and not batches.is_symlink() and not junction(batches):
             for folder in batches.iterdir():

@@ -59,7 +59,7 @@ Không lặp thao tác lượt đầu và không chỉ tìm dẫn chứng xác n
 
 ## 4. Khởi Tạo, Kiểm Chứng Parser & Đường Vào `W1`
 
-1. **Khởi tạo & kiểm tra cấu trúc:** Nếu tiếp quản khó hoàn nguyên, chỉ chuẩn bị bản ghép dự kiến cho tới khi soát xong.
+1. **Khởi tạo & kiểm tra cấu trúc:**
    - Chạy `init-novel` sau khi chốt. Khi được giao lưu bản chính, `--primary-source-file FILE` sao chép nguyên byte lúc tạo; đối chiếu nguồn, edition và `source_relpath` trong `NOVEL_PROFILE.json`. Giữ `ORIGINAL`, dị bản ở `WITNESSES`, bản hiệu chỉnh ở `CORRECTED`; chỉ chia theo ranh chương khi host cần và kiểm ghép lại.
    - Mở lại project vừa tạo: kiểm đúng ID ở Master v2 và `CAST_RELATIONS.json` v1 (danh sách ban đầu rỗng); giữ mẫu riêng và mọi truyện có sẵn.
    - Đối chiếu EOL/mã hóa/ngắt đoạn với probe; đọc guide đã chọn. Ghi ngôi/đại từ MC (nếu ngôi ba)/kính ngữ/nhịp/mẫu vào `CANON_STYLE.md`, giọng cá nhân vào Master v2, xưng hô từng chiều có căn cứ vào `CAST_RELATIONS.json` qua `patch relation`, bẫy cùng ca đối lập vào `DOMAIN_ERRORS_AND_LORE.md`. Tên đã duyệt dùng `patch term` (xem `W2`), giữ biến thể có căn cứ; chốt tên chưa đủ chốt giới tính/quan hệ (chỉ có sắc thái thoại thì bỏ `gender`, ghi cách nói theo cảnh); mục khác chờ `W2`. Không tái dùng tọa độ `NEGATIVE_KEEP` chưa kiểm. `W1` lập `CHAPTER_MAP` mới; tiếp quản giữ chỉ số và căn cứ cũ. Giữ nguyên bản nháp có chủ đích — không ngụy tạo bản Reader/RAW0 đã chốt từ mảnh ghép chưa đủ.
@@ -73,6 +73,6 @@ Không lặp thao tác lượt đầu và không chỉ tìm dẫn chứng xác n
    - **QA chính** dùng người độc lập mới, ưu tiên flagship (Neon, Opus). Không dùng lại người đọc thử. Chỉ dùng `inherit` khi Main cũng là flagship. Helium High thuộc tầng giữa. Giao yêu cầu đã chốt, cẩm nang, đường dẫn và quyền đọc nguồn, kết quả probe và hồ sơ sau sửa gồm cả Master, CAST. QA tự mở cảnh nguồn đối chứng trước khi đọc Canon.
    - **Một lượt** khi chỉ có một tầng hoặc chỉ đủ một lượt. Gộp hai nhiệm vụ cho người kiểm độc lập tốt nhất sẵn có. Trong lượt chính, họ mở cảnh trước rồi thử dùng hồ sơ. Nêu giới hạn, không gọi bù. Khung mặc định trống chỉ cần QA chính. Thiếu người độc lập thì giữ nháp.
    - Main sửa lỗi sự thật hoặc parser, kiểm lại phần ảnh hưởng. Chỉ hỏi lại nếu phải đổi lựa chọn đã chốt.
-5. **Bàn giao sang `W1`:** Báo gọn thiết lập, kết quả parser trên dải mục tiêu (kèm giới hạn nếu chỉ có trích đoạn) và đường vào [W1_SOURCE.md](W1_SOURCE.md). Không làm `W2` sớm.
+5. **Bàn giao sang `W1`:** Khi kiểm parser và QA nền đạt, ghi `foundation_gen` hiện hành (từ `diagnose --json`) vào `NOVEL_PROFILE.json` (không ghi nếu vẫn giữ bản nháp). Báo gọn thiết lập, kết quả parser (kèm giới hạn nếu chỉ có trích đoạn) và vào [W1_SOURCE.md](W1_SOURCE.md). Không làm `W2` sớm.
 
 Bạn muốn bắt đầu xử lý nguồn từ chương nào?
