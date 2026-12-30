@@ -46,6 +46,7 @@
 ## 4. Chuẩn Dòng JSONL Cho `reduce-staging --stage w2`
 
 Ghi mỗi mục trên đúng 1 dòng JSON hợp lệ, dùng thống nhất tên `op` và trường chuẩn để `reduce-staging --stage w2` gom thẳng không bị rơi:
+Giữ đủ mốc tái xuất và từng chiều xưng hô, kể cả khi tóm tắt ngắn. Bộ gom cấp `qa_id` thiếu.
 
 - **`op` chuẩn (chỉ dùng 3 giá trị):**
   - `"new_term"` — đề xuất thuật ngữ/thực thể mới.

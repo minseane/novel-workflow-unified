@@ -23,7 +23,7 @@
 
 | Cặp thực thể / Ngữ cảnh | Quy tắc chuẩn `vi` | Ghi chú & Chuyển pha (`Shift Trigger`) |
 |---|---|---|
-| **Lời kể hoặc Tín đồ nhắc tới Thần linh (`祂`)** | `[HARD]` **`Ngài`** (viết hoa chữ `N`) hoặc tôn xưng đã khóa (`Đấng Tối Cao`, `Đức Ngài`, `Bệ hạ`) | Không hạ cấp `祂` xuống `hắn / y / nó` trong nghi thức, kinh văn hay lời kể trang nghiêm. |
+| **Lời kể hoặc Tín đồ nhắc tới Thần linh (`祂`)** | `Theo điểm nhìn và tôn xưng đã chốt, ưu tiên` **`Ngài`** (viết hoa chữ `N`) hoặc tôn xưng đã khóa (`Đấng Tối Cao`, `Đức Ngài`) | Không hạ cấp `祂` xuống `hắn / y / nó` trong nghi thức, kinh văn hay lời kể trang nghiêm. |
 | **Kẻ dị giáo / Phản thần / Người nhìn xuyên bản chất nhắc tới Tà Thần** | `[EXCEPTION]` Có thể dùng `nó / thứ đó / gã` **CHỈ KHI** nguyên tác chủ đích dùng `它` hoặc thể hiện thái độ báng bổ, ghê tởm, phi nhân hóa! | Không tự ý viết hoa tôn kính khi nhân vật đang nguyền rủa hoặc gọi một thực thể vô tri. |
 | **Thần linh / Cổ Thần nói với Phàm nhân** | `[DEFAULT]` `Ta – ngươi / phàm nhân / kẻ thờ phụng` (hoặc `Ngô / Bản thần` theo cổ văn) | Giữ khoảng cách siêu việt, đôi khi lạnh lẽo vô cảm không mang cảm xúc con người. |
 | **Tư tế / Giáo đồ / Tín đồ ↔ Thần linh** | `[DEFAULT]` `kẻ hèn mọn / tín đồ / tôi tớ / con – Ngài / Đức Ngài / Chủ` | Khóa 1 hệ tôn xưng xuyên suốt cùng một giáo phái (không chương trước `tôi tớ`, chương sau `đệ tử`). |
@@ -59,7 +59,7 @@
 
 ## 5. Bảng Kiểm Chứng Nhanh (`W2` / `W4` Verification Checklist)
 
-- [ ] **Độ tinh khiết của `祂`:** 100% chữ `祂` được dịch chuẩn `Ngài` (hoặc ngoại lệ có chủ đích đã kiểm chứng), không trộn lẫn `hắn/y`.
+- [ ] Kiểm `祂` theo điểm nhìn và thái độ người nói. Giữ ngoại lệ có dụng ý.
 - [ ] **Phân biệt 4 tầng nhận thức:** Rà các câu tiên tri, kinh văn `【】/《》`, lời đồn, ảo giác — tuyệt đối không biến suy đoán thành khẳng định.
 - [ ] **Sạch bẫy `Branch B/C`:** Kiểm `深渊`, `虚空`, `锚`, `污染`, `祭司`, `祈愿/祈祷`.
 - [ ] **Nhất quán tên phiên âm Tây huyễn & kỷ nguyên:** Không trôi chính tả tên nhân vật/thần linh giữa các chương; không để AI "chữa" mất chi tiết dị bản cố ý trong di tích cổ.

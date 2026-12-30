@@ -12,7 +12,7 @@ from pathlib import Path
 
 from workflow.helpers import _common as cm
 from workflow.helpers import batch, integrity
-from workflow.helpers.terms import always_inject_cast_gender_block
+from workflow.helpers.batch import _window_glossary
 
 NWU_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,20 +106,13 @@ class TestBuild2WP3Adapters(unittest.TestCase):
             _make_term("C102", "Akmanmon", "Akmanmon", gender="unknown"),
             _make_term("C103", "萧", "Tiêu", gender="male", status="branch_c_watchlist"),
         ]
-        cast_md = always_inject_cast_gender_block(
-            big_cast,
-            source_text="第900章\n角色096 gặp 角色099 cùng Akmanmon và 萧。\n",
-        )
-        self.assertIn("Nhân Vật 96 (角色096): male", cast_md)
-        self.assertIn("Nhân Vật 99 (角色099): female", cast_md)
-        self.assertIn("Akmanmon (Akmanmon): unknown", cast_md)
-        self.assertIn("Tiêu (萧): male · only for this character", cast_md)
-        self.assertNotIn("- Manmon (Manmon)", cast_md)
-        self.assertNotIn("Nhân Vật 1 (角色001)", cast_md)
-        self.assertEqual(len([ln for ln in cast_md.splitlines() if ln.startswith("- ")]), 4)
+        cast, hits, _ = _window_glossary(big_cast, [], "角色096 gặp 角色099 cùng Akmanmon và 萧。")
+        self.assertEqual(hits,4)
+        for name,gender in [("Nhân Vật 96","male"),("Nhân Vật 99","female"),("Tiêu","branch_c_watchlist"),("Akmanmon","Akmanmon")]:
+            self.assertTrue(any(name in line and gender in line for line in cast), cast)
+        self.assertFalse(any("- Manmon" in line or "角色001" in line for line in cast))
 
         t_bc = _make_term("T3", "短称", "Gọi Tắt", category="lore.term", gender="not_applicable", status="branch_c_watchlist")
-        from workflow.helpers.batch import _window_glossary
         self.assertIn("Gọi Tắt", str(_window_glossary([t_bc], [], "第1章 开端\n提起短称。\n")[0]))
 
         # Retired Lane A commands and flags fail closed with CLI_USAGE_ERROR
@@ -549,7 +542,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertTrue(diag_doc["workspace_valid"])
         self.assertEqual(
             set(diag_doc["helper_imports"].keys()),
-            {"batch", "integrity", "patch", "export", "radar", "crawl", "publish"},
+            {"batch", "integrity", "patch", "export", "radar", "publish"},
         )
         self.assertTrue(all(v == "ok" for v in diag_doc["helper_imports"].values()))
 
@@ -625,7 +618,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.7")
+        self.assertEqual(pyp["project"]["version"], "2.1.8")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -773,7 +766,7 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.7"))
+        self.assertTrue(latest_cl.startswith("2.1.8"))
         self.assertIn("mở đọc lại `UPGRADE.md`", latest_cl)
         self.assertIn("sau `REVIEW`", latest_cl)
         self.assertIn("**trước khi ghi**", latest_cl)

@@ -12,10 +12,10 @@ Trong trinh thám và pháp y, **một lỗi nhỏ về giới từ chỉ hướ
 1. **`[DEFAULT]` Giọng văn kỷ luật, sắc lạnh, tiết chế cảm xúc:**
    - Lời kể khách quan, câu văn gọn, logic mạch lạc; cảnh khám nghiệm tử thi, khám nghiệm hiện trường và thẩm vấn dùng giọng chuyên môn điềm tĩnh, **không** pha khẩu ngữ tấu hài lạc tông hoặc sến sẩm ngôn tình.
    - Tách rạch ròi giữa **lời khai chủ quan của nhân chứng** (có thể nói dối, nhớ nhầm, lấp lửng) và **kết luận giám định khoa học**.
-2. **`[HARD]` Luật Chống Phá Manh Mối (`Anti-Disambiguation & Anti-Spoiler`):**
+2. **`[HARD]` Luật Chống Phá Manh Mối (`Anti-Disambiguation & Scene-Faithful Reveal`):**
    - **Cấm làm rõ điểm mờ cố ý:** Nếu nguyên tác dùng đại từ trung tính, lời khai lập lờ, câu đa nghĩa hoặc thứ tự hành động gây nhiễu để giấu hung thủ, bản Việt PHẢI giữ nguyên mức độ mơ hồ tương đương!
    - **Cấm hợp lý hóa mâu thuẫn:** Nếu nhân chứng nói lệch giờ (`8 giờ 15` ở chương 12 vs `8 giờ 20` ở chương 14) hoặc mô tả bất nhất — đó thường là **manh mối phá án**, tuyệt đối không tự "sửa cho khớp"!
-   - **Cấm tiết lộ hung thủ/động cơ trong chú thích hay glossary `first_use`.**
+   - **Cấm chêm chú thích hay lời giải thích tiết lộ hung thủ/động cơ vào chính văn** (trong hồ sơ/glossary nội bộ cho AI vẫn có thể ghi rõ mốc và điểm nhìn để dịch giữ đúng độ mơ hồ của từng cảnh).
 3. **`[HARD]` Sai lệch định lượng là lỗi `Blocking`:**
    - Mọi chi tiết về **mốc giờ**, **khoảng cách**, **góc đâm / hướng lực**, **tay trái / tay phải**, **trình tự trước–sau** (`trước khi chết` vs `sau khi chết`, `nhiệt độ thi thể`, `thời gian tử vong ước tính`) phải khớp tuyệt đối 100% nguyên tác.
 

@@ -299,14 +299,19 @@ def render_notes_for_text(
     parts: list[str] = []
     last = 0
     for sp in spans:
-        parts.append(text[last : sp.start])
+        segment = text[last:sp.start]
+        if mode=="strip" and parts and parts[-1].endswith((" ", "\t")):
+            segment = segment.lstrip(" \t")
+        if segment:
+            parts.append(segment)
         if mode == "endnotes":
             parts.append(f"[{sp.index}]")
         last = sp.end
-    parts.append(text[last:])
-    body = "".join(parts)
+    tail = text[last:]
+    if mode=="strip" and parts and parts[-1].endswith((" ", "\t")):
+        tail = tail.lstrip(" \t")
+    body = "".join(parts)+tail
     if mode == "strip":
-        body = re.sub(r"[ \t]{2,}", " ", body)
         return body, spans
 
     note_lines = [f"[{sp.index}] {sp.plain_text}" for sp in spans]
@@ -366,31 +371,3 @@ def build_epub_footnotes_section(chapter_num: int, asides: list[tuple[int, str]]
         )
     rows.append("</section>")
     return "\n".join(rows)
-
-
-def extract_chapter_note_manifest(
-    chapter_num: int,
-    chapter_title: str,
-    chapter_text: str,
-    *,
-    max_note_chars: int | None = None,
-) -> dict[str, Any]:
-    """Validate and extract machine-readable note metadata for export_manifest.json."""
-    spans = validate_inline_notes(chapter_text, max_note_chars=max_note_chars, chapter_id=chapter_num)
-    return {
-        "chapter": chapter_num,
-        "title": chapter_title,
-        "content_sha256": hashlib.sha256(chapter_text.encode("utf-8")).hexdigest(),
-        "note_count": len(spans),
-        "max_note_chars_observed": max((len(sp.plain_text) for sp in spans), default=0),
-        "notes": [
-            {
-                "index": sp.index,
-                "line": sp.line,
-                "char_len": len(sp.plain_text),
-                "note_sha256": sp.note_sha256,
-                "plain_text": sp.plain_text,
-            }
-            for sp in spans
-        ],
-    }

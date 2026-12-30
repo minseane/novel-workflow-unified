@@ -130,20 +130,6 @@ DECIMAL_SUBCHAPTER_HEADING_RE = re.compile(
 )
 
 
-def detect_decimal_subchapter_headings(text: str) -> list[dict[str, Any]]:
-    """Detect decimal sub-chapter headings (e.g. 'Chương 98.5', '第98.5章') without truncating to integer chapter."""
-    hits: list[dict[str, Any]] = []
-    for idx, line in enumerate(text.splitlines(), 1):
-        s = line.strip()
-        if not s:
-            continue
-        m = DECIMAL_SUBCHAPTER_HEADING_RE.match(s)
-        if m:
-            maj = m.group(1) or m.group(3)
-            sub = m.group(2) or m.group(4)
-            hits.append({"line": idx, "heading": s, "major_num": int(maj), "sub_part": sub})
-    return hits
-
 CN_DIGITS = {
     "零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3,
     "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9,
@@ -217,10 +203,6 @@ def configure_utf8_stdio() -> None:
 
 def utc_now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def today_iso() -> str:
-    return dt.date.today().isoformat()
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -1936,9 +1918,6 @@ def load_novel_profile(workspace: Path, novel_dir: Path) -> dict[str, Any]:
     return doc
 
 
-
-
-
 def load_batch_state(workspace: Path, batch_dir: Path) -> dict[str, Any]:
     path = batch_dir / "BATCH_STATE.json"
     doc = read_json_file(path)
@@ -1953,19 +1932,6 @@ def load_batch_state(workspace: Path, batch_dir: Path) -> dict[str, Any]:
     if errs:
         raise NWUError(EXIT_USAGE, "INVALID_BATCH_STATE", f"BATCH_STATE.json invalid: {errs[0]}", {"errors": errs})
     return doc
-
-
-def load_system_versions(workspace: Path) -> dict[str, Any]:
-    path = workspace / "shared" / "system_patches" / "SYSTEM_VERSIONS.json"
-    doc = read_json_file(path)
-    errs = vs.validate_json_schema(doc, vs.load_schema(schemas_dir(workspace), "SYSTEM_VERSIONS.schema.json"))
-    errs.extend(vs.validate_system_versions_invariants(doc))
-    if errs:
-        raise NWUError(EXIT_USAGE, "INVALID_SYSTEM_VERSIONS", f"SYSTEM_VERSIONS.json invalid: {errs[0]}", {"errors": errs})
-    return doc
-
-
-
 
 
 def read_chapter_map(novel_dir: Path) -> list[dict[str, str]]:
@@ -1993,12 +1959,6 @@ def serialize_chapter_map(rows: list[dict[str, str]], header=None) -> bytes:
     return text.encode("utf-8")
 
 
-
-
-
-
-
-
 def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]:
     path = assert_no_junction_escape(novel_dir / "NEGATIVE_KEEP.jsonl", novel_dir)
     if not path.is_file():
@@ -2021,9 +1981,6 @@ def read_negative_keep(workspace: Path, novel_dir: Path) -> list[dict[str, Any]]
             rec.pop("unchanged_verified",None)
         records.append(rec)
     return records
-
-
-
 
 
 def indexed_chapters(data, profile, mode="reader"):
@@ -3022,7 +2979,6 @@ def unique_link(path):
     return False
 
 
-
 def read_parts(folder, data, *, direct=False, verify=False):
     """Small Direct packs already are the reading copy. Bind every other part to its assignment."""
     lines = data.decode("utf-8").splitlines(True)
@@ -3274,17 +3230,23 @@ def pinned_delivery(state):
     return bool(state.get("delivery_files") or (state.get("delivery_id") and not state.get("w2_verified")))
 
 
-def trim_orphan_scene(body: str) -> str:
-    """Only at a whole chapter boundary, before any scene normalization."""
+def trim_scene_edges(body: str, *, head=True, tail=True) -> tuple[str,int]:
+    """Return trimmed text and the shift in nonempty-line image anchors."""
     lines = body.splitlines(keepends=True)
     used = [i for i,line in enumerate(lines) if line.strip()]
-    if len(used) < 2 or not re.fullmatch(r"(?:[*＊]\s*){3}|-{3,}|─{3,}|={3,}", lines[used[-1]].strip()):
-        return body
-    prev = lines[used[-2]].strip()
-    if ("[[note:" in prev.lower() or not any(c.isalnum() for c in prev) or re.search(r"(?im)^\s*(?:```|~~~|>|!\[|\[.*?\]:)|<img\b", body)
-            or body.count("“") != body.count("”") or body.count('"') % 2):
-        return body
-    return "".join(lines[:used[-1]])
+    if len(used)<2 or re.search(r"(?im)^\s*(?:```|~~~|>|!\[|\[.*?\]:)|<img\b", body) or body.count("“")!=body.count("”") or body.count('"')%2:
+        return body,0
+    def orphan(i,j):
+        adjacent = lines[used[j]]
+        return (re.fullmatch(r"(?:[*＊]\s*){3}|-{3,}|─{3,}|={3,}",lines[used[i]].strip())
+                and "[[note:" not in adjacent.lower() and any(ch.isalnum() for ch in adjacent))
+    first = bool(head and orphan(0,1))
+    last = bool(tail and orphan(-1,-2))
+    return "".join(lines[used[0]+1 if first else 0:used[-1] if last else None]),int(first)
+
+
+def trim_orphan_scene(body: str) -> str:
+    return trim_scene_edges(body)[0]
 
 
 def format_hako_body(text: str) -> str:
@@ -3300,3 +3262,34 @@ def format_hako_body(text: str) -> str:
             return "* * *"
         return {"“‘":"“ ‘","’”":"’ ”"}.get(match[0],match[0])
     return pattern.sub(render,text)
+
+def normalize_term_fields(item):
+    """Resolve legacy names before comparing proposals or applying an edit."""
+    term = item["term"] if isinstance(item.get("term"), dict) else item
+    for key, aliases in (("source", ("term_source", "term_cn")), ("target", ("proposed_target",)),
+                         ("source_variants", ("variants",))):
+        for obj in ([item,term] if item is not term else [term]):
+            for alias in (key,*aliases):
+                if obj is not term and alias=="target" and obj.get(alias)=="MASTER_GLOSSARY.json":
+                    continue
+                if alias not in obj:
+                    continue
+                value = obj.pop(alias)
+                if key in term and term[key] != value:
+                    raise NWUError(EXIT_USAGE,"CONFLICTING_TERM_FIELDS",f"Conflicting {key} and {alias}")
+                term[key] = value
+    return term
+
+
+def normalize_proposal(row, filename):
+    if row.get("op") == "master_adjustment":
+        row["op"] = "adjust_master"
+    term = normalize_term_fields(row)
+    pack = str(row.get("pack") or row.get("proposal_pack") or filename).strip()
+    qa = str(row.get("qa_id") or term.get("qa_id") or "").strip()
+    if not qa:
+        identity = {k:v for k,v in {**row,**term}.items()
+                    if k not in {"term","proposal_pack","pack","qa_id","chapters","source_variants"}}
+        qa = "q-" + sha256_bytes(json.dumps(identity,sort_keys=True,ensure_ascii=False).encode())[:16]
+    row.update(pack=pack, qa_id=qa)
+    return term

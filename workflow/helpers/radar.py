@@ -48,7 +48,7 @@ _BROKEN_PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("html_tag", re.compile(r"</?(?:br|p|div|span|b|i|em|strong|font|a|table|tr|td|th|ul|ol|li|hr|img|script|style)\b[^>]*>", re.IGNORECASE)),
     ("html_entity", re.compile(r"&(?:nbsp|lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);", re.IGNORECASE)),
     ("replacement_char", re.compile(r"\ufffd")),
-    ("fullwidth_cjk_punct", re.compile(r"[\uff1f\uff01]")),
+    ("fullwidth_cjk_punct", re.compile(r"[\uff1f\uff01，。；：、]")),
     ("empty_parens_artifact", re.compile(r"(?:(?<!\w)\(\s*\)|\uff08\s*\uff09)")),
 )
 
@@ -111,11 +111,6 @@ _LATIN_OR_DIGIT_CHAR_RE = re.compile(_LATIN_OR_DIGIT_CLASS)
 from workflow.helpers.terms import project, scoped_notes
 
 from functools import lru_cache
-
-
-@lru_cache(maxsize=16384)
-def _ascii_target(text):
-    return re.compile(r"(?<![A-Za-z0-9_])" + re.escape(text) + r"(?![A-Za-z0-9_])")
 
 
 @lru_cache(maxsize=32768)
@@ -225,21 +220,6 @@ def _parse_chapters_for_radar(
             )
         )
     return slices
-
-
-def _split_sentences(text: str) -> list[str]:
-    """Split text into trimmed non-empty sentences (supports both Vietnamese and CJK)."""
-    sentences: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        parts = _SENTENCE_SPLIT_RE.split(line)
-        for part in parts:
-            s = part.strip()
-            if s:
-                sentences.append(s)
-    return sentences
 
 
 @lru_cache(maxsize=2)
@@ -608,7 +588,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         staging_dir,
         workspace,
         novel_id=novel_id,
-        input_paths=input_paths,
+        input_paths=[*input_paths, staging_dir/"W4.txt", staging_dir/"W4.json"],
     )
 
     profile = cm.load_novel_profile(workspace, novel_dir)
@@ -1444,8 +1424,11 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 
                 # Check 5c: Advisory-only prose/punctuation checks (span-protection aware)
                 src_dashes = len(re.findall(r"——?|--",src_body))
-                dst_em = rdr_body.count("—")
-                if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", rdr_body) or re.search(r"[^\s—]—[^\s—”\"’'」』】\])]", rdr_body):
+                dash_text = "\n".join(re.sub(r"^[ \t]*—(?=[ \t])","",
+                    _mask_protected_line(e["text"],protected_by_line.get(e["abs_line"],[])))
+                    for e in rdr_lines if not e["is_heading"])
+                dst_em = dash_text.count("—")
+                if dst_em > src_dashes + 2 or re.search(r"—[^—\n]{1,40}—[^—\n]{1,40}—", dash_text) or re.search(r"[^\s—]—[^\s—”\"’'」』】\])]", dash_text):
                     emit(
                         "em_dash_overuse",
                         ch,

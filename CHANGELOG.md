@@ -1,5 +1,10 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.8 (2026-12-30)
+
+- Dọn file nguồn trước khi tạo dự án. Trên PC, `publish pull` tải truyện của mình qua phiên Hako đã đăng nhập, thay cho tải công khai. Hỗ trợ nối khi gián đoạn, đăng kèm chú thích, sửa đúng lần xuất hiện và xuất EPUB có bìa, tác giả.
+- Đồng bộ đề xuất W2, nối bản ghép W3, sửa cảnh báo W4 và gom sửa lặp. Giải mã ID cạnh CAST sang tên/giới tính hiện hành (ưu tiên khớp cảnh), khử lặp `CEO_LOCK`, hiện tên/giới tính/mẩu `remark` và cảnh báo rớt trường khi xem trước `patch relation`, bổ sung kỷ luật xưng hô tiếng Việt cho cẩm nang và các chặng. Chỉ nâng Core. Sau cập nhật, mở đọc lại `UPGRADE.md`. Chỉ di cư khi được giao, sau `REVIEW`. Rà hồ sơ cũ phải kiểm **trước khi ghi**.
+
 ## 2.1.7 (2026-12-29)
 
 - W4 có thể ghép lý do sửa vào báo cáo cho người đọc sau QA mù bằng `batch render-report`. Gói soát gom lỗi lặp và giữ đủ vị trí.
@@ -218,7 +223,7 @@ The ZIP updater now merges release versions into the local workspace and restore
 ### Added
 - **`G08` Bounded Continuous Execution (`ADOPT_EXPERIMENTAL`, Single Canonical Writer):** Added `--mode continuous_work_order` and `--work-order-id` to `batch.py w3-next` (removing the `parallel_frozen` 3-chunk cap while claiming contiguous frontier slices under `.novel.lock`, enforcing prior `claimed` chunk `RESUME FIRST`, and emitting a shared Work Order static prefix `packs/<work_order_id>_static_prefix.md` referenced per pack to eliminate duplicate prompt overhead).
 - **Read-Only Worker Gate & Fail-Closed Continuity (`W3_CONTINUITY_STALE`):** Added `--check-only` to `integrity.py validate-w3-chunk` (zero lock / zero state mutation for `w3-chunk-translator` workers); added `_common.check_w3_continuity_stale` and per-chunk `continuity_pin` (`seam_mode`, `w4_seam_check_required`, `prev_chunk_output_sha256`, `provisional_newterms_pins`) enforced across `validate-w3-chunk`, `w3-record`, and `merge-w3-direct` so upstream failures, reclaims, or changed outputs/provisional newterms fail closed downstream; added idempotent `W3SEAM_<batch_id>_g<gen>` queue items to `WORKFLOW_FEEDBACK_QUEUE.jsonl` (`target_stage: "W4"`) for `parallel_frozen` seams.
-- **`G12` Trigger-Driven Cold-Shelf & `G08` Benchmark Spec:** Added [presets/RARE_CASE_INDEX.md](presets/RARE_CASE_INDEX.md) (`RC-01`..`RC-06` lookup matrix + explicit `NEVER_COLD_SHELF` safety boundary) and `workflow/BENCHMARK_PROTOCOL_G08.md` (6 execution units + 3-tier end-to-end benchmark protocol through accepted `W4` Reader with zero arbitrary unmeasured thresholds).
+- **`G12` Trigger-Driven Cold-Shelf & `G08` Benchmark Spec:** Added `presets/RARE_CASE_INDEX.md` (`RC-01`..`RC-06` lookup matrix + explicit `NEVER_COLD_SHELF` safety boundary) and `workflow/BENCHMARK_PROTOCOL_G08.md` (6 execution units + 3-tier end-to-end benchmark protocol through accepted `W4` Reader with zero arbitrary unmeasured thresholds).
 
 ### Changed
 - Removed unmeasured context-percentage heuristics (`60–70%`) from `WORKSPACE.json` and `workflow/stages/W4_READER_QA.md` in favor of observable context-pressure triggers, and synchronized contracts (`AGENTS.md`, `WORK_ORDER_TEMPLATE.md`, `W1`/`W3_DIRECT`/`W4`/`W6`, `CLI_INTERFACE.md`, `SCHEMA_CONSUMER_MATRIX.md`, `nwu-direct-translate`, `START_HERE.md`, `UPGRADE.md`).

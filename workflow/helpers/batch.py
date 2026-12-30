@@ -46,36 +46,7 @@ _CJK_STOPWORDS = {
     "知道", "不會", "到了", "也是", "突然", "立刻", "馬上",
 }
 
-_COMPACT_MASTER_FIELDS: tuple[str, ...] = (
-    "canonical_id",
-    "source",
-    "source_variants",
-    "target",
-    "senses",
-    "uses",
-    "category",
-    "gender",
-    "scope",
-    "decision_status",
-    "negative_guards",
-    "first_use",
-    "remark",
-)
-
-
 from workflow.helpers.terms import project, scoped_notes, live_glossary
-
-def _compact_master_term(term: dict[str, Any]) -> dict[str, Any]:
-    """Keep the note with its pinned W2 term, including global entries."""
-    out: dict[str, Any] = {}
-    for k in _COMPACT_MASTER_FIELDS:
-        if k not in term:
-            continue
-        v = term[k]
-        if v is None or v == "" or v == []:
-            continue
-        out[k] = v
-    return out
 
 
 _HAN_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]")
@@ -183,10 +154,6 @@ def _compute_source_volume_stats(
         "primary_count": primary_count,
         "chapter_char_stats": ch_stats,
     }
-
-
-def _dump_compact_json_bytes(obj: Any) -> bytes:
-    return (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
 
 
 def _dump_one_record_per_line_json_bytes(doc):
@@ -1617,7 +1584,7 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         cm_rows = cm.read_chapter_map(novel_dir)
 
         encoding = (args.source_encoding or profile.get("source_encoding", "utf-8")).lower()
-        if encoding not in {"utf-8", "utf8", "gb18030"}:
+        if encoding not in {"utf-8", "utf-8-sig", "utf8", "gb18030"}:
             raise cm.NWUError(cm.EXIT_USAGE, "UNSUPPORTED_ENCODING", f"Unsupported source encoding: {encoding}")
 
         # Lossless decode check -> exit 6 on any decode error or U+FFFD
@@ -1643,21 +1610,11 @@ def cmd_check_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         format_issues = _check_profile_format(decoded_text, profile)
         if decoded_text.startswith("\ufeff"):
             format_issues.append("UTF8_BOM_FORBIDDEN")
-        hyg_max_chars, hyg_openers, hyg_extra = cm.extract_zh_hygiene_config(profile)
-        zh_hygiene_noise_count = 0
-        zh_hygiene_samples: list[dict[str, Any]] = []
-        for ln_idx, ln in enumerate(decoded_text.splitlines(), start=1):
-            st_ln = ln.strip()
-            if cm.is_zh_hygiene_noise_line(
-                st_ln,
-                max_chars=hyg_max_chars,
-                dialogue_openers=hyg_openers,
-                extra_patterns=hyg_extra,
-            ):
-                zh_hygiene_noise_count += 1
-                if len(zh_hygiene_samples) < 10:
-                    zh_hygiene_samples.append({"line": ln_idx, "preview": st_ln[:120]})
         slices = cm.parse_chapters_from_bytes(utf8_bytes, profile, mode="source")
+        drops = _hygiene_removals(slices, profile)
+        hyg_max_chars = cm.extract_zh_hygiene_config(profile)[0]
+        zh_hygiene_noise_count = len(drops)
+        zh_hygiene_samples = [dict(line=i,preview=r["text"][:120]) for i,r in list(drops.items())[:10]]
 
         # Check duplicate chapter headings
         slices_by_ch: dict[int, cm.ChapterSlice] = {}
@@ -1879,7 +1836,7 @@ def cmd_pending_terms(workspace: Path, args: argparse.Namespace) -> dict[str, An
     novel_dir = cm.get_novel_dir(workspace, novel_id)
     batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id)
 
-    src_path = cm.check_input_path(args.source_clean, workspace, novel_id=novel_id)
+    src_path = cm.check_input_path(args.source_clean if args.source_clean is not None else batch_dir/"SOURCE_CLEAN.txt", workspace, novel_id=novel_id)
     out_path = cm.check_output_path(
         args.out,
         batch_dir / "staging",
@@ -2140,7 +2097,7 @@ def _window_glossary(terms,watchlist,text,*,compact=False,debt=None,risky=None,l
             if term.get("canonical_id") and has_unresolved_remark(display_note(term)):
                 meta.insert(0, term["canonical_id"])
             mode = ""
-        if term.get("locked"):
+        if term.get("locked") and not any("ceo_lock" in x.casefold() for x in meta):
             meta.append("CEO_LOCK")
         meta = list(dict.fromkeys(v.strip() for v in [*meta,*sense_notes(term)]))
         lead = "xét đúng nghĩa trong cảnh" if conditional else "→"
@@ -2167,8 +2124,8 @@ def _authority(nd):
     return doc
 
 
-def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,tail="",*,legacy=False):
-    from workflow.helpers.terms import relations_for
+def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,tail="",*,legacy=False,projected=None):
+    from workflow.helpers.terms import relations_for, active_projected_terms
     if master.get("schema_version")!=2:
         return []
     first = chapters[0]
@@ -2182,12 +2139,46 @@ def _cast_lines(nd,master,state,chapters,text,parts,first_line=1,profile=None,ta
     if legacy:
         return ["CAST " + json.dumps(r,ensure_ascii=False,separators=(",",":")) for r in rows]
 
+    scene_terms = projected if projected is not None else project(master["terms"], state.get("edition_id"), chapters)
+    all_by_cid = {t["canonical_id"]: t for t in scene_terms if t.get("canonical_id")}
+    scene_text = (tail + "\n" + text) if tail else text
+    matched_by_cid = {
+        t["canonical_id"]: t
+        for t in active_projected_terms(scene_terms, source_text=scene_text, include_branch_c=True)
+        if t.get("canonical_id")
+    }
+
+    def label_term(t):
+        g = t.get("gender")
+        return f"{t['target']} ({g})" if g and g not in ("unknown", "not_applicable") else t["target"]
+
+    def fmt_side(data):
+        out = []
+        name = data.get("name")
+        if name:
+            out.append(f"name={name}")
+        raw_ids = data.get("ids") or []
+        if raw_ids:
+            source_map = matched_by_cid if any(cid in matched_by_cid for cid in raw_ids) else all_by_cid
+            matched = list(dict.fromkeys((source_map[cid]["target"], label_term(source_map[cid])) for cid in raw_ids if cid in source_map))
+            if matched:
+                if name and len(matched) == 1 and matched[0][0] == name:
+                    out[-1] = f"name={matched[0][1]}"
+                else:
+                    out.append(" / ".join(dict.fromkeys(lbl for _, lbl in matched)))
+            else:
+                out.append(f"ids={raw_ids}")
+        for k, v in data.items():
+            if k not in ("name", "ids") and v not in (None, "", [], {}):
+                out.append(f"{k}={v}")
+        return " ".join(out)
+
     def fields(data):
         return " ".join(f"{k}={v}" for k,v in data.items() if v not in (None, "", [], {}))
     def render(edge):
         extra = {k:v for k,v in edge.items() if k not in ("id","from","to","from_ch","through_ch")}
         line = (f"CAST {edge['id']} C{edge['from_ch']}–{edge['through_ch'] or '*'} "
-                f"{fields(edge['from'])} → {fields(edge['to'])} · {fields(extra)}")
+                f"{fmt_side(edge['from'])} → {fmt_side(edge['to'])} · {fields(extra)}")
         return " ".join(line.splitlines())
     return [render(edge) for edge in rows]
 
@@ -2257,7 +2248,7 @@ def cmd_slice_window(workspace,args):
         context = list(review_terms(terms,state.get("edition_id"),n)) if w4 else project(terms,state.get("edition_id"),[n])
         row["terms"] = _window_glossary(context,watch,row["source"],compact=True,debt=debt,risky=risky)[0]
         prior = _previous(nd,profile,state,n) if n-1 not in src else ""
-        row["terms"].extend(_cast_lines(nd,master,state,[n],row["source"],src,tail=prior))
+        row["terms"].extend(_cast_lines(nd,master,state,[n],row["source"],src,tail=prior,projected=context))
         if w4:
             for term in context:
                 for old in old_names(term,row["target"]):
@@ -2303,7 +2294,6 @@ def cmd_slice_window(workspace,args):
         snapshot["legacy_verify_ids"] = sorted(debt)
         snapshot["risky_old_hits"] = sorted(risky)
     return write_window(pack,wanted)
-
 
 
 _RETIRED_CONFIG_KEYS = frozenset({
@@ -2678,23 +2668,28 @@ def cmd_reduce_staging(workspace,args):
             if not isinstance(row,dict):
                 raise cm.NWUError(cm.EXIT_USAGE,"INVALID_ITEM",str(file))
             if args.stage=="w2":
-                op = row.get("op")
-                if op=="master_adjustment":
-                    row["op"]="adjust_master"
-                if "term" in row and isinstance(row["term"],dict):
-                    term = row["term"]
-                else:
-                    term = row
-                src_name = term.get("term_cn") or term.get("term_source") or term.get("source")
-                value = term.get("proposed_target") or term.get("expected_target") or term.get("target")
-                qa_id = str(row.get("qa_id") or term.get("qa_id") or "").strip()
-                pack_id = str(row.get("pack") or row.get("proposal_pack") or file.name).strip()
-                if qa_id:
-                    sig = (src_name, value, str(term.get("canonical_id") or row.get("canonical_id") or ""))
-                    prev_sig = qa_identity.setdefault((pack_id, qa_id), sig)
-                    if prev_sig != sig:
-                        unresolved.append(dict(file=file.name, pack=pack_id, qa_id=qa_id,
-                                               qa_identity_conflict=[prev_sig, sig]))
+                if "term" in row and not isinstance(row["term"],dict):
+                    raise cm.NWUError(cm.EXIT_USAGE,"INVALID_ITEM",str(file))
+                term = cm.normalize_proposal(row, file.name)
+                src_name = term.get("source")
+                value = term.get("target") or term.get("expected_target")
+                identity = (row["pack"],row["qa_id"])
+                prior_row = qa_identity.setdefault(identity,row)
+                if prior_row is not row:
+                    def core(obj):
+                        return {k:v for k,v in {**obj,**obj.get("term",{})}.items()
+                                if k not in {"term","chapters","source_variants"}}
+                    if core(prior_row)!=core(row):
+                        unresolved.append(dict(file=file.name, pack=identity[0], qa_id=identity[1],
+                                               qa_identity_conflict=[core(prior_row),core(row)]))
+                    else:
+                        dest_term = prior_row.get("term",prior_row)
+                        for field in ("chapters","source_variants"):
+                            for other in (row,term) if row is not term else (row,):
+                                if isinstance(other.get(field),list):
+                                    dest = (prior_row if field in prior_row else dest_term).setdefault(field,[])
+                                    dest.extend(v for v in other[field] if v not in dest)
+                        continue
                 key = (src_name, *(str(term.get(k) or row.get(k) or "") for k in ("canonical_id","meaning","sense_id","edition_id","scope","condition","context_condition","question")))
                 lookup = row.get("needs_research") or term.get("needs_research")
                 if key[0] and (not value or lookup):
@@ -2704,7 +2699,7 @@ def cmd_reduce_staging(workspace,args):
                         lookup_rows.add(pos)
                     if pos not in group:
                         group.append(pos)
-                if not value or lookup or row.get("op") not in ("new_term","adjust_master","watchlist","add","update","delete") or not key[0]:
+                if not value or lookup or row.get("op") not in ("new_term","adjust_master","watchlist") or not key[0]:
                     unresolved.append(dict(file=file.name,unknown=row))
                 else:
                     from workflow.helpers.terms import interval
@@ -2747,7 +2742,7 @@ def cmd_reduce_staging(workspace,args):
             return str(row.get("term",row).get("category") or "")
         locked_terms = []
         mp = cm.assert_no_junction_escape(nd/"MASTER_GLOSSARY.json", nd)
-        if mp.is_file():
+        if roots and mp.is_file():
             try:
                 mg_doc = cm.read_json_file(mp)
                 for t in mg_doc.get("terms") or []:
@@ -3009,7 +3004,7 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         prof["secondary_mixins"] = [cm.validate_genre_slug(str(m).strip(), "--secondary-mixin") for m in raw_mixins]
     pin_primary = bool(getattr(args, "pin_primary_source", False))
     pin_source_arg = getattr(args, "primary_source_file", None)
-    if pin_primary:
+    if pin_primary or pin_source_arg is not None:
         if not pin_source_arg:
             raise cm.NWUError(
                 cm.EXIT_USAGE,
@@ -3117,7 +3112,7 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         for rel_sub in ("SOURCE/ORIGINAL", "SOURCE/WITNESSES", "SOURCE/CORRECTED", "batches", "staging",
                         "assets/covers", "assets/banners", "assets/illustrations"):
             (stage_dir / rel_sub).mkdir(parents=True, exist_ok=True)
-        if pin_primary:
+        if pin_primary or pin_source_arg is not None:
             original = stage_dir / "SOURCE/ORIGINAL" / pin_src_path.name
             with original.open("xb") as out:
                 out.write(src_bytes)
@@ -3209,7 +3204,6 @@ def cmd_init_novel(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-
 def _chunk_path(bd,name):
     if not name or Path(name).is_absolute() or ".." in Path(name).parts:
         raise cm.NWUError(cm.EXIT_CONFLICT,"INVALID_CHUNK_PATH",str(name))
@@ -3277,7 +3271,7 @@ def _direct_pack(nd,bd,profile,state,parts,chunk,*,master=None):
     terms = project(master["terms"],state.get("edition_id"),numbers,texts=texts)
     legacy = chunk.get("pack_mode") != "compact_v2"
     rows,_,_ = _window_glossary(terms,watch,text,compact=_compact_mode(chunk),legacy=legacy)
-    rows.extend(_cast_lines(nd,master,state,numbers,text,parts,chunk.get("lines",[1])[0],profile,legacy=legacy))
+    rows.extend(_cast_lines(nd,master,state,numbers,text,parts,chunk.get("lines",[1])[0],profile,legacy=legacy,projected=terms))
     # Reader anchors are contextual guidance, never source line coordinates.
     for rec in scoped_notes(cm.read_negative_keep(nd.parent.parent, nd),state,chunk["chapters"]):
         ch, scope = rec["chapter_id"], rec["scope"]
@@ -3399,7 +3393,6 @@ def cmd_w3_next(workspace,args):
 def cmd_w3_record(workspace,args):
     from workflow.helpers.integrity import validate_chunk
     return validate_chunk(workspace,args,record=True)
-
 
 
 _ADOPTION_PRONOUN_STYLE_KEYS = frozenset({
@@ -4016,14 +4009,102 @@ def _source_layout(text,profile):
     return text.replace("\n","\r\n") if profile.get("source_eol") == "CRLF" else text
 
 
-def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
-    """Deterministic zh source cleaner with --dry-run preview, --plan-sha approval, removal details, & POSTED guard."""
-    novel_id = cm.validate_identifier(args.novel, "--novel")
-    novel_dir = cm.get_novel_dir(workspace, novel_id)
-    profile = cm.load_novel_profile(workspace, novel_dir)
-    edition_id = getattr(args, "edition", None) or profile["primary_edition_id"]
-    cm.validate_identifier(edition_id, "--edition")
+def _standalone_out(path, workspace):
+    raw = Path(path).absolute()
+    target = cm.check_input_path(path, workspace)
+    reserved = {"novels","user_config","workflow","core","tools","presets","schemas","docs","tests","shared",
+                ".git",".github",".claude",".agents",".opencode",".cursor",".codex",".idea",".vscode","_gemini_tasks"}
+    for part in (raw, *raw.parents):
+        if (part.name.endswith((" ", ".")) or (part.name.startswith(".") and part.name.casefold() in reserved)
+                or part.is_symlink() or (part.exists() and getattr(part.lstat(), "st_file_attributes", 0) & 1024)):
+            raise cm.NWUError(cm.EXIT_CONFLICT, "UNSAFE_OUTPUT", str(part))
+    root = workspace.resolve()
+    if target.exists() or (target.is_relative_to(root) and
+                           target.relative_to(root).parts[0].casefold() in reserved):
+        raise cm.NWUError(cm.EXIT_CONFLICT, "CLEAN_OUT_PROTECTED", str(target))
+    return target
 
+
+def _source_lines(sp):
+    # Match the chapter parser's CR/LF line numbers even inside Unicode prose.
+    return [line.rstrip("\r\n") for line in io.StringIO(sp.raw_bytes.decode("utf-8"), newline="")]
+
+
+def _hygiene_removals(spans, profile):
+    max_chars, dialogue_openers, extra_noise_res = cm.extract_zh_hygiene_config(profile)
+
+    policy = profile.get("author_note_policy") or {}
+    patterns = policy.get("separator_patterns") or [r"^(?:[（(]本章完[）)]|(?:PS|ps|P\.S\.)[:：]|作者有话说)"]
+    keep_notes = [re.compile(p) for p in patterns if p.strip()] if policy.get("preserve_in_full_reader") else []
+
+    line_chapter_freq: collections.Counter[str] = collections.Counter()
+    if len(spans) >= 4:
+        for sp in spans:
+            sp_body = _source_lines(sp)[1:]
+            sp_nonempty = [idx for idx, ln in enumerate(sp_body) if ln.strip()]
+            sp_boundary = set(sp_nonempty[:3]) | set(sp_nonempty[-5:])
+            unique_lines = {
+                sp_body[idx].strip()
+                for idx in sp_boundary
+                if 4 <= len(sp_body[idx].strip()) <= 80
+            }
+            for ln in unique_lines:
+                line_chapter_freq[ln] += 1
+    watermark_lines = {ln for ln, cnt in line_chapter_freq.items() if len(spans) >= 4 and (cnt / len(spans)) >= 0.6}
+
+    def noise(s, zone):
+        return cm.is_zh_hygiene_noise_line(s, max_chars=max_chars, dialogue_openers=dialogue_openers, extra_patterns=extra_noise_res)
+
+    drops = {}
+    for sp in spans:
+        body = _source_lines(sp)[1:]
+        indices = [i for i, ln in enumerate(body) if ln.strip()]
+        boundary = set(indices[:3] + indices[-5:])
+        for i in indices:
+            text = body[i].strip()
+            zone = "boundary" if i in boundary else "interior"
+            if any(p.search(text) for p in keep_notes):
+                if not re.fullmatch(r"[（(]?本章完[）)]?", text) or any(
+                    other.strip() and (any(p.search(other.strip()) for p in keep_notes)
+                                       or not noise(other.strip(), "boundary")) for other in body[i+1:]
+                ):
+                    continue
+            if noise(text, zone):
+                reason = "noise_pattern"
+            elif zone == "boundary" and text in watermark_lines and len(text) <= max_chars and not text.startswith(dialogue_openers):
+                reason = "watermark"
+            else:
+                continue
+            line = sp.start_line + i + 1
+            drops[line] = dict(chapter=sp.chapter_num, line=line, reason=reason, zone=zone, text=text)
+    return drops
+
+
+def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
+    standalone = args.novel is None
+    custom = getattr(args, "heading_regex", None)
+    if standalone:
+        if getattr(args, "edition", None) is not None or getattr(args, "allow_above_posted_only", False):
+            raise cm.NWUError(cm.EXIT_USAGE, "NOVEL_REQUIRED", "Edition and posted-chapter filters require --novel.")
+        novel_id = edition_id = None
+        profile = dict(chapter_heading_regex=r"^第[0-9一二三四五六七八九十百千万零两]+章(?:[：:\s].*)?$",
+                       author_note_policy=dict(preserve_in_full_reader=True))
+        if custom is not None:
+            if not custom.strip():
+                raise cm.NWUError(cm.EXIT_USAGE, "EMPTY_HEADING_REGEX", "--heading-regex")
+            try:
+                re.compile(custom)
+            except re.error as exc:
+                raise cm.NWUError(cm.EXIT_USAGE,"REGEX_COMPILE_FAIL",str(exc)) from exc
+            profile["chapter_heading_regex"] = custom
+    else:
+        if custom is not None:
+            raise cm.NWUError(cm.EXIT_USAGE,"STANDALONE_ONLY","With --novel use the project rules.")
+        novel_id = cm.validate_identifier(args.novel, "--novel")
+        novel_dir = cm.get_novel_dir(workspace, novel_id)
+        profile = cm.load_novel_profile(workspace, novel_dir)
+        edition_id = getattr(args, "edition", None) or profile["primary_edition_id"]
+        cm.validate_identifier(edition_id, "--edition")
     src_path = cm.check_input_path(args.source, workspace, novel_id=novel_id)
     raw = cm.read_bytes_strict(src_path)
     if not raw:
@@ -4051,9 +4132,9 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     utf8_raw = raw.decode(det_enc, errors="strict").lstrip("\ufeff").encode("utf-8")
     spans = cm.parse_chapters_from_bytes(utf8_raw, profile, mode="source")
     if not spans:
-        raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "NO_CHAPTERS_DETECTED", "No chapters matched chapter heading regex.")
+        raise cm.NWUError(cm.EXIT_GATE_BLOCKED, "NO_CHAPTERS_DETECTED", "No matching headings." + (" Try --heading-regex." if standalone else ""))
 
-    cm_rows = cm.read_chapter_map(novel_dir)
+    cm_rows = [] if standalone else cm.read_chapter_map(novel_dir)
     posted_set = {
         int(r["canonical_chapter"])
         for r in cm_rows
@@ -4080,28 +4161,9 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 )
 
     source_sha256 = cm.sha256_bytes(raw)
-    max_chars, dialogue_openers, extra_noise_res = cm.extract_zh_hygiene_config(profile)
-
-    policy = profile.get("author_note_policy") or {}
-    keep_notes = [re.compile(p) for p in policy.get("separator_patterns", []) if p.strip()] if policy.get("preserve_in_full_reader") else []
-
-    line_chapter_freq: collections.Counter[str] = collections.Counter()
-    if len(spans) >= 4:
-        for sp in spans:
-            sp_body = sp.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n").splitlines()[1:]
-            sp_nonempty = [idx for idx, ln in enumerate(sp_body) if ln.strip()]
-            sp_boundary = set(sp_nonempty[:3]) | set(sp_nonempty[-5:])
-            unique_lines = {
-                sp_body[idx].strip()
-                for idx in sp_boundary
-                if 4 <= len(sp_body[idx].strip()) <= 80
-            }
-            for ln in unique_lines:
-                line_chapter_freq[ln] += 1
-    watermark_lines = {ln for ln, cnt in line_chapter_freq.items() if len(spans) >= 4 and (cnt / len(spans)) >= 0.6}
-
+    drops = _hygiene_removals(spans, profile)
     cleaned_chapters: list[str] = []
-    removed_items: list[dict[str, Any]] = []
+    removed_items = list(drops.values())
     preserved_2in1: list[int] = []
     retention_violations: list[dict[str, Any]] = []
     seen_chapter_shas: dict[str, int] = {}
@@ -4110,40 +4172,19 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
     near_duplicate_chapters: list[tuple[int, int, float]] = []
 
     for sp in spans:
-        lines = sp.raw_bytes.decode("utf-8", errors="strict").replace("\r\n", "\n").replace("\r", "\n").splitlines()
+        lines = _source_lines(sp)
         heading = lines[0]
         if any(mk in heading for mk in cm.ZH_TWO_IN_ONE_MARKERS):
             preserved_2in1.append(sp.chapter_num)
         body_lines = lines[1:]
-        nonempty_indices = [idx for idx, ln in enumerate(body_lines) if ln.strip()]
-        boundary_set = set(nonempty_indices[:3]) | set(nonempty_indices[-5:])
         orig_body_chars = sum(len(ln.strip()) for ln in body_lines)
-        kept_body: list[str | None] = []
+        kept_body = []
         non_whitelist_removed_chars = 0
-        for b_idx, ln in enumerate(body_lines):
-            s = ln.strip()
-            if not s:
-                kept_body.append(ln)
-                continue
-            if any(pattern.search(s) for pattern in keep_notes):
-                kept_body.append(ln)
-                continue
-            zone = "boundary" if b_idx in boundary_set else "interior"
-            if cm.is_zh_hygiene_noise_line(s, max_chars=max_chars, dialogue_openers=dialogue_openers, extra_patterns=extra_noise_res):
-                removed_items.append({"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "noise_pattern", "zone": zone, "text": s})
-                kept_body.append(None)
-                continue
-            if (
-                zone == "boundary"
-                and s in watermark_lines
-                and len(s) <= max_chars
-                and not any(s.startswith(op) for op in dialogue_openers)
-            ):
-                removed_items.append({"chapter": sp.chapter_num, "line": sp.start_line + b_idx + 1, "reason": "watermark", "zone": zone, "text": s})
-                non_whitelist_removed_chars += len(s)
-                kept_body.append(None)
-                continue
-            kept_body.append(ln)
+        for pos, ln in enumerate(body_lines, sp.start_line + 1):
+            drop = drops.get(pos)
+            if drop and drop["reason"] == "watermark":
+                non_whitelist_removed_chars += len(drop["text"])
+            kept_body.append(None if drop else ln)
 
         # Collapse only blank runs joined by a removal. Adjacent removals share a run.
         clean_lines = []
@@ -4191,7 +4232,15 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
             raise cm.NWUError(cm.EXIT_CONFLICT,"EMPTY_AFTER_CLEAN",f"C{sp.chapter_num}")
         cleaned_chapters.append("\n".join([heading, *kept_body]) + ("\n" if sp.raw_bytes.endswith((b"\n",b"\r")) else ""))
 
-    out_text = _source_layout("".join(cleaned_chapters),profile)
+    if standalone:
+        original = utf8_raw.decode("utf-8")
+        lines = io.StringIO(original, newline="").readlines()
+        preamble = "".join(lines[:spans[0].start_line-1])
+        out_text = "".join(line for i,line in enumerate(lines,1) if i not in drops)
+        if not original.endswith(("\r","\n")):
+            out_text = out_text.removesuffix("\r\n") if out_text.endswith("\r\n") else out_text.removesuffix("\n").removesuffix("\r")
+    else:
+        out_text = _source_layout("".join(cleaned_chapters),profile)
     out_bytes = out_text.encode("utf-8")
     out_sha = cm.sha256_bytes(out_bytes)
     plan_payload = {
@@ -4202,6 +4251,8 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         "removed_items": removed_items,
         "output_sha256": out_sha,
     }
+    if standalone:
+        plan_payload.update(mode="standalone", heading_regex=profile["chapter_heading_regex"])
     plan_sha256 = cm.sha256_bytes(json.dumps(plan_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     preview_cap = 200
     result: dict[str, Any] = {
@@ -4223,6 +4274,11 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
         "duplicate_chapters": duplicate_chapters,
         "near_duplicate_chapters": near_duplicate_chapters,
     }
+    if standalone:
+        result.update(novel_id=None, preserved_preamble_bytes=len(preamble.encode()), heading_regex=profile["chapter_heading_regex"])
+    if retention_violations:
+        flagged = {r["chapter"] for r in retention_violations}
+        result["watermarks_to_check"] = [r for r in removed_items if r["reason"] == "watermark" and r["chapter"] in flagged]
     if args.apply:
         expected_plan_sha = str(getattr(args, "plan_sha", None) or "").strip().lower()
         if not expected_plan_sha:
@@ -4239,6 +4295,14 @@ def cmd_clean_source(workspace: Path, args: argparse.Namespace) -> dict[str, Any
                 f"--plan-sha {expected_plan_sha!r} does not match current clean plan {plan_sha256!r}; re-run --dry-run.",
                 {"expected_plan_sha256": plan_sha256, "got_plan_sha256": expected_plan_sha},
             )
+        if standalone:
+            if not removed_items:
+                return dict(result, status="NOOP")
+            if not args.out:
+                raise cm.NWUError(cm.EXIT_USAGE,"OUT_REQUIRED","--out is required with --apply")
+            path = _standalone_out(args.out, workspace)
+            digest = cm.atomic_write_bytes(path, out_bytes, create_only=True)
+            return dict(result, out_path=str(path), sha256=digest)
         if not args.out:
             raise cm.NWUError(cm.EXIT_USAGE, "OUT_REQUIRED", "--out is required with --apply")
         corr_root = novel_dir / "SOURCE" / "CORRECTED"
@@ -4363,7 +4427,7 @@ def build_parser() -> cm.NWUArgumentParser:
     cm.add_global_flags(sp, suppress_defaults=True)
     sp.add_argument("--novel", required=True)
     sp.add_argument("--batch", required=True)
-    sp.add_argument("--source-clean", required=True)
+    sp.add_argument("--source-clean")
     sp.add_argument("--out", required=True)
 
     sp = sub.add_parser("slice-window")
@@ -4425,7 +4489,7 @@ def build_parser() -> cm.NWUArgumentParser:
             sp.add_argument("--reissue",action="store_true")
             sp.add_argument("--same-worker-prev",metavar="CHUNK_ID",help="Same live worker, contiguous assigned predecessor only")
         else:
-            sp.add_argument("--output",required=True)
+            sp.add_argument("--output")
             sp.add_argument("--newterms")
 
     sp = sub.add_parser("scan-adoption-inputs")
@@ -4454,7 +4518,8 @@ def build_parser() -> cm.NWUArgumentParser:
 
     sp = sub.add_parser("clean-source")
     cm.add_global_flags(sp, suppress_defaults=True)
-    sp.add_argument("--novel", required=True)
+    sp.add_argument("--novel")
+    sp.add_argument("--heading-regex")
     sp.add_argument("--source", required=True)
     sp.add_argument("--edition", default=None)
     sp.add_argument("--source-encoding", default=None)
@@ -4533,14 +4598,14 @@ def _dispatch(argv: list[str]) -> tuple[dict[str, Any], bool]:
         "scan-adoption-inputs": lambda: cmd_scan_adoption_inputs(workspace, args),
         "preset-list": lambda: cmd_preset_list(workspace, args),
     }
-    is_readonly_probe = (args.subcommand=="migrate-novel" and args.dry_run) or args.subcommand in {"resume", "probe-source", "scan-adoption-inputs", "preset-list", "estimate"} or (
+    is_readonly_probe = (args.subcommand=="migrate-novel" and args.dry_run) or args.subcommand in {"resume", "probe-source", "scan-adoption-inputs", "preset-list", "estimate", "glossary-query", "term-locus-delta", "parse-range"} or (
         args.subcommand == "init-novel" and bool(getattr(args, "check_only", False))
     ) or (
         args.subcommand == "clean-source" and not bool(getattr(args, "apply", False))
     ) or (
         args.subcommand == "reduce-staging" and bool(getattr(args, "check_only", False))
     ) or (
-        args.subcommand == "split-source" and bool(getattr(args, "check_only", False))
+        args.subcommand in {"split-source","w3-next"} and bool(getattr(args, "check_only", False))
     )
     if is_readonly_probe:
         if cm.upgrade_journal_path(workspace).exists():

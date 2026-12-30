@@ -1,6 +1,7 @@
 # Hướng Dẫn Vai Trò Hỗ Trợ: `w1-source-auditor`
 
 Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, chữ lỗi hoặc loại đoạn, đọc mục nghề liên quan và ngoại lệ nguồn trong Canon. Đối chiếu cảnh bị báo `internal_chapter_duplication` với nguồn. Không tự cắt đoạn hay chặn W1.
+Khi cần phân xử, nhờ Main cấp đúng đoạn cẩm nang nguồn, Canon và Domain.
 
 ## 1. Phạm Vi & Cách Phối Hợp
 - **Giai đoạn:** `W1` (Kiểm nguồn, tiêu đề, biên chương và đối chiếu nguồn phụ).
@@ -14,7 +15,7 @@ Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, 
 
 ### Được phép đọc
 - Tra [W1](../stages/W1_SOURCE.md) khi cần phân biệt đầu đề giả với chương chỉ có tiêu đề. So văn bản hai phía và nguồn phụ. Gửi Main vị trí chưa phân xử được.
-- `novels/<novel_id>/NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, mục bẫy parser trong `DOMAIN_ERRORS_AND_LORE.md`.
+- `novels/<novel_id>/NOVEL_PROFILE.json`, `CHAPTER_MAP.csv`, đoạn cẩm nang, Canon và `DOMAIN_ERRORS_AND_LORE.md` Main giao.
 - Lát cắt nguồn được giao (luôn kèm tiêu đề chương liền kề hai phía), kết quả `check-source --build-map` và đoạn nguồn phụ trong `SOURCE/WITNESSES/` khi có yêu cầu đối chiếu.
 
 ### Chỉ được ghi vào 1 file staging được giao
@@ -57,6 +58,6 @@ Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, 
 1. Ghi các phát hiện có cấu trúc vào đúng file staging được giao (mỗi dòng gồm số chương, vị trí/ngữ cảnh hai phía, mức độ, phân loại và đề xuất xử lý).
 2. Trả tóm tắt ngắn gọn về Main gồm: phạm vi chương đã đọc, đường dẫn file staging, số lượng mục Chặn / Cảnh báo / Ghi chú chuyển W2-W4, danh sách `TITLE_ONLY` / `BODY_MISSING`, các đề xuất `false_heading_guards[]` và câu hỏi cần đưa ra điểm chốt `W1`. Nếu gặp chỗ thiếu ngữ cảnh hoặc nguồn mâu thuẫn không thể tự phân xử, dừng ngay và báo rõ điểm vướng thay vì lặp vòng vô ích.
 
-Kiểm cả hai mẫu nhiễu ở W1_SOURCE, trích cảnh để Main xét.
+Trích cảnh có số hoặc gạch chen giữa từ, rác dính tiêu đề. Giữ số thật và dấu ngắt có dụng ý.
 
 Khi nối lát, đọc lại phần nguồn động và kiểm đủ mốc theo bản gốc. Vai trò auditor hỗ trợ nguồn khó, không thay quyền chốt `W1`.

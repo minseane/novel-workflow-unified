@@ -42,7 +42,6 @@ class _EmergencyRecoverError(RuntimeError):
         self.message = message
 
 
-
 def _stdlib_assert_no_junction(path: Path, root: Path) -> Path:
     """Pure-stdlib lexical containment and junction/symlink prefix check."""
     root_abs = Path(os.path.abspath(os.fspath(root)))
@@ -653,17 +652,6 @@ LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
 CORE_TEXT_SUFFIXES = frozenset({".md", ".json", ".jsonl", ".csv", ".yaml", ".yml", ".txt", ".py"})
 
 # Built without embedding literal prohibited tokens in source text
-_PROHIBITED_CORE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:" + r"[/\\](?!\])"), "DRIVE_LETTER_PATH"),
-    (re.compile(r"\b" + "K" + r"\s*=\s*" + "5" + r"\b"), "LEGACY_K_PARAM"),
-    (re.compile("/".join(("6", "10", "12", "28"))), "LEGACY_BUCKET_RATIO"),
-    (re.compile("W3_" + "TRANSLATION"), "LEGACY_W3_TOKEN"),
-    (re.compile("JOB3" + r"\s+" + "TRANSLATE"), "LEGACY_JOB3_TOKEN"),
-    (re.compile(r"\[\[" + "FILL:"), "UNFILLED_PLACEHOLDER"),
-    (re.compile(r"\b" + "TO" + "DO" + r"\b"), "STUB_MARKER_A"),
-    (re.compile(r"\b" + "TB" + "D" + r"\b"), "STUB_MARKER_B"),
-)
-_USER_NOVEL_PATH_RE = re.compile(r"\bnovels/(?!_template(?:/|\b))[A-Za-z0-9][A-Za-z0-9._-]*/")
 
 
 # ---------------------------------------------------------------------------
@@ -970,11 +958,19 @@ def _quote_mix(text):
     return [dict(check="mixed double quotes", straight=straight, curved=curved)] if straight and curved else []
 
 
+def _raw0_input(args, bd, state):
+    if getattr(args, "raw0", None) is not None:
+        return args.raw0
+    digest = state.get("w3_merged_sha")
+    if args.origin=="manual" or not digest:
+        raise NWUError(EXIT_USAGE,"RAW0_REQUIRED","Supply --raw0 for manual intake or merge W3 first.")
+    return assert_no_junction_escape(bd/"staging"/f"merged_{digest[:16]}.txt",bd)
+
+
 def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
     with helper_system_lease(workspace, "integrity:intake-raw0"):
         novel_dir = get_novel_dir(workspace, args.novel)
         batch_dir = get_batch_dir(workspace, args.novel, args.batch, must_exist=False)
-        raw0_src = check_input_path(args.raw0, workspace, novel_id=args.novel)
 
         with novel_commit_lock(novel_dir):
             if not batch_dir.is_dir():
@@ -984,6 +980,7 @@ def cmd_intake_raw0(workspace: Path, args: Any) -> dict[str, Any]:
             bs = load_batch_state(workspace, batch_dir)
             source = read_bytes_strict(batch_dir/"SOURCE_CLEAN.txt")
             _check_input_scope(novel_dir, batch_dir, bs, profile, source)
+            raw0_src = check_input_path(_raw0_input(args,batch_dir,bs), workspace, novel_id=args.novel)
             # Read --raw0 ONCE strictly as UTF-8 with zero U+FFFD (exit 6 on IO/decode error)
             raw0_bytes = read_bytes_strict(raw0_src)
             try:
@@ -1350,7 +1347,7 @@ def validate_chunk(workspace,args,*,record=False):
                 raise NWUError(EXIT_CONFLICT,"INVALID_CANDIDATE",str(name))
             return source
 
-        if candidate is None and path != check_input_path(args.output,workspace,nd.name):
+        if candidate is None and getattr(args,"output",None) is not None and path != check_input_path(args.output,workspace,nd.name):
             raise NWUError(EXIT_CONFLICT,"WRONG_ASSIGNMENT",str(path))
         source = read_bytes_strict(bd/"SOURCE_CLEAN.txt")
         if sha256_bytes(source)!=state.get("source_clean_sha"):
@@ -1594,7 +1591,6 @@ def _workspace_upgrade(root, version):
     preview.update(previous=old, target=new)
     updated = (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode() if (new != old or retired_meta) else original
     return path, original, updated, preview
-
 
 
 _PRODUCT = "novel-workflow-unified"
@@ -1860,8 +1856,6 @@ def _upgrade_entry(workspace,args):
         result=run(args)
         expected=getattr(args,"target_version",None) or str((result.get("workspace_version") or {}).get("target","")).lstrip("v")
         return finalize(result, expected)
-    if args.allow_retire:
-        raise NWUError(EXIT_USAGE,"RETIRE_REQUIRES_PINNED_ZIP","Use the reviewed ZIP for retirements")
     with tempfile.TemporaryDirectory(prefix="upgrade-") as tmp:
         try:
             path,tag,digest=_download_release(workspace,Path(tmp))
@@ -2009,7 +2003,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
     sv_live_path = sp_dir / "SYSTEM_VERSIONS.json"
     old_tracked: dict[str, Any] = {}
     old_release = None
-    def _classify_upgrade_live() -> tuple[dict[str, Any], Any, list[str], list[str], list[str], list[str]]:
+    def _classify_upgrade_live(live_core) -> tuple[dict[str, Any], Any, list[str], list[str], list[str], list[str]]:
         o_tracked: dict[str, Any] = {}
         o_release: Any = None
         if sv_live_path.is_file():
@@ -2050,6 +2044,8 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 a_files.append(rel)
             else:
                 u_files.append(rel)
+        # The post-swap manifest includes every file in managed roots, even local additions.
+        conflicts.extend(sorted(set(live_core) - paths))
         if conflicts:
             raise NWUError(EXIT_CONFLICT, "UPGRADE_LOCAL_CONFLICT",
                 "Keep local changes. Compare with --base-dir pointing to the previous clean distribution or install separately.",
@@ -2082,7 +2078,7 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
         }
 
     if check_only:
-        _ot, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        _ot, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live(collect_tracked_core_files(ws_real))
         *_, version_preview = _workspace_upgrade(ws_real, project["version"])
         return _summary()
 
@@ -2116,9 +2112,10 @@ def cmd_upgrade_zip(workspace: Path, args: Any) -> dict[str, Any]:
                 },
             )
 
-        old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live()
+        live_core = collect_tracked_core_files(ws_real)
+        old_tracked, old_release, added_files, updated_files, unchanged_files, removed_files = _classify_upgrade_live(live_core)
         marker, original, updated, version_preview = _workspace_upgrade(ws_real, project["version"])
-        pre_manifest_sha = compute_core_manifest_sha(collect_tracked_core_files(ws_real))
+        pre_manifest_sha = compute_core_manifest_sha(live_core)
         if (not (added_files or updated_files or removed_files) and updated == original
                 and sv_live_path.read_bytes() == members[sv_rel] and pre_manifest_sha == inc_manifest_sha):
             return _summary()
@@ -2317,7 +2314,6 @@ def _cache_path_allowed(name):
             and not any(ch in name for ch in ("\\", ":", "\x00"))
             and parts[0].casefold() not in {"user_config", "_gemini_tasks", "_drive_superseded", ".git", "releases"}
             and (parts[0].casefold() != "novels" or parts[1:2] == ["_template"]))
-
 
 
 def collect_core_hydration_files(workspace: Path) -> tuple[dict[str, Any], str, dict[str, bytes], int, int]:
@@ -2634,7 +2630,7 @@ def build_parser() -> NWUArgumentParser:
     add_global_flags(p_raw0, suppress_defaults=True)
     p_raw0.add_argument("--novel", required=True)
     p_raw0.add_argument("--batch", required=True)
-    p_raw0.add_argument("--raw0", required=True)
+    p_raw0.add_argument("--raw0")
     p_raw0.add_argument("--origin", default="w3_direct", choices=["w3_direct", "manual"])
 
     for name in ("validate-w3-chunk","merge-w3-direct"):
@@ -2644,7 +2640,7 @@ def build_parser() -> NWUArgumentParser:
         sp.add_argument("--batch",required=True)
         if name=="validate-w3-chunk":
             sp.add_argument("--chunk-id",required=True)
-            source = sp.add_mutually_exclusive_group(required=True)
+            source = sp.add_mutually_exclusive_group()
             source.add_argument("--output",help="Assigned translation path")
             source.add_argument("--candidate-file",help="Read-only draft in this batch staging directory, or - for UTF-8 stdin")
             sp.add_argument("--newterms")

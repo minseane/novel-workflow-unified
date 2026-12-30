@@ -576,44 +576,6 @@ def _hako_spacing(text: str) -> str:
     return "\n".join(out)
 
 
-def _format_hako_chapter(
-    sl: cm.ChapterSlice,
-    profile: dict[str, Any],
-    sep_regexes: list[re.Pattern[str]],
-    *,
-    strip_author_notes: bool | None = None,
-) -> tuple[bytes, bool]:
-    """Render one chapter for Hako export per NOVEL_PROFILE.json rules (default keeps author notes)."""
-    do_strip = _resolve_strip_author_notes(profile, "hako_txt", "auto") if strip_author_notes is None else bool(strip_author_notes)
-    data, stripped, _ = _format_publish_chapter_detailed(
-        sl,
-        profile,
-        sep_regexes,
-        apply_hako_prefix=True,
-        strip_author_notes=do_strip,
-    )
-    return data, stripped
-
-
-def _format_publish_chapter_plain(
-    sl: cm.ChapterSlice,
-    profile: dict[str, Any],
-    sep_regexes: list[re.Pattern[str]],
-    *,
-    strip_author_notes: bool | None = None,
-) -> tuple[bytes, bool]:
-    """Render one chapter cleanly for plain_txt/markdown/epub/custom without injecting *** hako prefix."""
-    do_strip = _resolve_strip_author_notes(profile, "plain_txt", "auto") if strip_author_notes is None else bool(strip_author_notes)
-    data, stripped, _ = _format_publish_chapter_detailed(
-        sl,
-        profile,
-        sep_regexes,
-        apply_hako_prefix=False,
-        strip_author_notes=do_strip,
-    )
-    return data, stripped
-
-
 def _detect_direction_and_lang(
     texts: list[str],
     profile: dict[str, Any] | None = None,
@@ -755,6 +717,28 @@ TOC_TITLE_BY_LANG = {
 }
 
 
+def cover_options(args, novel_dir):
+    """Read an optional local cover once. Detect media type from bytes."""
+    author = getattr(args,"author",None)
+    if author is not None and (not author.strip() or re.search(r"[\x00-\x1f]",author)):
+        raise cm.NWUError(cm.EXIT_USAGE,"INVALID_AUTHOR","Provide a non-empty name")
+    cover = None
+    if getattr(args,"cover",None):
+        root = cm.assert_no_junction_escape(novel_dir/"assets",novel_dir)
+        source = Path(args.cover)
+        if not source.is_absolute():
+            source = source.absolute() if source.is_file() else root/source
+        path = cm.assert_no_junction_escape(source,root)
+        data = cm.read_bytes_strict(path)
+        if data.startswith(b"\x89PNG\r\n\x1a\n") and path.suffix.lower()==".png":
+            cover = ("png","image/png",data)
+        elif data.startswith(b"\xff\xd8\xff") and path.suffix.lower() in {".jpg",".jpeg"}:
+            cover = ("jpg","image/jpeg",data)
+        else:
+            raise cm.NWUError(cm.EXIT_USAGE,"INVALID_COVER","Use a PNG or JPEG file matching its extension")
+    return dict(cover=cover,author=author)
+
+
 def _build_epub_bytes(
     title: str,
     novel_id: str,
@@ -764,6 +748,8 @@ def _build_epub_bytes(
     lang: str | None = None,
     rtl: bool | None = None,
     profile: dict[str, Any] | None = None,
+    cover: tuple[str,str,bytes] | None = None,
+    author: str | None = None,
 ) -> bytes:
     """Build deterministic valid EPUB 3 (+ NCX fallback) archive with reader-friendly CSS, EPUB 3 footnotes, scene breaks & RTL when applicable."""
     decoded_texts = [raw.decode("utf-8", errors="strict") for _, raw in chapter_payloads]
@@ -812,6 +798,13 @@ def _build_epub_bytes(
             '    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
             '    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>',
         ]
+        extra_metadata = f'    <dc:creator>{html.escape(author)}</dc:creator>\n' if author else ""
+        if cover:
+            ext,media,content = cover
+            filename = f"cover.{ext}"
+            _w(zf, "OEBPS/"+filename, content)
+            manifest_items.append(f'    <item id="cover-image" href="{filename}" media-type="{media}" properties="cover-image"/>')
+            extra_metadata += '    <meta name="cover" content="cover-image"/>\n'
         spine_items: list[str] = []
         nav_links: list[str] = []
         ncx_points: list[str] = []
@@ -908,7 +901,7 @@ def _build_epub_bytes(
             f'    <dc:title>{safe_title}</dc:title>\n'
             f'    <dc:language>{safe_lang}</dc:language>\n'
             f'    <meta property="dcterms:modified">{modified_iso}</meta>\n'
-            '  </metadata>\n'
+            f'{extra_metadata}  </metadata>\n'
             '  <manifest>\n'
             + "\n".join(manifest_items)
             + f'\n  </manifest>\n  <spine toc="ncx"{spine_dir_attr}>\n'
@@ -1529,6 +1522,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         split_n = raw_split_n
 
     novel_dir = cm.get_novel_dir(workspace, novel_id)
+    epub_options = cover_options(args,novel_dir)
     batch_dir: Path | None = None
     if batch_id is not None:
         batch_dir = cm.get_batch_dir(workspace, novel_id, batch_id, must_exist=False)
@@ -1749,6 +1743,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                         lang=effective_lang,
                         rtl=effective_rtl,
                         profile=profile,
+                        **epub_options,
                     )
                 except inline_notes.InlineNoteError as exc:
                     raise cm.NWUError(cm.EXIT_GATE_BLOCKED, exc.code, exc.message) from exc
@@ -1866,6 +1861,7 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
                         lang=effective_lang,
                         rtl=effective_rtl,
                         profile=profile,
+                        **epub_options,
                     )
                 return (
                     f"{stem_prefix}_Hako_{part_canon}.txt",
@@ -2258,9 +2254,6 @@ def _execute_w5_export(workspace: Path, args: argparse.Namespace, *, require_zip
         return result
 
 
-
-
-
 def cmd_w5_export(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     if not args.out_dir and not args.out_zip:
         raise cm.NWUError(cm.EXIT_USAGE,"OUTPUT_REQUIRED","Use --out-dir or --out-zip")
@@ -2284,6 +2277,8 @@ def _add_common_export_args(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--publish-format", choices=["hako_txt", "plain_txt", "markdown", "epub", "custom"], default=None)
     sp.add_argument("--custom-template", default=None, help="Path to declarative JSON custom export template")
     sp.add_argument("--reader-format", choices=["txt", "markdown", "epub"], default=None)
+    sp.add_argument("--cover", help="EPUB cover PNG or JPEG in this novel’s assets directory")
+    sp.add_argument("--author", help="EPUB author name")
     sp.add_argument("--note-mode", choices=["keep", "endnotes", "strip"], default="keep", help="How to render [[note: ...]] (default: keep)")
     sp.add_argument("--author-notes", choices=["auto", "keep", "strip"], default="auto", help="Author-note handling for publish outputs (default: auto = keep unless profile configures strip)")
     sp.add_argument("--lang", default=None, help="Optional BCP-47 language override for EPUB metadata (e.g. vi, ar, he)")

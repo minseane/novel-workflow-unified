@@ -23,7 +23,7 @@
 
 | Cặp giao tiếp triều đình / quân đội | Bề trên nói với Bề dưới | Bề dưới nói với Bề trên | Lưu ý bắt buộc |
 |---|---|---|---|
-| **Hoàng đế ↔ Quần thần** | `Trẫm – ái khanh / khanh / các khanh / <chức quan>` | `Thần / Vi thần – Bệ hạ / Hoàng thượng` | `Thần` dùng cho quan văn võ; thái giám dùng `nô tài`; dân thường dùng `thảo dân / tiểu dân`. |
+| **Hoàng đế ↔ Quần thần** | `Trẫm – ái khanh / khanh / các khanh / <chức quan>` | `Thần / Vi thần – Bệ hạ / Hoàng thượng` | Xét vai, triều đại, thời điểm và dụng ý. Không mặc định mọi nội thị đều tự xưng `nô tài`. |
 | **Thái tử / Thân vương ↔ Thuộc quan** | `Cô / Bản cung` (Thái tử), `Bản vương` (Thân vương) – `tiên sinh / ngươi / <họ chức>` | `Hạ quan / Thuộc hạ / Thần – Điện hạ / Vương gia` | `[HARD]` `本宫` ở triều đình có thể là **Thái tử** (Đông Cung) hoặc **Hoàng hậu/Phi tần** — xét đúng nhân vật! |
 | **Quan trên ↔ Quan dưới** | `Bản quan / Bản phủ / Lão phu – ngươi / <họ chức>` | `Hạ quan / Ti chức – Đại nhân / Thượng quan / Phủ doãn` | Phân biệt chức quan theo triều đại (ví dụ Tống có `Tri phủ / Thông phán`, Minh có `Tuần phủ / Tổng đốc / Nội các Đại học sĩ`, không trộn lẫn!). |
 | **Tướng soái ↔ Bộ tướng / Binh sĩ** | `Bản tướng / Bản soái – chư tướng / ngươi` | `Mạt tướng` (tướng võ) / `Tiểu nhân / Ty chức` – `Đại tướng quân / Nguyên soái / Tướng quân` | `Mạt tướng` CHỈ dùng cho võ tướng tự xưng khiêm nhường, không dùng cho văn quan! |

@@ -1,10 +1,10 @@
 # Giọng văn · `__NOVEL_ID__`
 
 ## Ngôi kể và điểm nhìn
-Ghi ngôi kể, sắc thái, khoảng cách với nhân vật, những lúc đổi điểm nhìn và cảnh làm căn cứ.
+Ghi ngôi kể, đại từ quy chiếu nhân vật chính (nếu dùng ngôi ba), sắc thái, khoảng cách với nhân vật, những lúc đổi điểm nhìn và cảnh làm căn cứ.
 
 ## Tên và kính ngữ
-Nêu cách xử lý họ tên, chức danh và kính ngữ. Dẫn ID trong MASTER_GLOSSARY cho tên và giọng từng người, CAST_RELATIONS cho cách xưng hô từng chiều.
+Nêu cách xử lý họ tên, chức danh, kính ngữ trung tính tuổi và ngoại lệ có căn cứ. Dẫn ID trong MASTER_GLOSSARY cho tên và giọng từng người, CAST_RELATIONS cho cách xưng hô từng chiều.
 
 ## Nhịp văn và dấu câu
 Ghi cách ngắt đoạn, thoại, độc thoại nội tâm và dấu câu riêng của truyện.

@@ -36,5 +36,5 @@
     "full_reader_format": "txt",
     "source_input_format": "txt"
   },
-  "notes": "Copy novels/_template/ to novels/<novel_id>/ and customize every field for the target novel."
+  "notes": "Create the project with batch init-novel --novel ID and review its settings."
 }

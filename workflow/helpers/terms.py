@@ -538,22 +538,6 @@ def sense_notes(term):
         yield "Avoid: " + "; ".join(guards)
 
 
-VALID_CAST_GENDERS = frozenset({"male", "female", "neutral"})
-
-
-def always_inject_cast_gender_block(terms, *, source_text=None):
-    rows = []
-    for term in active_projected_terms(terms, source_text=source_text, include_branch_c=True):
-        gender = term.get("gender")
-        category = str(term.get("category") or "").strip().lower().removeprefix("entity.").split(".", 1)[0]
-        if gender == "not_applicable" or (category not in {"character", "person"} if category else gender not in VALID_CAST_GENDERS):
-            continue
-        names = [s for s in forms(term) if source_text is None or present(s, source_text)]
-        condition = " · only for this character" if term.get("decision_status") == "branch_c_watchlist" else ""
-        rows.append(f"- {term['target']} ({' | '.join(names)}): {gender or 'unknown'}{condition}")
-    return "# CAST - CHARACTER GENDERS\n" + "\n".join(dict.fromkeys(rows)) + "\n" if rows else ""
-
-
 def _app_remark(text, source, target):
     """Remove only whole administrative fragments. Projected usage follows ' · '."""
     redundant = {target, f"{source} → {target}", f"{source} -> {target}", f"{source} = {target}"}
@@ -586,25 +570,3 @@ def window_term(term):
         # A batch label may precede a real variant or OCR correction.
         row["remark"] = re.sub(r"(?i)(^| · )W2 C\d+[-_]C?\d+(?:\s*[:·]\s*|$)", r"\1", note).removesuffix(" · ")
     return row
-
-
-def contextual_notes(terms):
-    """Keep actual distinctions, without repeating the dictionary in the brief."""
-    for term in terms:
-        details = list(sense_notes(term))
-        details = [" ".join(note.split()) for note in details]
-        scope = term.get("scope", "global")
-        if scope != "global" or term.get("decision_status") == "branch_b_watchlist":
-            details.insert(0, f"Check the intended sense ({scope}) before using this translation.")
-        if term.get("decision_status") == "branch_c_watchlist":
-            details.insert(0, "Only in the stated context. No automatic substitution.")
-        usage = reading_note(term.get("usage_note"),target=term.get("target"))
-        if usage:
-            details.append("Usage: " + usage)
-        if not details and not term.get("uses"):
-            continue
-        remark = _app_remark(term.get("remark") or "", term["source"], term["target"])
-        if remark and remark != usage:
-            details.append("Reference (may be outdated): " + " ".join(remark.split()))
-        if details:
-            yield f"- {term['source']} → {term['target']} · " + " · ".join(details)

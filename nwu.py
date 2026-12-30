@@ -18,7 +18,7 @@ from pathlib import Path
 DEFAULT_ROOT = Path(__file__).resolve().parent
 WIN_SOFT_PATH_WARN_LEN = 120
 SITE_PACKAGES_PARTS = frozenset({"site-packages", "dist-packages"})
-_FALLBACK_VERSION = "2.1.7"
+_FALLBACK_VERSION = "2.1.8"
 
 HELPER_MAP: dict[str, str] = {
     "batch": "workflow.helpers.batch",
@@ -26,7 +26,6 @@ HELPER_MAP: dict[str, str] = {
     "patch": "workflow.helpers.guarded_patch",
     "export": "workflow.helpers.export",
     "radar": "workflow.helpers.radar",
-    "crawl": "workflow.crawlers.hako",
     "publish": "workflow.publishers.hako",
 }
 
@@ -45,16 +44,6 @@ def _extract_cli_path_arg(rest: list[str], flag: str) -> str | None:
         if tok.startswith(prefix):
             return tok[len(prefix) :]
     return None
-
-
-def _has_cli_flag(rest: list[str], flag: str) -> bool:
-    prefix = f"{flag}="
-    for tok in rest:
-        if tok == "--":
-            break
-        if tok == flag or tok.startswith(prefix):
-            return True
-    return False
 
 
 def _resolve_version() -> str:
@@ -126,8 +115,7 @@ def _print_help() -> None:
         "  patch      term, relation, apply-reader, bulk-replace\n"
         "  export     W5 multi-format & surgical --publish-only export\n"
         "  radar      Deterministic Layer-1 zh->vi radar, Layer-3 sweep-family\n"
-        "  crawl      Clean-room novel crawler / pull adapter (hako|doctor; 3 mirrors, resume, offline --rebuild)\n"
-        "  publish    Fast Hako (map | push | edit | admin; optional Playwright)\n"
+        "  publish    Fast Hako (map | push | edit | pull | admin; optional Playwright)\n"
         "  upgrade    In-place zero-novel-copy Core upgrade from an official Release ZIP (--latest | --zip <path> | --check-reminder) [--check-only]\n"
         "  hydrate    Verify an external manifest and extract Core into a clean folder\n"
         "  diagnose   Read-only workspace, Python, helper-import, lock/WAL & upgrade health check (0 writes)\n"

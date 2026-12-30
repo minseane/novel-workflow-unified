@@ -2,22 +2,13 @@
 
 Nhắn “Nâng cấp NWU”. AI tự kiểm tra và áp dụng khi an toàn. Nếu chỉ muốn xem, nhắn “Kiểm tra bản mới, chưa nâng cấp”. Khi mẫu đổi, AI cập nhật Saved Skill nếu có công cụ hoặc gửi bạn mẫu thay thế. Xem [Gemini Tasks](docs/GEMINI_TASK_USER_SKILL.md).
 
-> “Nâng cấp NWU lên 2.1.7, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
+> “Nâng cấp NWU lên bản mới nhất, sao lưu rồi gỡ các hướng dẫn cũ đã được gộp mà tôi chưa sửa.”
 
-## From 1.6.13 to 2.0.0
+## Updates initiated from v2 (including v2.1.8)
 
-Before replacing Core, read this transition in the verified new release. Start with the installed 1.6.13 launcher. Pin the product, version and source ZIP SHA-256 to one official release. A preview or version request stays read-only. For a requested update pause active writers and check outstanding WAL and recovery journals. A cleanly paused batch may remain open.
+**2.1.8 chỉ cập nhật Core.** Giữ hồ sơ và gói W3 đang làm. Nếu đầu vào đã ghim khác bản hiện tại, đối chiếu trước khi nối.
 
-1. Run `python -B nwu.py upgrade --zip "<ZIP>" --check-only --json`. Require exit 0, `status=OK`, `check_only=true` and the expected hash. Match `removed_files` against both manifests and the installed old hashes, including the unmodified guides merged into stages and roles. Do not infer safety from a missing conflicts field. Stop on `UPGRADE_LOCAL_CONFLICT` or any uncertain provenance. Never force an edited template.
-2. The quoted request covers only unchanged superseded Core files. For a shorter request without this authority, ask once before retirement, including after `UPGRADE_RETIRE_CONFIRMATION`. “Bản mới đã gộp vài hướng dẫn cũ, bạn đồng ý để AI sao lưu rồi gỡ các bản cũ chưa chỉnh sửa không?” Never combine `--latest` and `--allow-retire`. If the temporary ZIP expired, reacquire the same release, recheck SHA-256 and preview the pinned ZIP again.
-3. With authority, use `python -B nwu.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
-4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B nwu.py --version` and `python -B nwu.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
-
-## Updates initiated from v2 (including v2.1.7)
-
-**2.1.7 chỉ cập nhật Core.** Giữ hồ sơ và gói W3 đang làm. Nếu đầu vào đã ghim khác bản hiện tại, đối chiếu trước khi nối.
-
-For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
+For a requested update, `upgrade --latest` can retire a formerly managed file only when the verified release no longer contains it and its bytes match the previous manifest. Backups, lock, journal and conflict checks still apply. Leave untracked files alone. If your old `workflow/crawlers/` contains custom files, install beside it. The 2.1.7 updater may notice them only after swapping Core. On `UPGRADE_POST_MANIFEST_MISMATCH` follow the recovery command before retrying. Python cache files are harmless. A manually supplied ZIP still needs explicit authority and the pinned path when retiring files (`--allow-retire`). Use `--check-only` for previews.
 
 **Upgrading from v2.0.3 (legacy markers & retired config keys):** The v2.1.0 updater reads legacy markers containing retired `external_translation_lane` fields and emits a clean marker on valid upgrade (never rewriting the marker during `diagnose`). `_post_check` runs uniformly after lock release for `--latest`, `--zip`, and real `NOOP` (never for previews or check-reminder). If an older v2.0.3 updater lacks `post_check`, run `python -B nwu.py diagnose --json` once from the new launcher.
 
@@ -32,6 +23,8 @@ For a requested update, `upgrade --latest` can retire a formerly managed file on
 python -B nwu.py upgrade --latest --json
 ```
 
+Use `--latest` alone for compatibility with older launchers.
+
 The assistant handles these steps. Skip the separate reminder on upgrade turns. Use `upgrade --latest` for a requested upgrade or add `--check-only` for a preview. If the installed launcher predates this flag, use the verified release launcher and ZIP procedure below. On the first writable turn, `upgrade --check-reminder` checks at most once every seven days by default. Mention a newer version in one line at the end of the first reply. Never run this in read-only mode.
 
 Use the returned `post_check` for both apply and NOOP. Only when absent, verify the version and run `diagnose --json` once in the target. No developer suites or manuscript inspection to verify Core. After a real Core upgrade succeeds, reopen the updated `UPGRADE.md` (`## After the upgrade`; on Drive B read it from the verified hydrated sandbox) before replying so current post-upgrade guidance applies. A same-tag refresh needs an explicit upgrade request because the weekly reminder compares version numbers.
@@ -39,6 +32,15 @@ Use the returned `post_check` for both apply and NOOP. Only when absent, verify 
 **Cloud.** Pin one official release, including same-tag updates. Fetch its `-source.zip` asset and `CORE_HYDRATION.zip` with `SHA256SUMS.txt` (prefer `curl -fsSL --retry 3` on Linux). Verify both SHA-256 values, the source manifest and release identity before use. Stop on mixed builds. Use the official cache directly in a fresh empty sandbox directory. Never rebuild it in the sandbox or clear an old directory. Use the verified ZIP procedure there. Before replacing full-tree files, check Drive against the opening baseline, hashing uncertain files even at equal size. Keep the merged WORKSPACE.json. Write only changes, with the cache after Core and SYSTEM_VERSIONS.json last. Follow the archive and recovery rules in [the Skill](docs/GEMINI_TASK_USER_SKILL.md). After readback, require hydrate MATCH against the independent live manifest, restore the live marker, check version and diagnose. Report Drive, PC sync and each account's Skill separately.
 
 ---
+
+## From 1.6.13 to 2.0.0
+
+Before replacing Core, read this transition in the verified new release. Start with the installed 1.6.13 launcher. Pin the product, version and source ZIP SHA-256 to one official release. A preview or version request stays read-only. For a requested update pause active writers and check outstanding WAL and recovery journals. A cleanly paused batch may remain open.
+
+1. Run `python -B nwu.py upgrade --zip "<ZIP>" --check-only --json`. Require exit 0, `status=OK`, `check_only=true` and the expected hash. Match `removed_files` against both manifests and the installed old hashes, including the unmodified guides merged into stages and roles. Do not infer safety from a missing conflicts field. Stop on `UPGRADE_LOCAL_CONFLICT` or any uncertain provenance. Never force an edited template.
+2. The quoted request covers only unchanged superseded Core files. For a shorter request without this authority, ask once before retirement, including after `UPGRADE_RETIRE_CONFIRMATION`. “Bản mới đã gộp vài hướng dẫn cũ, bạn đồng ý để AI sao lưu rồi gỡ các bản cũ chưa chỉnh sửa không?” If the temporary ZIP expired, reacquire the same release, recheck SHA-256 and preview the pinned ZIP again.
+3. With authority, use `python -B nwu.py upgrade --zip "<ZIP>" --allow-retire --json` on that exact archive. The updater checks again under lock, backs up before swap and journals recovery. Do not delete folders by hand. Under `novels/` only `novels/_template/` changes. Preserve all user novels, private preferences, local customizations and the merged workspace marker.
+4. Check the running version, manifest, `core_hydration_zip_refresh` and `saved_skill_changed`. When `post_check` is missing, run `python -B nwu.py --version` and `python -B nwu.py diagnose --json` once in the upgraded workspace. Keep warnings explicit. On Hybrid verify the PC cache and wait for Drive convergence. Check the current account’s saved Skill after any update. Do not run developer suites or load manuscripts to verify Core.
 
 ## 1. Official Release Source & Ownership Boundary
 

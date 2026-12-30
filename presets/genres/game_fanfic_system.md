@@ -35,7 +35,7 @@ Sai lầm chí mạng nhất của AI khi dịch thể loại này là **san ph�
 3. **Ký hiệu Game / Gacha / Esports (Giữ chuẩn cộng đồng Việt):**
    - Giữ nguyên: `HP`, `MP`, `EXP`, `DPS`, `Tank`, `Support`, `Buff`, `Debuff`, `CD`, `AOE`, `DOT`, `Boss`, `NPC`, `GM`, `PVP`, `PVE`, `SSR/SR`, `Gacha`, `Roll`, `Pity`, `648` (mức nạp cao nhất), `0+0` / `2+1` / `6+5` (số tinh hồn/cung mệnh + vũ khí), `AFK`, `GG`, `OP`, `Nerf`, `Bug`.
    - Giữ nguyên kaomoji/ký hiệu mạng có dụng ý: `(doge)`, `666`, `2333` (có thể chuyển thành `haha` hoặc giữ `233` tùy gu khóa ở `NEW`), `QAQ`, `Orz`, `草` (cỏ khi tả bãi cỏ, tiếng cười trong một số cộng đồng, cũng có thể là lời chửi). Đọc câu đáp kế tiếp và mức tục đã chốt.
-4. **Rào Chống Spoiler Dòng Thời Gian & Diễn Tiến Ngôn Ngữ (`Anti-Spoiler Canon Lock`):**
+4. **Đúng Mốc Dòng Thời Gian & Diễn Tiến Ngôn Ngữ (`Scene-Faithful Canon Lock`):**
    - Không dùng tên thật/thân phận tương lai của nhân vật canon (chưa được tiết lộ tại chương hiện tại của truyện) để ghi đè tên giả/mật danh ở chương đầu, và không để nhân vật ngoài kênh (như NPC) sử dụng thông tin chỉ hiện cho khán giả/độc giả.
    - Trong truyện xuyên không / Đệ Tứ Thiên Tai, giữ giọng bản địa cho NPC ở giai đoạn đầu và chỉ để lây slang hiện đại theo đúng tiến độ mà nguồn thể hiện — không kéo slang ở mốc sau về chương đầu.
 

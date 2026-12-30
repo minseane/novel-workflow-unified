@@ -56,11 +56,11 @@ Nếu phiên chat không có công cụ vẽ, hãy nhờ AI soạn câu lệnh k
 
 > “Đăng chương 150–169 vào tập 2 trên trang truyện Hako này. Chương 155 có hai ảnh đã lưu sẵn, đặt đúng chỗ rồi đối chiếu lại.”
 
-Bạn chỉ cần **gửi link trang truyện trên Hako** (hệ thống nhận cả link trang truyện như `/truyen/...`, `/ai-dich/...`, `/sang-tac/...` lẫn link quản trị `/action/series/{id}/manage`, tự suy phân mục từ link chương cùng ID trên chính trang đó mà không thêm GET) cùng dải chương và việc cần làm. Khi đích và dải đã rõ, trợ lý thực hiện thẳng qua Fast Hako (chỉ còn 4 lệnh: `publish map`, `publish push`, `publish edit`, `publish admin` và một sổ `publish/hako_ledger.json`). Nếu bạn chỉ xin xem trước hoặc có chỗ mơ hồ, trợ lý sẽ dừng ở phần đó.
+Trên PC, gửi link truyện Hako của bạn cùng tập hoặc dải chương và việc cần làm. Ví dụ “Tải chương 10–25 của truyện tôi đăng thành EPUB, giữ chú thích.” Nếu được nhắc, bạn tự đăng nhập trong cửa sổ trình duyệt. Khi đã rõ yêu cầu, trợ lý thực hiện thẳng.
 
 **Ảnh minh họa & ImgBB.** Khi bạn giao đăng chương kèm ảnh, trợ lý ưu tiên dùng link HTTPS trực tiếp bạn gửi (kể cả tệp `LINK_ANH_IMGBB*.txt` cũ) hoặc URL đã lưu trong sổ Hako. Chỉ khi cần tải tệp ảnh cục bộ chưa có link, trợ lý mới cần khóa ImgBB (`IMGBB_API_KEY` hoặc `user_config/hako_config.json["imgbb_api_key"]`). Truyện toàn chữ, link trực tiếp, xem trước hay chỉ sửa chữ đều không hỏi khóa. Nếu thiếu khóa, trợ lý sẽ hướng dẫn ngắn hai bước:
 > “1. Đăng nhập [ImgBB](https://imgbb.com). 2. Vào [trang API](https://api.imgbb.com), bấm **Get API key**. Bạn có thể dán khóa vào cuộc trò chuyện riêng này để mình lưu giúp và đăng tiếp. Hoặc tự tải ảnh lên ImgBB rồi gửi link trực tiếp.”
-Thành công chỉ báo “Đã lưu khóa ImgBB”, không in ngược khóa. Khi sửa chữ trên chương đã đăng, ảnh cũ được giữ nguyên; chỉ khi bạn yêu cầu rõ thêm/đổi ảnh thì trợ lý mới thay đúng vị trí (`--allow-image-change`). Bạn vẫn có thể tự tải ảnh lên ImgBB hoặc đổi ảnh trên web làm phương án dự phòng.
+Thành công chỉ báo “Đã lưu khóa ImgBB”, không in ngược khóa. Khi sửa chữ trên chương đã đăng, ảnh cũ được giữ nguyên; chỉ khi bạn yêu cầu rõ thêm/đổi ảnh thì trợ lý mới thay đúng vị trí. Bạn vẫn có thể tự tải ảnh lên ImgBB hoặc đổi ảnh trên web làm phương án dự phòng.
 
 | Bạn cần | Trợ lý thực hiện |
 | --- | --- |

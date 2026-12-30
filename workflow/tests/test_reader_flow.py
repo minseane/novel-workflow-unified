@@ -9,37 +9,28 @@ from workflow.helpers import _common as cm
 
 class TestReader(HelperTestBase):
     def test_export_keeps_projected_interval(self):
-        from workflow.helpers.terms import project, contextual_notes
-        term = dict(source="星", target="Star", remark="migrated from legacy · 星 → Star")
-        self.assertFalse(list(contextual_notes([term])))
-        term["remark"] += " · Migrated from historical milestones... · Demo_TERM_001 · chờ Main tra"
-        self.assertFalse(list(contextual_notes([term])))
-        term["remark"] += " · title at school | Prior: Migrated from historical milestones."
-        term["uses"] = [dict(from_chapter=2, condition="name",target="Hoshi")]
-        notes = list(contextual_notes(project([term], chapters=[2])))
-        self.assertIn("C2",notes[0])
-        self.assertIn("name → Hoshi",notes[0])
-        self.assertIn("title at school",notes[0])
-        self.assertNotIn("migrated",notes[0].lower())
-        self.assertIn("legacy",term["remark"])
+        from workflow.helpers import batch, terms
+        term = dict(source="星",target="Star",remark="Migrated from historical milestones: C001_120_APPROVED_157: Star | title at school",
+                    uses=[dict(from_chapter=2, condition="name",target="Hoshi")])
+        def render(ch):
+            return " ".join(batch._window_glossary(terms.project([term],chapters=[ch]), [], "星", compact=True)[0])
+        self.assertNotIn("Hoshi",render(1))
+        note = render(2)
+        for k in ("Hoshi","name","title at school"):
+            self.assertIn(k,note)
+        self.assertNotIn("APPROVED_157",note)
+        self.assertIn("APPROVED_157",term["remark"])
 
-    def test_brief_skips_plain_remarks_but_keeps_context(self):
-        from workflow.helpers.terms import project, contextual_notes
-        history = "Migrated from historical milestones: C001_120_APPROVED_157: Hilichurl -> C121_240_EFFECTIVE_209: Hilichurl"
-        term = dict(source="丘丘人", target="Hilichurl", remark="Previously approved in C1")
-        self.assertEqual(list(contextual_notes([term])), [])
-        term["remark"] = history + " | W2: at night"
+    def test_window_keeps_context(self):
+        from workflow.helpers import batch
+        term = dict(source="丘丘人",target="Folk",source_variants=["丘丘"],
+                    remark="Migrated from historical milestones: C001_120_APPROVED_157: Folk | W2: at night")
         for fields in (dict(scope="local"), dict(decision_status="branch_b_watchlist"),
-                       dict(decision_status="branch_c_watchlist"), dict(negative_guards=["enemy"])):
-            note = next(contextual_notes([dict(term, **fields)]))
-            self.assertIn("W2: at night", note)
-            self.assertNotIn("milestones", note)
-        term.update(remark=history, uses=[dict(from_chapter=3, condition="leader", target="Chief")])
-        self.assertFalse(list(contextual_notes(project([term], chapters=[2]))))
-        note = next(contextual_notes(project([term], chapters=[3])))
-        self.assertIn("leader → Chief", note)
-        self.assertNotIn("APPROVED_157", note)
-        self.assertEqual(term["remark"], history)
+                       dict(decision_status="branch_c_watchlist"),dict(negative_guards=["enemy"])):
+            note = batch._window_glossary([dict(term,**fields)], [], "丘丘",compact=True)[0][0]
+            self.assertIn("丘丘",note)
+            self.assertIn("at night",note)
+            self.assertNotIn("milestones",note)
 
     def test_adjacent_boundaries(self):
         from workflow.helpers import guarded_patch as gp, _common
@@ -148,7 +139,10 @@ class TestReader(HelperTestBase):
                           ["ordinary_senses_note", "canonical_id"]])
         self.assertEqual([x["alternatives"] for x in issues if "alternatives" in x], [["Star", "Hoshi"]])
         rows[3]["op"] = "adjust_master"
-        self.assertEqual([json.loads(line) for line in dst.read_bytes().splitlines()], rows)
+        actual = [json.loads(line) for line in dst.read_bytes().splitlines()]
+        self.assertEqual(len({r.pop("qa_id") for r in actual}),len(rows))
+        self.assertEqual({r.pop("pack") for r in actual},{src.name})
+        self.assertEqual(actual,rows)
         self.cli(*args, error="ATOMIC_WRITE_ERROR")
 
     def test_bulk_phrase_does_not_cascade(self):

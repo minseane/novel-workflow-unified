@@ -1,6 +1,7 @@
 # Vai trò: `w4-chunk-semantic-reviewer` (Soát ngữ nghĩa song ngữ W4)
 
 - **Zero-Shell & `read_parts`:** Main chạy helper trước (`240–280 KB` / ~7–8 phần `read_parts`, không ép 2 lượt). Mở đủ các `read_parts` đúng `pack_sha` theo thứ tự bằng công cụ đọc (mở cùng lượt khi host cho phép, tiếp đúng đoạn cắt; **không chạy shell**, không sửa nguồn/nháp/tri thức; host chỉ shell → Main trích). Chỉ tra `window.json` khi bật `--debug-json` (số trong `terms` là chỉ mục từ 0 vào `shared_terms`). Đọc [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), đối guidance/relations/exceptions theo mốc; khi nối cùng mạch chỉ mở lại tài liệu tĩnh đã đổi.
+Báo mọi lần gặp trong cửa sổ đã giao. Main rà cả họ trên toàn lô.
 
 > Đọc đối chiếu **100% cửa sổ chương được giao** giữa nguyên tác tiếng Trung (`SOURCE`) và bản đích trên nháp `staging/W4.txt` (`batch slice-window --mode w4-semantic`). Tích hợp góc nhìn **độc giả thuần Việt** ngay trong lượt song ngữ; tách biệt với lượt **Native** (`w4-native`, chỉ đọc bản đích, Zero-Shell; Main xác minh tín hiệu Native qua `batch slice-window --mode w4-verify` — không thuê người mò tọa độ).
 

@@ -2,7 +2,9 @@
 
 Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, chữ lỗi hoặc loại đoạn, đọc mục nghề liên quan và ngoại lệ nguồn trong Canon. Đối chiếu cảnh bị báo `internal_chapter_duplication` với nguồn. Không tự cắt đoạn hay chặn W1.
 
-`W1` nhận nguồn thô của bộ truyện đã khởi tạo, làm sạch trung thực thành `SOURCE_CLEAN.txt` đúng dải, cập nhật `CHAPTER_MAP.csv` và chốt dải trước khi sang [W2_TERMINOLOGY.md](W2_TERMINOLOGY.md). Nếu chưa có `NOVEL_PROFILE.json` hợp lệ, chuyển sang [NEW.md](NEW.md) trước.
+Nếu chỉ dọn file lẻ, làm theo mục dọn file bên dưới rồi dừng. Không cần NEW.
+
+Trong dự án, `W1` nhận nguồn thô của bộ truyện đã khởi tạo, làm sạch trung thực thành `SOURCE_CLEAN.txt` đúng dải, cập nhật `CHAPTER_MAP.csv` và chốt dải trước khi sang [W2_TERMINOLOGY.md](W2_TERMINOLOGY.md). Nếu chưa có `NOVEL_PROFILE.json` hợp lệ, chuyển sang [NEW.md](NEW.md) trước.
 
 - **Chính sách QA & chốt:** `W1` sạch không gọi QA (auditor cho nguồn khó không thay quyền chốt). **Nguồn sạch, khớp dải, không xóa và người dùng đã giao cả `W1+W2` thì báo kết quả gọn rồi đi tiếp thẳng sang `W2`; chỉ giao `W1` thì dừng đúng đó.**
 - **Vai trò hỗ trợ tùy chọn:** [w1-source-auditor.md](../subagents/w1-source-auditor.md).
@@ -40,7 +42,9 @@ Quét cơ học không cần cẩm nang. Khi phân xử lời tác giả, ruby, 
    Dải và ấn bản lưu trong `BATCH_STATE.json`; nếu thư mục lô đã tồn tại, chạy `batch resume` trước khi tiếp tục. Đối chiếu dải chương đã giao với nguồn thật và mốc hai đầu kể cả khi nối lô.
    - Nguồn tổng lớn: tách đúng dải bằng `split-source` trước khi kiểm (ví dụ nhận cả quyển nhưng chỉ dịch chương 110–263 -> tách dải bằng `split-source`, xem trước bằng `check-source`, rồi chạy `--build-map` trên phần đó).
    - Dải không liền (ví dụ chỉ lấy chương 1 và 3): `batch start --novel ID --range 1-3` -> `batch check-source --novel ID --batch BID --source FILE --build-map --exclude-chapters 2 --reason "Outside requested scope"`.
-   - Khi làm sạch (`/clean-source`), chạy `batch clean-source --novel ID --source FILE --dry-run` trước khi trình phần loại bỏ chưa chốt. Giữ lời thoại dù trùng từ với lời kêu gọi. Chỉ ghi phần đã xác nhận vào `SOURCE/CORRECTED/` bằng `--apply --plan-sha <64-hex>` của bản xem trước. Nếu phương án đổi, xem trước lại. Crawler tùy chọn (như Hako theo yêu cầu) giữ tách biệt khỏi nguồn chính thức và chạy kiểm nguồn trước khi dùng.
+   - Dọn file lẻ bằng `batch clean-source --source FILE --dry-run`, thêm `--heading-regex` nếu cần. File lẻ giữ lời dẫn, ghi tệp mới cạnh nguồn hoặc nơi được giao ngoài Core và `novels/`. Trong dự án kiểm riêng lời dẫn trước khi chia chương, thêm `--novel ID`, dùng luật của dự án và chỉ xuất vào `SOURCE/CORRECTED/`.
+   - So `removed_preview` với nguồn. Giữ thoại, hậu ký có nội dung và chương gộp. Nếu `removed_preview_truncated`, rà theo mẫu trên cả nguồn và kiểm `watermarks_to_check` khi có. Hỏi đúng chỗ còn nghi, trùng hoặc có `removals_to_check`. Nếu chỉ có rác đã giao, thay `--dry-run` bằng `--apply --plan-sha SHA --out FILE_MỚI` rồi kiểm lại. Đổi đầu vào thì xem trước lại. Sạch sẵn thì khỏi sao thêm.
+   - Khi nhập lại, chạy `check-source` trên bản làm việc. Nếu `zh_hygiene_noise_line_count` bằng 0 và không có luật riêng bắt thêm, bỏ lượt dọn. Vẫn kiểm mã hóa, lời dẫn, tiêu đề, thiếu/trùng và thứ tự.
 3. **Giải mã không mất chữ (`GB18030 -> UTF-8`) & giữ dòng thô:**
    - Chạy một lệnh `python -B nwu.py batch check-source --novel N --batch B --source FILE --build-map` khi đủ điều kiện.
    - Ưu tiên `GB18030` thay `GBK`/`GB2312`; kiểm `0 \ufffd`, không bỏ qua hay thay mù ký tự lỗi (mở đúng byte lỗi thử `utf-8-sig`, `gb18030`, `big5hkscs` hoặc đối chiếu nguồn phụ).

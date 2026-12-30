@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 from workflow.helpers import _common as cm, review, terms, export, batch
 from workflow.publishers import hako as h
-from workflow.crawlers import hako as crawler
 
 
 class ReleaseChecks(unittest.TestCase):
@@ -226,13 +225,86 @@ class ReleaseChecks(unittest.TestCase):
         for retired in ("export-bundle","verify-bundle"):
             self.assertNotIn(retired,guide)
 
-    def test_crawl_range_via_parser(self):
-        plan=NS(all_chapters=lambda:[NS(chapter_id=str(n),global_index=n) for n in (1,2,3,4)])
-        def offline(**kw):
-            return crawler._select_chapters(plan,**{k:kw[k] for k in ("all_flag","volumes_expr","range_expr","chapters_expr")})
-        with patch.object(crawler,"run_hako_crawl",side_effect=offline):
-            _,rows,_=crawler._dispatch(["hako","--range","2-3"])
-        self.assertEqual([x.global_index for x in rows],[2,3])
+    def test_standalone_clean(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from workflow.helpers import batch
+        ws = Path(batch.__file__).resolve().parents[2]
+        with TemporaryDirectory() as tmp:
+            src = Path(tmp)/"raw.txt"
+            dest = Path(tmp)/"clean.txt"
+            def clean(**kwargs):
+                a = SimpleNamespace(**(dict(source=str(src), novel=None, edition=None, apply=False,
+                    source_encoding=None, source_lang=None, heading_regex=r"^001 ",out=str(dest)) | kwargs))
+                return batch.cmd_clean_source(ws,a)
+            text = "序\r\n001 二合一\r\n  正文  \r\n\r\n求月票\r\nPS：今天的故事是真事。  "
+            raw = text.encode("utf-8-sig")
+            src.write_bytes(raw)
+            data = clean()
+            self.assertEqual(data["preserved_preamble_bytes"],5)
+            self.assertEqual(data["removed_lines"],1)
+            with self.assertRaises(Exception):
+                clean(apply=True,plan_sha=data["plan_sha256"],heading_regex="^001")
+            self.assertFalse(dest.exists())
+            for path in (src,ws/"novels"/"bad.txt",ws/"tools"/"bad.txt"):
+                with self.assertRaises(Exception):
+                    clean(apply=True,plan_sha=data["plan_sha256"],out=str(path))
+            clean(apply=True,plan_sha=data["plan_sha256"])
+            self.assertEqual(dest.read_bytes(),text.replace("求月票\r\n","").encode())
+            self.assertEqual(src.read_bytes(),raw)
+            with self.assertRaises(Exception):
+                clean(apply=True,plan_sha=data["plan_sha256"])
+            with self.assertRaises(Exception):
+                clean(heading_regex="[")
+            src.write_bytes("第1章：起点\n正文\n求月票\n".encode())
+            self.assertEqual(clean(heading_regex=None)["removed_lines"],1)
+
+    def test_standalone_unicode_and_output_paths(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from workflow.helpers import batch
+        ws = Path(batch.__file__).resolve().parents[2]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root/"source.txt"
+            out = root/"new.txt"
+            intro = "前言\u2028第二段\r\n"
+            text = intro+"第1章 开端\n第一段\u2029第二段。\n第2章 继续\n正文\u0085不能删。\n求月票！\n"
+            src.write_bytes(text.encode())
+            args = SimpleNamespace(source=str(src), novel=None, edition=None, apply=False,
+                                   source_encoding=None,source_lang=None,out=str(out))
+            def clean():
+                return batch.cmd_clean_source(ws,args)
+            preview = clean()
+            self.assertEqual(preview["preserved_preamble_bytes"],len(intro.encode()))
+            self.assertEqual([x["line"] for x in preview["removed_preview"]],[6])
+            args.apply, args.plan_sha = True, preview["plan_sha256"]
+            clean()
+            self.assertEqual(out.read_bytes(),text.removesuffix("求月票！\n").encode())
+            profile = dict(author_note_policy=dict(preserve_in_full_reader=True,separator_patterns=[]))
+            span = SimpleNamespace(raw_bytes="第1章 起\n正文\n（本章完）\nPS：今天这章很关键。\n求月票！\n".encode(),
+                                   chapter_num=1,start_line=1)
+            self.assertEqual(list(batch._hygiene_removals([span],profile)),[5])
+            for leaf in [".git/a.txt", "new2.txt.", "new3.txt "]:
+                with self.assertRaises(batch.cm.NWUError):
+                    batch._standalone_out(root/leaf,ws)
+
+    def test_proposal_keys_before_qa(self):
+        from workflow.helpers import _common as cm
+        a = dict(term_cn="星",proposed_target="Sao",variants=["星星"],chapters=[2])
+        b = dict(source="星",target="Sao",chapters=[3])
+        for row in (a,b):
+            cm.normalize_proposal(row,"p")
+        self.assertEqual(a["qa_id"],b["qa_id"])
+        self.assertEqual(a["source_variants"],["星星"])
+        with self.assertRaises(cm.NWUError):
+            cm.normalize_proposal(dict(source="星",term_source="木"),"p")
+        with self.assertRaises(cm.NWUError):
+            cm.normalize_proposal(dict(target="Sao",proposed_target="Khác"),"p")
+
+    def test_own_story_range(self):
+        args = h.build_parser().parse_args(["pull","--novel","Demo","--chapters","2-3"])
+        self.assertEqual((args.chapters, args.apply), ("2-3", False))
 
     def test_same_created_html(self):
         self.assertTrue(h._same_created_html('<p class="x" id="1">','<p class="x">'))

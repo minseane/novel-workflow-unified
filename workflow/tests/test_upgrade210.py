@@ -199,10 +199,12 @@ class TestUpgrade210NWU(unittest.TestCase):
             self.assertEqual(noop_res["post_check"]["status"], "WARN")
             self.assertIn("pending_upgrades", noop_res)
 
-            # Mocked --latest also uses shared _post_check and keeps --allow-retire restriction
-            with self.assertRaises(cm.NWUError) as ctx:
-                integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--latest", "--allow-retire"])
-            self.assertEqual(ctx.exception.code, "RETIRE_REQUIRES_PINNED_ZIP")
+            # Mocked --latest also uses shared _post_check and accepts explicit retirement
+            with mock.patch.object(integrity, "_download_release", return_value=(zip_p,"v2.1.0",zip_sha)):
+                with mock.patch.object(integrity, "_post_check", return_value=fake_pc):
+                    result = integrity._dispatch(["--workspace", str(ws), "upgrade-zip","--latest","--allow-retire"])
+                    self.assertEqual(result[0]["status"],"NOOP")
+
 
             with mock.patch.object(integrity, "_download_release", return_value=(zip_p, "v2.1.0", zip_sha)):
                 with mock.patch.object(integrity, "_post_check", return_value=fake_pc) as pc_mock:
@@ -211,6 +213,14 @@ class TestUpgrade210NWU(unittest.TestCase):
             self.assertEqual(lat_res["status"], "NOOP")
             self.assertEqual(lat_res["post_check"]["version"], "2.1.0")
             self.assertNotIn("zip_path", lat_res)
+
+            extra = ws / "workflow" / "custom.py"
+            extra.write_bytes(b"# user file")
+            for flags in (["--check-only"], ["--allow-retire"]):
+                with self.assertRaises(cm.NWUError) as ctx:
+                    integrity._dispatch(["--workspace", str(ws), "upgrade-zip", "--zip", str(zip_p), *flags])
+                self.assertEqual(ctx.exception.code, "UPGRADE_LOCAL_CONFLICT")
+                self.assertEqual(extra.read_bytes(), b"# user file")
 
     def test_retire_modified_blocked_and_crash_recovery_restores_marker(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -777,7 +787,7 @@ class TestCompatibility217(unittest.TestCase):
         from pathlib import Path
         w=Path(__file__).resolve().parents[1]
         d=w.parent if w.parent.name!="core" else w.parent.parent
-        self.assertIn("2.1.7",(d/"UPGRADE.md").read_text("utf8"))
+        self.assertIn("2.1.8",(d/"UPGRADE.md").read_text("utf8"))
         text=review.diff_report([dict(chapter_id=2,before_line=2,after_line=2,before="Old",after="New")],[1,2])
         for word in ("C1","C2","Old","New"):
             self.assertIn(word,text)

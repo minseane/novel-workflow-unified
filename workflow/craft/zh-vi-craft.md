@@ -119,8 +119,9 @@ Xét vai và người gọi trước khi dịch 夫人. Lời người hầu, l�
    - Trong cùng một cảnh, A gọi B là `anh / sư huynh / đại nhân`, nhưng B gọi lại A là `em / sư đệ / ngươi`.
    - Cùng cặp A–B nhưng **nơi công khai** (`đại nhân – thuộc hạ`, `sư tôn – đệ tử`, `trưởng ga`) khác **chỗ riêng tư** (`huynh – đệ`, `chàng – thiếp`, cách gọi trong nhà sau khi khách hoặc đồng nghiệp rời đi). Trong lúc đó, lời người kể vẫn giữ giọng ổn định.
    - Ghi nhận rõ **mốc chuyển đổi**: tức giận, mỉa mai, vạch mặt, giả trang, tỏ tình — không làm phẳng và không tự leo thang thân mật hay **làm lộ bí mật/thân phận sớm** qua cách xưng hô khi nhân vật trong cảnh chưa biết sự thật.
-2. **Không đoán giới tính hay tuổi tác từ thể loại hay danh xưng giải thích quan hệ:**
-   - Chữ `他` trong văn mạng Trung đôi khi dùng chung cho nhân vật chưa lộ giới tính hoặc lỗi gõ của tác giả. Không tự gán `anh – em` cho mọi truyện tình cảm hay tự suy tuổi tác của một nhân vật chỉ từ cách gọi theo chức danh/quan hệ.
+2. **Không đoán giới tính, tuổi tác hay hôn nhân từ thể loại hoặc kính ngữ trung tính tuổi:**
+   - Chữ `他` trong văn mạng Trung đôi khi dùng chung cho nhân vật chưa lộ giới tính hoặc lỗi gõ của tác giả. Không tự gán `anh – em` cho mọi truyện tình cảm, cũng không tự dịch máy móc kính ngữ trung tính tuổi (`先生 / 女士 / 小姐`) sang `ông / bà / quý bà` với người trẻ hoặc chưa rõ tuổi/hôn nhân; đồng thời giữ đúng chức danh nghề/vai (như `ông chủ` vẫn dùng cho chủ quán rất trẻ).
+   - **Tách rạch ròi 3 lớp (lời kể – tự xưng – gọi đối phương):** Ví dụ: *Cậu đặt bút xuống. “Thưa ngài, tôi xin phép.”* (lời kể dùng *cậu*, nhân vật tự xưng *tôi*, gọi đối phương *ngài*). Phân biệt rõ thân tộc nội–ngoại (`bác`, `chú`, `cậu`; `cô`, `dì`), không gom mọi bậc chú bác thành `chú`.
    - Khi nguyên tác cố ý giấu giới tính/thân phận, dùng tên, chức danh hoặc cấu trúc lược đại từ khéo léo thay vì ép chọn `hắn` hay `cô ta`.
 3. **Phân biệt đại từ thần tính `祂`, tôn xưng chức vị & ngôi kể (`他 / 她 / 它`):**
    - `祂` chỉ thần linh, cổ thần, tồn tại siêu việt -> dịch **`Ngài`** (hoặc tôn xưng đã khóa trong `CANON_STYLE.md`). Không hạ cấp xuống `hắn/y/nó` trong lời kể trang nghiêm hay nghi thức, trừ khi nhân vật đang cố tình báng bổ hoặc khinh miệt.
