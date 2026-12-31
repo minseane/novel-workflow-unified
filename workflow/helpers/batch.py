@@ -2233,7 +2233,7 @@ def cmd_slice_window(workspace,args):
         return write_window(review.verify_slice(src,target,wanted[0],cm.parse_chapter_selection(args.lines)),wanted)
     if args.mode=="w4-native":
         order = [n for n in target if n in set(wanted)]
-        pack = dict(guidance='Đọc thuần đích theo thứ tự tới hết, có thể mở cùng lúc. Đọc nối chỗ bị cắt. Báo phần, dòng cuối đọc liền và khoảng thiếu. Dẫn chương, dòng, câu gượng, lặp, lệch xưng hô, giới, logic. Nêu cách hiểu khi vấp tên, hài, đơn vị hay lời biên tập. Không sửa hay bịa tên IP.',
+        pack = dict(guidance='Đọc thuần đích theo thứ tự tới hết, có thể mở cùng lúc. Đọc nối chỗ bị cắt. Báo phần, dòng cuối đọc liền và khoảng thiếu. Dẫn chương, dòng, câu gượng, lặp, lệch xưng hô, giới, logic. Nêu cách hiểu khi vấp tên, hài, đơn vị hay lời biên tập. Không tự sửa hoặc đặt lại tên riêng.',
                     chapters={n:dict(target=target[n].raw_bytes.decode(),target_line=target[n].start_line) for n in order})
         return write_window(pack,order)
     from workflow.helpers.terms import forms, present as matches

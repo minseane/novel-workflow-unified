@@ -749,9 +749,35 @@ class TestReader(HelperTestBase):
             self.assertEqual(before,state.read_bytes())
             self.assertIn("updated_at",json.loads(before))
             dest.write_bytes(translated.encode())
+            if n == 1:
+                sibling = dest.with_name("newterms.tsv")
+                def invoke(record=False, *opts, **kw):
+                    action = "batch w3-record" if record else "integrity validate-w3-chunk"
+                    return self.cli(*action.split(), "--chunk-id", key, *opts, **kw)
+                sibling.write_bytes(b"\tA\tB\tother\n")
+                invoke(False, error="NEWTERMS_BAD_COLUMNS")
+                self.assertEqual(invoke(False,"--candidate-file",candidate)["newterms"],[])
+                sibling.write_bytes(b"\xff")
+                invoke(True, error="NEWTERMS_INVALID_UTF8")
+                self.assertEqual(state.read_bytes(),before)
+                sibling.write_bytes(b"\n  \n")
+                self.assertEqual(invoke()["newterms"],[])
+                sibling.write_bytes("ALT\tTest\tother\n".encode())
+                self.assertEqual(invoke()["newterms"][0]["source"],"ALT")
+                self.assertEqual(state.read_bytes(),before)
+                explicit = candidate.with_suffix(".tsv")
+                explicit.write_bytes(b"Other\tHint\tother\n")
+                self.assertEqual(invoke(False,"--newterms",explicit)["newterms"][0]["source"],"Other")
+                self.assertEqual(invoke(True)["newterms"][0]["source"],"ALT")
+                recorded=state.read_bytes()
+                invoke(True)
+                self.assertEqual(state.read_bytes(),recorded)
             batch("w3-record","--chunk-id",key,"--output",dest)
         report = integrity("merge-w3-direct")
         self.assertIn("mixed double quotes",str(report["check"]))
+        self.assertEqual(report["newterms"][0]["source"],"ALT")
+        self.assertEqual(report["check_summary"]["total"],sum(len(r["signals"]) for r in json.loads((stage/"w3_newterms_merged.json").read_bytes())["check"]))
+        self.assertEqual(report["notes_path"],str(stage/"w3_newterms_merged.json"))
         merged = next(stage.glob("merged*.txt"))
         self.assertIn("ngon.\nChương 2",cm.read_utf8_strict(merged))
         integrity("intake-raw0","--raw0",merged)
@@ -829,6 +855,31 @@ class TestReader(HelperTestBase):
         self.cli("export","w5-export","--chapters","1","--out-dir",self.bd/"exports"/"first")
 
 class TestReviewSignals(unittest.TestCase):
+    def test_merge_retains_rare_signals_in_mixed_rows(self):
+        from workflow.helpers.integrity import _merge_checks
+        seam = {"chapters":[2], "lines":[3,7], "signals":[{"check":"join"}]}
+        rare = [{"check":"Occurrence unresolved"}, {"check":"unbalanced quotes","side":"target"},
+                {"check":"unbalanced quotes"}, {"check":"unknown"}]
+        mixed = {"chapters":[1],"signals":[{"check":"dialogue"},{"check":"dialogue by paragraph"},
+                                         {"check":"unbalanced quotes","side":"source"}, *rare]}
+        issues=[seam,mixed,{"signals":[{"check":"paragraphs"},{"check":"paragraph spacing"}]}]
+        original=json.dumps(issues)
+        check,summary=_merge_checks(issues,"join")
+        self.assertEqual(check,[dict(mixed,signals=rare),seam])
+        self.assertEqual((summary["total"],summary["shown"]),(10,5))
+        self.assertEqual(sum(summary["by_check"].values()),10)
+        self.assertEqual(json.dumps(issues),original)
+        self.assertEqual(_merge_checks([],"join"),([] ,dict(total=0,shown=0,by_check={})))
+        forms = [{"chapter":1, "paragraphs":{"joined dialogue":[2]}}]
+        for noise in ({}, {"spacing_review":{"missing":1}}):
+            signal = dict(check="paragraph spacing", form_review=forms, **noise)
+            rows = [seam, dict(chapters=[1], signals=[signal])]
+            before = json.dumps(rows)
+            visible, counts = _merge_checks(rows,"join")
+            self.assertEqual(visible, [dict(chapters=[1], signals=[dict(check="paragraph spacing", form_review=forms)]),seam])
+            self.assertEqual((counts["total"],counts["shown"]),(2,2))
+            self.assertEqual(json.dumps(rows),before)
+
     def test_slices_and_patterns(self):
         from workflow.helpers import review, radar
         self.assertEqual(review._sliced_chapters({1:{}, 2:dict(source_sliced=True),

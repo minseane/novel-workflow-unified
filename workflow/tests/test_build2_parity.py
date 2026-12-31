@@ -618,7 +618,7 @@ class TestBuild2WP6LauncherDocsAndPackaging(unittest.TestCase):
         self.assertFalse(any(k.startswith("novels/") and not k.startswith("novels/_template/") for k in tracked))
 
         pyp = tomllib.loads((NWU_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-        self.assertEqual(pyp["project"]["version"], "2.1.10")
+        self.assertEqual(pyp["project"]["version"], "2.1.11")
         self.assertEqual(pyp["project"]["scripts"]["nwu"], "nwu:main")
         pkg_data = (pyp.get("tool", {}).get("setuptools", {}) or {}).get("package-data", {})
         flat_vals = " ".join(str(v) for v in pkg_data.values())
@@ -766,8 +766,10 @@ class TestReviewRoutes(unittest.TestCase):
         tasks = (NWU_ROOT / "docs/GEMINI_TASK_USER_SKILL.md").read_text("utf8")
 
         latest_cl = changelog.split("## ", 2)[1]
-        self.assertTrue(latest_cl.startswith("2.1.10"))
-        self.assertIn("w2-qa", latest_cl)
+        self.assertTrue(latest_cl.startswith("2.1.11"))
+        self.assertIn("newterms.tsv", latest_cl)
+        history_2110 = changelog.split("## 2.1.10 ", 1)[1].split("## ",1)[0]
+        self.assertIn("w2-qa", history_2110)
         history_219 = changelog.split("## 2.1.9 ", 1)[1].split("## ",1)[0]
         self.assertIn("mở đọc lại `UPGRADE.md`", history_219)
         self.assertIn("sau `REVIEW`", history_219)

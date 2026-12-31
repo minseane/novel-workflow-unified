@@ -204,7 +204,7 @@ def review_terms(terms, edition, number):
             yield dict(term, past_clues=past) if past else term
 
 
-def old_names(term, text):
+def old_names(term, text, *, with_start=False):
     """Avoid matching a shorter historical name inside a valid longer one."""
     if not term.get("past_clues"):
         return
@@ -218,7 +218,7 @@ def old_names(term, text):
         right = r"(?!\w)" if old[-1].isalpha() and ord(old[-1]) < 0x3000 else ""
         for m in re.finditer(left + re.escape(old) + right, text, re.I):
             if not any(i <= m.start() and m.end() <= j for i,j in spans):
-                yield old
+                yield (old, m.start()) if with_start else old
                 break
 
 _AUDIT_META_TOKENS = (

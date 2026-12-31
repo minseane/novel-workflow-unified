@@ -1212,7 +1212,7 @@ def _validate_newterms_tsv_bytes(
     raw_bytes: bytes,
     mg_doc: dict[str, Any],
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """Parse and validate 3-column newterms_<chunk_id>.tsv strictly from already-read bytes (zero TOCTOU)."""
+    """Parse and validate 3-column newterms TSV strictly from already-read bytes (zero TOCTOU)."""
     errors: list[str] = []
     items: list[dict[str, str]] = []
     try:
@@ -1461,9 +1461,15 @@ def validate_chunk(workspace,args,*,record=False):
         for items in _check_w3_repetition_source_aware(src,text):
             warnings.extend(items)
         terms = []
+        tsv = None
         if args.newterms:
-            terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(staged(args.newterms) if candidate is not None else check_input_path(args.newterms,workspace,nd.name)),
-                                                      authority)
+            tsv = staged(args.newterms) if candidate is not None else check_input_path(args.newterms,workspace,nd.name)
+        elif candidate is None:
+            sibling = path.with_name("newterms.tsv")
+            if os.path.lexists(sibling):  # Includes dangling symlinks and Windows junctions.
+                tsv = staged(sibling)
+        if tsv is not None:
+            terms,errors = _validate_newterms_tsv_bytes(read_bytes_strict(tsv), authority)
             if errors:
                 raise NWUError(EXIT_CONFLICT,"NEWTERMS_ERROR",str(errors))
             _, alerts = _proposal_notes([dict(chunk,newterms=terms)],parts,
@@ -1479,7 +1485,31 @@ def validate_chunk(workspace,args,*,record=False):
         return dict(recorded=record,chapters=chunk["chapters"],warnings=warnings,newterms=terms)
 
 
+def _merge_checks(issues, seam):
+    """Project only stdout. Keep the full handoff for W4."""
+    quiet = {"dialogue", "dialogue by paragraph", "paragraph spacing", "paragraphs"}
+    counts = {}
+    highlights, joins = [], []
+    for row in issues:
+        keep = []
+        for signal in row["signals"]:
+            key = signal.get("check","unknown")
+            if key == "unbalanced quotes":
+                key += ":" + str(signal.get("side") or "unknown")
+            counts[key] = counts.get(key,0) + 1
+            if key == "paragraph spacing" and signal.get("form_review"):
+                keep.append(dict(check=key, form_review=signal["form_review"]))
+            elif key not in quiet and key != "unbalanced quotes:source":
+                keep.append(signal)
+        if keep:
+            group = joins if all(s.get("check")==seam for s in keep) else highlights
+            group.append(dict(row,signals=keep))
+    visible = highlights + joins
+    return visible, dict(total=sum(counts.values()), shown=sum(len(r["signals"]) for r in visible), by_check=counts)
+
+
 def cmd_merge_w3_direct(workspace,args):
+    seam = "Đối chiếu chỗ nối với đoạn dịch trước"
     from workflow.helpers import batch, _common as cm
     nd = get_novel_dir(workspace,args.novel)
     bd = get_batch_dir(workspace,args.novel,args.batch)
@@ -1512,7 +1542,7 @@ def cmd_merge_w3_direct(workspace,args):
             outputs.append(batch._read_output(bd,c))
 
             if c.get("check_seam"):
-                issues.append(dict(chapters=c["chapters"][:1], **({"lines":c["lines"]} if c.get("lines") else {}), signals=[{"check":"Đối chiếu chỗ nối với đoạn dịch trước"}]))
+                issues.append(dict(chapters=c["chapters"][:1], **({"lines":c["lines"]} if c.get("lines") else {}), signals=[{"check":seam}]))
             if c.get("warnings"):
                 issues.append(dict(chapters=c["chapters"],signals=c["warnings"]))
         notes, alerts = _proposal_notes(chunks,parts,read_json_file(nd/"MASTER_GLOSSARY.json")["terms"],state.get("edition_id"))
@@ -1552,7 +1582,11 @@ def cmd_merge_w3_direct(workspace,args):
         if state.get("w3_merged_sha") != sha:
             state.update(w3_merged_sha=sha, updated_at=cm.utc_now_iso())
             atomic_write_json(bd/"BATCH_STATE.json",state)
-        return dict(output=str(file),chapters=active,newterms=notes,check=issues)
+        check, summary = _merge_checks(issues, seam)
+        result = dict(output=str(file))
+        if notes_path.is_file():
+            result["notes_path"] = str(notes_path)
+        return dict(result, check_summary=summary, check=check, chapters=active, newterms=notes)
 
 
 def cmd_upgrade_recover(workspace: Path, args: Any) -> dict[str, Any]:

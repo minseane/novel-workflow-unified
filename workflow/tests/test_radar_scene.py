@@ -397,6 +397,36 @@ class TestRadarSceneContracts(unittest.TestCase):
         tokens = [s["token"] for r in recs if r["type"] == "strays" for s in r["detail"]["stray_tokens"]]
         self.assertEqual(tokens, ["INSTRAY2"])
 
+    def test_radar_line_and_source_evidence(self):
+        from workflow.helpers import radar
+        from unittest.mock import patch
+        source="第1章 A\r\n青云山\r\n\r\n"+"甲"*180+"青云来了。\r\n"
+        reader='Chương 1: “A\r\nAn Bình trên Núi.\r\n\r\nAN! ％￥\r\n“Dở\r\n\r\n“tiếp.”\r\n“Thiếu\r\nHết.\r\nThừa”\r\nX [[note: “A]]'
+        terms=[dict(category="other",source="青云山",target="Núi"),
+               dict(category="other",source="青云",target="Mây"),
+               dict(category="other",source="安",target="An Bình",past_clues=["An"])]
+        for mode,anchor in (("absolute_line","L4"),("nonempty_index","P3"),("anchor_quote","AN!")):
+            _,bd=self._setup_batch(source_text=source,reader_text=reader,chapters=[1],
+                                   glossary_terms=terms,coord_mode=mode,
+                                   nk_records=[_make_nk_record("NK_GAP", 1, "L9", "Hết.")])
+            out=bd/"staging"/(mode+".jsonl")
+            with self._ensure_common_hooks(), patch.object(radar,"review_terms",return_value=terms):
+                rc,res,err=self._run_radar(["scan","--novel","SYNTH_RADAR","--batch","B_001","--out",str(out)])
+            self.assertEqual(rc,0,(res,err))
+            rows=[json.loads(s) for s in out.read_text("utf8").splitlines()]
+            missing=next(r for r in rows if r["detail"].get("source_variant")=="青云" and r["kind"]=="glossary_longest_match")
+            self.assertEqual(missing["detail"]["source_line"],4)
+            snippet=missing["context_sentences"][0]
+            self.assertTrue(snippet.startswith("Nguồn L4 · chưa định vị đích"))
+            self.assertIn("青云来了",snippet)
+            self.assertLessEqual(len(snippet),120)
+            old=next(r for r in rows if r["detail"].get("earlier_form")=="An")
+            self.assertTrue(old["anchor"].startswith(anchor),old)
+            self.assertTrue(any("fullwidth_cjk_punct:％" in r["detail"].get("markers",[]) for r in rows))
+            quotes=[r["detail"] for r in rows if r["kind"]=="unbalanced_dialogue_quote"]
+            self.assertEqual([r["line"] for r in quotes],[8,10])
+            self.assertTrue(all(r["advisory"] for r in quotes))
+
     def test_scoped_protected_spans_never_suppresses_whole_line(self) -> None:
         source = (
             "第1章 测试\n\n"

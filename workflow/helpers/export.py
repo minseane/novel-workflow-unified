@@ -314,7 +314,11 @@ def _strip_real_author_notes(
                 if any(line.strip() for line in body_lines[start+1:k]):
                     ambiguous.append(dict(chapter=chapter_num,line=start+2,reason="ambiguous_tail_kept",
                                           separator="",preview=body_lines[start][:80]))
-                return start+1
+                resume = start + 1
+                if not kept_lines or not kept_lines[-1].strip():
+                    while resume < k and not body_lines[resume].strip():
+                        resume += 1
+                return resume
         return None
 
     ambiguous: list[dict[str, Any]] = []

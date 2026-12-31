@@ -388,6 +388,17 @@ class TestReaderExport(unittest.TestCase):
     # 4. Author notes: default keep, locked config strip, scene breaks, mid-chapter prose, ambiguous, inline notes
     # ------------------------------------------------------------------
 
+    def test_ps_resume_preserves_prose_and_one_gap(self):
+        for sep in ([], ["---"]):
+            for middle in ([], ["Kể tiếp."]):
+                body = ["Trước.", "", *sep, "PS: Cảm ơn.", "", *middle, "“Sau.”"]
+                kept = exp_mod._strip_real_author_notes(body, [], chapter_num=1)[0]
+                self.assertEqual(kept, ["Trước.", "", *middle, "“Sau.”"])
+        body = ["Trước.", "PS: Cảm ơn.", "“Sau.”"]
+        # No preceding break: an inline PS may be story text.
+        self.assertEqual(exp_mod._strip_real_author_notes(body, [], chapter_num=1)[0],body)
+        self.assertEqual(exp_mod._strip_real_author_notes(body[1:], [], chapter_num=1)[0],body[2:])
+
     def test_2110_dividers(self):
         for bar in ("―――","–––","———"):
             for note in ([],["Lời tác giả: Cảm ơn.",bar]):

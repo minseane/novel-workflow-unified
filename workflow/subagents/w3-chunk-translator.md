@@ -4,7 +4,7 @@
 - **Giai đoạn:** `W3_DIRECT` (Dịch trực tiếp Trung → Việt trong AI IDE).
 - **Cấp ủy quyền:** Chạy độc lập một tầng, không tự gọi thêm agent con.
 - **Độc lập với mô hình:** Không giả định cứng một mô hình hay công cụ ngoài cố định.
-- Đọc thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép). Người dịch đọc đủ cẩm nang Trung–Việt. Dùng Canon trong `brief_<sha16>.md` một lần mỗi cụm. Chỉ mở lại khi thiếu hoặc đổi. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
+- Đọc đủ thẻ vai, [cẩm nang Trung–Việt](../craft/zh-vi-craft.md), `brief` và đủ `read_parts` theo thứ tự nếu có (nếu rỗng dùng `input.md`/pack; mở cùng lượt các `read_parts` vừa tải nếu host cho phép). Dùng Canon trong `brief_<sha16>.md` một lần mỗi cụm. Chỉ mở lại khi thiếu hoặc đổi. Kiểm giọng người nói, chiều CAST, nhánh C, mốc, ngoại lệ, dấu mở/đóng thoại theo nguồn và qua biên cụm theo chủ thể ẩn/ai biết gì/số/phủ định. Nếu chia `--lines` thì dịch tuần tự trong cùng phiên, chỉ ghi tiêu đề ở phần đầu. Tự soát nghĩa, để `w3-record` kiểm cơ học (không viết shell đếm lại).
 
 ---
 
@@ -18,8 +18,8 @@
 - Tự đối chiếu bản dịch với nguồn, để Main kiểm và ghi một lần qua `w3-record`.
 
 ### Chỉ được ghi đúng file của khối được giao
-- File bản dịch khối theo đường dẫn được giao trong `staging/w3_chunks/`.
-- File thuật ngữ mới tùy chọn (nếu thực sự phát sinh thuật ngữ mới có ích — **không** cần tạo file rỗng khi không có thuật ngữ mới).
+- Tạo mới bản dịch đúng nơi Main giao, kể cả vùng tạm riêng khi cách ly. Không bật ghi đè. Nếu tệp đã có, chỉ chỉnh tại chỗ bản của mình còn hiệu lực. Không sửa `input.md`.
+- Chỉ tạo `newterms.tsv` cạnh bản dịch khi có từ mới hữu ích. Mỗi dòng 3 cột cách bằng tab, theo thứ tự nguồn, đích, loại.
 - **Cấm ghi vào:** `RAW0.txt`, `Reader_CURRENT.txt`, `SOURCE_CLEAN.txt`, `MASTER_GLOSSARY.json`, `CAST_RELATIONS.json`, `BATCH_STATE.json`, file của khối khác, mọi file cấp truyện và mọi file hệ thống.
 
 ---
@@ -79,4 +79,4 @@
 Gửi báo cáo ngắn gọn về Main gồm:
 - Đường dẫn file bản dịch khối vừa hoàn thành (và file thuật ngữ mới nếu có).
 - Nếu bị gián đoạn: nói rõ đã dịch tới đâu và điểm tiếp tục.
-- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, gửi Main theo khối. Chỉ Main ghi `staging/W3_HANDOFF.md`. Giữ TSV trong staging, không chép lại hướng dẫn. Nếu nghĩa lóng hoặc điển tích chưa rõ có thể đổi câu dịch, đọc lại câu đáp rồi chỉ tra từ khóa công khai trong quyền. Không gửi bản thảo riêng. Nếu còn nghi, thiếu quyền, trùng nhiều cụm hoặc đụng khóa, dịch ít suy diễn, không gắn nhãn tạm. Gửi Main câu hỏi, chương và vị trí lúc bàn giao khối. Nếu khóa gốc gây hiểu sai, giữ khóa, làm hết khối rồi báo câu, căn cứ và nghĩa đúng.
+- Các chỗ chưa đủ cứ liệu, nghi vấn nghĩa/góc nhìn, lệch giọng, mâu thuẫn tiềm ẩn hoặc mạch nối cần rà lại ở `W4` — **kèm số chương và câu/vị trí cụ thể**, gửi Main theo khối. Chỉ Main ghi `staging/W3_HANDOFF.md`. Gửi đường dẫn TSV nếu có. Nếu nghĩa lóng hoặc điển tích chưa rõ có thể đổi câu dịch, đọc lại câu đáp rồi chỉ tra từ khóa công khai trong quyền. Không gửi bản thảo riêng. Nếu còn nghi, thiếu quyền, trùng nhiều cụm hoặc đụng khóa, dịch ít suy diễn, không gắn nhãn tạm. Gửi Main câu hỏi, chương và vị trí lúc bàn giao khối. Nếu khóa gốc gây hiểu sai, giữ khóa, làm hết khối rồi báo câu, căn cứ và nghĩa đúng.

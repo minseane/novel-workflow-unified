@@ -48,7 +48,7 @@ _BROKEN_PLACEHOLDER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("html_tag", re.compile(r"</?(?:br|p|div|span|b|i|em|strong|font|a|table|tr|td|th|ul|ol|li|hr|img|script|style)\b[^>]*>", re.IGNORECASE)),
     ("html_entity", re.compile(r"&(?:nbsp|lt|gt|amp|quot|apos|#\d+|#x[0-9a-fA-F]+);", re.IGNORECASE)),
     ("replacement_char", re.compile(r"\ufffd")),
-    ("fullwidth_cjk_punct", re.compile(r"[\uff1f\uff01，。；：、]")),
+    ("fullwidth_cjk_punct", re.compile(r"[\uff1f\uff01，。；：、￥％]")),
     ("empty_parens_artifact", re.compile(r"(?:(?<!\w)\(\s*\)|\uff08\s*\uff09)")),
 )
 
@@ -406,8 +406,8 @@ def _is_span_protected(
     return False
 
 
-def _mask_protected_line(line_text: str, line_protected: list[str]) -> str:
-    """Replace exact protected spans on this line with spaces (preserving indices & leaving adjacent text intact)."""
+def _mask_protected_line(line_text: str, line_protected: list[str], *, fill: str = " ") -> str:
+    """Mask exact protected spans with one fill character per position (preserving indices & leaving adjacent text intact)."""
     if not line_protected or not line_text:
         return line_text
     chars = list(line_text)
@@ -420,7 +420,7 @@ def _mask_protected_line(line_text: str, line_protected: list[str]) -> str:
             if idx < 0:
                 break
             for k in range(idx, idx + len(span)):
-                chars[k] = " "
+                chars[k] = fill
             pos = idx + 1
     return "".join(chars)
 
@@ -550,6 +550,22 @@ def _extract_source_cn_numeric_values(src_text: str) -> Counter[str]:
 # ---------------------------------------------------------------------------
 # Subcommand 1: scan
 # ---------------------------------------------------------------------------
+
+def _dialogue_alerts(lines, pairs):
+    """Body only. A continued speech may start a new paragraph without closing."""
+    nonblank = ((i, s.lstrip()) for i, s in enumerate(lines) if s.strip())
+    current = next(nonblank, None)
+    while current:
+        i, text = current
+        current = next(nonblank, None)
+        following = current[1] if current else ""
+        for op, cl in pairs:
+            diff = text.count(op) - text.count(cl)
+            if diff < 0:
+                yield i, "dangling_close", op + cl
+            elif diff > 0 and not following.startswith(op) and cl not in following:
+                yield i, "unclosed_open_orphan", op + cl
+
 
 def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
     novel_id = cm.validate_identifier(args.novel, "--novel")
@@ -731,7 +747,10 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
         message: str = "",
     ) -> None:
         canonical_type = "watchlist_hit" if kind == "w4_watchlist_hit" else kind
-        if canonical_type in {"watchlist_hit","glossary_longest_match","inconsistent"}:
+        if canonical_type == "glossary_longest_match":
+            # Already centered at the validated occurrence. Keep the source label.
+            context_sentences = [s[:120] for s in context_sentences[:1]]
+        elif canonical_type in {"watchlist_hit","inconsistent"}:
             # Keep the actual hit rather than the neighbouring sentence at index zero.
             needles = [detail.get(k) for k in ("earlier_form","expected_target","term_cn","source_variant")]
             for key in ("reader_context_sentences","source_context_sentences"):
@@ -1112,10 +1131,14 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             src_full_for_ch = src_sl.raw_bytes.decode("utf-8") if src_sl is not None else ""
 
             for term in current:
-                for old in old_names(term,rdr_full):
+                for old, pos in old_names(term, rdr_full, with_start=True):
+                    idx = len(re.findall(r"\r\n?|\n", rdr_full[:pos]))
+                    entry = rdr_lines[idx]
+                    col = pos - max(rdr_full.rfind("\n",0,pos), rdr_full.rfind("\r",0,pos)) - 1
+                    excerpt = entry["text"][max(0,col-32):col+48]
                     emit("glossary_longest_match", ch,
-                         _format_anchor(coord_mode,rdr_sl.start_line,rdr_ne_map.get(rdr_sl.start_line),rdr_sl.heading_line),
-                         _extract_context_sentences(rdr_full,needle=old),
+                         _format_anchor(coord_mode,entry["abs_line"],entry["nonempty_idx"],excerpt),
+                         [excerpt],
                          {"file":reader_label,"earlier_form":old,"expected_target":term["target"]},
                          message=f"Check earlier form {old!r} in context for {term['source']!r}")
             # Allowed foreign/ASCII single tokens from SOURCE + single-token BATCH_GLOSSARY
@@ -1145,6 +1168,17 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
             ch_joined = "\n".join(e["text"] for e in rdr_lines)
             masked_ch_joined, ch_note_syntax_errs = _inotes.mask_inline_notes_for_radar(ch_joined, source_script_re=_CJK_SPAN_RE)
             marker_lines = _inotes.without_note_markup(ch_joined).split("\n")
+            dialogue = _inotes.without_note_markup(ch_joined, body=True).split("\n")[1:]
+            for i, line in enumerate(dialogue,1):
+                # A protected paragraph still separates two turns.
+                dialogue[i-1] = _mask_protected_line(line,protected_by_line.get(rdr_lines[i]["abs_line"], []),fill="·")
+            for i, reason, pair in _dialogue_alerts(dialogue, (("“","”"),)):
+                entry = rdr_lines[i+1]
+                emit("unbalanced_dialogue_quote", ch,
+                     _format_anchor(coord_mode,entry["abs_line"],entry["nonempty_idx"],entry["text"]),
+                     [entry["text"][:120]], dict(file=reader_label, advisory=True, reason=reason,
+                                                pair=pair, line=entry["abs_line"]),
+                     message=f"Check dialogue {pair} ({reason})")
             aligned_source = ({r["abs_line"]: s["text"] for s, r in zip(src_paras, rdr_paras)}
                               if len(src_paras) == len(rdr_paras) else {})
             masked_ch_lines = masked_ch_joined.split("\n") if rdr_lines else []
@@ -1566,11 +1600,17 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                             prot_matches += 1
                                             break
                                 if prot_matches < len(uncovered_starts):
+                                    pos = uncovered_starts[0]
+                                    line_no = src_sl.start_line + len(re.findall(r"\r\n?|\n", src_full_for_ch[:pos]))
+                                    label = f"Nguồn L{line_no} · chưa định vị đích"
+                                    start = max(0, pos-30, src_full_for_ch.rfind("\n",0,pos)+1,
+                                                src_full_for_ch.rfind("\r",0,pos)+1)
+                                    excerpt = src_full_for_ch[start:pos+90].splitlines()[0]
                                     emit(
                                         "glossary_longest_match",
                                         ch,
                                         _format_anchor(coord_mode, rdr_sl.start_line, rdr_ne_map.get(rdr_sl.start_line), rdr_sl.heading_line),
-                                        _extract_context_sentences(rdr_full),
+                                        [f"{label}: {excerpt}"],
                                         {
                                             "file": reader_label,
                                             "source_variant": variant,
@@ -1578,7 +1618,7 @@ def cmd_scan(workspace: Path, args: argparse.Namespace) -> dict[str, Any]:
                                             "expected_target": target,
                                             "category": category,
                                             "source_occurrences": len(uncovered_starts),
-                                            "source_context_sentences": _extract_context_sentences(src_full_for_ch, needle=variant),
+                                            "source_line": line_no, "target_unlocated": True,
                                         },
                                         message=f"Glossary term {variant!r} missing expected target {target!r} ({len(uncovered_starts)} source occurrence(s))",
                                     )

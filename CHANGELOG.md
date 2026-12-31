@@ -1,5 +1,11 @@
 # Changelog — Novel Workflow Unified (`NWU`)
 
+## 2.1.11 (2026-12-31)
+
+- W3 tự nhận `newterms.tsv` cạnh bản dịch đã cấp. Kết quả ghép ưu tiên cảnh báo hiếm và chỉ đường đến danh sách đầy đủ.
+- W4 chỉ đúng cảnh cần soát tên, ký hiệu và ngoặc thoại. Gói QA rút mẫu từ lặp nhiều, vẫn giữ tọa độ thật. Xuất bản bỏ dòng trắng thừa sau lời tác giả.
+- W6 đối căn cứ theo ID và cảnh. Trên Gemini Tasks, cập nhật Saved Skill để xử lý tác vụ thiếu phản hồi và vùng ghi riêng.
+
 ## 2.1.10 (2026-12-30)
 
 - W2 rà cả nhánh A trên bản sắp ghi. Dùng `reduce-staging --stage w2-qa` cho bảng dài hoặc thưa và `web_root_count` để chia việc tra cứu. Tách hoặc loại biến thể mà vẫn giữ đề xuất gốc.

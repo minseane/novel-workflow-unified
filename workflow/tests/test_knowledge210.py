@@ -355,6 +355,9 @@ class TestKnowledge210NWU(unittest.TestCase):
         self.assertEqual(error.exception.code,"UNKNOWN_PACK_MODE")
 
     def test_core_doc_budget(self):
+        data = (REPO_ROOT/"workflow/craft/zh-vi-craft.md").read_bytes()
+        self.assertLessEqual(len(data),46080)
+        self.assertLessEqual(len(data.decode("utf-8").splitlines()),800)
         root = REPO_ROOT/"workflow"
         groups = [[REPO_ROOT/"AGENTS.md"],(root/"stages").glob("*.md"),
                   (root/"subagents").glob("*.md"),[root/"helpers/CLI_INTERFACE.md"]]
